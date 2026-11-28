@@ -52,12 +52,20 @@ impl Profile {
             .stderr(Stdio::piped())
             .spawn()
             .expect("run nw");
-        child
+        let written = child
             .stdin
             .take()
             .expect("stdin")
-            .write_all(input.as_bytes())
-            .expect("write stdin");
+            .write_all(input.as_bytes());
+        // A command that refuses its input may be gone before any of it is written. That is
+        // the command's to decide, and its exit code tells the rest.
+        if let Err(error) = written {
+            assert_eq!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "write stdin: {error}"
+            );
+        }
         Run::from(child.wait_with_output().expect("wait for nw"))
     }
 
