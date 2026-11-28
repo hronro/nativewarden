@@ -12,10 +12,12 @@
 //! - `store`: the files on disk.
 //! - `write`: building the requests that change the vault.
 //! - `session`: the state machine that ties them together.
+//! - `app`: the presentation layer a graphical shell draws from.
 
 #![warn(missing_docs)]
 
 mod api;
+mod app;
 mod crypto;
 mod error;
 mod generator;
@@ -28,6 +30,10 @@ mod totp;
 mod write;
 
 pub use api::ServerUrls;
+pub use app::{
+    AccountView, Activity, App, Challenge, Detail, DetailField, FieldRole, Problem, Row, Screen,
+    TotpCode, View,
+};
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{PasswordOptions, generate_password};
 pub use housekeeping::keep_house;

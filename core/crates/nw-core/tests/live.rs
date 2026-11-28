@@ -955,3 +955,306 @@ async fn attachments_are_listed_downloaded_and_decrypted() {
         Err(Error::NoSuchField(_))
     ));
 }
+
+// ---------------------------------------------------------------------------------------------
+// The presentation layer, driven the way a graphical shell drives it
+// ---------------------------------------------------------------------------------------------
+
+mod shell {
+    use std::{sync::Arc, time::Duration};
+
+    use nw_core::{App, Core, View};
+    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+    /// A stand-in for a shell: an app, and a queue of the "the view changed" calls it got.
+    pub struct Shell {
+        pub app: Arc<App>,
+        changes: UnboundedReceiver<()>,
+    }
+
+    impl Shell {
+        pub fn new(core: Arc<Core>) -> Self {
+            let (changed, changes) = unbounded_channel();
+            let app = App::new(core, tokio::runtime::Handle::current(), move || {
+                let _ = changed.send(());
+            });
+            Self { app, changes }
+        }
+
+        /// Waits, as a shell would by being called back, until the view satisfies `wanted`.
+        pub async fn until(&mut self, what: &str, wanted: impl Fn(&View) -> bool) -> Arc<View> {
+            loop {
+                let view = self.app.view();
+                if wanted(&view) {
+                    return view;
+                }
+                tokio::time::timeout(Duration::from_secs(20), self.changes.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("the view never showed {what}; it is {view:#?}"));
+            }
+        }
+    }
+}
+
+use nw_core::{Activity, Challenge, ErrorCode, FieldRole, Screen};
+use shell::Shell;
+
+fn settled(view: &nw_core::View, screen: Screen) -> bool {
+    view.screen == screen && view.activity == Activity::Idle
+}
+
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn a_shell_logs_in_searches_and_looks_at_an_item() {
+    let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
+    account
+        .create_login(&LoginSpec {
+            name: "GitHub",
+            username: Some("octocat"),
+            password: Some("hunter2"),
+            totp: Some("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+            uris: &["https://github.com/login"],
+            fields: &[("PIN", "1234", true)],
+            ..LoginSpec::default()
+        })
+        .await;
+    account
+        .create_login(&LoginSpec {
+            name: "Bank",
+            username: Some("me"),
+            ..LoginSpec::default()
+        })
+        .await;
+    let gone = account
+        .create_login(&LoginSpec {
+            name: "Old",
+            password: Some("x"),
+            ..LoginSpec::default()
+        })
+        .await;
+    account.trash(&gone).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = Shell::new(std::sync::Arc::new(open(&dir)));
+    let view = shell.app.view();
+    assert_eq!(view.screen, Screen::LoggedOut);
+    assert!(view.account.is_none() && view.items.is_empty());
+
+    // A command returns at once; its progress and outcome arrive as views.
+    shell
+        .app
+        .login(&account.server, &account.email, &account.password);
+    assert_eq!(shell.app.view().activity, Activity::LoggingIn);
+    let view = shell
+        .until("the unlocked vault", |view| settled(view, Screen::Unlocked))
+        .await;
+    assert_eq!(view.account.as_ref().unwrap().email, account.email);
+    assert!(view.problem.is_none() && view.challenge.is_none() && view.last_sync.is_some());
+    let names: Vec<&str> = view.items.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(names, ["Bank", "GitHub"], "sorted, and without the trash");
+    assert_eq!(view.items[1].subtitle, "octocat");
+
+    // Searching narrows the list, by name, username or address.
+    let listed = view.items_revision;
+    shell.app.set_search("github.com");
+    let view = shell.app.view();
+    assert_eq!(view.items.len(), 1);
+    assert!(view.items_revision > listed);
+    shell.app.set_search("nothing matches this");
+    assert!(shell.app.view().items.is_empty());
+    shell.app.set_search("");
+    assert_eq!(shell.app.view().items.len(), 2);
+
+    // Selecting an item shows its fields, without the secrets.
+    let id = view.items[0].id.clone();
+    shell.app.select(Some(&id));
+    let view = shell.app.view();
+    let detail = view.detail.as_ref().expect("a selected item");
+    assert_eq!(detail.name, "GitHub");
+    let roles: Vec<FieldRole> = detail.fields.iter().map(|field| field.role).collect();
+    assert_eq!(
+        roles,
+        [
+            FieldRole::Username,
+            FieldRole::Password,
+            FieldRole::Totp,
+            FieldRole::Uri,
+            FieldRole::Custom
+        ]
+    );
+    assert!(
+        !format!("{view:?}").contains("hunter2"),
+        "a view never holds a secret"
+    );
+
+    // The secrets come one at a time, when asked for.
+    assert_eq!(shell.app.reveal(&id, 1).unwrap(), "hunter2");
+    assert_eq!(shell.app.reveal(&id, 4).unwrap(), "1234");
+    let code = shell.app.totp(&id).unwrap();
+    assert_eq!(code.code.len(), 6);
+    assert!((1..=30).contains(&code.seconds_left));
+    assert_eq!(
+        shell.app.reveal(&id, 2).unwrap().len(),
+        6,
+        "an authenticator field reveals a code"
+    );
+    assert!(shell.app.reveal(&id, 99).is_err());
+
+    let shown = shell.app.view().detail_revision;
+    shell.app.select(None);
+    let view = shell.app.view();
+    assert!(view.detail.is_none() && view.detail_revision > shown);
+
+    shell.app.logout();
+    let view = shell.app.view();
+    assert_eq!(view.screen, Screen::LoggedOut);
+    assert!(view.account.is_none() && view.items.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn a_shell_shows_a_wrong_password_and_follows_changes_made_elsewhere() {
+    let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
+    account
+        .create_login(&LoginSpec {
+            name: "First",
+            password: Some("1"),
+            ..LoginSpec::default()
+        })
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = std::sync::Arc::new(open(&dir));
+    let mut shell = Shell::new(core.clone());
+    shell
+        .app
+        .login(&account.server, &account.email, &account.password);
+    let view = shell
+        .until("the unlocked vault", |view| settled(view, Screen::Unlocked))
+        .await;
+    let id = view.items[0].id.clone();
+    shell.app.select(Some(&id));
+
+    // Locking closes the list and the detail, and nothing can be revealed.
+    shell.app.lock();
+    let view = shell
+        .until("the lock screen", |view| settled(view, Screen::Locked))
+        .await;
+    assert!(view.items.is_empty() && view.detail.is_none());
+    assert!(view.account.is_some(), "still logged in");
+    assert!(matches!(shell.app.reveal(&id, 0), Err(Error::Locked)));
+
+    // A wrong password is a problem to show, on the same screen.
+    shell.app.unlock("not the password");
+    let view = shell
+        .until("the wrong-password problem", |view| {
+            view.problem.is_some() && view.activity == Activity::Idle
+        })
+        .await;
+    assert_eq!(view.screen, Screen::Locked);
+    assert_eq!(
+        view.problem.as_ref().unwrap().code,
+        ErrorCode::WrongPassword
+    );
+    // The next command clears it.
+    shell.app.unlock(&account.password);
+    let view = shell
+        .until("the unlocked vault", |view| settled(view, Screen::Unlocked))
+        .await;
+    assert!(view.problem.is_none());
+
+    // The same core can be driven from elsewhere, as the agent does for the command line. The
+    // shell is told and its view follows, without having issued any command itself.
+    core.lock();
+    shell
+        .until("the lock made elsewhere", |view| {
+            view.screen == Screen::Locked
+        })
+        .await;
+    core.unlock(&account.password).await.unwrap();
+    shell
+        .until("the unlock made elsewhere", |view| {
+            view.screen == Screen::Unlocked
+        })
+        .await;
+    account
+        .create_login(&LoginSpec {
+            name: "Second",
+            password: Some("2"),
+            ..LoginSpec::default()
+        })
+        .await;
+    core.sync().await.unwrap();
+    let view = shell
+        .until("the item synced elsewhere", |view| view.items.len() == 2)
+        .await;
+    assert_eq!(view.items[1].name, "Second");
+}
+
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn a_shell_is_asked_for_a_two_step_code_and_can_try_again() {
+    let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
+    let key = account.enable_authenticator().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut shell = Shell::new(std::sync::Arc::new(open(&dir)));
+
+    // Nothing is waiting for a code yet, so answering is a problem, not a crash.
+    shell
+        .app
+        .answer_two_factor(TwoFactorProvider::Authenticator, "123456");
+    assert_eq!(
+        shell.app.view().problem.as_ref().unwrap().code,
+        ErrorCode::InvalidInput
+    );
+
+    shell
+        .app
+        .login(&account.server, &account.email, &account.password);
+    let view = shell
+        .until("the two-step challenge", |view| {
+            view.challenge.is_some() && view.activity == Activity::Idle
+        })
+        .await;
+    assert_eq!(view.screen, Screen::LoggedOut);
+    assert_eq!(
+        view.challenge,
+        Some(Challenge::TwoFactor(vec![TwoFactorProvider::Authenticator]))
+    );
+    assert!(
+        view.problem.is_none(),
+        "being asked for a code is not a failure"
+    );
+
+    // A wrong code is a problem, and the challenge stays so the user can try again without
+    // typing the password a second time.
+    shell
+        .app
+        .answer_two_factor(TwoFactorProvider::Authenticator, "000000");
+    let view = shell
+        .until("the wrong-code problem", |view| {
+            view.problem.is_some() && view.activity == Activity::Idle
+        })
+        .await;
+    assert!(view.challenge.is_some());
+    assert_eq!(view.screen, Screen::LoggedOut);
+
+    shell.app.answer_two_factor(
+        TwoFactorProvider::Authenticator,
+        &next_authenticator_code(&key),
+    );
+    let view = shell
+        .until("the unlocked vault", |view| settled(view, Screen::Unlocked))
+        .await;
+    assert!(view.challenge.is_none() && view.problem.is_none());
+
+    // And a login that is waiting can be abandoned.
+    shell.app.logout();
+    shell
+        .app
+        .login(&account.server, &account.email, &account.password);
+    shell
+        .until("the challenge again", |view| view.challenge.is_some())
+        .await;
+    shell.app.cancel_login();
+    assert!(shell.app.view().challenge.is_none());
+}

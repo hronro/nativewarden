@@ -28,6 +28,12 @@ struct Params {
     steam: bool,
 }
 
+/// How many seconds the code computed at `unix_time` stays valid, counting that second.
+pub(crate) fn seconds_left(config: &str, unix_time: u64) -> Result<u64> {
+    let period = parse(config)?.period;
+    Ok(period - unix_time % period)
+}
+
 /// Computes the code that `config` produces at `unix_time` (seconds since the epoch).
 pub(crate) fn code(config: &str, unix_time: u64) -> Result<String> {
     let params = parse(config)?;
@@ -222,6 +228,15 @@ mod tests {
         assert_eq!(code(&config, 0).unwrap(), code(&config, 59).unwrap());
         assert_ne!(code(&config, 59).unwrap(), code(&config, 60).unwrap());
         assert_eq!(code(&config, 0).unwrap().len(), 7);
+    }
+
+    #[test]
+    fn a_code_counts_down_to_the_end_of_its_period() {
+        assert_eq!(seconds_left(SHA1_SECRET, 0).unwrap(), 30);
+        assert_eq!(seconds_left(SHA1_SECRET, 29).unwrap(), 1);
+        assert_eq!(seconds_left(SHA1_SECRET, 30).unwrap(), 30);
+        let slow = format!("otpauth://totp/x?secret={SHA1_SECRET}&period=60");
+        assert_eq!(seconds_left(&slow, 45).unwrap(), 15);
     }
 
     #[test]
