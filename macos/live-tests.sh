@@ -12,7 +12,7 @@ set -euo pipefail
 
 : "${NW_TEST_SERVER:?start a test server first; see the top of this script}"
 here=$(cd "$(dirname "$0")" && pwd)
-xcode=(xcodebuild -project "$here/Nativewarden.xcodeproj" -scheme Nativewarden
+xcode=(xcodebuild -project "$here/NativeWarden.xcodeproj" -scheme NativeWarden
   -destination 'platform=macOS' "$@")
 
 # Build first: the code that completes the two-step login is good for half a minute.

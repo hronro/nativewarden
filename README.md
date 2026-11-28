@@ -100,7 +100,7 @@ Nothing on disk can be decrypted without the master password, which is never sto
 
 ## The macOS app
 
-Open `macos/Nativewarden.xcodeproj` in Xcode and run it. Besides Xcode it needs Rust, because
+Open `macos/NativeWarden.xcodeproj` in Xcode and run it. Besides Xcode it needs Rust, because
 building the app builds the core: the first build takes a minute or two for that reason, and
 later ones only as long as what changed. It is built and tested with Xcode 26 and 27, and runs
 on macOS 14 and later.
@@ -234,7 +234,7 @@ The macOS app has tests of its own, which run inside the app and drive its real 
 without putting it on screen:
 
 ```sh
-xcodebuild test -project macos/Nativewarden.xcodeproj -scheme Nativewarden -destination 'platform=macOS'
+xcodebuild test -project macos/NativeWarden.xcodeproj -scheme NativeWarden -destination 'platform=macOS'
 macos/live-tests.sh     # the same, plus the whole slice against the test server started above
 ```
 

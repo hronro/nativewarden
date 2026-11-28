@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-@testable import Nativewarden
+@testable import NativeWarden
 
 /// The menu bar and the commands behind it.
 @MainActor

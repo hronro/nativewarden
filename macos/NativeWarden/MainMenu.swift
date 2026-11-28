@@ -4,7 +4,7 @@ import AppKit
 @MainActor
 enum MainMenu {
     static func make() -> NSMenu {
-        let name = "Nativewarden"
+        let name = "NativeWarden"
         let main = NSMenu()
 
         let app = submenu(of: main, titled: name)

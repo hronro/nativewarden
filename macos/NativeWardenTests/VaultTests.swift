@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-@testable import Nativewarden
+@testable import NativeWarden
 
 /// The whole first slice against a real server, through the app's own window and controls.
 ///

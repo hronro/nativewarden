@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A10000000000000000000030"
-               BuildableName = "Nativewarden.app"
-               BlueprintName = "Nativewarden"
-               ReferencedContainer = "container:Nativewarden.xcodeproj">
+               BuildableName = "NativeWarden.app"
+               BlueprintName = "NativeWarden"
+               ReferencedContainer = "container:NativeWarden.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -33,9 +33,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A10000000000000000000031"
-               BuildableName = "NativewardenTests.xctest"
-               BlueprintName = "NativewardenTests"
-               ReferencedContainer = "container:Nativewarden.xcodeproj">
+               BuildableName = "NativeWardenTests.xctest"
+               BlueprintName = "NativeWardenTests"
+               ReferencedContainer = "container:NativeWarden.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -55,9 +55,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A10000000000000000000030"
-            BuildableName = "Nativewarden.app"
-            BlueprintName = "Nativewarden"
-            ReferencedContainer = "container:Nativewarden.xcodeproj">
+            BuildableName = "NativeWarden.app"
+            BlueprintName = "NativeWarden"
+            ReferencedContainer = "container:NativeWarden.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -72,9 +72,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A10000000000000000000030"
-            BuildableName = "Nativewarden.app"
-            BlueprintName = "Nativewarden"
-            ReferencedContainer = "container:Nativewarden.xcodeproj">
+            BuildableName = "NativeWarden.app"
+            BlueprintName = "NativeWarden"
+            ReferencedContainer = "container:NativeWarden.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

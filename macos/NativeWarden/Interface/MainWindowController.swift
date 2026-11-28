@@ -24,7 +24,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
             contentRect: NSRect(x: 0, y: 0, width: 920, height: 580),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
-        window.title = "Nativewarden"
+        window.title = "NativeWarden"
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 640, height: 420)
         window.contentViewController = root

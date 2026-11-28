@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-@testable import Nativewarden
+@testable import NativeWarden
 
 /// A core in a directory of its own, which is removed afterwards. It answers no command line:
 /// that is the real app's to do, with the real vault.

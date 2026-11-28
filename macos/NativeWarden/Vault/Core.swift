@@ -1,9 +1,9 @@
-import CNativewarden
+import CNativeWarden
 import Foundation
 
 extension Notification.Name {
     /// Posted on the main thread, with the `Core` as its object, when its snapshot has changed.
-    static let coreDidChange = Notification.Name("NativewardenCoreDidChange")
+    static let coreDidChange = Notification.Name("NativeWardenCoreDidChange")
 }
 
 /// The Rust core, as the app holds it.

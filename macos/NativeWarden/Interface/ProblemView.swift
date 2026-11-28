@@ -22,7 +22,7 @@ extension Problem {
         case .server: String(localized: "The server refused.")
         case .unsupported: String(localized: "This is not supported yet.")
         case .invalidInput: String(localized: "Something that was entered is not right.")
-        case .internal: String(localized: "Something went wrong in Nativewarden.")
+        case .internal: String(localized: "Something went wrong in NativeWarden.")
         }
     }
 

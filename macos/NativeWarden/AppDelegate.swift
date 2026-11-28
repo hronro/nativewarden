@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         } catch {
             let alert = NSAlert()
             alert.alertStyle = .critical
-            alert.messageText = String(localized: "Nativewarden could not start.")
+            alert.messageText = String(localized: "NativeWarden could not start.")
             alert.informativeText = error.localizedDescription
             alert.runModal()
             NSApp.terminate(nil)

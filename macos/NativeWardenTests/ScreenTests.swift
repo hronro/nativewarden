@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-@testable import Nativewarden
+@testable import NativeWarden
 
 /// The screens, driven through their own controls, with no server to talk to.
 @MainActor

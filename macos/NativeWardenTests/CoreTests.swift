@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import Nativewarden
+@testable import NativeWarden
 
 /// Holds an object without keeping it alive, to see whether it has gone.
 private struct Weak<Object: AnyObject> {

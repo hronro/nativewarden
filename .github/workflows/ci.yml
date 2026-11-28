@@ -130,4 +130,4 @@ jobs:
       # inside it. The one test that needs a server skips itself.
       - name: Build and test
         working-directory: macos
-        run: xcodebuild test -project Nativewarden.xcodeproj -scheme Nativewarden -destination 'platform=macOS'
+        run: xcodebuild test -project NativeWarden.xcodeproj -scheme NativeWarden -destination 'platform=macOS'
