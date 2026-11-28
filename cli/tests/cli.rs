@@ -512,6 +512,181 @@ fn an_unreachable_server_exits_with_the_network_code() {
     );
 }
 
+/// An account on Bitwarden's newer encryption, the way it would be found on this machine
+/// after logging in and syncing: one of Bitwarden's own test accounts, which is in an
+/// organisation, written into a profile by hand. No server can be asked to hold such an
+/// account for a test, so this is as near as the real program gets to one. Nothing here
+/// needs a server: unlocking and reading work from what is on disk.
+#[test]
+fn an_account_on_the_newer_encryption_is_read_and_not_written() {
+    let vector: Value = serde_json::from_str(include_str!(
+        "../../core/crates/nw-core/tests/vectors/bitwarden/users/v2-argon2id-blob.json"
+    ))
+    .unwrap();
+    let organization: Value = serde_json::from_str(include_str!(
+        "../../core/crates/nw-core/tests/vectors/bitwarden/organizations/example-org.json"
+    ))
+    .unwrap();
+    let account = &vector["account"];
+    let (email, password) = (
+        account["email"].as_str().unwrap(),
+        account["password"].as_str().unwrap(),
+    );
+    let user_key = vector["unlockMethods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|method| method.get("masterPasswordUnlock"))
+        .map(|method| &method["master_password_unlock"]["masterKeyWrappedUserKey"])
+        .expect("a user key wrapped with the master key");
+    let private_key = &account["accountCryptographicState"]["V2"]["private_key"];
+    assert!(private_key.as_str().unwrap().starts_with("7."));
+    let kdf = &account["kdf"]["argon2id"];
+    let organizations: Vec<Value> = account["organizationKeys"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(id, key)| serde_json::json!({ "id": id, "name": "Example", "key": key }))
+        .collect();
+    let items: Vec<&Value> = vector["vault"]["ciphers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(organization["vault"]["ciphers"].as_array().unwrap())
+        .collect();
+    let encrypted = |things: &[&Value]| -> Vec<Value> {
+        things
+            .iter()
+            .map(|thing| thing["encrypted"].clone())
+            .collect()
+    };
+    let folders: Vec<&Value> = vector["vault"]["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .collect();
+
+    // What a login and a sync leave behind. The server is one that is not there.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let stored_account = serde_json::json!({
+        "server": {
+            "base": "http://127.0.0.1:9",
+            "api": "http://127.0.0.1:9/api",
+            "identity": "http://127.0.0.1:9/identity",
+        },
+        "email": email,
+        "kdf": {
+            "kind": "argon2id",
+            "iterations": kdf["iterations"],
+            "memory_mib": kdf["memory"],
+            "parallelism": kdf["parallelism"],
+        },
+        "protected_user_key": user_key,
+        "protected_private_key": private_key,
+        "refresh_token": null,
+        "access_token": "not a token",
+        "access_token_expires_at": now + 86_400,
+    });
+    let stored_vault = serde_json::json!({
+        "synced_at": now,
+        "data": {
+            "profile": {
+                "id": account["userId"],
+                "email": email,
+                "key": user_key,
+                "privateKey": private_key,
+                "organizations": organizations,
+            },
+            "folders": encrypted(&folders),
+            "ciphers": encrypted(&items),
+        },
+    });
+    let profile = Profile::new();
+    for (name, contents) in [
+        ("account.json", stored_account),
+        ("vault.json", stored_vault),
+    ] {
+        std::fs::write(profile.dir.path().join(name), contents.to_string()).unwrap();
+    }
+
+    assert!(
+        profile.nw(&["status"]).ok().stdout.contains("locked"),
+        "the account is there, and locked"
+    );
+    profile
+        .nw_with_input(&["unlock", "--password-stdin"], "not the password\n")
+        .failed_with(7);
+    profile
+        .nw_with_input(&["unlock", "--password-stdin"], &format!("{password}\n"))
+        .ok();
+
+    // Everything is listed: the account's own items, whose contents are sealed, and the
+    // organisation's, whose key comes by way of the account's private key.
+    let listed = profile.nw(&["list", "--json"]).ok().json();
+    let mut names: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    let mut expected: Vec<&str> = items
+        .iter()
+        .map(|item| item["decrypted"]["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    assert_eq!(names.len(), 4);
+
+    // And everything in them is read.
+    for item in &items {
+        let decrypted = &item["decrypted"];
+        let name = decrypted["name"].as_str().unwrap();
+        let read = profile.nw(&["get", name, "--json"]).ok().json();
+        assert_eq!(read["name"], decrypted["name"], "{name}");
+        assert_eq!(read["notes"], decrypted["notes"], "{name}");
+        assert_eq!(
+            read["login"]["username"], decrypted["login"]["username"],
+            "{name}"
+        );
+        assert_eq!(
+            read["login"]["password"], decrypted["login"]["password"],
+            "{name}"
+        );
+        assert_eq!(
+            read["organization"].is_null(),
+            decrypted["organizationId"].is_null(),
+            "{name}"
+        );
+        let password = profile.nw(&["get", name]).ok().stdout;
+        assert_eq!(
+            password.trim_end(),
+            decrypted["login"]["password"].as_str().unwrap(),
+            "{name}"
+        );
+    }
+    let with_a_file = profile.nw(&["get", "Attachment v2", "--json"]).ok().json();
+    assert_eq!(with_a_file["attachments"][0]["file_name"], "secret.txt");
+
+    // Nothing is written, and that is said before any server is asked: there is none.
+    for change in [
+        &["add", "New", "--username", "someone", "--generate"][..],
+        &["edit", "Keyed Login", "--notes", "changed"],
+        &["edit", "Shared Login", "--notes", "changed"],
+    ] {
+        let refused = profile.nw(change).failed_with(1);
+        assert!(
+            refused.stderr.contains("newer encryption"),
+            "{change:?}: {}",
+            refused.stderr
+        );
+    }
+    assert!(profile.nw(&["status"]).ok().stdout.contains("unlocked"));
+}
+
 // ---------------------------------------------------------------------------------------------
 // With a server
 // ---------------------------------------------------------------------------------------------
