@@ -1,0 +1,1033 @@
+//! `nw`, the nativewarden command line: the fourth shell.
+//!
+//! It is a thin client of the agent in `nw-agent`. Every command except `agent` connects to the
+//! agent, starting one in the background if needed, sends one or two requests and prints the
+//! answer. All vault logic stays in the core; this crate parses arguments, prompts, and formats.
+
+mod agent;
+mod terminal;
+
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use nw_agent::{
+    Client,
+    protocol::{Failure, Reply, Request},
+};
+use nw_core::{
+    Change, ErrorCode, FieldInput, FieldSelector, ItemQuery, ItemSummary, LoginRequest, NewLogin,
+    PasswordOptions, Paths, ServerUrls, TwoFactorAnswer, TwoFactorProvider,
+};
+
+/// The name of the binary, taken from cargo so that renaming it is a manifest-only change.
+const NAME: &str = env!("CARGO_BIN_NAME");
+
+const EXIT_CODES: &str = "\
+Exit codes:
+  0  success
+  1  the server refused, or something went wrong in this program
+  2  the command line or the input was not valid
+  3  no item, or no such field, matched
+  4  more than one item matched
+  5  the vault is locked and the master password could not be asked for
+  6  not logged in, or the server ended the session
+  7  the master password, or a login code, was wrong or is still needed
+  8  the server could not be reached
+
+Only the requested value is ever written to standard output. Prompts go to the terminal
+and messages to standard error, so `VALUE=$(nw get ITEM)` captures the value and nothing else.";
+
+#[derive(Parser)]
+#[command(
+    name = NAME,
+    version,
+    about = "An unofficial command-line client for Bitwarden and Vaultwarden",
+    after_help = EXIT_CODES
+)]
+struct Cli {
+    /// Never ask for anything on the terminal; fail with an exit code instead
+    #[arg(long, global = true)]
+    no_prompt: bool,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Log in to a server, download the vault and unlock it
+    Login {
+        /// The server's address [default: Bitwarden's hosted service]
+        #[arg(long)]
+        server: Option<String>,
+        /// The account's email address
+        #[arg(long)]
+        email: Option<String>,
+        /// Read the master password from the first line of standard input
+        #[arg(long)]
+        password_stdin: bool,
+        /// The two-step login code, for when nobody is there to be asked
+        #[arg(long)]
+        code: Option<String>,
+        /// Which two-step login method to use, when the account offers more than one
+        #[arg(long, value_enum)]
+        method: Option<Method>,
+    },
+    /// Log out and remove the account's data from this machine
+    Logout,
+    /// Unlock the vault with the master password
+    Unlock {
+        /// Read the master password from the first line of standard input
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Lock the vault
+    Lock,
+    /// Download the vault again
+    Sync,
+    /// Show which account is logged in and whether the vault is unlocked
+    Status {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the items in the vault
+    List {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+        /// Include items in the trash
+        #[arg(long)]
+        trash: bool,
+    },
+    /// Print one value of one item: its password, unless --field says otherwise
+    ///
+    /// ITEM is an item's name, its id, or the host of one of its addresses. The name must match
+    /// in full. If more than one item matches, nothing is printed and the command fails, so a
+    /// script never receives the wrong secret.
+    Get {
+        /// The item's name, id, or the host of one of its addresses
+        item: String,
+        /// Which value to print: password, username, totp, uri, notes, or the name of a custom
+        /// field or of a card, identity or SSH key field
+        #[arg(long, short)]
+        field: Option<String>,
+        /// Print the whole item as JSON
+        #[arg(long, conflicts_with = "field")]
+        json: bool,
+        /// Only match logins with exactly this username
+        #[arg(long)]
+        username: Option<String>,
+        /// Only match items in the folder with exactly this name
+        #[arg(long)]
+        folder: Option<String>,
+    },
+    /// Add a login to the vault
+    ///
+    /// Values given as arguments are visible to other programs on this machine while the
+    /// command runs and may be kept in your shell's history. A password is therefore never
+    /// taken as an argument: it is read from standard input or generated.
+    Add {
+        /// The new item's name
+        name: String,
+        /// The username
+        #[arg(long)]
+        username: Option<String>,
+        /// Read the password from the first line of standard input
+        #[arg(long, conflicts_with = "generate")]
+        password_stdin: bool,
+        /// Generate the password
+        #[arg(long)]
+        generate: bool,
+        #[command(flatten)]
+        generator: GeneratorOptions,
+        /// An address the login is for; may be given more than once
+        #[arg(long = "uri")]
+        uris: Vec<String>,
+        /// The authenticator key: a base32 secret or an otpauth:// URI
+        #[arg(long)]
+        totp: Option<String>,
+        /// Notes
+        #[arg(long)]
+        notes: Option<String>,
+        /// The name of an existing folder to put the item in
+        #[arg(long)]
+        folder: Option<String>,
+        /// Mark the item as a favourite
+        #[arg(long)]
+        favorite: bool,
+        /// A custom field, as NAME=VALUE; may be given more than once
+        #[arg(long = "field", value_name = "NAME=VALUE")]
+        fields: Vec<String>,
+        /// A custom field whose value should be concealed, as NAME=VALUE
+        #[arg(long = "hidden-field", value_name = "NAME=VALUE")]
+        hidden_fields: Vec<String>,
+    },
+    /// Change an item
+    ///
+    /// Only what is named on the command line changes. Everything else about the item,
+    /// including parts this program does not understand, is sent back to the server as it was.
+    Edit {
+        /// The item's name, id, or the host of one of its addresses
+        item: String,
+        /// Rename the item
+        #[arg(long)]
+        name: Option<String>,
+        /// Set the username
+        #[arg(long, conflicts_with = "no_username")]
+        username: Option<String>,
+        /// Remove the username
+        #[arg(long)]
+        no_username: bool,
+        /// Read a new password from the first line of standard input
+        #[arg(long, conflicts_with_all = ["generate", "no_password"])]
+        password_stdin: bool,
+        /// Generate a new password
+        #[arg(long, conflicts_with = "no_password")]
+        generate: bool,
+        /// Remove the password
+        #[arg(long)]
+        no_password: bool,
+        #[command(flatten)]
+        generator: GeneratorOptions,
+        /// Set the authenticator key
+        #[arg(long, conflicts_with = "no_totp")]
+        totp: Option<String>,
+        /// Remove the authenticator key
+        #[arg(long)]
+        no_totp: bool,
+        /// Set the notes
+        #[arg(long, conflicts_with = "no_notes")]
+        notes: Option<String>,
+        /// Remove the notes
+        #[arg(long)]
+        no_notes: bool,
+        /// Add an address; may be given more than once
+        #[arg(long = "add-uri", value_name = "URI")]
+        add_uris: Vec<String>,
+        /// Remove an address; may be given more than once
+        #[arg(long = "remove-uri", value_name = "URI")]
+        remove_uris: Vec<String>,
+        /// Move the item to the existing folder with this name
+        #[arg(long, conflicts_with = "no_folder")]
+        folder: Option<String>,
+        /// Take the item out of its folder
+        #[arg(long)]
+        no_folder: bool,
+        /// Mark the item as a favourite
+        #[arg(long, conflicts_with = "no_favorite")]
+        favorite: bool,
+        /// Unmark the item as a favourite
+        #[arg(long)]
+        no_favorite: bool,
+        /// Add a custom field or change its value, as NAME=VALUE
+        #[arg(long = "field", value_name = "NAME=VALUE")]
+        fields: Vec<String>,
+        /// The same, for a field whose value should be concealed
+        #[arg(long = "hidden-field", value_name = "NAME=VALUE")]
+        hidden_fields: Vec<String>,
+        /// Remove the custom field with this name
+        #[arg(long = "remove-field", value_name = "NAME")]
+        remove_fields: Vec<String>,
+    },
+    /// Move an item to the trash
+    Rm {
+        /// The item's name, id, or the host of one of its addresses
+        item: String,
+        /// Delete the item for good instead; this cannot be undone
+        #[arg(long)]
+        permanent: bool,
+    },
+    /// Take an item back out of the trash
+    Restore {
+        /// The name or id of an item in the trash
+        item: String,
+    },
+    /// List an item's attachments, or save one of them to a file
+    Attachment {
+        /// The item's name, id, or the host of one of its addresses
+        item: String,
+        /// The attachment to save, by file name or id; without it, the attachments are listed
+        file: Option<String>,
+        /// Where to save it: a file, or a directory to save it into under its own name
+        /// [default: the current directory]
+        #[arg(long, short)]
+        output: Option<std::path::PathBuf>,
+        /// Replace the file if it already exists
+        #[arg(long)]
+        force: bool,
+    },
+    /// Print a generated password
+    Generate {
+        #[command(flatten)]
+        generator: GeneratorOptions,
+    },
+    /// Run the agent in the foreground, or stop the running one
+    ///
+    /// The agent holds the unlocked vault between commands. It is started in the background
+    /// automatically, so this is only needed to watch it or to stop it.
+    Agent {
+        #[command(subcommand)]
+        action: Option<AgentAction>,
+        /// Detach from the terminal; used when the agent is started automatically
+        #[arg(long, hide = true)]
+        detach: bool,
+    },
+}
+
+/// What a generated password is made of.
+#[derive(clap::Args)]
+struct GeneratorOptions {
+    /// How long a generated password is
+    #[arg(long, default_value_t = 20)]
+    length: usize,
+    /// Leave lower-case letters out of a generated password
+    #[arg(long)]
+    no_lowercase: bool,
+    /// Leave upper-case letters out of a generated password
+    #[arg(long)]
+    no_uppercase: bool,
+    /// Leave digits out of a generated password
+    #[arg(long)]
+    no_digits: bool,
+    /// Leave symbols out of a generated password
+    #[arg(long)]
+    no_symbols: bool,
+}
+
+impl GeneratorOptions {
+    fn generate(&self) -> Result<String, Problem> {
+        Ok(nw_core::generate_password(&PasswordOptions {
+            length: self.length,
+            lowercase: !self.no_lowercase,
+            uppercase: !self.no_uppercase,
+            digits: !self.no_digits,
+            symbols: !self.no_symbols,
+        })?)
+    }
+}
+
+/// The two-step login methods this client can complete.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Method {
+    /// A code from an authenticator app
+    Authenticator,
+    /// A code the server sends by email
+    Email,
+    /// A one-time password from a YubiKey
+    Yubikey,
+}
+
+impl Method {
+    fn provider(self) -> TwoFactorProvider {
+        match self {
+            Method::Authenticator => TwoFactorProvider::Authenticator,
+            Method::Email => TwoFactorProvider::Email,
+            Method::Yubikey => TwoFactorProvider::Yubikey,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum AgentAction {
+    /// Stop the running agent, which also locks the vault
+    Stop,
+}
+
+/// Why a command failed, in the terms the user and the exit code need.
+pub(crate) struct Problem {
+    pub(crate) code: ErrorCode,
+    pub(crate) message: String,
+    pub(crate) candidates: Vec<ItemSummary>,
+}
+
+impl From<Failure> for Problem {
+    fn from(failure: Failure) -> Self {
+        Self {
+            code: failure.code,
+            message: failure.message,
+            candidates: failure.candidates,
+        }
+    }
+}
+
+impl From<nw_core::Error> for Problem {
+    fn from(error: nw_core::Error) -> Self {
+        Failure::from(error).into()
+    }
+}
+
+pub(crate) fn internal(message: String) -> Problem {
+    Problem {
+        code: ErrorCode::Internal,
+        message,
+        candidates: Vec::new(),
+    }
+}
+
+fn invalid(message: impl Into<String>) -> Problem {
+    Problem {
+        code: ErrorCode::InvalidInput,
+        message: message.into(),
+        candidates: Vec::new(),
+    }
+}
+
+fn exit_code(code: ErrorCode) -> u8 {
+    match code {
+        ErrorCode::Server | ErrorCode::Unsupported | ErrorCode::Internal => 1,
+        ErrorCode::InvalidInput => 2,
+        ErrorCode::NotFound | ErrorCode::NoSuchField => 3,
+        ErrorCode::Ambiguous => 4,
+        ErrorCode::Locked => 5,
+        ErrorCode::NotLoggedIn | ErrorCode::SessionExpired => 6,
+        ErrorCode::InvalidCredentials
+        | ErrorCode::WrongPassword
+        | ErrorCode::TwoFactorRequired
+        | ErrorCode::DeviceVerificationRequired => 7,
+        ErrorCode::Network => 8,
+    }
+}
+
+fn main() -> ExitCode {
+    #[cfg(unix)]
+    end_quietly_when_output_is_closed();
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(code) => code,
+        Err(problem) => {
+            eprintln!("{NAME}: {}", problem.message);
+            for candidate in &problem.candidates {
+                eprintln!("  {}", terminal::describe(candidate));
+            }
+            match problem.code {
+                ErrorCode::Ambiguous => {
+                    eprintln!("Use an id, or narrow it down with --username or --folder.")
+                }
+                ErrorCode::NotLoggedIn => eprintln!("Log in with `{NAME} login`."),
+                _ => {}
+            }
+            ExitCode::from(exit_code(problem.code))
+        }
+    }
+}
+
+/// Lets a closed output pipe end the command quietly, as it does for other Unix tools.
+///
+/// Rust programs ignore the signal that a closed pipe raises and report the failed write
+/// instead, which for a command like `nw list | head -1` means a panic message once `head` has
+/// what it wants. The agent undoes this for itself: a client hanging up is no reason to exit.
+#[cfg(unix)]
+fn end_quietly_when_output_is_closed() {
+    // SAFETY: called once at start-up, before any other thread exists, and only replaces the
+    // disposition of one signal with the system default.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+fn run(cli: Cli) -> Result<ExitCode, Problem> {
+    let prompting = !cli.no_prompt;
+    match cli.command {
+        Command::Agent {
+            action: None,
+            detach,
+        } => agent::run(detach),
+        Command::Agent {
+            action: Some(AgentAction::Stop),
+            ..
+        } => agent::stop(&Paths::from_env()?),
+        Command::Login {
+            server,
+            email,
+            password_stdin,
+            code,
+            method,
+        } => login(server, email, password_stdin, code, method, prompting),
+        Command::Logout => {
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            done(call(&mut client, Request::Logout)?)?;
+            println!("Logged out.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Unlock { password_stdin } => {
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            if password_stdin {
+                let password = terminal::line_from_stdin()?;
+                status(call(&mut client, Request::Unlock { password })?)?;
+            } else {
+                // Asking the agent first avoids prompting for a password nobody needs.
+                let current = status(call(&mut client, Request::Status)?)?;
+                match current.state {
+                    nw_core::VaultState::Unlocked => {}
+                    nw_core::VaultState::LoggedOut => {
+                        return Err(nw_core::Error::NotLoggedIn.into());
+                    }
+                    nw_core::VaultState::Locked => unlock_interactively(&mut client, prompting)?,
+                }
+            }
+            println!("The vault is unlocked.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Lock => {
+            // With no agent running there are no keys in memory, so there is nothing to lock.
+            if let Some(mut client) = agent::connect_if_running(&Paths::from_env()?)? {
+                done(call(&mut client, Request::Lock)?)?;
+            }
+            println!("The vault is locked.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Sync => {
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            status(call(&mut client, Request::Sync)?)?;
+            println!("The vault is up to date.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Status { json } => {
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            let current = status(call(&mut client, Request::Status)?)?;
+            if json {
+                print_json(&current)?;
+            } else {
+                terminal::print_status(&current);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::List { json, trash } => {
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            let reply = call_unlocked(&mut client, prompting, || Request::List)?;
+            let Reply::Items(mut items) = reply else {
+                return Err(unexpected());
+            };
+            items.retain(|item| trash || !item.trashed);
+            if json {
+                print_json(&items)?;
+            } else {
+                for item in &items {
+                    println!(
+                        "{}\t{}\t{}",
+                        item.name,
+                        item.username.as_deref().unwrap_or_default(),
+                        item.folder.as_deref().unwrap_or_default()
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Attachment {
+            item,
+            file,
+            output,
+            force,
+        } => {
+            let query = ItemQuery {
+                text: item,
+                ..ItemQuery::default()
+            };
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            let Some(file) = file else {
+                let reply = call_unlocked(&mut client, prompting, || Request::Get(query.clone()))?;
+                let Reply::Item(item) = reply else {
+                    return Err(unexpected());
+                };
+                for attachment in &item.attachments {
+                    let size = attachment
+                        .size
+                        .map(|size| size.to_string())
+                        .unwrap_or_default();
+                    println!("{}\t{size}\t{}", attachment.file_name, attachment.id);
+                }
+                return Ok(ExitCode::SUCCESS);
+            };
+            // The agent writes the file and has its own working directory, so it is given an
+            // absolute path.
+            let destination =
+                std::path::absolute(output.unwrap_or_else(|| ".".into())).map_err(|error| {
+                    invalid(format!("cannot work out where to save the file: {error}"))
+                })?;
+            let reply = call_unlocked(&mut client, prompting, || Request::SaveAttachment {
+                query: query.clone(),
+                attachment: file.clone(),
+                destination: destination.to_string_lossy().into_owned(),
+                overwrite: force,
+            })?;
+            let Reply::Saved(saved) = reply else {
+                return Err(unexpected());
+            };
+            println!("{}", saved.path);
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Generate { generator } => {
+            println!("{}", generator.generate()?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Add {
+            name,
+            username,
+            password_stdin,
+            generate,
+            generator,
+            uris,
+            totp,
+            notes,
+            folder,
+            favorite,
+            fields,
+            hidden_fields,
+        } => {
+            let password = if password_stdin {
+                Some(terminal::line_from_stdin()?)
+            } else if generate {
+                Some(generator.generate()?)
+            } else {
+                None
+            };
+            let new = NewLogin {
+                name,
+                username,
+                password,
+                totp,
+                uris,
+                notes,
+                folder,
+                favorite,
+                fields: field_inputs(&fields, &hidden_fields)?,
+            };
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            let reply =
+                call_unlocked(&mut client, prompting, || Request::CreateLogin(new.clone()))?;
+            changed("Added", reply)
+        }
+        Command::Edit {
+            item,
+            name,
+            username,
+            no_username,
+            password_stdin,
+            generate,
+            no_password,
+            generator,
+            totp,
+            no_totp,
+            notes,
+            no_notes,
+            add_uris,
+            remove_uris,
+            folder,
+            no_folder,
+            favorite,
+            no_favorite,
+            fields,
+            hidden_fields,
+            remove_fields,
+        } => {
+            // Either a new value or an instruction to clear it, or neither.
+            let set_or_clear = |value: Option<String>, clear: bool| match (value, clear) {
+                (Some(value), _) => Some(Some(value)),
+                (None, true) => Some(None),
+                (None, false) => None,
+            };
+            let new_password = if password_stdin {
+                Some(terminal::line_from_stdin()?)
+            } else if generate {
+                Some(generator.generate()?)
+            } else {
+                None
+            };
+
+            let mut changes = Vec::new();
+            changes.extend(name.map(Change::Name));
+            changes.extend(set_or_clear(username, no_username).map(Change::Username));
+            changes.extend(set_or_clear(new_password, no_password).map(Change::Password));
+            changes.extend(set_or_clear(totp, no_totp).map(Change::Totp));
+            changes.extend(set_or_clear(notes, no_notes).map(Change::Notes));
+            changes.extend(remove_uris.into_iter().map(Change::RemoveUri));
+            changes.extend(add_uris.into_iter().map(Change::AddUri));
+            changes.extend(set_or_clear(folder, no_folder).map(Change::Folder));
+            if favorite || no_favorite {
+                changes.push(Change::Favorite(favorite));
+            }
+            changes.extend(remove_fields.into_iter().map(Change::RemoveField));
+            changes.extend(
+                field_inputs(&fields, &hidden_fields)?
+                    .into_iter()
+                    .map(Change::SetField),
+            );
+            if changes.is_empty() {
+                return Err(invalid(
+                    "nothing to change; see `edit --help` for what can be",
+                ));
+            }
+
+            let query = ItemQuery {
+                text: item,
+                ..ItemQuery::default()
+            };
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            let reply = call_unlocked(&mut client, prompting, || Request::Edit {
+                query: query.clone(),
+                changes: changes.clone(),
+            })?;
+            changed("Changed", reply)
+        }
+        Command::Rm { item, permanent } => {
+            let query = ItemQuery {
+                text: item,
+                ..ItemQuery::default()
+            };
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            let reply = call_unlocked(&mut client, prompting, || {
+                if permanent {
+                    Request::Delete(query.clone())
+                } else {
+                    Request::Trash(query.clone())
+                }
+            })?;
+            changed(
+                if permanent {
+                    "Deleted"
+                } else {
+                    "Moved to the trash:"
+                },
+                reply,
+            )
+        }
+        Command::Restore { item } => {
+            let query = ItemQuery {
+                text: item,
+                in_trash: true,
+                ..ItemQuery::default()
+            };
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            let reply = call_unlocked(&mut client, prompting, || Request::Restore(query.clone()))?;
+            changed("Restored", reply)
+        }
+        Command::Get {
+            item,
+            field,
+            json,
+            username,
+            folder,
+        } => {
+            let query = ItemQuery {
+                text: item,
+                username,
+                folder,
+                in_trash: false,
+            };
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            if json {
+                let reply = call_unlocked(&mut client, prompting, || Request::Get(query.clone()))?;
+                let Reply::Item(item) = reply else {
+                    return Err(unexpected());
+                };
+                print_json(&item)?;
+            } else {
+                let field = field
+                    .as_deref()
+                    .map_or(FieldSelector::Password, FieldSelector::parse);
+                let reply = call_unlocked(&mut client, prompting, || Request::GetField {
+                    query: query.clone(),
+                    field: field.clone(),
+                })?;
+                let Reply::Value(value) = reply else {
+                    return Err(unexpected());
+                };
+                println!("{value}");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn login(
+    server: Option<String>,
+    email: Option<String>,
+    password_stdin: bool,
+    code: Option<String>,
+    method: Option<Method>,
+    prompting: bool,
+) -> Result<ExitCode, Problem> {
+    // Standard input carries the password in this mode, so nothing else may be read from it,
+    // and a missing answer cannot be asked for.
+    let interactive = prompting && !password_stdin;
+    let need = |what: &str, flag: &str| invalid(format!("{what} is needed; pass it with {flag}"));
+
+    let server = match server {
+        Some(server) => server,
+        None if interactive => {
+            let answer = terminal::ask(&format!("Server [{}]: ", ServerUrls::DEFAULT))?;
+            if answer.is_empty() {
+                ServerUrls::DEFAULT.to_owned()
+            } else {
+                answer
+            }
+        }
+        None => ServerUrls::DEFAULT.to_owned(),
+    };
+    // Reject a bad address before asking for a password.
+    if ServerUrls::from_base(&server)?.is_unencrypted() {
+        eprintln!(
+            "{NAME}: warning: {server} is plain HTTP, so the login will cross the network \
+             unencrypted"
+        );
+    }
+    let email = match email {
+        Some(email) => email,
+        None if interactive => terminal::ask("Email: ")?,
+        None => return Err(need("the email address", "--email")),
+    };
+    let password = if password_stdin {
+        terminal::line_from_stdin()?
+    } else if prompting {
+        terminal::password("Master password: ")?
+    } else {
+        return Err(need("the master password", "--password-stdin"));
+    };
+
+    let mut client = agent::connect(&Paths::from_env()?)?;
+    let mut request = LoginRequest {
+        server: server.clone(),
+        email: email.clone(),
+        password: password.clone(),
+        two_factor: None,
+        device_verification_code: None,
+    };
+    let mut code = code;
+    loop {
+        let failure = match call(&mut client, Request::Login(request.clone()))? {
+            Reply::Status(current) => {
+                println!(
+                    "Logged in as {}. The vault is unlocked and has {} items.",
+                    current.email.as_deref().unwrap_or(&email),
+                    current.items.unwrap_or_default()
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
+            Reply::Failure(failure) => failure,
+            _ => return Err(unexpected()),
+        };
+
+        match failure.code {
+            ErrorCode::TwoFactorRequired if request.two_factor.is_none() => {
+                let offered: Vec<TwoFactorProvider> = failure
+                    .two_factor_providers
+                    .iter()
+                    .copied()
+                    .filter(|provider| provider.is_supported())
+                    .collect();
+                let provider = choose_method(&offered, method, interactive && code.is_none())?;
+                let answer = match code.take() {
+                    Some(code) => code,
+                    None => {
+                        // The client asks for the email; servers no longer send it unprompted
+                        // to clients as new as this one claims to be. Asking again would cancel
+                        // a code already sent, which is why this is skipped when the caller
+                        // brought one.
+                        if provider == TwoFactorProvider::Email {
+                            done(call(
+                                &mut client,
+                                Request::RequestEmailCode {
+                                    server: server.clone(),
+                                    email: email.clone(),
+                                    password: password.clone(),
+                                },
+                            )?)?;
+                        }
+                        let (prompt, next_step) = match provider {
+                            TwoFactorProvider::Email => (
+                                "Code from the email you were just sent: ",
+                                "a code has been emailed to you; run this again with --code",
+                            ),
+                            TwoFactorProvider::Yubikey => (
+                                "Touch your YubiKey: ",
+                                "run this again with --code and a one-time password from your \
+                                 YubiKey",
+                            ),
+                            _ => (
+                                "Code from your authenticator app: ",
+                                "run this again with --code and the code from your \
+                                 authenticator app",
+                            ),
+                        };
+                        if !interactive {
+                            return Err(Problem {
+                                code: ErrorCode::TwoFactorRequired,
+                                message: format!("two-step login is required; {next_step}"),
+                                candidates: Vec::new(),
+                            });
+                        }
+                        terminal::ask(prompt)?
+                    }
+                };
+                request.two_factor = Some(TwoFactorAnswer {
+                    provider,
+                    code: answer,
+                });
+            }
+            ErrorCode::DeviceVerificationRequired if request.device_verification_code.is_none() => {
+                let answer = match code.take() {
+                    Some(code) => code,
+                    None if interactive => terminal::ask(
+                        "This device is new to the server. Code from the email you were sent: ",
+                    )?,
+                    None => return Err(failure.into()),
+                };
+                request.device_verification_code = Some(answer);
+            }
+            _ => return Err(failure.into()),
+        }
+    }
+}
+
+/// Picks the two-step login method: the one asked for, the only one, or the user's choice.
+fn choose_method(
+    offered: &[TwoFactorProvider],
+    wanted: Option<Method>,
+    may_ask: bool,
+) -> Result<TwoFactorProvider, Problem> {
+    let name = |provider: &TwoFactorProvider| match provider {
+        TwoFactorProvider::Email => "email",
+        TwoFactorProvider::Yubikey => "yubikey",
+        _ => "authenticator",
+    };
+    let Some(first) = offered.first().copied() else {
+        return Err(Problem {
+            code: ErrorCode::Unsupported,
+            message: "the account's two-step login methods all need a browser or a security \
+                      key, which this client cannot use yet"
+                .into(),
+            candidates: Vec::new(),
+        });
+    };
+    if let Some(wanted) = wanted {
+        let wanted = wanted.provider();
+        if offered.contains(&wanted) {
+            return Ok(wanted);
+        }
+        let names: Vec<&str> = offered.iter().map(name).collect();
+        return Err(invalid(format!(
+            "the account does not offer the two-step login method \"{}\"; it offers: {}",
+            name(&wanted),
+            names.join(", ")
+        )));
+    }
+    if offered.len() == 1 || !may_ask {
+        return Ok(first);
+    }
+
+    let mut prompt = String::from("Two-step login methods:\n");
+    for (number, provider) in offered.iter().enumerate() {
+        prompt.push_str(&format!("  {}. {}\n", number + 1, name(provider)));
+    }
+    prompt.push_str("Which one [1]: ");
+    let answer = terminal::ask(&prompt)?;
+    if answer.is_empty() {
+        return Ok(first);
+    }
+    answer
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| offered.get(number.checked_sub(1)?).copied())
+        .ok_or_else(|| invalid(format!("\"{answer}\" is not one of the listed methods")))
+}
+
+/// Sends a request that needs the vault unlocked. If it is locked and prompting is allowed,
+/// asks for the master password and sends the request again.
+fn call_unlocked(
+    client: &mut Client,
+    prompting: bool,
+    request: impl Fn() -> Request,
+) -> Result<Reply, Problem> {
+    match call(client, request())? {
+        Reply::Failure(failure) if failure.code == ErrorCode::Locked => {
+            unlock_interactively(client, prompting)?;
+            ok(call(client, request())?)
+        }
+        reply => ok(reply),
+    }
+}
+
+fn unlock_interactively(client: &mut Client, prompting: bool) -> Result<(), Problem> {
+    if !prompting {
+        return Err(nw_core::Error::Locked.into());
+    }
+    const ATTEMPTS: usize = 3;
+    for attempt in 1..=ATTEMPTS {
+        let password = terminal::password("Master password: ")?;
+        match call(client, Request::Unlock { password })? {
+            Reply::Failure(failure)
+                if failure.code == ErrorCode::WrongPassword && attempt < ATTEMPTS =>
+            {
+                eprintln!("{NAME}: {}", failure.message);
+            }
+            reply => return ok(reply).map(|_| ()),
+        }
+    }
+    unreachable!("the last attempt always returns")
+}
+
+fn call(client: &mut Client, request: Request) -> Result<Reply, Problem> {
+    client
+        .call(request)
+        .map_err(|error| internal(format!("lost contact with the agent: {error}")))
+}
+
+/// Turns a failure reply into an error and passes every other reply through.
+fn ok(reply: Reply) -> Result<Reply, Problem> {
+    match reply {
+        Reply::Failure(failure) => Err(failure.into()),
+        reply => Ok(reply),
+    }
+}
+
+fn done(reply: Reply) -> Result<(), Problem> {
+    ok(reply).map(|_| ())
+}
+
+fn status(reply: Reply) -> Result<nw_core::Status, Problem> {
+    match ok(reply)? {
+        Reply::Status(status) => Ok(status),
+        _ => Err(unexpected()),
+    }
+}
+
+/// Reports the item a change was made to.
+fn changed(what: &str, reply: Reply) -> Result<ExitCode, Problem> {
+    let Reply::Summary(item) = reply else {
+        return Err(unexpected());
+    };
+    println!("{what} {}", terminal::describe(&item));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Turns `NAME=VALUE` arguments into custom fields.
+fn field_inputs(plain: &[String], hidden: &[String]) -> Result<Vec<FieldInput>, Problem> {
+    let parse = |argument: &String, hidden: bool| {
+        let (name, value) = argument
+            .split_once('=')
+            .filter(|(name, _)| !name.is_empty())
+            .ok_or_else(|| invalid(format!("\"{argument}\" is not in the form NAME=VALUE")))?;
+        Ok(FieldInput {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            hidden: Some(hidden),
+        })
+    };
+    plain
+        .iter()
+        .map(|argument| parse(argument, false))
+        .chain(hidden.iter().map(|argument| parse(argument, true)))
+        .collect()
+}
+
+fn unexpected() -> Problem {
+    internal("the agent sent a reply that does not fit the request".to_owned())
+}
+
+fn print_json<T: serde::Serialize>(value: &T) -> Result<(), Problem> {
+    let text = serde_json::to_string_pretty(value)
+        .map_err(|error| internal(format!("cannot encode the result: {error}")))?;
+    println!("{text}");
+    Ok(())
+}

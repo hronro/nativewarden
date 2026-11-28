@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+# `../cli` sits outside this directory on purpose: it is the fourth shell and lives
+# next to the other three. It opts in with `workspace = "../core"` in its manifest.
+members = ["crates/*", "../cli"]
 
 [workspace.package]
 version = "0.1.0"
