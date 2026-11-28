@@ -466,6 +466,29 @@ impl Core {
         })
     }
 
+    /// The names of the account's folders, in alphabetical order, without counting as use of
+    /// the vault.
+    pub fn peek_folders(&self) -> Result<Vec<String>> {
+        let state = self.state();
+        let mut names: Vec<String> = state
+            .unlocked()?
+            .directory
+            .folders
+            .values()
+            .cloned()
+            .collect();
+        names.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b)));
+        names.dedup();
+        Ok(names)
+    }
+
+    /// Whether the vault that is open is one this client changes. It is not for an account on
+    /// Bitwarden's newer encryption, which is read and not written, and the error says so.
+    /// A shell asks in order not to offer what would only be refused.
+    pub fn check_writable(&self) -> Result<()> {
+        self.state().unlocked()?.keys.check_writable()
+    }
+
     /// The outline of every readable item, sorted by name. Includes the trash.
     pub fn list(&self) -> Result<Vec<ItemSummary>> {
         let mut state = self.state();
@@ -1306,6 +1329,179 @@ mod tests {
         assert_eq!(item.fields.len(), 1);
         assert_eq!(item.fields[0].value.as_deref(), Some("two"));
         assert_eq!(item.fields[0].kind, FieldKind::Text);
+    }
+
+    /// What an editor needs: to say what the addresses and the fields are to be, and have
+    /// the item end up so, without disturbing what it did not touch.
+    #[test]
+    fn addresses_and_fields_can_be_set_as_a_whole() {
+        let hidden = |name: &str, value: &str, hidden: Option<bool>| FieldInput {
+            name: name.into(),
+            value: value.into(),
+            hidden,
+        };
+        let (keys, _, mut item) = edit(
+            "Keyed Login",
+            |_| {},
+            &[
+                Change::AddUri("https://a.example".into()),
+                Change::AddUri("https://b.example".into()),
+                Change::SetField(hidden("Note", "one", None)),
+                Change::SetField(hidden("PIN", "1234", Some(true))),
+            ],
+        );
+        // The item as a server would hand it back.
+        let stored = |item: &Value| {
+            let mut stored = item.clone();
+            stored["id"] = json!("an-id");
+            stored["revisionDate"] = json!("2026-01-01T00:00:00.000Z");
+            stored
+        };
+        let change = |item: &Value, changes: &[Change]| {
+            let item = stored(item);
+            let cipher: Cipher = serde_json::from_value(item.clone()).unwrap();
+            let crypto = cipher.crypto(&keys).unwrap();
+            let folder = |name: &str| Ok(format!("id-of-{name}"));
+            write::edited(
+                item,
+                changes,
+                &crypto,
+                &folder,
+                "the-user-id",
+                "2026-01-02T03:04:05.000Z",
+            )
+        };
+
+        // Things another client put there, which this one has no way of editing: how an
+        // address is matched, a checkbox, a link to the item's own username, and a key
+        // nobody here has heard of.
+        {
+            let cipher: Cipher = serde_json::from_value(stored(&item)).unwrap();
+            let crypto = cipher.crypto(&keys).unwrap();
+            let checkbox = json!({
+                "type": 2, "name": crypto.encrypt("Remember me").unwrap(),
+                "value": crypto.encrypt("true").unwrap(), "linkedId": null,
+            });
+            let link = json!({
+                "type": 3, "name": crypto.encrypt("Same as").unwrap(),
+                "value": null, "linkedId": 100,
+            });
+            item["login"]["uris"][0]["match"] = json!(3);
+            let fields = item["fields"].as_array_mut().unwrap();
+            fields[0]["somethingNew"] = json!("kept");
+            fields.insert(1, checkbox);
+            fields.push(link);
+        }
+        let before = item.clone();
+
+        let request = change(
+            &item,
+            &[
+                // The second address first, a new one, the second again, then the first.
+                Change::Uris(vec![
+                    "https://b.example".into(),
+                    "https://c.example".into(),
+                    "https://b.example".into(),
+                    "https://a.example".into(),
+                ]),
+                // The concealed field with a new value, a new field, and the first one as
+                // it was.
+                Change::Fields(vec![
+                    hidden("PIN", "4321", None),
+                    hidden("Extra", "x", Some(true)),
+                    hidden("Note", "one", None),
+                ]),
+            ],
+        )
+        .unwrap();
+        let read = read_back(&keys, &request);
+
+        assert_eq!(
+            read.login.as_ref().unwrap().uris,
+            [
+                "https://b.example",
+                "https://c.example",
+                "https://a.example"
+            ]
+        );
+        // The addresses that were there are the same entries, moved: nothing about them
+        // was encrypted again, and the first still knows how it is matched.
+        let uris = &request["login"]["uris"];
+        assert_eq!(uris[0], before["login"]["uris"][1]);
+        assert_eq!(uris[2], before["login"]["uris"][0]);
+        assert_eq!(uris[2]["match"], 3);
+
+        let fields: Vec<(&str, Option<&str>, FieldKind)> = read
+            .fields
+            .iter()
+            .map(|field| (field.name.as_str(), field.value.as_deref(), field.kind))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                // Where a text field was, in the order asked for,
+                ("PIN", Some("4321"), FieldKind::Hidden),
+                // the checkbox where it was,
+                ("Remember me", Some("true"), FieldKind::Boolean),
+                ("Extra", Some("x"), FieldKind::Hidden),
+                // the link where it was,
+                ("Same as", None, FieldKind::Linked),
+                // and what there was no place left for, at the end.
+                ("Note", Some("one"), FieldKind::Text),
+            ]
+        );
+        let (old, new) = (&before["fields"], &request["fields"]);
+        assert_eq!(new[1], old[1], "the checkbox is untouched");
+        assert_eq!(new[3], old[3], "the link is untouched");
+        assert_eq!(new[4], old[0], "an unchanged field is sent back as it came");
+        assert_eq!(new[4]["somethingNew"], "kept");
+        assert_eq!(
+            new[0]["name"], old[2]["name"],
+            "a changed field is the same field"
+        );
+        assert_ne!(new[0]["value"], old[2]["value"]);
+
+        // Setting either to nothing empties it, and leaves the fields of other kinds.
+        let request = change(&item, &[Change::Uris(vec![]), Change::Fields(vec![])]).unwrap();
+        let read = read_back(&keys, &request);
+        assert!(read.login.unwrap().uris.is_empty());
+        let kinds: Vec<FieldKind> = read.fields.iter().map(|field| field.kind).collect();
+        assert_eq!(kinds, [FieldKind::Boolean, FieldKind::Linked]);
+
+        // A field can be shown where it was concealed, and two fields can share a name.
+        let request = change(
+            &item,
+            &[Change::Fields(vec![
+                hidden("PIN", "1234", Some(false)),
+                hidden("PIN", "5678", Some(true)),
+            ])],
+        )
+        .unwrap();
+        let read = read_back(&keys, &request);
+        let pins: Vec<(Option<&str>, FieldKind)> = read
+            .fields
+            .iter()
+            .filter(|field| field.name == "PIN")
+            .map(|field| (field.value.as_deref(), field.kind))
+            .collect();
+        assert_eq!(
+            pins,
+            [
+                (Some("1234"), FieldKind::Text),
+                (Some("5678"), FieldKind::Hidden)
+            ]
+        );
+
+        // What makes no sense is refused, and nothing is sent.
+        for nonsense in [
+            Change::Uris(vec!["https://a.example".into(), "  ".into()]),
+            Change::Fields(vec![hidden("", "a value with no name", None)]),
+        ] {
+            assert!(matches!(
+                change(&item, &[nonsense]),
+                Err(Error::InvalidInput(_))
+            ));
+        }
     }
 
     #[test]

@@ -101,6 +101,15 @@ pub enum Change {
     SetField(FieldInput),
     /// Remove the custom field with this label.
     RemoveField(String),
+    /// Make the login's addresses exactly these, in this order. An address that is already
+    /// there keeps whatever else is stored with it, such as how it is matched.
+    Uris(Vec<String>),
+    /// Make the item's custom fields that hold text, concealed or not, exactly these, in this
+    /// order. A field whose label is already there is that field with a new value, and the
+    /// rest of what is stored with it is kept. Custom fields of the other kinds, the
+    /// checkboxes and the links to an item's own fields, are left as they are and where they
+    /// are.
+    Fields(Vec<FieldInput>),
 }
 
 /// Builds the request that creates a login in the user's own vault.
@@ -248,8 +257,83 @@ fn apply(
                 None => return Err(Error::NoSuchField(format!("field named \"{name}\""))),
             }
         }
+        Change::Uris(wanted) => {
+            let uris = list(login(object)?, "uris")?;
+            let mut existing = std::mem::take(uris);
+            let mut replaced: Vec<Value> = Vec::with_capacity(wanted.len());
+            for uri in wanted {
+                // An address is listed once, however often it was asked for.
+                if position(&replaced, "uri", uri, crypto)?.is_some() {
+                    continue;
+                }
+                replaced.push(match position(&existing, "uri", uri, crypto)? {
+                    Some(index) => existing.remove(index),
+                    None => uri_entry(uri, crypto)?,
+                });
+            }
+            *uris = replaced;
+        }
+        Change::Fields(wanted) => {
+            let fields = list(object, "fields")?;
+            let existing = std::mem::take(fields);
+            // The fields this change is about, each to be used once.
+            let mut reusable: Vec<Option<Value>> = existing
+                .iter()
+                .filter(|entry| holds_text(entry))
+                .cloned()
+                .map(Some)
+                .collect();
+            let mut built = Vec::with_capacity(wanted.len());
+            for field in wanted {
+                let mut found = None;
+                for slot in &mut reusable {
+                    let name = slot
+                        .as_ref()
+                        .and_then(|entry| entry.get("name"))
+                        .and_then(Value::as_str);
+                    if slot.is_some() && crypto.optional(name)?.as_deref() == Some(&field.name) {
+                        found = slot.take();
+                        break;
+                    }
+                }
+                built.push(match found {
+                    Some(mut entry) => {
+                        let stored = entry.as_object_mut().ok_or_else(unexpected_shape)?;
+                        // A value that has not changed is sent back as it came.
+                        let value = stored.get("value").and_then(Value::as_str);
+                        if crypto.optional(value)?.unwrap_or_default() != field.value {
+                            stored.insert("value".into(), json!(crypto.encrypt(&field.value)?));
+                        }
+                        if let Some(hidden) = field.hidden {
+                            stored.insert("type".into(), json!(u8::from(hidden)));
+                        }
+                        entry
+                    }
+                    None => field_entry(field, crypto)?,
+                });
+            }
+            // They go where fields of their kind were, and after everything else once those
+            // places run out.
+            let mut built = built.into_iter();
+            let mut replaced = Vec::with_capacity(existing.len());
+            for entry in existing {
+                if !holds_text(&entry) {
+                    replaced.push(entry);
+                } else if let Some(next) = built.next() {
+                    replaced.push(next);
+                }
+            }
+            replaced.extend(built);
+            *fields = replaced;
+        }
     }
     Ok(())
+}
+
+/// Whether a custom field is one that holds text, shown or concealed, as opposed to a
+/// checkbox or a link to one of the item's own fields.
+fn holds_text(field: &Value) -> bool {
+    matches!(field.get("type").and_then(Value::as_u64), Some(0 | 1))
 }
 
 /// Replaces the password the way Bitwarden's clients do: the old one moves to the front of the
