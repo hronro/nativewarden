@@ -4,9 +4,10 @@ An unofficial client for [Bitwarden](https://bitwarden.com) and
 [Vaultwarden](https://github.com/dani-garcia/vaultwarden) that uses each platform's native UI
 toolkit. It is not affiliated with or endorsed by Bitwarden.
 
-What exists today is the core and the command line, `nw`, which runs on macOS, Linux and
-Windows and can log in, sync, read a vault and make changes to it. The three GUI apps have not
-been started. See [what is missing](#what-is-missing).
+What exists today is the core, the command line `nw`, and [the C library](#the-c-library) the
+apps will be built on. `nw` runs on macOS, Linux and Windows and can log in, sync, read a vault
+and make changes to it. The three GUI apps have not been started. See
+[what is missing](#what-is-missing).
 
 ## The command line
 
@@ -80,7 +81,8 @@ The vault stays unlocked in a background process, the agent, which `nw` starts o
 talks to over a local connection that only your user can reach: a Unix socket, or a named pipe
 on Windows. The keys exist only in the agent's
 memory: `nw lock`, `nw agent stop`, a reboot, or an hour without use (by default) all discard
-them. When a GUI app exists, it will host the same agent.
+them. A GUI app hosts the same agent itself, so the app and the command line share one unlocked
+vault: unlock in either and both are unlocked.
 
 ### Files
 
@@ -101,7 +103,8 @@ Nothing on disk can be decrypted without the master password, which is never sto
 core/                 the Rust workspace (run cargo from here)
   include/            nativewarden.h, the generated C header, committed
   crates/
-    nw-core/          all logic: protocol, vault, sync, storage, session state
+    nw-core/          all logic: protocol, vault, sync, storage, session state, and
+                      what an app shows
     nw-agent/         the local agent and its wire protocol
     nw-ffi/           the C ABI; builds the static library the GUI shells link
     nw-testkit/       test support: creates accounts and items on a test server
@@ -127,6 +130,68 @@ toolchain, and the only thing it takes from `core/` is a static library and a he
   `bitwarden-crypto` crate, and only `nw-core/src/crypto.rs` touches it. The vault model, the API
   client and everything else are written here.
 
+## The C library
+
+`cargo build -p nw-ffi --release` produces `core/target/release/libnativewarden.a`
+(`nativewarden.lib` on Windows). Together with `core/include/nativewarden.h` that is everything
+a GUI shell takes from this repository. The header documents every function; this is the shape
+of it.
+
+```c
+static void on_change(void *context) {      /* on the main thread, thanks to dispatch */
+  MyApp *my = context;
+  NwSnapshot *snapshot = nw_app_snapshot(my->core);
+  if (nw_snapshot_screen(snapshot) == NW_SCREEN_UNLOCKED) {
+    for (size_t i = 0; i < nw_snapshot_item_count(snapshot); i++) {
+      show_row(my, nw_snapshot_item_id(snapshot, i), nw_snapshot_item_name(snapshot, i));
+    }
+  }
+  nw_snapshot_free(snapshot);
+}
+
+static void dispatch(void *context, void (*function)(void *), void *argument) {
+  /* The toolkit's "run this on the main thread, later": dispatch_async_f, g_idle_add,
+     DispatcherQueue.TryEnqueue. */
+}
+
+NwAppOptions options = {0};
+options.host_agent = true;                  /* answer the `nw` command line as well */
+options.on_change = on_change;
+options.dispatch = dispatch;
+options.context = my;
+my->core = nw_app_new(&options, &error);
+
+nw_app_unlock(my->core, password);          /* returns at once; on_change follows */
+```
+
+- **Commands never block.** `nw_app_login`, `nw_app_unlock`, `nw_app_sync` and the rest return
+  at once. What they lead to arrives as a change to the state, including a failure, which is a
+  problem code and a sentence in the snapshot.
+- **State is read from snapshots.** A snapshot is an immutable picture of everything a shell
+  draws: which screen, what the app is busy with, the filtered list, the selected item. Its
+  strings live until the snapshot is freed, and it can be read from any thread.
+- **Changes are announced, not delivered.** `on_change` says only that something is different;
+  the shell takes a new snapshot. Revision numbers for the list and for the detail say which
+  part to redraw.
+- **Snapshots hold no secrets.** A password in a snapshot has no value. `nw_app_reveal` returns
+  one when the user asks to see or copy it, and `nw_app_totp` the current authenticator code.
+- **After `nw_app_free` returns, the shell is not called again**, so it can let go of what
+  `context` points to.
+- **Nothing crashes on bad input.** A null pointer, an index past the end or text that is not
+  UTF-8 gets a null or zero answer.
+
+The library covers a first slice of an app so far: logging in, with two-step and new-device
+codes, unlocking, a searchable item list, an item's detail, and hosting the agent. Changing the
+vault is in the core and in `nw`, but not yet behind this interface.
+
+A program that links the static library must also link a few system libraries, which differ by
+platform and are listed by:
+
+```sh
+cd core
+cargo rustc -p nw-ffi --release -- --print native-static-libs
+```
+
 ## Building and testing
 
 ```sh
@@ -134,6 +199,11 @@ cd core
 cargo build        # everything Rust, including the CLI at target/debug/nw
 cargo test         # needs no server; also fails if the committed C header is stale
 ```
+
+The tests include a small shell written in C and another in C++
+(`core/crates/nw-ffi/tests/c`). Both are compiled against the committed header with warnings
+as errors, linked with the static library, and run. That takes the platform's C compiler, which
+building the core needs anyway; the C++ one is skipped on a machine with no C++ compiler.
 
 Most of what matters can only be tested against a real server. Those tests are ignored by
 default and run against a throwaway Vaultwarden in Docker:
@@ -170,7 +240,8 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 
 ## What is missing
 
-- **The GUI apps**, and with them unlocking by Touch ID, Windows Hello and the like.
+- **The GUI apps**, and with them unlocking by Touch ID, Windows Hello and the like. The
+  library they link is there for a first, read-only slice; see [the C library](#the-c-library).
 - **Accounts that use Bitwarden's newer encryption can be read but not changed.** Their items
   are sealed as single blobs; this client opens them but does not yet write them.
 - **Creating anything but a login**, and creating items in an organisation. Any item can be
@@ -196,7 +267,9 @@ How far each part has been checked:
 
 On Windows, building for ARM64 needs clang as well as the usual MSVC tools, because one of the
 cryptography libraries assembles its ARM64 code with it. The Visual Studio installer offers it
-as "C++ Clang tools for Windows".
+as "C++ Clang tools for Windows". There, too, cargo has to be run from `core/` or below, where
+`core/.cargo/config.toml` applies: without it the static library asks for an import library
+that only cargo knows how to find, and a program that links it does not build.
 
 ## License
 
