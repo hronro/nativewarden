@@ -133,6 +133,29 @@ fn the_version_is_the_cores() {
 }
 
 #[test]
+fn a_shell_can_ask_where_a_login_goes_by_default_and_whether_it_would_be_in_the_clear() {
+    let unencrypted = |server: &str| {
+        let server = c(server);
+        // SAFETY: the argument is a NUL-terminated string that outlives the call.
+        unsafe { nw_server_is_unencrypted(server.as_ptr()) }
+    };
+    // SAFETY: `nw_default_server` returns a NUL-terminated string that lives for the process.
+    let default = unsafe { CStr::from_ptr(nw_default_server()) };
+    assert_eq!(default.to_str(), Ok("https://vault.bitwarden.com"));
+    assert!(!unencrypted(default.to_str().unwrap()));
+
+    assert!(unencrypted("http://vault.example.com"));
+    assert!(!unencrypted("https://vault.example.com"));
+    // This machine is not a network to cross.
+    assert!(!unencrypted("http://127.0.0.1:8181"));
+    // Nonsense is not warned about; logging in to it fails by itself.
+    assert!(!unencrypted(""));
+    assert!(!unencrypted("ftp://example.com"));
+    // SAFETY: null is allowed.
+    assert!(!unsafe { nw_server_is_unencrypted(ptr::null()) });
+}
+
+#[test]
 fn a_new_app_is_logged_out_and_its_snapshot_can_be_read_in_full() {
     let shell = Shell::new(false);
     shell.read(|snapshot| unsafe {

@@ -426,8 +426,11 @@ impl App {
     }
 
     /// The current authenticator code of a login, and how long it stays valid.
+    ///
+    /// Unlike [`App::reveal`], this does not count as use of the vault. A shell that shows a
+    /// code asks again each time one runs out, for as long as the item is on screen, and that
+    /// must not keep a vault open that nobody is sitting in front of.
     pub fn totp(&self, item_id: &str) -> Result<TotpCode> {
-        self.core.note_use();
         let item = self.core.peek_item(item_id)?;
         let key = item
             .login

@@ -184,6 +184,10 @@ int main(int argc, char **argv) {
   lock_init(&shell.lock);
 
   CHECK(strcmp(nw_version(), argv[2]) == 0);
+  CHECK(strlen(nw_default_server()) > 0);
+  CHECK(!nw_server_is_unencrypted(nw_default_server()));
+  CHECK(nw_server_is_unencrypted("http://vault.example.com"));
+  CHECK(!nw_server_is_unencrypted(NULL));
 
   memset(&options, 0, sizeof options);
   options.data_dir = argv[1];

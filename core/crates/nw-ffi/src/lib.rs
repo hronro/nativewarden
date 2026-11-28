@@ -38,7 +38,7 @@ use std::{
 
 use nw_agent::{Client, ServeError, protocol::Request};
 use nw_core::{
-    Activity, App, Challenge, Core, ErrorCode, FieldRole, ItemKind, Paths, Screen,
+    Activity, App, Challenge, Core, ErrorCode, FieldRole, ItemKind, Paths, Screen, ServerUrls,
     TwoFactorProvider, View, keep_house,
 };
 
@@ -282,6 +282,35 @@ pub enum NwFieldRole {
 pub extern "C" fn nw_version() -> *const c_char {
     static VERSION: LazyLock<CString> = LazyLock::new(|| text(nw_core::VERSION));
     VERSION.as_ptr()
+}
+
+/// Returns the address of Bitwarden's own hosted service, which is where a login goes unless
+/// the user names another server. A shell offers it as the default.
+///
+/// The string is owned by the library and stays valid for the lifetime of the process. The caller
+/// must not free it.
+#[unsafe(no_mangle)]
+pub extern "C" fn nw_default_server() -> *const c_char {
+    static SERVER: LazyLock<CString> = LazyLock::new(|| text(ServerUrls::DEFAULT));
+    SERVER.as_ptr()
+}
+
+/// Whether logging in to `server` would send the login across a network unencrypted: the
+/// address is plain HTTP and names another machine. A shell warns before it lets that happen.
+///
+/// Null, and an address that makes no sense, give false; logging in to one fails by itself.
+///
+/// # Safety
+///
+/// `server` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_server_is_unencrypted(server: *const c_char) -> bool {
+    guard(false, || {
+        // SAFETY: the caller promises `server` is null or a NUL-terminated string.
+        unsafe { str_from(server) }
+            .and_then(|server| ServerUrls::from_base(server).ok())
+            .is_some_and(|urls| urls.is_unencrypted())
+    })
 }
 
 /// Creates the app.
@@ -599,6 +628,8 @@ pub unsafe extern "C" fn nw_app_reveal(
 
 /// Returns the current authenticator code of a login, and stores in `seconds_left`, if it is not
 /// null, how many seconds the code stays valid. A shell calls this again when that time is up.
+/// Unlike `nw_app_reveal`, it does not count as use of the vault, so showing a code does not
+/// keep an unattended vault from locking itself.
 ///
 /// Returns null if the item has no authenticator key or the vault is locked. The caller frees
 /// the result with `nw_string_free`.

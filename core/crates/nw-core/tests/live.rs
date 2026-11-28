@@ -1035,7 +1035,8 @@ async fn a_shell_logs_in_searches_and_looks_at_an_item() {
     account.trash(&gone).await;
 
     let dir = tempfile::tempdir().unwrap();
-    let mut shell = Shell::new(std::sync::Arc::new(open(&dir)));
+    let core = std::sync::Arc::new(open(&dir));
+    let mut shell = Shell::new(core.clone());
     let view = shell.app.view();
     assert_eq!(view.screen, Screen::LoggedOut);
     assert!(view.account.is_none() && view.items.is_empty());
@@ -1093,6 +1094,21 @@ async fn a_shell_logs_in_searches_and_looks_at_an_item() {
     let code = shell.app.totp(&id).unwrap();
     assert_eq!(code.code.len(), 6);
     assert!((1..=30).contains(&code.seconds_left));
+
+    // Showing a code is not using the vault: a shell asks for the next one every half minute
+    // for as long as the item is on screen. Asking to see a secret is use.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let before = core.locks_in().expect("an unlocked vault locks itself");
+    shell.app.totp(&id).unwrap();
+    assert!(
+        core.locks_in().unwrap() <= before,
+        "reading a code put the lock off"
+    );
+    shell.app.reveal(&id, 1).unwrap();
+    assert!(
+        core.locks_in().unwrap() > before,
+        "revealing a secret did not put the lock off"
+    );
     assert_eq!(
         shell.app.reveal(&id, 2).unwrap().len(),
         6,
