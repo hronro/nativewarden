@@ -7,7 +7,7 @@
 //! The module layout mirrors the layers:
 //!
 //! - `api`: the HTTP requests.
-//! - `crypto`: keys and decryption, and the only code that touches `bitwarden-crypto`.
+//! - `crypto`: which key an item is under, on top of the cryptography in `nw-crypto`.
 //! - `model`: the vault's wire format, the decrypted views, and item lookup.
 //! - `store`: the files on disk.
 //! - `write`: building the requests that change the vault.
@@ -31,8 +31,8 @@ mod write;
 
 pub use api::ServerUrls;
 pub use app::{
-    AccountView, Activity, App, Challenge, Detail, DetailField, FieldRole, Problem, Row, Screen,
-    TotpCode, View,
+    AccountView, Activity, App, Challenge, Detail, DetailField, Draft, DraftField, Editing,
+    FieldRole, Problem, Row, Scope, Screen, TotpCode, View,
 };
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{PasswordOptions, generate_password};

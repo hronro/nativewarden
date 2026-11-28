@@ -57,6 +57,9 @@ pub struct Settings {
     /// Refresh the vault from the server when the local copy is older than this many seconds.
     /// Zero means only when asked.
     pub sync_interval_secs: u64,
+    /// Take a secret off the clipboard this many seconds after an app copied it there, if it
+    /// is still what is on it. Zero means never.
+    pub clear_clipboard_secs: u64,
 }
 
 impl Default for Settings {
@@ -64,6 +67,7 @@ impl Default for Settings {
         Self {
             lock_timeout_secs: 60 * 60,
             sync_interval_secs: 60 * 60,
+            clear_clipboard_secs: 90,
         }
     }
 }
