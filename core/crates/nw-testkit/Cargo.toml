@@ -9,9 +9,9 @@ publish.workspace = true
 # a full client would, including the write operations nativewarden itself does not have yet.
 
 [dependencies]
-bitwarden-crypto = "4.0.0"
 data-encoding = "2"
 hmac = "0.13"
+nw-crypto = { workspace = true }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring", "pem"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "form", "multipart"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

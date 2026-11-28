@@ -1,9 +1,14 @@
 //! Test support: creates accounts and vault data on a real server.
 //!
-//! The live tests need a vault to read. nativewarden cannot write one yet, so this crate does it
-//! the way a full client would: it derives keys, encrypts fields and calls the server's write
-//! endpoints directly. It deliberately shares no code with `nw-core`, so that a mistake in the
-//! core's reading of the protocol is not mirrored here.
+//! The live tests need a vault to read, with more in it than nativewarden can write yet, so
+//! this crate does what a full client would: it derives keys, encrypts fields and calls the
+//! server's write endpoints directly. It shares no code with `nw-core`, so that a mistake in
+//! the core's reading of the protocol is not mirrored here.
+//!
+//! The cryptography is the exception: it is `nw-crypto`'s, as the core's is. A mistake there
+//! would be mirrored, which is why that crate is held against Bitwarden's own implementation
+//! in tests of its own, and why some of the tests that use this crate bring in Bitwarden's
+//! official client as a third party.
 //!
 //! Everything panics on failure. That is the right behaviour for a test fixture.
 
@@ -13,16 +18,11 @@ mod tls;
 pub use mail::{MAIL_PORT_VARIABLE, Mailbox};
 pub use tls::TlsFront;
 
-use std::{
-    num::NonZeroU32,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use bitwarden_crypto::{
-    HashPurpose, Kdf, KeyEncryptable, MasterKey, OctetStreamBytes, PublicKey, SpkiPublicKeyBytes,
-    SymmetricCryptoKey, SymmetricKeyAlgorithm, UnsignedSharedKey,
-};
+use data_encoding::BASE64;
 use hmac::{Hmac, KeyInit, Mac};
+use nw_crypto::{Kdf, MasterKey, PrivateKey, PublicKey, SymmetricKey};
 use serde_json::{Value, json};
 
 /// The environment variable that names the server the live tests run against, for example
@@ -76,7 +76,7 @@ pub struct TestOrganization {
     pub id: String,
     /// The id of the organisation's default collection.
     pub collection_id: String,
-    key: SymmetricCryptoKey,
+    key: SymmetricKey,
 }
 
 /// A freshly registered account, logged in and able to write to its vault.
@@ -89,7 +89,7 @@ pub struct TestAccount {
     pub password: String,
     http: reqwest::Client,
     user_id: String,
-    user_key: SymmetricCryptoKey,
+    user_key: SymmetricKey,
     public_key: PublicKey,
     password_hash: String,
     access_token: String,
@@ -103,32 +103,38 @@ impl TestAccount {
         let email = format!("nw-test-{}@example.com", uuid::Uuid::new_v4().simple());
         let password = format!("correct horse {}", uuid::Uuid::new_v4().simple());
 
-        let non_zero = |value: u32| NonZeroU32::new(value).expect("non-zero");
         let (kdf, kdf_json) = match kdf {
             TestKdf::Pbkdf2 => (
-                Kdf::PBKDF2 {
-                    iterations: non_zero(600_000),
+                Kdf::Pbkdf2 {
+                    iterations: 600_000,
                 },
                 json!({ "kdf": 0, "kdfIterations": 600_000 }),
             ),
             TestKdf::Argon2id => (
                 Kdf::Argon2id {
-                    iterations: non_zero(3),
-                    memory: non_zero(64),
-                    parallelism: non_zero(4),
+                    iterations: 3,
+                    memory_mib: 64,
+                    parallelism: 4,
                 },
                 json!({ "kdf": 1, "kdfIterations": 3, "kdfMemory": 64, "kdfParallelism": 4 }),
             ),
         };
 
+        // What every account has: a random user key under the master key, and a key pair
+        // whose private half is under the user key.
         let master_key = MasterKey::derive(&password, &email, &kdf).expect("derive master key");
-        let password_hash = master_key
-            .derive_master_key_hash(password.as_bytes(), HashPurpose::ServerAuthorization)
-            .to_string();
-        let (user_key, protected_user_key) = master_key.make_user_key().expect("make user key");
-        let key_pair = user_key.make_key_pair().expect("make key pair");
-        let public_key =
-            PublicKey::from_der(&SpkiPublicKeyBytes::from(&key_pair.public)).expect("public key");
+        let password_hash = master_key.server_hash(&password);
+        let user_key = SymmetricKey::generate().expect("make a user key");
+        let protected_user_key = master_key
+            .wrap_user_key(&user_key)
+            .expect("wrap the user key");
+        let private_key = PrivateKey::generate().expect("make a key pair");
+        let public_key = private_key.public_key();
+        let encoded_public_key =
+            BASE64.encode(&public_key.to_spki_der().expect("encode the public key"));
+        let protected_private_key = user_key
+            .wrap_private_key(&private_key)
+            .expect("wrap the private key");
 
         // Registration is two steps. With email verification off, the server hands back the
         // token it would otherwise have emailed.
@@ -148,10 +154,10 @@ impl TestAccount {
             "emailVerificationToken": token,
             "masterPasswordHash": password_hash,
             "masterPasswordHint": null,
-            "userSymmetricKey": protected_user_key.to_string(),
+            "userSymmetricKey": protected_user_key,
             "userAsymmetricKeys": {
-                "publicKey": key_pair.public.to_string(),
-                "encryptedPrivateKey": key_pair.private.to_string(),
+                "publicKey": encoded_public_key,
+                "encryptedPrivateKey": protected_private_key,
             },
         });
         merge(&mut body, kdf_json);
@@ -202,7 +208,7 @@ impl TestAccount {
             password,
             http,
             user_id,
-            user_key: user_key.0,
+            user_key,
             public_key,
             password_hash,
             access_token,
@@ -237,17 +243,14 @@ impl TestAccount {
     /// As current clients do, the file gets a key of its own: the contents are encrypted with
     /// it, and it and the file's name are encrypted with the item's key, here the user key.
     pub async fn attach(&self, item_id: &str, file_name: &str, contents: &[u8]) -> String {
-        let file_key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
-        let wrapped_key = file_key
-            .to_encoded()
-            .encrypt_with_key(&self.user_key)
-            .expect("wrap the attachment key")
-            .to_string();
-        let encrypted = OctetStreamBytes::from(contents.to_vec())
-            .encrypt_with_key(&file_key)
-            .expect("encrypt the attachment")
-            .to_buffer()
-            .expect("encode the attachment");
+        let file_key = SymmetricKey::generate().expect("make an attachment key");
+        let wrapped_key = self
+            .user_key
+            .wrap_key(&file_key)
+            .expect("wrap the attachment key");
+        let encrypted = file_key
+            .encrypt_file(contents)
+            .expect("encrypt the attachment");
         let encrypted_name = encrypt(file_name, &self.user_key);
 
         // Uploading takes two requests: one to announce the file, one to send it.
@@ -300,14 +303,15 @@ impl TestAccount {
 
     /// Creates an organisation owned by this account.
     pub async fn create_organization(&self, name: &str) -> TestOrganization {
-        let key = SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac);
-        #[allow(deprecated)]
-        let shared_key = UnsignedSharedKey::encapsulate_key_unsigned(&key, &self.public_key)
+        let key = SymmetricKey::generate().expect("make an organisation key");
+        let shared_key = self
+            .public_key
+            .wrap_key(&key)
             .expect("wrap the organisation key");
         let body = json!({
             "name": name,
             "billingEmail": self.email,
-            "key": shared_key.to_string(),
+            "key": shared_key,
             "collectionName": encrypt("Default collection", &key),
             "planType": 0,
         });
@@ -475,19 +479,15 @@ pub fn authenticator_code_at(base32_key: &str, unix_time: u64) -> String {
     format!("{:06}", value % 1_000_000)
 }
 
-fn login_body(spec: &LoginSpec<'_>, owner_key: &SymmetricCryptoKey, user_id: &str) -> Value {
+fn login_body(spec: &LoginSpec<'_>, owner_key: &SymmetricKey, user_id: &str) -> Value {
     // With an item key, the fields are encrypted with a fresh key and that key is wrapped with
     // the owner's key. Without one, the owner's key encrypts the fields directly.
     let item_key = spec
         .item_key
-        .then(|| SymmetricCryptoKey::make(SymmetricKeyAlgorithm::Aes256CbcHmac));
-    let wrapped_item_key = item_key.as_ref().map(|item_key| {
-        item_key
-            .to_encoded()
-            .encrypt_with_key(owner_key)
-            .expect("wrap the item key")
-            .to_string()
-    });
+        .then(|| SymmetricKey::generate().expect("make an item key"));
+    let wrapped_item_key = item_key
+        .as_ref()
+        .map(|item_key| owner_key.wrap_key(item_key).expect("wrap the item key"));
     let key = item_key.as_ref().unwrap_or(owner_key);
     let optional = |value: Option<&str>| value.map(|value| encrypt(value, key));
 
@@ -515,11 +515,11 @@ fn login_body(spec: &LoginSpec<'_>, owner_key: &SymmetricCryptoKey, user_id: &st
     })
 }
 
-fn encrypt(text: &str, key: &SymmetricCryptoKey) -> String {
-    text.encrypt_with_key(key).expect("encrypt").to_string()
+fn encrypt(text: &str, key: &SymmetricKey) -> String {
+    key.encrypt(text.as_bytes()).expect("encrypt")
 }
 
-fn encrypt_strings(value: &mut Value, key: &SymmetricCryptoKey) {
+fn encrypt_strings(value: &mut Value, key: &SymmetricKey) {
     match value {
         Value::String(text) => *text = encrypt(text, key),
         Value::Array(items) => items.iter_mut().for_each(|item| encrypt_strings(item, key)),
