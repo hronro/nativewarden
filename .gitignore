@@ -1,0 +1,5 @@
+# Rust. The workspace is rooted in core/, so that is where cargo writes.
+/core/target/
+
+# macOS
+.DS_Store
