@@ -94,6 +94,8 @@ pub struct Core {
     /// Held by anything that talks to the server, so that two requests never refresh the same
     /// token or write the same file at once.
     network: tokio::sync::Mutex<()>,
+    /// Counts changes to the state, for whoever is watching. See [`Core::subscribe`].
+    changes: tokio::sync::watch::Sender<u64>,
 }
 
 struct State {
@@ -212,7 +214,22 @@ impl Core {
                 last_used: Instant::now(),
             }),
             network: tokio::sync::Mutex::new(()),
+            changes: tokio::sync::watch::Sender::new(0),
         })
+    }
+
+    /// A receiver that is notified whenever the core's state changes: a login, an unlock or
+    /// lock, a logout, or a fresh copy of the vault.
+    ///
+    /// One core can be driven from several places at once: a graphical shell, the agent
+    /// answering the command line, the timer that locks an unused vault. This is how each
+    /// learns what the others did. The value itself is only a counter.
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    fn announce_change(&self) {
+        self.changes.send_modify(|count| *count += 1);
     }
 
     /// The directories this core was opened on.
@@ -310,6 +327,7 @@ impl Core {
             state.account = Some(account);
             state.last_used = Instant::now();
         }
+        self.announce_change();
         self.sync_with(&api).await?;
         Ok(self.status())
     }
@@ -352,12 +370,14 @@ impl Core {
         state.unlocked = Some(unlocked);
         state.last_used = Instant::now();
         drop(state);
+        self.announce_change();
         Ok(self.status())
     }
 
     /// Forgets the keys. The account stays logged in.
     pub fn lock(&self) {
         self.state().unlocked = None;
+        self.announce_change();
     }
 
     /// Logs out and removes the account's data from this machine.
@@ -366,6 +386,8 @@ impl Core {
         state.unlocked = None;
         state.vault = None;
         state.account = None;
+        drop(state);
+        self.announce_change();
         store::remove_account(&self.paths)
     }
 
@@ -375,6 +397,20 @@ impl Core {
         let api = self.api(self.account()?.server)?;
         self.sync_with(&api).await?;
         Ok(self.status())
+    }
+
+    /// Downloads the vault again if the local copy is due a refresh, and says whether it did.
+    ///
+    /// The check is made once nothing else is talking to the server, so a refresh that someone
+    /// else just completed, such as the one a login ends with, is not repeated.
+    pub async fn sync_if_due(&self) -> Result<bool> {
+        let _network = self.network.lock().await;
+        if !self.sync_is_due() {
+            return Ok(false);
+        }
+        let api = self.api(self.account()?.server)?;
+        self.sync_with(&api).await?;
+        Ok(true)
     }
 
     /// Whether the local copy of the vault is old enough that it should be refreshed.
@@ -388,6 +424,40 @@ impl Core {
             .vault
             .as_ref()
             .is_none_or(|vault| unix_now().saturating_sub(vault.synced_at) >= interval)
+    }
+
+    /// How long until the local copy of the vault is due a refresh. Zero when it is due now,
+    /// `None` when nobody is logged in or refreshing is switched off.
+    pub fn sync_due_in(&self) -> Option<Duration> {
+        let interval = self.settings.sync_interval_secs;
+        let state = self.state();
+        if state.account.is_none() || interval == 0 {
+            return None;
+        }
+        let age = state
+            .vault
+            .as_ref()
+            .map_or(interval, |vault| unix_now().saturating_sub(vault.synced_at));
+        Some(Duration::from_secs(interval.saturating_sub(age)))
+    }
+
+    /// Notes that the person is actively using the vault, which postpones the automatic lock.
+    pub fn note_use(&self) {
+        self.state().last_used = Instant::now();
+    }
+
+    /// The outline of every readable item, like [`Core::list`], but without counting as use of
+    /// the vault. For a shell that redraws its list because something changed in the
+    /// background, which must not keep an unattended vault unlocked.
+    pub fn peek_list(&self) -> Result<Vec<ItemSummary>> {
+        Ok(self.state().unlocked()?.summaries.clone())
+    }
+
+    /// The decrypted item with this id, without counting as use of the vault.
+    pub fn peek_item(&self, id: &str) -> Result<Item> {
+        self.with_cipher(id, |cipher, unlocked| {
+            cipher.item(&unlocked.keys, &unlocked.directory)
+        })
     }
 
     /// The outline of every readable item, sorted by name. Includes the trash.
@@ -532,8 +602,8 @@ impl Core {
         let _network = self.network.lock().await;
         let api = self.api(self.account()?.server)?;
         let item_id = self.id_of(query)?;
-        let attachment_id = self.with_cipher(&item_id, |cipher, keys| {
-            Ok(cipher.attachment(which, keys)?.1.id)
+        let attachment_id = self.with_cipher(&item_id, |cipher, unlocked| {
+            Ok(cipher.attachment(which, &unlocked.keys)?.1.id)
         })?;
 
         let location = self
@@ -547,7 +617,8 @@ impl Core {
             })?;
         let encrypted = api.download(url).await?;
 
-        let (file_name, contents) = self.with_cipher(&item_id, |cipher, keys| {
+        let (file_name, contents) = self.with_cipher(&item_id, |cipher, unlocked| {
+            let keys = &unlocked.keys;
             let (attachment, view) = cipher.attachment(&attachment_id, keys)?;
             let contents = cipher
                 .crypto(keys)?
@@ -598,11 +669,11 @@ impl Core {
         })
     }
 
-    /// Runs `action` on the encrypted item with this id and the keys, with the vault unlocked.
+    /// Runs `action` on the encrypted item with this id, with the vault unlocked.
     fn with_cipher<T>(
         &self,
         id: &str,
-        action: impl FnOnce(&Cipher, &KeyRing) -> Result<T>,
+        action: impl FnOnce(&Cipher, &Unlocked) -> Result<T>,
     ) -> Result<T> {
         let state = self.state();
         let unlocked = state.unlocked()?;
@@ -611,7 +682,7 @@ impl Core {
             .as_ref()
             .and_then(|vault| vault.ciphers.iter().find(|cipher| cipher.id == id))
             .ok_or_else(|| Error::NotFound(id.to_owned()))?;
-        action(cipher, &unlocked.keys)
+        action(cipher, unlocked)
     }
 
     /// The id of the one item a query refers to.
@@ -646,6 +717,8 @@ impl Core {
         let mut state = self.state();
         if self.locks_in_with(&state) == Some(Duration::ZERO) {
             state.unlocked = None;
+            drop(state);
+            self.announce_change();
             return true;
         }
         false
@@ -771,6 +844,7 @@ impl Core {
             ));
         }
         state.vault = Some(vault);
+        self.announce_change();
         Ok(())
     }
 }

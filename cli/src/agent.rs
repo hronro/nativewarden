@@ -159,7 +159,8 @@ pub(crate) fn run(detach: bool) -> Result<ExitCode, Problem> {
         .build()
         .map_err(|error| internal(format!("cannot start the agent's runtime: {error}")))?;
 
-    match runtime.block_on(nw_agent::serve(core)) {
+    // This process is the agent and nothing else, so it also stops when signalled.
+    match runtime.block_on(nw_agent::serve_standalone(core)) {
         Ok(()) => Ok(ExitCode::SUCCESS),
         // Two commands can race to start the agent. The loser has nothing to do.
         Err(ServeError::AlreadyRunning) if detach => Ok(ExitCode::SUCCESS),

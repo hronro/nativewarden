@@ -3,33 +3,18 @@
 //! This file is the part that is the same on every platform. Listening for connections is in
 //! `unix.rs` (a Unix socket) and `windows.rs` (a named pipe).
 
-use std::{
-    fs, io,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{fs, io, sync::Arc};
 
 use nw_core::{Core, ErrorCode, Paths, VERSION, create_private_dir};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     sync::Notify,
-    time::Instant,
 };
 
 use crate::{
     platform,
     protocol::{Envelope, Failure, Greeting, PROTOCOL, Reply, Request},
 };
-
-/// The longest the agent sleeps before it re-checks whether to lock or sync.
-const MAX_TICK: Duration = Duration::from_secs(60);
-
-/// How long to wait before trying again after a background sync failed, so that being offline
-/// does not turn into a request to the server every minute.
-const SYNC_RETRY: Duration = Duration::from_secs(5 * 60);
 
 /// Why the agent could not serve.
 #[derive(Debug)]
@@ -57,17 +42,53 @@ impl From<io::Error> for ServeError {
     }
 }
 
-/// Serves `core` until it is told to stop.
+/// Serves `core` until a client asks it to stop.
 ///
 /// Only one agent serves a profile at a time; that is enforced with a lock file, which the
 /// operating system releases if the agent dies. The agent is reachable only by the user who
 /// runs it: see the platform modules for how each transport is restricted.
+///
+/// This is for a process that hosts the agent as one of the things it does, a graphical app
+/// above all, so it leaves the process's signals alone. Dropping the future stops serving and
+/// tidies up. A process that exists only to be the agent uses [`serve_standalone`].
 pub async fn serve(core: Arc<Core>) -> Result<(), ServeError> {
+    serve_until(core, std::future::pending()).await
+}
+
+/// As [`serve`], and also stops when the process is asked to end: by `SIGTERM` or `SIGINT` on
+/// Unix, by Ctrl-C on Windows.
+///
+/// This takes those signals over for the rest of the process's life, so that the agent can
+/// remove its socket before it goes. That is right for a process that is nothing but the
+/// agent, and wrong inside an app, which would then no longer end when told to.
+pub async fn serve_standalone(core: Arc<Core>) -> Result<(), ServeError> {
+    let asked_to_end = platform::asked_to_end()?;
+    serve_until(core, asked_to_end).await
+}
+
+async fn serve_until(
+    core: Arc<Core>,
+    ended: impl Future<Output = ()> + Send,
+) -> Result<(), ServeError> {
     let paths = core.paths().clone();
     create_private_dir(&paths.runtime_dir).map_err(io::Error::other)?;
     let _lock = lock(&paths)?;
-    platform::serve(core).await?;
+    // Whoever hosts a core keeps its house: locking it when unused, refreshing it when stale.
+    let _housekeeping = AbortOnDrop(tokio::spawn(nw_core::keep_house(core.clone())));
+    tokio::select! {
+        served = platform::serve(core) => served?,
+        () = ended => {}
+    }
     Ok(())
+}
+
+/// Stops a background task when what it belongs to ends, however that comes about.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// Takes the lock that marks this process as the profile's agent. It is held for as long as
@@ -85,44 +106,6 @@ fn lock(paths: &Paths) -> Result<fs::File, ServeError> {
         Ok(()) => Ok(lock),
         Err(fs::TryLockError::WouldBlock) => Err(ServeError::AlreadyRunning),
         Err(fs::TryLockError::Error(error)) => Err(error.into()),
-    }
-}
-
-/// The agent's periodic duties: locking an unused vault and refreshing a stale one.
-pub(crate) struct Housekeeper {
-    syncing: Arc<AtomicBool>,
-    next_sync_attempt: Instant,
-}
-
-impl Housekeeper {
-    pub(crate) fn new() -> Self {
-        Self {
-            syncing: Arc::new(AtomicBool::new(false)),
-            next_sync_attempt: Instant::now(),
-        }
-    }
-
-    /// Does whatever is due and says how long the caller may sleep before calling again. The
-    /// listening loop calls this on every pass, so also after every connection.
-    pub(crate) fn tick(&mut self, core: &Arc<Core>) -> Duration {
-        core.lock_if_idle();
-        if core.sync_is_due()
-            && Instant::now() >= self.next_sync_attempt
-            && !self.syncing.swap(true, Ordering::SeqCst)
-        {
-            self.next_sync_attempt = Instant::now() + SYNC_RETRY;
-            let core = core.clone();
-            let syncing = self.syncing.clone();
-            tokio::spawn(async move {
-                if let Err(error) = core.sync().await {
-                    eprintln!("background sync failed: {error}");
-                }
-                syncing.store(false, Ordering::SeqCst);
-            });
-        }
-        core.locks_in()
-            .map_or(MAX_TICK, |left| left.min(MAX_TICK))
-            .max(Duration::from_secs(1))
     }
 }
 

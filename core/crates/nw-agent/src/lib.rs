@@ -6,7 +6,8 @@
 //! lives here rather than in `cli/`.
 //!
 //! - [`protocol`] is the wire format, shared by both sides.
-//! - [`serve`] is the agent's side. It needs a Tokio runtime.
+//! - [`serve`] is the agent's side, for an app that hosts it, and [`serve_standalone`] the
+//!   same for a process that is nothing but the agent. Both need a Tokio runtime.
 //! - [`Client`] is the client's side. It is synchronous and needs none.
 
 #![warn(missing_docs)]
@@ -23,4 +24,4 @@ mod platform;
 mod platform;
 
 pub use client::Client;
-pub use server::{ServeError, serve};
+pub use server::{ServeError, serve, serve_standalone};

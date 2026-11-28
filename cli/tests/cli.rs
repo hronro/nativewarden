@@ -234,6 +234,46 @@ fn the_agent_starts_on_demand_and_stops_when_asked() {
     );
 }
 
+/// The background agent is a process of its own, so unlike the agent inside an app it answers
+/// to signals, and takes its socket with it when it goes.
+#[cfg(unix)]
+#[test]
+fn the_agent_tidies_up_when_its_process_is_told_to_end() {
+    use std::{
+        io::{BufRead, BufReader},
+        os::unix::net::UnixStream,
+    };
+
+    let profile = Profile::new();
+    profile.nw(&["status"]).ok();
+    let socket = profile.dir.path().join("agent.sock");
+    // The agent tells whoever connects which process it is.
+    let mut greeting = String::new();
+    BufReader::new(UnixStream::connect(&socket).expect("connect to the agent"))
+        .read_line(&mut greeting)
+        .expect("read the greeting");
+    let pid = serde_json::from_str::<Value>(&greeting).expect("a greeting")["pid"]
+        .as_u64()
+        .expect("a process id");
+
+    let pid = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .expect("a process id that makes sense");
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("signal the agent");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while socket.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the agent did not remove its socket"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let stop = profile.nw(&["agent", "stop"]).ok().stdout;
+    assert!(stop.contains("No agent is running"), "{stop}");
+}
+
 #[test]
 fn commands_that_race_to_start_the_agent_all_succeed() {
     let profile = Profile::new();

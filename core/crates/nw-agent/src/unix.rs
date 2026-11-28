@@ -6,6 +6,7 @@
 use std::{
     fs, io,
     os::unix::{fs::PermissionsExt, net::UnixStream},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -17,7 +18,7 @@ use tokio::{
     sync::Notify,
 };
 
-use crate::server::{Housekeeper, connection};
+use crate::server::connection;
 
 /// The agent answers most requests at once, but a login or a sync waits on the server.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(180);
@@ -33,22 +34,44 @@ pub(crate) fn connect(paths: &Paths) -> io::Result<Stream> {
     Ok(stream)
 }
 
-/// Listens on the profile's socket until told to stop. The caller holds the agent lock.
+/// Completes when the process is sent `SIGTERM` or `SIGINT`.
+///
+/// Asking for this takes both signals over, and Tokio never hands a signal back: from here on
+/// neither ends the process by itself.
+pub(crate) fn asked_to_end() -> io::Result<impl Future<Output = ()> + Send> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    Ok(async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+    })
+}
+
+/// The socket file, removed when serving ends, whether by returning or by being dropped.
+struct SocketFile(PathBuf);
+
+impl Drop for SocketFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Listens on the profile's socket until a client asks it to stop. The caller holds the agent
+/// lock.
 pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
     // We hold the lock, so a socket file left here belongs to an agent that is gone.
     let socket = core.paths().socket_file();
     let _ = fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket)?;
+    let _socket = SocketFile(socket.clone());
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
 
     let stop = Arc::new(Notify::new());
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut housekeeper = Housekeeper::new();
     let own_user = rustix::process::getuid().as_raw();
 
     loop {
-        let tick = housekeeper.tick(&core);
         tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
@@ -69,12 +92,7 @@ pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
                 }
             },
             _ = stop.notified() => break,
-            _ = terminate.recv() => break,
-            _ = interrupt.recv() => break,
-            _ = tokio::time::sleep(tick) => {}
         }
     }
-
-    let _ = fs::remove_file(&socket);
     Ok(())
 }

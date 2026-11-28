@@ -19,6 +19,7 @@ mod api;
 mod crypto;
 mod error;
 mod generator;
+mod housekeeping;
 mod model;
 mod paths;
 mod session;
@@ -29,6 +30,7 @@ mod write;
 pub use api::ServerUrls;
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{PasswordOptions, generate_password};
+pub use housekeeping::keep_house;
 pub use model::{
     AttachmentView, CardView, FieldKind, FieldSelector, FieldView, IdentityView, Item, ItemKind,
     ItemQuery, ItemSummary, LoginView, SshKeyView, TwoFactorAnswer, TwoFactorProvider,

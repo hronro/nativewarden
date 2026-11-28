@@ -41,7 +41,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::server::{Housekeeper, connection};
+use crate::server::connection;
 
 /// How long a client waits when every instance of the pipe is busy with another client.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -98,7 +98,18 @@ pub(crate) fn connect(paths: &Paths) -> io::Result<Stream> {
     Ok(pipe)
 }
 
-/// Listens on the profile's pipe until told to stop. The caller holds the agent lock.
+/// Completes when the process is sent Ctrl-C.
+pub(crate) fn asked_to_end() -> io::Result<impl Future<Output = ()> + Send> {
+    Ok(async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            // With no way to hear it, there is nothing to wait for but a client's request.
+            std::future::pending::<()>().await;
+        }
+    })
+}
+
+/// Listens on the profile's pipe until a client asks it to stop. The caller holds the agent
+/// lock.
 pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
     let name = core.paths().pipe_name();
     let mut security = PipeSecurity::for_current_user()?;
@@ -106,10 +117,8 @@ pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
     let mut listener = create_instance(&name, &mut security, true)?;
 
     let stop = Arc::new(Notify::new());
-    let mut housekeeper = Housekeeper::new();
 
     loop {
-        let tick = housekeeper.tick(&core);
         tokio::select! {
             connected = listener.connect() => {
                 if let Err(error) = connected {
@@ -130,8 +139,6 @@ pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
                 });
             }
             _ = stop.notified() => break,
-            _ = tokio::signal::ctrl_c() => break,
-            _ = tokio::time::sleep(tick) => {}
         }
     }
     Ok(())
@@ -191,6 +198,11 @@ impl PipeSecurity {
         })
     }
 }
+
+// SAFETY: the descriptor is an allocation that this value alone owns and frees, and the
+// attributes only point into it. None of it belongs to the thread that made it, so the value
+// may move to another, as it does when an app runs the agent on a pool of threads.
+unsafe impl Send for PipeSecurity {}
 
 impl Drop for PipeSecurity {
     fn drop(&mut self) {
