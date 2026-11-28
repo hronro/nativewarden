@@ -1183,6 +1183,11 @@ impl Official {
             session: String::new(),
         };
         if official.command(&["--version"]).output().is_err() {
+            // Where the official client is known to be installed, its absence is a fault.
+            assert!(
+                std::env::var_os("NW_TEST_REQUIRE_OFFICIAL").is_none(),
+                "NW_TEST_REQUIRE_OFFICIAL is set, but `bw` cannot be run"
+            );
             eprintln!("skipped: the official Bitwarden CLI, `bw`, is not installed");
             return None;
         }

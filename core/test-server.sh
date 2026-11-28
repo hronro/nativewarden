@@ -26,7 +26,9 @@ start)
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     # The tests log in many times a second from one address, which the default rate limits
     # refuse. Vaultwarden silently ignores a burst value that is too large, so keep these modest.
+    # On Linux, a container only knows the machine running it by this name if told to.
     docker run -d --name "$NAME" -p "$BIND:$PORT:80" \
+        --add-host=host.docker.internal:host-gateway \
         -e SIGNUPS_ALLOWED=true \
         -e WEB_VAULT_ENABLED=false \
         -e ROCKET_PORT=80 \

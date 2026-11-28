@@ -152,6 +152,9 @@ If Bitwarden's own command-line client, `bw`, is installed, two of those tests u
 independent check on what this client writes. They are skipped when it is not. It is run with
 a data directory of its own, so it does not touch whatever you use `bw` for.
 
+On GitHub, every push to `master` and every pull request runs the formatter, the linter and the
+tests on Linux, macOS and Windows, and the server-backed tests on Linux.
+
 To try the CLI by hand, `cargo run -p nw-testkit --example seed` creates an account with a few
 sample items on that server and prints its email and master password.
 

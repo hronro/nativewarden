@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+# A newer push to the same branch or pull request makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nothing is rebuilt incrementally on a fresh runner, and the extra files only bloat the cache.
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    # The Rust workspace is rooted in core/; there is deliberately no Cargo.toml at the top.
+    working-directory: core
+
+jobs:
+  lint:
+    name: Format and lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: cargo-${{ runner.os }}-lint-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-lint-
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: cargo-${{ runner.os }}-test-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-test-
+
+      # These need no server. They include Bitwarden's test vectors and the check that the
+      # committed C header matches the ABI.
+      - name: Test
+        run: cargo test --workspace --locked
+
+      # The rest need a real server, and two of them Bitwarden's own client to check this one
+      # against. Both are easy to have on Linux, so that is where they run.
+      - name: Install the official Bitwarden CLI
+        if: runner.os == 'Linux'
+        run: npm install --global @bitwarden/cli
+      - name: Start a throwaway Vaultwarden
+        if: runner.os == 'Linux'
+        run: |
+          eval "$(./test-server.sh start)"
+          echo "NW_TEST_SERVER=$NW_TEST_SERVER" >> "$GITHUB_ENV"
+          echo "NW_TEST_MAIL_PORT=$NW_TEST_MAIL_PORT" >> "$GITHUB_ENV"
+      - name: Test against the server and the official client
+        if: runner.os == 'Linux'
+        env:
+          # Without this, the tests that use the official client skip themselves when it is
+          # missing. Here that would hide a broken installation, so make it a failure.
+          NW_TEST_REQUIRE_OFFICIAL: "1"
+        run: cargo test --workspace --locked -- --ignored
+      - name: Show the server's log
+        if: failure() && runner.os == 'Linux'
+        run: docker logs nw-test-vaultwarden
