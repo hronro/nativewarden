@@ -14,7 +14,18 @@ crate-type = ["staticlib"]
 doctest = false
 
 [dependencies]
+nw-agent = { workspace = true }
 nw-core = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 
 [dev-dependencies]
 cbindgen = { version = "0.29.4", default-features = false }
+# Finds the platform's C and C++ compilers for `tests/c.rs`.
+cc = "1"
+nw-testkit = { workspace = true }
+serde_json = { workspace = true }
+tempfile = "3"
+
+[target.'cfg(unix)'.dev-dependencies]
+# Asks the system who handles a signal, in the test that says the library never does.
+libc = "0.2"

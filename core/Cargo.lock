@@ -1726,7 +1726,14 @@ name = "nw-ffi"
 version = "0.1.0"
 dependencies = [
  "cbindgen",
+ "cc",
+ "libc",
+ "nw-agent",
  "nw-core",
+ "nw-testkit",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

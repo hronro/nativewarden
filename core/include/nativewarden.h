@@ -12,6 +12,287 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+/**
+ * Which screen a shell should be showing.
+ */
+typedef enum NwScreen {
+  /**
+   * Nobody is logged in: ask for a server, an email address and a master password.
+   */
+  NW_SCREEN_LOGGED_OUT = 0,
+  /**
+   * An account is logged in but locked: ask for the master password.
+   */
+  NW_SCREEN_LOCKED = 1,
+  /**
+   * The vault is open: show the items.
+   */
+  NW_SCREEN_UNLOCKED = 2,
+} NwScreen;
+
+/**
+ * What the app is busy with.
+ */
+typedef enum NwActivity {
+  /**
+   * Nothing.
+   */
+  NW_ACTIVITY_IDLE = 0,
+  /**
+   * A login is under way.
+   */
+  NW_ACTIVITY_LOGGING_IN = 1,
+  /**
+   * The vault is being unlocked.
+   */
+  NW_ACTIVITY_UNLOCKING = 2,
+  /**
+   * The vault is being downloaded.
+   */
+  NW_ACTIVITY_SYNCING = 3,
+} NwActivity;
+
+/**
+ * Why the last command failed.
+ */
+typedef enum NwProblem {
+  /**
+   * It did not fail.
+   */
+  NW_PROBLEM_NONE = 0,
+  /**
+   * No account is logged in.
+   */
+  NW_PROBLEM_NOT_LOGGED_IN = 1,
+  /**
+   * The vault is locked.
+   */
+  NW_PROBLEM_LOCKED = 2,
+  /**
+   * The server rejected the email address and master password.
+   */
+  NW_PROBLEM_INVALID_CREDENTIALS = 3,
+  /**
+   * The master password did not unlock the vault.
+   */
+  NW_PROBLEM_WRONG_PASSWORD = 4,
+  /**
+   * A two-step login code is needed.
+   */
+  NW_PROBLEM_TWO_FACTOR_REQUIRED = 5,
+  /**
+   * The code the server emailed to verify this device is needed.
+   */
+  NW_PROBLEM_DEVICE_VERIFICATION_REQUIRED = 6,
+  /**
+   * The server ended the session; the user has to log in again.
+   */
+  NW_PROBLEM_SESSION_EXPIRED = 7,
+  /**
+   * No such item.
+   */
+  NW_PROBLEM_NOT_FOUND = 8,
+  /**
+   * More than one item matched.
+   */
+  NW_PROBLEM_AMBIGUOUS = 9,
+  /**
+   * The item has no such field.
+   */
+  NW_PROBLEM_NO_SUCH_FIELD = 10,
+  /**
+   * The server could not be reached.
+   */
+  NW_PROBLEM_NETWORK = 11,
+  /**
+   * The server answered with an error.
+   */
+  NW_PROBLEM_SERVER = 12,
+  /**
+   * The account or the data uses something this client does not support.
+   */
+  NW_PROBLEM_UNSUPPORTED = 13,
+  /**
+   * What was entered makes no sense, such as an empty email address.
+   */
+  NW_PROBLEM_INVALID_INPUT = 14,
+  /**
+   * Something went wrong in this program or on this machine.
+   */
+  NW_PROBLEM_INTERNAL = 15,
+} NwProblem;
+
+/**
+ * What the server wants before it completes a login.
+ */
+typedef enum NwChallenge {
+  /**
+   * Nothing.
+   */
+  NW_CHALLENGE_NONE = 0,
+  /**
+   * A two-step login code. See `nw_snapshot_two_factor_count`.
+   */
+  NW_CHALLENGE_TWO_FACTOR = 1,
+  /**
+   * The code the server emailed because it has not seen this device before.
+   */
+  NW_CHALLENGE_DEVICE_VERIFICATION = 2,
+} NwChallenge;
+
+/**
+ * A way of proving a second factor at login. The numbers are the Bitwarden protocol's, and
+ * are what `nw_app_answer_two_factor` takes.
+ */
+typedef enum NwTwoFactorProvider {
+  /**
+   * A code from an authenticator app.
+   */
+  NW_TWO_FACTOR_PROVIDER_AUTHENTICATOR = 0,
+  /**
+   * A code sent by email. Ask for it with `nw_app_request_email_code`.
+   */
+  NW_TWO_FACTOR_PROVIDER_EMAIL = 1,
+  /**
+   * Duo. Not supported.
+   */
+  NW_TWO_FACTOR_PROVIDER_DUO = 2,
+  /**
+   * A one-time password from a YubiKey.
+   */
+  NW_TWO_FACTOR_PROVIDER_YUBIKEY = 3,
+  /**
+   * Duo, set up by an organisation. Not supported.
+   */
+  NW_TWO_FACTOR_PROVIDER_ORGANIZATION_DUO = 6,
+  /**
+   * A passkey or security key. Not supported.
+   */
+  NW_TWO_FACTOR_PROVIDER_WEB_AUTHN = 7,
+  /**
+   * A provider this client does not know.
+   */
+  NW_TWO_FACTOR_PROVIDER_OTHER = 255,
+} NwTwoFactorProvider;
+
+/**
+ * What kind of item this is.
+ */
+typedef enum NwItemKind {
+  /**
+   * A username and password.
+   */
+  NW_ITEM_KIND_LOGIN = 0,
+  /**
+   * Free text.
+   */
+  NW_ITEM_KIND_SECURE_NOTE = 1,
+  /**
+   * A payment card.
+   */
+  NW_ITEM_KIND_CARD = 2,
+  /**
+   * Personal details.
+   */
+  NW_ITEM_KIND_IDENTITY = 3,
+  /**
+   * An SSH key pair.
+   */
+  NW_ITEM_KIND_SSH_KEY = 4,
+  /**
+   * A kind this client does not know.
+   */
+  NW_ITEM_KIND_OTHER = 5,
+} NwItemKind;
+
+/**
+ * What a field of an item is. A shell picks its own label for each of these; only a custom
+ * field has a label of its own, from `nw_snapshot_detail_field_label`.
+ */
+typedef enum NwFieldRole {
+  NW_FIELD_ROLE_USERNAME = 0,
+  NW_FIELD_ROLE_PASSWORD = 1,
+  /**
+   * An authenticator code. Revealing it gives the current code.
+   */
+  NW_FIELD_ROLE_TOTP = 2,
+  NW_FIELD_ROLE_URI = 3,
+  NW_FIELD_ROLE_NOTES = 4,
+  NW_FIELD_ROLE_CARDHOLDER_NAME = 5,
+  NW_FIELD_ROLE_CARD_BRAND = 6,
+  NW_FIELD_ROLE_CARD_NUMBER = 7,
+  NW_FIELD_ROLE_CARD_EXPIRY_MONTH = 8,
+  NW_FIELD_ROLE_CARD_EXPIRY_YEAR = 9,
+  NW_FIELD_ROLE_CARD_SECURITY_CODE = 10,
+  NW_FIELD_ROLE_IDENTITY_TITLE = 11,
+  NW_FIELD_ROLE_IDENTITY_FIRST_NAME = 12,
+  NW_FIELD_ROLE_IDENTITY_MIDDLE_NAME = 13,
+  NW_FIELD_ROLE_IDENTITY_LAST_NAME = 14,
+  NW_FIELD_ROLE_IDENTITY_USERNAME = 15,
+  NW_FIELD_ROLE_IDENTITY_COMPANY = 16,
+  NW_FIELD_ROLE_IDENTITY_SSN = 17,
+  NW_FIELD_ROLE_IDENTITY_PASSPORT_NUMBER = 18,
+  NW_FIELD_ROLE_IDENTITY_LICENSE_NUMBER = 19,
+  NW_FIELD_ROLE_IDENTITY_EMAIL = 20,
+  NW_FIELD_ROLE_IDENTITY_PHONE = 21,
+  NW_FIELD_ROLE_IDENTITY_ADDRESS1 = 22,
+  NW_FIELD_ROLE_IDENTITY_ADDRESS2 = 23,
+  NW_FIELD_ROLE_IDENTITY_ADDRESS3 = 24,
+  NW_FIELD_ROLE_IDENTITY_CITY = 25,
+  NW_FIELD_ROLE_IDENTITY_STATE = 26,
+  NW_FIELD_ROLE_IDENTITY_POSTAL_CODE = 27,
+  NW_FIELD_ROLE_IDENTITY_COUNTRY = 28,
+  NW_FIELD_ROLE_SSH_PUBLIC_KEY = 29,
+  NW_FIELD_ROLE_SSH_FINGERPRINT = 30,
+  NW_FIELD_ROLE_SSH_PRIVATE_KEY = 31,
+  /**
+   * A field the user defined.
+   */
+  NW_FIELD_ROLE_CUSTOM = 32,
+} NwFieldRole;
+
+/**
+ * The app: the core, its background threads, and the state a shell draws.
+ */
+typedef struct NwApp NwApp;
+
+/**
+ * An immutable picture of the state. See the accessors named `nw_snapshot_*`.
+ */
+typedef struct NwSnapshot NwSnapshot;
+
+/**
+ * How to create the app. Zero it and fill in what is needed.
+ */
+typedef struct NwAppOptions {
+  /**
+   * The directory the core keeps its files in, or null for the platform's usual place.
+   */
+  const char *data_dir;
+  /**
+   * Whether this process should answer the `nw` command line, so that the command line and
+   * the app share one unlocked vault. If a background agent is already running, it is asked
+   * to make way.
+   */
+  bool host_agent;
+  /**
+   * Called after the state has changed, with `context`. May be null.
+   */
+  void (*on_change)(void *context);
+  /**
+   * Runs `function(argument)` on the thread the shell wants to be called on, and returns
+   * without waiting for it. Changes are announced through this. If null, `on_change` is
+   * called directly on one of the core's threads.
+   */
+  void (*dispatch)(void *context, void (*function)(void*), void *argument);
+  /**
+   * Passed back to `on_change` and `dispatch`. The shell keeps whatever it points to alive
+   * until `nw_app_free` has returned; the core calls neither function after that. What the
+   * shell's own `dispatch` had already queued by then is the shell's to run or to drop.
+   */
+  void *context;
+} NwAppOptions;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -23,6 +304,486 @@ extern "C" {
  * must not free it.
  */
 const char *nw_version(void);
+
+/**
+ * Creates the app.
+ *
+ * Returns null on failure, and then, if `error` is not null, stores a message there that the
+ * caller frees with `nw_string_free`. `options` may be null for the defaults: the usual data
+ * directory, no agent, and no notifications.
+ *
+ * # Safety
+ *
+ * `options`, if not null, must point to a valid `NwAppOptions` whose `data_dir` is null or a
+ * NUL-terminated string. `error`, if not null, must point to writable storage for a pointer.
+ */
+struct NwApp *nw_app_new(const struct NwAppOptions *options, char **error);
+
+/**
+ * Stops the app and frees it. Null is ignored.
+ *
+ * Once this returns, neither `on_change` nor `dispatch` is called again, so the shell may then
+ * let go of what `context` points to. It does not wait for work in progress, only for a call
+ * to one of those two that another thread is in the middle of. It may be called from any
+ * thread, and from inside `on_change`. Snapshots taken earlier stay valid.
+ *
+ * # Safety
+ *
+ * `app` must be null or a pointer from `nw_app_new` that has not been freed, and must not be
+ * used afterwards.
+ */
+void nw_app_free(struct NwApp *app);
+
+/**
+ * Frees a string returned by `nw_app_new`, `nw_app_reveal` or `nw_app_totp`. Null is ignored.
+ *
+ * # Safety
+ *
+ * `string` must be null or a pointer returned by one of those functions, not yet freed.
+ */
+void nw_string_free(char *string);
+
+/**
+ * Starts logging in. The outcome is `NW_SCREEN_UNLOCKED`, a challenge, or a problem.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; the strings must be null or NUL-terminated.
+ */
+void nw_app_login(const struct NwApp *app,
+                  const char *server,
+                  const char *email,
+                  const char *password);
+
+/**
+ * Answers a two-step login challenge. `provider` is an `NwTwoFactorProvider` value.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `code` must be null or NUL-terminated.
+ */
+void nw_app_answer_two_factor(const struct NwApp *app, uint32_t provider, const char *code);
+
+/**
+ * Asks the server to email a two-step login code, once the user has chosen email as the method.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_request_email_code(const struct NwApp *app);
+
+/**
+ * Answers a new-device challenge with the code the server emailed.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `code` must be null or NUL-terminated.
+ */
+void nw_app_answer_device_verification(const struct NwApp *app, const char *code);
+
+/**
+ * Abandons a login that is waiting for a code.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_cancel_login(const struct NwApp *app);
+
+/**
+ * Starts unlocking the vault with the master password.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `password` must be null or NUL-terminated.
+ */
+void nw_app_unlock(const struct NwApp *app, const char *password);
+
+/**
+ * Locks the vault.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_lock(const struct NwApp *app);
+
+/**
+ * Logs out and removes the account's data from this machine.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_logout(const struct NwApp *app);
+
+/**
+ * Starts downloading the vault again.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_sync(const struct NwApp *app);
+
+/**
+ * Filters the item list to what contains `text` in its name, username or address. Null or an
+ * empty string shows everything.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `text` must be null or NUL-terminated.
+ */
+void nw_app_set_search(const struct NwApp *app, const char *text);
+
+/**
+ * Selects the item to show in detail, by id. Null selects none.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `item_id` must be null or NUL-terminated.
+ */
+void nw_app_select(const struct NwApp *app, const char *item_id);
+
+/**
+ * Returns the value of one field of an item, by the field's position in the item's detail.
+ * This is how a concealed value is shown or copied. For an authenticator field the result is
+ * the current code.
+ *
+ * Returns null if there is no such item or field, or the vault is locked. The caller frees the
+ * result with `nw_string_free`, promptly.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `item_id` must be null or NUL-terminated.
+ */
+char *nw_app_reveal(const struct NwApp *app, const char *item_id, size_t field);
+
+/**
+ * Returns the current authenticator code of a login, and stores in `seconds_left`, if it is not
+ * null, how many seconds the code stays valid. A shell calls this again when that time is up.
+ *
+ * Returns null if the item has no authenticator key or the vault is locked. The caller frees
+ * the result with `nw_string_free`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `item_id` must be null or NUL-terminated; `seconds_left` must be
+ * null or point to writable storage.
+ */
+char *nw_app_totp(const struct NwApp *app, const char *item_id, uint32_t *seconds_left);
+
+/**
+ * Takes a snapshot of the current state. The caller frees it with `nw_snapshot_free`.
+ * Returns null only if `app` is null.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+struct NwSnapshot *nw_app_snapshot(const struct NwApp *app);
+
+/**
+ * Frees a snapshot, and with it every string its accessors returned. Null is ignored.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a pointer from `nw_app_snapshot` that has not been freed.
+ */
+void nw_snapshot_free(struct NwSnapshot *snapshot);
+
+/**
+ * A number that goes up whenever anything in the state changes.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * Which screen to show.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwScreen nw_snapshot_screen(const struct NwSnapshot *snapshot);
+
+/**
+ * What the app is busy with.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwActivity nw_snapshot_activity(const struct NwSnapshot *snapshot);
+
+/**
+ * Why the last command failed, or `NW_PROBLEM_NONE`. It lasts until the next command.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwProblem nw_snapshot_problem(const struct NwSnapshot *snapshot);
+
+/**
+ * A sentence describing the problem, or null if there is none.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_problem_message(const struct NwSnapshot *snapshot);
+
+/**
+ * What the server wants before it completes the login under way.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwChallenge nw_snapshot_challenge(const struct NwSnapshot *snapshot);
+
+/**
+ * How many two-step login methods the account offers, when that is the challenge.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_two_factor_count(const struct NwSnapshot *snapshot);
+
+/**
+ * One of the two-step login methods the account offers.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwTwoFactorProvider nw_snapshot_two_factor_provider(const struct NwSnapshot *snapshot,
+                                                         size_t index);
+
+/**
+ * The email address of the account that is logged in, or null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_email(const struct NwSnapshot *snapshot);
+
+/**
+ * The server of the account that is logged in, or null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_server(const struct NwSnapshot *snapshot);
+
+/**
+ * When the vault was last downloaded, in seconds since 1970, or -1 if never.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+int64_t nw_snapshot_last_sync(const struct NwSnapshot *snapshot);
+
+/**
+ * The text the item list is filtered by. Never null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_search(const struct NwSnapshot *snapshot);
+
+/**
+ * A number that goes up whenever the item list changes, so that a shell can leave its list
+ * alone when it has not.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_items_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * How many items match the search.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_item_count(const struct NwSnapshot *snapshot);
+
+/**
+ * The id of an item in the list, which is what `nw_app_select` takes. Null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_item_id(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The name of an item in the list. Null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_item_name(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * A second line for an item in the list: its username, or an empty string. Null if out of
+ * range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_item_subtitle(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * What kind of item this is, for an icon.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwItemKind nw_snapshot_item_kind(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Whether an item in the list is marked as a favourite.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_item_favorite(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * A number that goes up whenever the selected item or its contents change.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_detail_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether an item is selected. The accessors below describe it.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_has_detail(const struct NwSnapshot *snapshot);
+
+/**
+ * The selected item's id, or null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_id(const struct NwSnapshot *snapshot);
+
+/**
+ * The selected item's name, or null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_name(const struct NwSnapshot *snapshot);
+
+/**
+ * What kind of item is selected.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwItemKind nw_snapshot_detail_kind(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the selected item is marked as a favourite.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_favorite(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the folder the selected item is in, or null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_folder(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the organisation that owns the selected item, or null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_organization(const struct NwSnapshot *snapshot);
+
+/**
+ * How many fields the selected item has. Only fields with a value are counted.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_detail_field_count(const struct NwSnapshot *snapshot);
+
+/**
+ * What a field of the selected item is.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwFieldRole nw_snapshot_detail_field_role(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * A custom field's own name. An empty string for the other fields; null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_field_label(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * A field's value, or null if it is concealed or out of range. A concealed value is
+ * fetched with `nw_app_reveal` when the user asks for it.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_field_value(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Whether a field's value is a secret that stays hidden until the user asks to see it.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_field_concealed(const struct NwSnapshot *snapshot, size_t index);
 
 #ifdef __cplusplus
 }  // extern "C"

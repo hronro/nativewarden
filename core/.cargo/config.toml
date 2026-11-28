@@ -1,0 +1,10 @@
+# On ARM64 Windows one dependency, `ring`, still reaches the system through an older
+# `windows-sys`, which by default links against an import library that is kept inside the
+# cargo registry. Rust knows where that file is. The linker of a program that takes our static
+# library does not, and stops with "cannot open input file 'windows.0.52.0.lib'". This makes
+# that crate import the functions it needs directly, as the newer `windows-sys` used by
+# everything else already does, so the static library needs nothing from the registry.
+#
+# Cargo reads this file only when it is run from core/ or below.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["--cfg", "windows_raw_dylib"]

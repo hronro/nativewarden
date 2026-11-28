@@ -429,7 +429,8 @@ impl TwoFactorProvider {
         }
     }
 
-    pub(crate) fn from_wire_id(id: u32) -> Self {
+    /// The provider with this number in the Bitwarden protocol.
+    pub fn from_wire_id(id: u32) -> Self {
         match id {
             0 => TwoFactorProvider::Authenticator,
             1 => TwoFactorProvider::Email,

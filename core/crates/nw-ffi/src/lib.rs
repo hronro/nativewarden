@@ -3,11 +3,274 @@
 //! This is the only crate that contains `extern "C"` items. It builds the static library that
 //! every GUI shell links. Its public surface is mirrored in the committed header
 //! `core/include/nativewarden.h`, which `tests/header.rs` keeps current.
+//!
+//! It adds no behaviour of its own: every function here is a translation of the presentation
+//! layer in `nw_core::App` into types C can express.
+//!
+//! # The contract
+//!
+//! - **One app per process.** `nw_app_new` opens the core and starts its background threads;
+//!   `nw_app_free` stops them, and after it returns the shell is not called again.
+//! - **Commands never block.** A function such as `nw_app_login` returns at once. What it
+//!   leads to arrives later, as a change to the state.
+//! - **State is read from snapshots.** `nw_app_snapshot` returns an immutable picture of
+//!   everything a shell draws. Its accessors are cheap and can be called from any thread. Every
+//!   string an accessor returns belongs to the snapshot and is valid until
+//!   `nw_snapshot_free`.
+//! - **Changes are announced, not delivered.** When the state changes, `on_change` is called,
+//!   through `dispatch` if one was given, so that it runs on the shell's own thread. The shell
+//!   then takes a new snapshot. Several changes may be announced by one call.
+//! - **Snapshots hold no secrets.** A concealed field has no value in a snapshot.
+//!   `nw_app_reveal` returns one when the user asks, as a string the shell frees with
+//!   `nw_string_free`.
+//! - **Nothing here unwinds into C.** A null pointer, an index out of range or text that is not
+//!   UTF-8 gets a null or zero answer, never a crash.
+//! - **Strings are UTF-8 and NUL-terminated**, in both directions.
 
 use std::{
-    ffi::{CString, c_char},
-    sync::LazyLock,
+    ffi::{CStr, CString, c_char, c_void},
+    panic::{AssertUnwindSafe, catch_unwind},
+    ptr,
+    sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError},
+    thread::{self, ThreadId},
+    time::Duration,
 };
+
+use nw_agent::{Client, ServeError, protocol::Request};
+use nw_core::{
+    Activity, App, Challenge, Core, ErrorCode, FieldRole, ItemKind, Paths, Screen,
+    TwoFactorProvider, View, keep_house,
+};
+
+#[cfg(test)]
+mod tests;
+
+// ---------------------------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------------------------
+
+/// The app: the core, its background threads, and the state a shell draws.
+pub struct NwApp {
+    app: Arc<App>,
+    hooks: Arc<Hooks>,
+    /// Dropped last, which is what stops the background work.
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+/// An immutable picture of the state. See the accessors named `nw_snapshot_*`.
+pub struct NwSnapshot {
+    view: Arc<View>,
+    email: Option<CString>,
+    server: Option<CString>,
+    problem: Option<CString>,
+    search: CString,
+    items: Vec<RowText>,
+    detail: Option<DetailText>,
+}
+
+struct RowText {
+    id: CString,
+    name: CString,
+    subtitle: CString,
+}
+
+struct DetailText {
+    id: CString,
+    name: CString,
+    folder: Option<CString>,
+    organization: Option<CString>,
+    /// For each field, its label and its value.
+    fields: Vec<(CString, Option<CString>)>,
+}
+
+/// How to create the app. Zero it and fill in what is needed.
+#[repr(C)]
+pub struct NwAppOptions {
+    /// The directory the core keeps its files in, or null for the platform's usual place.
+    pub data_dir: *const c_char,
+    /// Whether this process should answer the `nw` command line, so that the command line and
+    /// the app share one unlocked vault. If a background agent is already running, it is asked
+    /// to make way.
+    pub host_agent: bool,
+    /// Called after the state has changed, with `context`. May be null.
+    pub on_change: Option<extern "C" fn(context: *mut c_void)>,
+    /// Runs `function(argument)` on the thread the shell wants to be called on, and returns
+    /// without waiting for it. Changes are announced through this. If null, `on_change` is
+    /// called directly on one of the core's threads.
+    pub dispatch: Option<
+        extern "C" fn(
+            context: *mut c_void,
+            function: extern "C" fn(*mut c_void),
+            argument: *mut c_void,
+        ),
+    >,
+    /// Passed back to `on_change` and `dispatch`. The shell keeps whatever it points to alive
+    /// until `nw_app_free` has returned; the core calls neither function after that. What the
+    /// shell's own `dispatch` had already queued by then is the shell's to run or to drop.
+    pub context: *mut c_void,
+}
+
+/// Which screen a shell should be showing.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwScreen {
+    /// Nobody is logged in: ask for a server, an email address and a master password.
+    LoggedOut = 0,
+    /// An account is logged in but locked: ask for the master password.
+    Locked = 1,
+    /// The vault is open: show the items.
+    Unlocked = 2,
+}
+
+/// What the app is busy with.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwActivity {
+    /// Nothing.
+    Idle = 0,
+    /// A login is under way.
+    LoggingIn = 1,
+    /// The vault is being unlocked.
+    Unlocking = 2,
+    /// The vault is being downloaded.
+    Syncing = 3,
+}
+
+/// Why the last command failed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwProblem {
+    /// It did not fail.
+    None = 0,
+    /// No account is logged in.
+    NotLoggedIn = 1,
+    /// The vault is locked.
+    Locked = 2,
+    /// The server rejected the email address and master password.
+    InvalidCredentials = 3,
+    /// The master password did not unlock the vault.
+    WrongPassword = 4,
+    /// A two-step login code is needed.
+    TwoFactorRequired = 5,
+    /// The code the server emailed to verify this device is needed.
+    DeviceVerificationRequired = 6,
+    /// The server ended the session; the user has to log in again.
+    SessionExpired = 7,
+    /// No such item.
+    NotFound = 8,
+    /// More than one item matched.
+    Ambiguous = 9,
+    /// The item has no such field.
+    NoSuchField = 10,
+    /// The server could not be reached.
+    Network = 11,
+    /// The server answered with an error.
+    Server = 12,
+    /// The account or the data uses something this client does not support.
+    Unsupported = 13,
+    /// What was entered makes no sense, such as an empty email address.
+    InvalidInput = 14,
+    /// Something went wrong in this program or on this machine.
+    Internal = 15,
+}
+
+/// What the server wants before it completes a login.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwChallenge {
+    /// Nothing.
+    None = 0,
+    /// A two-step login code. See `nw_snapshot_two_factor_count`.
+    TwoFactor = 1,
+    /// The code the server emailed because it has not seen this device before.
+    DeviceVerification = 2,
+}
+
+/// A way of proving a second factor at login. The numbers are the Bitwarden protocol's, and
+/// are what `nw_app_answer_two_factor` takes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwTwoFactorProvider {
+    /// A code from an authenticator app.
+    Authenticator = 0,
+    /// A code sent by email. Ask for it with `nw_app_request_email_code`.
+    Email = 1,
+    /// Duo. Not supported.
+    Duo = 2,
+    /// A one-time password from a YubiKey.
+    Yubikey = 3,
+    /// Duo, set up by an organisation. Not supported.
+    OrganizationDuo = 6,
+    /// A passkey or security key. Not supported.
+    WebAuthn = 7,
+    /// A provider this client does not know.
+    Other = 255,
+}
+
+/// What kind of item this is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwItemKind {
+    /// A username and password.
+    Login = 0,
+    /// Free text.
+    SecureNote = 1,
+    /// A payment card.
+    Card = 2,
+    /// Personal details.
+    Identity = 3,
+    /// An SSH key pair.
+    SshKey = 4,
+    /// A kind this client does not know.
+    Other = 5,
+}
+
+/// What a field of an item is. A shell picks its own label for each of these; only a custom
+/// field has a label of its own, from `nw_snapshot_detail_field_label`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum NwFieldRole {
+    Username = 0,
+    Password = 1,
+    /// An authenticator code. Revealing it gives the current code.
+    Totp = 2,
+    Uri = 3,
+    Notes = 4,
+    CardholderName = 5,
+    CardBrand = 6,
+    CardNumber = 7,
+    CardExpiryMonth = 8,
+    CardExpiryYear = 9,
+    CardSecurityCode = 10,
+    IdentityTitle = 11,
+    IdentityFirstName = 12,
+    IdentityMiddleName = 13,
+    IdentityLastName = 14,
+    IdentityUsername = 15,
+    IdentityCompany = 16,
+    IdentitySsn = 17,
+    IdentityPassportNumber = 18,
+    IdentityLicenseNumber = 19,
+    IdentityEmail = 20,
+    IdentityPhone = 21,
+    IdentityAddress1 = 22,
+    IdentityAddress2 = 23,
+    IdentityAddress3 = 24,
+    IdentityCity = 25,
+    IdentityState = 26,
+    IdentityPostalCode = 27,
+    IdentityCountry = 28,
+    SshPublicKey = 29,
+    SshFingerprint = 30,
+    SshPrivateKey = 31,
+    /// A field the user defined.
+    Custom = 32,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lifetime
+// ---------------------------------------------------------------------------------------------
 
 /// Returns the version of the core as a NUL-terminated UTF-8 string.
 ///
@@ -15,22 +278,1231 @@ use std::{
 /// must not free it.
 #[unsafe(no_mangle)]
 pub extern "C" fn nw_version() -> *const c_char {
-    static VERSION: LazyLock<CString> =
-        LazyLock::new(|| CString::new(nw_core::VERSION).expect("a version string has no NUL byte"));
+    static VERSION: LazyLock<CString> = LazyLock::new(|| text(nw_core::VERSION));
     VERSION.as_ptr()
 }
 
-#[cfg(test)]
-mod tests {
-    use std::ffi::CStr;
+/// Creates the app.
+///
+/// Returns null on failure, and then, if `error` is not null, stores a message there that the
+/// caller frees with `nw_string_free`. `options` may be null for the defaults: the usual data
+/// directory, no agent, and no notifications.
+///
+/// # Safety
+///
+/// `options`, if not null, must point to a valid `NwAppOptions` whose `data_dir` is null or a
+/// NUL-terminated string. `error`, if not null, must point to writable storage for a pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_new(
+    options: *const NwAppOptions,
+    error: *mut *mut c_char,
+) -> *mut NwApp {
+    let created = guard(Err("the core panicked while starting".to_owned()), || {
+        // SAFETY: the caller promises `options` is null or valid.
+        let options = unsafe { options.as_ref() };
+        // SAFETY: the caller promises `data_dir` is null or a NUL-terminated string.
+        let data_dir = options.and_then(|options| unsafe { str_from(options.data_dir) });
+        let paths = match data_dir {
+            Some(dir) => Paths::in_dir(dir),
+            None => Paths::from_env().map_err(|error| error.to_string())?,
+        };
+        let core = Arc::new(Core::open(paths).map_err(|error| error.to_string())?);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("nativewarden")
+            .enable_all()
+            .build()
+            .map_err(|error| format!("cannot start the core's threads: {error}"))?;
 
-    use super::*;
+        let hooks = Arc::new(Hooks {
+            on_change: options.and_then(|options| options.on_change),
+            dispatch: options.and_then(|options| options.dispatch),
+            context: options.map_or(ptr::null_mut(), |options| options.context),
+            calls: Mutex::default(),
+            returned: Condvar::new(),
+        });
+        let app = App::new(core.clone(), runtime.handle().clone(), {
+            let hooks = hooks.clone();
+            move || hooks.changed()
+        });
+        if options.is_some_and(|options| options.host_agent) {
+            runtime.spawn(host_agent(core));
+        } else {
+            runtime.spawn(keep_house(core));
+        }
+        Ok(NwApp {
+            app,
+            hooks,
+            runtime: Some(runtime),
+        })
+    });
+    match created {
+        Ok(app) => Box::into_raw(Box::new(app)),
+        Err(message) => {
+            if !error.is_null() {
+                // SAFETY: the caller promises `error` points to writable storage.
+                unsafe { *error = text(&message).into_raw() };
+            }
+            ptr::null_mut()
+        }
+    }
+}
 
-    #[test]
-    fn version_matches_the_core() {
-        // SAFETY: `nw_version` returns a pointer to a NUL-terminated string that lives for the
-        // rest of the process.
-        let version = unsafe { CStr::from_ptr(nw_version()) };
-        assert_eq!(version.to_str(), Ok(nw_core::VERSION));
+/// Stops the app and frees it. Null is ignored.
+///
+/// Once this returns, neither `on_change` nor `dispatch` is called again, so the shell may then
+/// let go of what `context` points to. It does not wait for work in progress, only for a call
+/// to one of those two that another thread is in the middle of. It may be called from any
+/// thread, and from inside `on_change`. Snapshots taken earlier stay valid.
+///
+/// # Safety
+///
+/// `app` must be null or a pointer from `nw_app_new` that has not been freed, and must not be
+/// used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_free(app: *mut NwApp) {
+    guard((), || {
+        if app.is_null() {
+            return;
+        }
+        // SAFETY: the caller promises `app` came from `nw_app_new` and is not used again.
+        let mut app = unsafe { Box::from_raw(app) };
+        app.hooks.close();
+        if let Some(runtime) = app.runtime.take() {
+            // Dropping a runtime waits for its threads, and this may be the shell's own thread.
+            runtime.shutdown_background();
+        }
+    });
+}
+
+/// Frees a string returned by `nw_app_new`, `nw_app_reveal` or `nw_app_totp`. Null is ignored.
+///
+/// # Safety
+///
+/// `string` must be null or a pointer returned by one of those functions, not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_string_free(string: *mut c_char) {
+    guard((), || {
+        if !string.is_null() {
+            // SAFETY: the caller promises the pointer came from `CString::into_raw` here.
+            drop(unsafe { CString::from_raw(string) });
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commands. None of these block; each leads to a change of state.
+// ---------------------------------------------------------------------------------------------
+
+/// Starts logging in. The outcome is `NW_SCREEN_UNLOCKED`, a challenge, or a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; the strings must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_login(
+    app: *const NwApp,
+    server: *const c_char,
+    email: *const c_char,
+    password: *const c_char,
+) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        let (Some(app), server, email, password) = (
+            unsafe { app_of(app) },
+            unsafe { str_from(server) },
+            unsafe { str_from(email) },
+            unsafe { str_from(password) },
+        ) else {
+            return;
+        };
+        app.login(
+            server.unwrap_or_default(),
+            email.unwrap_or_default(),
+            password.unwrap_or_default(),
+        );
+    });
+}
+
+/// Answers a two-step login challenge. `provider` is an `NwTwoFactorProvider` value.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `code` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_answer_two_factor(
+    app: *const NwApp,
+    provider: u32,
+    code: *const c_char,
+) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let (Some(app), Some(code)) = (unsafe { app_of(app) }, unsafe { str_from(code) }) {
+            app.answer_two_factor(TwoFactorProvider::from_wire_id(provider), code);
+        }
+    });
+}
+
+/// Asks the server to email a two-step login code, once the user has chosen email as the method.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_request_email_code(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.request_email_code());
+}
+
+/// Answers a new-device challenge with the code the server emailed.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `code` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_answer_device_verification(app: *const NwApp, code: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let (Some(app), Some(code)) = (unsafe { app_of(app) }, unsafe { str_from(code) }) {
+            app.answer_device_verification(code);
+        }
+    });
+}
+
+/// Abandons a login that is waiting for a code.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_cancel_login(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.cancel_login());
+}
+
+/// Starts unlocking the vault with the master password.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `password` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_unlock(app: *const NwApp, password: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let (Some(app), Some(password)) = (unsafe { app_of(app) }, unsafe { str_from(password) })
+        {
+            app.unlock(password);
+        }
+    });
+}
+
+/// Locks the vault.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_lock(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.lock());
+}
+
+/// Logs out and removes the account's data from this machine.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_logout(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.logout());
+}
+
+/// Starts downloading the vault again.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_sync(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.sync());
+}
+
+/// Filters the item list to what contains `text` in its name, username or address. Null or an
+/// empty string shows everything.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `text` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_search(app: *const NwApp, text: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let Some(app) = unsafe { app_of(app) } {
+            // SAFETY: as above.
+            app.set_search(unsafe { str_from(text) }.unwrap_or_default());
+        }
+    });
+}
+
+/// Selects the item to show in detail, by id. Null selects none.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `item_id` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_select(app: *const NwApp, item_id: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let Some(app) = unsafe { app_of(app) } {
+            // SAFETY: as above.
+            app.select(unsafe { str_from(item_id) });
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Secrets, on request
+// ---------------------------------------------------------------------------------------------
+
+/// Returns the value of one field of an item, by the field's position in the item's detail.
+/// This is how a concealed value is shown or copied. For an authenticator field the result is
+/// the current code.
+///
+/// Returns null if there is no such item or field, or the vault is locked. The caller frees the
+/// result with `nw_string_free`, promptly.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `item_id` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_reveal(
+    app: *const NwApp,
+    item_id: *const c_char,
+    field: usize,
+) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller's promises, as stated above.
+        let (Some(app), Some(item_id)) = (unsafe { app_of(app) }, unsafe { str_from(item_id) })
+        else {
+            return ptr::null_mut();
+        };
+        match app.reveal(item_id, field) {
+            Ok(value) => text(&value).into_raw(),
+            Err(_) => ptr::null_mut(),
+        }
+    })
+}
+
+/// Returns the current authenticator code of a login, and stores in `seconds_left`, if it is not
+/// null, how many seconds the code stays valid. A shell calls this again when that time is up.
+///
+/// Returns null if the item has no authenticator key or the vault is locked. The caller frees
+/// the result with `nw_string_free`.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `item_id` must be null or NUL-terminated; `seconds_left` must be
+/// null or point to writable storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_totp(
+    app: *const NwApp,
+    item_id: *const c_char,
+    seconds_left: *mut u32,
+) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller's promises, as stated above.
+        let (Some(app), Some(item_id)) = (unsafe { app_of(app) }, unsafe { str_from(item_id) })
+        else {
+            return ptr::null_mut();
+        };
+        match app.totp(item_id) {
+            Ok(code) => {
+                if !seconds_left.is_null() {
+                    // SAFETY: the caller promises `seconds_left` is writable.
+                    unsafe { *seconds_left = u32::try_from(code.seconds_left).unwrap_or(u32::MAX) };
+                }
+                text(&code.code).into_raw()
+            }
+            Err(_) => ptr::null_mut(),
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Snapshots
+// ---------------------------------------------------------------------------------------------
+
+/// Takes a snapshot of the current state. The caller frees it with `nw_snapshot_free`.
+/// Returns null only if `app` is null.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let Some(app) = (unsafe { app_of(app) }) else {
+            return ptr::null_mut();
+        };
+        let view = app.view();
+        let snapshot = NwSnapshot {
+            email: view.account.as_ref().map(|account| text(&account.email)),
+            server: view.account.as_ref().map(|account| text(&account.server)),
+            problem: view.problem.as_ref().map(|problem| text(&problem.message)),
+            search: text(&view.search),
+            items: view
+                .items
+                .iter()
+                .map(|row| RowText {
+                    id: text(&row.id),
+                    name: text(&row.name),
+                    subtitle: text(&row.subtitle),
+                })
+                .collect(),
+            detail: view.detail.as_ref().map(|detail| DetailText {
+                id: text(&detail.id),
+                name: text(&detail.name),
+                folder: detail.folder.as_deref().map(text),
+                organization: detail.organization.as_deref().map(text),
+                fields: detail
+                    .fields
+                    .iter()
+                    .map(|field| (text(&field.label), field.value.as_deref().map(text)))
+                    .collect(),
+            }),
+            view,
+        };
+        Box::into_raw(Box::new(snapshot))
+    })
+}
+
+/// Frees a snapshot, and with it every string its accessors returned. Null is ignored.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a pointer from `nw_app_snapshot` that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_free(snapshot: *mut NwSnapshot) {
+    guard((), || {
+        if !snapshot.is_null() {
+            // SAFETY: the caller promises the pointer came from `nw_app_snapshot`.
+            drop(unsafe { Box::from_raw(snapshot) });
+        }
+    });
+}
+
+/// A number that goes up whenever anything in the state changes.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_revision(snapshot: *const NwSnapshot) -> u64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| snapshot.view.revision) }
+}
+
+/// Which screen to show.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_screen(snapshot: *const NwSnapshot) -> NwScreen {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwScreen::LoggedOut, |snapshot| {
+            match snapshot.view.screen {
+                Screen::LoggedOut => NwScreen::LoggedOut,
+                Screen::Locked => NwScreen::Locked,
+                Screen::Unlocked => NwScreen::Unlocked,
+            }
+        })
+    }
+}
+
+/// What the app is busy with.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_activity(snapshot: *const NwSnapshot) -> NwActivity {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwActivity::Idle, |snapshot| {
+            match snapshot.view.activity {
+                Activity::Idle => NwActivity::Idle,
+                Activity::LoggingIn => NwActivity::LoggingIn,
+                Activity::Unlocking => NwActivity::Unlocking,
+                Activity::Syncing => NwActivity::Syncing,
+            }
+        })
+    }
+}
+
+/// Why the last command failed, or `NW_PROBLEM_NONE`. It lasts until the next command.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_problem(snapshot: *const NwSnapshot) -> NwProblem {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwProblem::None, |snapshot| {
+            snapshot
+                .view
+                .problem
+                .as_ref()
+                .map_or(NwProblem::None, |problem| problem_code(problem.code))
+        })
+    }
+}
+
+/// A sentence describing the problem, or null if there is none.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_problem_message(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            optional(&snapshot.problem)
+        })
+    }
+}
+
+/// What the server wants before it completes the login under way.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_challenge(snapshot: *const NwSnapshot) -> NwChallenge {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwChallenge::None, |snapshot| {
+            match &snapshot.view.challenge {
+                None => NwChallenge::None,
+                Some(Challenge::TwoFactor(_)) => NwChallenge::TwoFactor,
+                Some(Challenge::DeviceVerification) => NwChallenge::DeviceVerification,
+            }
+        })
+    }
+}
+
+/// How many two-step login methods the account offers, when that is the challenge.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_two_factor_count(snapshot: *const NwSnapshot) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| providers(snapshot).len()) }
+}
+
+/// One of the two-step login methods the account offers.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_two_factor_provider(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> NwTwoFactorProvider {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwTwoFactorProvider::Other, |snapshot| {
+            providers(snapshot)
+                .get(index)
+                .map_or(NwTwoFactorProvider::Other, |provider| match provider {
+                    TwoFactorProvider::Authenticator => NwTwoFactorProvider::Authenticator,
+                    TwoFactorProvider::Email => NwTwoFactorProvider::Email,
+                    TwoFactorProvider::Duo => NwTwoFactorProvider::Duo,
+                    TwoFactorProvider::Yubikey => NwTwoFactorProvider::Yubikey,
+                    TwoFactorProvider::OrganizationDuo => NwTwoFactorProvider::OrganizationDuo,
+                    TwoFactorProvider::WebAuthn => NwTwoFactorProvider::WebAuthn,
+                    TwoFactorProvider::Other(_) => NwTwoFactorProvider::Other,
+                })
+        })
+    }
+}
+
+/// The email address of the account that is logged in, or null.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_email(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, ptr::null(), |snapshot| optional(&snapshot.email)) }
+}
+
+/// The server of the account that is logged in, or null.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_server(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, ptr::null(), |snapshot| optional(&snapshot.server)) }
+}
+
+/// When the vault was last downloaded, in seconds since 1970, or -1 if never.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_last_sync(snapshot: *const NwSnapshot) -> i64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, -1, |snapshot| {
+            snapshot
+                .view
+                .last_sync
+                .and_then(|when| i64::try_from(when).ok())
+                .unwrap_or(-1)
+        })
+    }
+}
+
+/// The text the item list is filtered by. Never null.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_search(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, ptr::null(), |snapshot| snapshot.search.as_ptr()) }
+}
+
+/// A number that goes up whenever the item list changes, so that a shell can leave its list
+/// alone when it has not.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_items_revision(snapshot: *const NwSnapshot) -> u64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| snapshot.view.items_revision) }
+}
+
+/// How many items match the search.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_item_count(snapshot: *const NwSnapshot) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| snapshot.items.len()) }
+}
+
+/// The id of an item in the list, which is what `nw_app_select` takes. Null if out of range.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_item_id(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .items
+                .get(index)
+                .map_or(ptr::null(), |row| row.id.as_ptr())
+        })
+    }
+}
+
+/// The name of an item in the list. Null if out of range.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_item_name(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .items
+                .get(index)
+                .map_or(ptr::null(), |row| row.name.as_ptr())
+        })
+    }
+}
+
+/// A second line for an item in the list: its username, or an empty string. Null if out of
+/// range.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_item_subtitle(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .items
+                .get(index)
+                .map_or(ptr::null(), |row| row.subtitle.as_ptr())
+        })
+    }
+}
+
+/// What kind of item this is, for an icon.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_item_kind(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> NwItemKind {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwItemKind::Other, |snapshot| {
+            snapshot
+                .view
+                .items
+                .get(index)
+                .map_or(NwItemKind::Other, |row| item_kind(row.kind))
+        })
+    }
+}
+
+/// Whether an item in the list is marked as a favourite.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_item_favorite(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .items
+                .get(index)
+                .is_some_and(|row| row.favorite)
+        })
+    }
+}
+
+/// A number that goes up whenever the selected item or its contents change.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_revision(snapshot: *const NwSnapshot) -> u64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| snapshot.view.detail_revision) }
+}
+
+/// Whether an item is selected. The accessors below describe it.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_has_detail(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, false, |snapshot| snapshot.detail.is_some()) }
+}
+
+/// The selected item's id, or null.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_id(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .map_or(ptr::null(), |detail| detail.id.as_ptr())
+        })
+    }
+}
+
+/// The selected item's name, or null.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_name(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .map_or(ptr::null(), |detail| detail.name.as_ptr())
+        })
+    }
+}
+
+/// What kind of item is selected.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_kind(snapshot: *const NwSnapshot) -> NwItemKind {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwItemKind::Other, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .map_or(NwItemKind::Other, |detail| item_kind(detail.kind))
+        })
+    }
+}
+
+/// Whether the selected item is marked as a favourite.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_favorite(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.favorite)
+        })
+    }
+}
+
+/// The name of the folder the selected item is in, or null.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_folder(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .map_or(ptr::null(), |detail| optional(&detail.folder))
+        })
+    }
+}
+
+/// The name of the organisation that owns the selected item, or null.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_organization(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .map_or(ptr::null(), |detail| optional(&detail.organization))
+        })
+    }
+}
+
+/// How many fields the selected item has. Only fields with a value are counted.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_count(snapshot: *const NwSnapshot) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, 0, |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .map_or(0, |detail| detail.fields.len())
+        })
+    }
+}
+
+/// What a field of the selected item is.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_role(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> NwFieldRole {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwFieldRole::Custom, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.fields.get(index))
+                .map_or(NwFieldRole::Custom, |field| field_role(field.role))
+        })
+    }
+}
+
+/// A custom field's own name. An empty string for the other fields; null if out of range.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_label(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.fields.get(index))
+                .map_or(ptr::null(), |(label, _)| label.as_ptr())
+        })
+    }
+}
+
+/// A field's value, or null if it is concealed or out of range. A concealed value is
+/// fetched with `nw_app_reveal` when the user asks for it.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_value(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.fields.get(index))
+                .map_or(ptr::null(), |(_, value)| optional(value))
+        })
+    }
+}
+
+/// Whether a field's value is a secret that stays hidden until the user asks to see it.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_concealed(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.fields.get(index))
+                .is_some_and(|field| field.concealed)
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plumbing
+// ---------------------------------------------------------------------------------------------
+
+/// How changes are announced to the shell.
+struct Hooks {
+    on_change: Option<extern "C" fn(*mut c_void)>,
+    dispatch: Option<extern "C" fn(*mut c_void, extern "C" fn(*mut c_void), *mut c_void)>,
+    context: *mut c_void,
+    calls: Mutex<Calls>,
+    /// Signalled whenever a thread comes back from the shell's functions.
+    returned: Condvar,
+}
+
+/// The calls into the shell that are under way.
+#[derive(Default)]
+struct Calls {
+    /// Set when the app is freed: nothing is announced any more.
+    closed: bool,
+    /// The threads that are inside the shell's functions right now.
+    inside: Vec<ThreadId>,
+}
+
+// SAFETY: the context pointer is never dereferenced here, only handed back to the shell's own
+// functions, and the shell agreed in `NwAppOptions` to be called from the core's threads.
+unsafe impl Send for Hooks {}
+// SAFETY: as above; the pointers are never changed, and the rest is behind a lock.
+unsafe impl Sync for Hooks {}
+
+impl Hooks {
+    fn changed(&self) {
+        let Some(on_change) = self.on_change else {
+            return;
+        };
+        let me = thread::current().id();
+        {
+            let mut calls = self.calls();
+            if calls.closed {
+                return;
+            }
+            calls.inside.push(me);
+        }
+        // The lock is not held here: the shell may well call back into the library, and that
+        // may announce another change on this very thread.
+        match self.dispatch {
+            Some(dispatch) => dispatch(self.context, on_change, self.context),
+            None => on_change(self.context),
+        }
+        let mut calls = self.calls();
+        if let Some(at) = calls.inside.iter().position(|thread| *thread == me) {
+            calls.inside.swap_remove(at);
+        }
+        drop(calls);
+        self.returned.notify_all();
+    }
+
+    /// Stops announcing changes, and returns once no other thread is inside the shell's
+    /// functions. The calling thread may be: a shell is free to close from its own callback.
+    fn close(&self) {
+        let me = thread::current().id();
+        let mut calls = self.calls();
+        calls.closed = true;
+        while calls.inside.iter().any(|thread| *thread != me) {
+            calls = self
+                .returned
+                .wait(calls)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn calls(&self) -> MutexGuard<'_, Calls> {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Answers the command line from this process, and keeps the core's house.
+///
+/// If a background agent is already serving the profile, it is asked to stop: two processes
+/// each holding their own unlocked copy of one vault would only disagree with each other.
+async fn host_agent(core: Arc<Core>) {
+    for _ in 0..50 {
+        match nw_agent::serve(core.clone()).await {
+            Err(ServeError::AlreadyRunning) => {
+                let paths = core.paths().clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Ok(mut client) = Client::connect(&paths)
+                        && client.is_compatible()
+                    {
+                        let _ = client.call(Request::Stop);
+                    }
+                })
+                .await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(error) => {
+                eprintln!("cannot answer the command line from this app: {error}");
+                break;
+            }
+            // Someone ran `nw agent stop`. The app carries on without serving.
+            Ok(()) => break,
+        }
+    }
+    keep_house(core).await;
+}
+
+/// Runs `body`, turning a panic into `fallback`: nothing may unwind into C.
+fn guard<T>(fallback: T, body: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(body)).unwrap_or(fallback)
+}
+
+/// Reads one thing from a snapshot. A null snapshot, or a panic, gives `fallback`.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+unsafe fn read<T: Copy>(
+    snapshot: *const NwSnapshot,
+    fallback: T,
+    get: impl FnOnce(&NwSnapshot) -> T,
+) -> T {
+    guard(fallback, || {
+        // SAFETY: the caller promises `snapshot` is null or valid.
+        unsafe { snapshot.as_ref() }.map_or(fallback, get)
+    })
+}
+
+/// Runs a command that takes only the app.
+fn with_app(app: *const NwApp, command: impl FnOnce(&Arc<App>)) {
+    guard((), || {
+        // SAFETY: every caller's contract is that `app` is null or valid.
+        if let Some(app) = unsafe { app_of(app) } {
+            command(&app);
+        }
+    });
+}
+
+/// The app behind a pointer from a shell, held by a reference of its own. A command may
+/// announce a change before it returns, and a shell is allowed to free the app right there.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+unsafe fn app_of(app: *const NwApp) -> Option<Arc<App>> {
+    // SAFETY: the caller promises `app` is null or valid.
+    unsafe { app.as_ref() }.map(|app| app.app.clone())
+}
+
+/// Borrows a C string as text. Null, and text that is not UTF-8, give `None`.
+///
+/// # Safety
+///
+/// `pointer` must be null or point to a NUL-terminated string that outlives the result.
+unsafe fn str_from<'a>(pointer: *const c_char) -> Option<&'a str> {
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: the caller promises a NUL-terminated string.
+    unsafe { CStr::from_ptr(pointer) }.to_str().ok()
+}
+
+/// Text as a C string. A NUL inside it cannot be represented and is dropped.
+fn text(text: &str) -> CString {
+    CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
+fn optional(text: &Option<CString>) -> *const c_char {
+    text.as_ref().map_or(ptr::null(), |text| text.as_ptr())
+}
+
+fn providers(snapshot: &NwSnapshot) -> &[TwoFactorProvider] {
+    match &snapshot.view.challenge {
+        Some(Challenge::TwoFactor(providers)) => providers,
+        _ => &[],
+    }
+}
+
+fn problem_code(code: ErrorCode) -> NwProblem {
+    match code {
+        ErrorCode::NotLoggedIn => NwProblem::NotLoggedIn,
+        ErrorCode::Locked => NwProblem::Locked,
+        ErrorCode::InvalidCredentials => NwProblem::InvalidCredentials,
+        ErrorCode::WrongPassword => NwProblem::WrongPassword,
+        ErrorCode::TwoFactorRequired => NwProblem::TwoFactorRequired,
+        ErrorCode::DeviceVerificationRequired => NwProblem::DeviceVerificationRequired,
+        ErrorCode::SessionExpired => NwProblem::SessionExpired,
+        ErrorCode::NotFound => NwProblem::NotFound,
+        ErrorCode::Ambiguous => NwProblem::Ambiguous,
+        ErrorCode::NoSuchField => NwProblem::NoSuchField,
+        ErrorCode::Network => NwProblem::Network,
+        ErrorCode::Server => NwProblem::Server,
+        ErrorCode::Unsupported => NwProblem::Unsupported,
+        ErrorCode::InvalidInput => NwProblem::InvalidInput,
+        ErrorCode::Internal => NwProblem::Internal,
+    }
+}
+
+fn item_kind(kind: ItemKind) -> NwItemKind {
+    match kind {
+        ItemKind::Login => NwItemKind::Login,
+        ItemKind::SecureNote => NwItemKind::SecureNote,
+        ItemKind::Card => NwItemKind::Card,
+        ItemKind::Identity => NwItemKind::Identity,
+        ItemKind::SshKey => NwItemKind::SshKey,
+        ItemKind::Other => NwItemKind::Other,
+    }
+}
+
+fn field_role(role: FieldRole) -> NwFieldRole {
+    match role {
+        FieldRole::Username => NwFieldRole::Username,
+        FieldRole::Password => NwFieldRole::Password,
+        FieldRole::Totp => NwFieldRole::Totp,
+        FieldRole::Uri => NwFieldRole::Uri,
+        FieldRole::Notes => NwFieldRole::Notes,
+        FieldRole::CardholderName => NwFieldRole::CardholderName,
+        FieldRole::CardBrand => NwFieldRole::CardBrand,
+        FieldRole::CardNumber => NwFieldRole::CardNumber,
+        FieldRole::CardExpiryMonth => NwFieldRole::CardExpiryMonth,
+        FieldRole::CardExpiryYear => NwFieldRole::CardExpiryYear,
+        FieldRole::CardSecurityCode => NwFieldRole::CardSecurityCode,
+        FieldRole::IdentityTitle => NwFieldRole::IdentityTitle,
+        FieldRole::IdentityFirstName => NwFieldRole::IdentityFirstName,
+        FieldRole::IdentityMiddleName => NwFieldRole::IdentityMiddleName,
+        FieldRole::IdentityLastName => NwFieldRole::IdentityLastName,
+        FieldRole::IdentityUsername => NwFieldRole::IdentityUsername,
+        FieldRole::IdentityCompany => NwFieldRole::IdentityCompany,
+        FieldRole::IdentitySsn => NwFieldRole::IdentitySsn,
+        FieldRole::IdentityPassportNumber => NwFieldRole::IdentityPassportNumber,
+        FieldRole::IdentityLicenseNumber => NwFieldRole::IdentityLicenseNumber,
+        FieldRole::IdentityEmail => NwFieldRole::IdentityEmail,
+        FieldRole::IdentityPhone => NwFieldRole::IdentityPhone,
+        FieldRole::IdentityAddress1 => NwFieldRole::IdentityAddress1,
+        FieldRole::IdentityAddress2 => NwFieldRole::IdentityAddress2,
+        FieldRole::IdentityAddress3 => NwFieldRole::IdentityAddress3,
+        FieldRole::IdentityCity => NwFieldRole::IdentityCity,
+        FieldRole::IdentityState => NwFieldRole::IdentityState,
+        FieldRole::IdentityPostalCode => NwFieldRole::IdentityPostalCode,
+        FieldRole::IdentityCountry => NwFieldRole::IdentityCountry,
+        FieldRole::SshPublicKey => NwFieldRole::SshPublicKey,
+        FieldRole::SshFingerprint => NwFieldRole::SshFingerprint,
+        FieldRole::SshPrivateKey => NwFieldRole::SshPrivateKey,
+        FieldRole::Custom => NwFieldRole::Custom,
     }
 }
