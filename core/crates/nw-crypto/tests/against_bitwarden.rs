@@ -33,7 +33,10 @@ struct Reference {
 /// Builds the reference program once for all the tests.
 static PROGRAM: LazyLock<PathBuf> = LazyLock::new(|| {
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let target = core.join("target/reference");
+    // Next to the workspace's own build output, wherever that has been put.
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| core.join("target"), PathBuf::from)
+        .join("reference");
     let mut cargo = Command::new(env!("CARGO"));
     cargo
         .arg("build")
