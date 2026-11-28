@@ -7,8 +7,8 @@ toolkit. It is not affiliated with or endorsed by Bitwarden.
 What exists today is the core, the command line `nw`, [the C library](#the-c-library) the apps
 are built on, and a first slice of [the macOS app](#the-macos-app). `nw` runs on macOS, Linux
 and Windows and can log in, sync, read a vault and make changes to it. The macOS app can log
-in, unlock, search and show items, but not change them yet. The Windows and Linux apps have
-not been started. See [what is missing](#what-is-missing).
+in, unlock, search and show items, make a login, edit an item and take one through the trash.
+The Windows and Linux apps have not been started. See [what is missing](#what-is-missing).
 
 ## The command line
 
@@ -93,8 +93,10 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
 
 - `account.json` holds the session tokens and your keys, still wrapped with the master key.
 - `vault.json` is the last copy of the vault, still encrypted exactly as the server sent it.
-- `settings.json` is optional. `lock_timeout_secs` (default 3600, 0 for never) and
-  `sync_interval_secs` (default 3600, 0 for only on `nw sync`) are the settings so far.
+- `settings.json` is optional. `lock_timeout_secs` (default 3600, 0 for never),
+  `sync_interval_secs` (default 3600, 0 for only on `nw sync`) and `clear_clipboard_secs`
+  (default 90, 0 for never; how long a secret copied in an app stays on the clipboard) are the
+  settings so far.
 
 Nothing on disk can be decrypted without the master password, which is never stored.
 
@@ -105,27 +107,39 @@ building the app builds the core: the first build takes a minute or two for that
 later ones only as long as what changed. It is built and tested with Xcode 26 and 27. It is
 built for macOS 12 and later, but has only ever been run on macOS 26 and 27.
 
-It is a first slice, and read-only:
+What it does so far:
 
 - **Logging in**, to Bitwarden's service or a server of your own, with a two-step code from an
   authenticator app, by email or from a YubiKey when the account asks for one, and with the
   code a server emails to verify a new device.
 - **Unlocking and locking**, and logging out.
-- **The items**, searched as you type by name, username and address.
+- **The items**, searched as you type by name, username and address: all of them, the
+  favourites, or what is in the trash.
 - **One item**, with every field it has. Passwords and other secrets show as dots until you
   ask to see one, and can be copied without being shown. A copied secret is marked so that
-  clipboard managers leave it alone. Verification codes are shown live with the time each
-  has left.
+  clipboard managers leave it alone, and is taken off the clipboard again after a minute and a
+  half if it is still there. Verification codes are shown live with the time each has left.
+- **Making a login and editing an item**: its name, username, password, authenticator key,
+  addresses, custom fields, notes, folder, and whether it is a favourite. A password can be
+  generated. Nothing is sent until you save, and closing an editor with changes in it asks
+  first.
+- **The trash**: an item is moved there, taken back out, or deleted for good from there, which
+  asks first.
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
   either unlocks both, and locking in either locks both.
 
 The app is AppKit, written in Swift, with its interface made in code. It holds no logic: it
-draws what the core's snapshot says and passes on what the user does. What it adds is what
-only a shell can know: the words for things, where the windows are, the clipboard.
+draws what the core's snapshot says and passes on what the user does. That goes for editing
+too. The item being edited is kept in the core, which says what fields it has, whether
+anything has changed and whether it can be saved; the app puts a control on each field. What
+the app adds is what only a shell can know: the words for things, where the windows are, the
+clipboard.
 
-Not there yet: changing anything, Touch ID, clearing the clipboard after a while, an icon, and
-a signed build to download. The app is not sandboxed, because it shares its files and its
-socket with `nw`.
+Not there yet: editing what a card, an identity or an SSH key is made of, and making anything
+but a login, neither of which the core does yet; attachments; creating folders; choosing how
+a password is generated; Touch ID; an icon; and a signed build to download. An account on
+Bitwarden's newer encryption is read and not changed, here as in `nw`. The app is not
+sandboxed, because it shares its files and its socket with `nw`.
 
 ## Layout
 
@@ -208,14 +222,21 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   part to redraw.
 - **Snapshots hold no secrets.** A password in a snapshot has no value. `nw_app_reveal` returns
   one when the user asks to see or copy it, and `nw_app_totp` the current authenticator code.
+- **An item is edited in the core.** `nw_app_edit_selected` or `nw_app_new_login` opens an
+  editor, and the snapshot says that one is open, whether what is in it has changed, and
+  whether it can be saved. What is in it is the draft, which holds the item's secrets and so
+  is not in the snapshot: `nw_app_draft` returns a copy to build controls from. A shell passes
+  on what is typed with `nw_app_draft_set_value` and the like, asks for rows to be added and
+  removed, and calls `nw_app_save`. It builds its controls again only when the snapshot's
+  draft revision has gone up, which typing does not cause.
 - **After `nw_app_free` returns, the shell is not called again**, so it can let go of what
   `context` points to.
 - **Nothing crashes on bad input.** A null pointer, an index past the end or text that is not
   UTF-8 gets a null or zero answer.
 
-The library covers a first slice of an app so far: logging in, with two-step and new-device
-codes, unlocking, a searchable item list, an item's detail, and hosting the agent. Changing the
-vault is in the core and in `nw`, but not yet behind this interface.
+The library covers what the macOS app does so far: logging in, with two-step and new-device
+codes, unlocking, a searchable item list with its scopes, an item's detail, making a login,
+editing an item, the trash, and hosting the agent.
 
 A program that links the static library must also link a few system libraries, which differ by
 platform and are listed by:
@@ -301,7 +322,9 @@ macos/live-tests.sh     # the same, plus the whole slice against the test server
 ```
 
 Set `NW_RENDER_DIR` to a directory for the second and it saves a picture of every screen it
-visits.
+visits. The first needs no server, and still covers the item list, an item and the editor: it
+puts one of Bitwarden's test vaults on disk, as a login and a sync would have left it, and
+unlocks that.
 
 The tests include a small shell written in C and another in C++
 (`core/crates/nw-ffi/tests/c`). Both are compiled against the committed header with warnings
@@ -350,7 +373,7 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 
 ## What is missing
 
-- **The Windows and Linux apps.** The macOS app is a first, read-only slice; see
+- **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks. Unlocking by Touch ID, Windows Hello and
   the like is not there for any of them.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
