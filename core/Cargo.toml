@@ -26,3 +26,8 @@ uuid = { version = "1", features = ["v4"] }
 # keep the fast-compiling debug profile.
 [profile.dev.package."*"]
 opt-level = 3
+
+# The same goes for our own crypto crate. The loops are in the dependencies, but they are
+# generic, and generic code is compiled into whichever crate uses it.
+[profile.dev.package.nw-crypto]
+opt-level = 3
