@@ -19,6 +19,13 @@ core="$SRCROOT/../core"
 out="$DERIVED_FILE_DIR"
 mkdir -p "$out"
 
+# Xcode says through MACOSX_DEPLOYMENT_TARGET which system the app must still run on, and the
+# compilers build for that. Cargo does not notice when it changes: it would go on handing out
+# what it had built for the old one, and the app would be linked from objects that expect a
+# newer system than it promises to run on. So each deployment target gets a build directory
+# of its own.
+build="$core/target/xcode/macos-$MACOSX_DEPLOYMENT_TARGET"
+
 if [ "$CONFIGURATION" = "Release" ]; then
   profile=release
   profile_flag=(--release)
@@ -45,11 +52,11 @@ for arch in $ARCHS; do
   (
     cd "$core"
     CARGO_TERM_COLOR=never cargo rustc --package nw-ffi --lib --locked \
-      --target "$target" ${profile_flag[@]+"${profile_flag[@]}"} \
+      --target "$target" --target-dir "$build" ${profile_flag[@]+"${profile_flag[@]}"} \
       -- --print native-static-libs
   ) 2>&1 | tee "$log" >&2
 
-  libraries+=("$core/target/$target/$profile/libnativewarden.a")
+  libraries+=("$build/$target/$profile/libnativewarden.a")
 done
 
 system_libs=$(sed -n 's/^.*native-static-libs: //p' "$out"/cargo-*.log | tail -n 1)
