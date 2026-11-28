@@ -172,6 +172,8 @@ pub enum NwProblem {
     InvalidInput = 14,
     /// Something went wrong in this program or on this machine.
     Internal = 15,
+    /// The server did not accept the two-step login code or the device verification code.
+    InvalidCode = 16,
 }
 
 /// What the server wants before it completes a login.
@@ -1446,6 +1448,7 @@ fn problem_code(code: ErrorCode) -> NwProblem {
         ErrorCode::WrongPassword => NwProblem::WrongPassword,
         ErrorCode::TwoFactorRequired => NwProblem::TwoFactorRequired,
         ErrorCode::DeviceVerificationRequired => NwProblem::DeviceVerificationRequired,
+        ErrorCode::InvalidCode => NwProblem::InvalidCode,
         ErrorCode::SessionExpired => NwProblem::SessionExpired,
         ErrorCode::NotFound => NwProblem::NotFound,
         ErrorCode::Ambiguous => NwProblem::Ambiguous,

@@ -384,7 +384,8 @@ fn exit_code(code: ErrorCode) -> u8 {
         ErrorCode::InvalidCredentials
         | ErrorCode::WrongPassword
         | ErrorCode::TwoFactorRequired
-        | ErrorCode::DeviceVerificationRequired => 7,
+        | ErrorCode::DeviceVerificationRequired
+        | ErrorCode::InvalidCode => 7,
         ErrorCode::Network => 8,
     }
 }

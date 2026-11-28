@@ -727,6 +727,18 @@ async fn wrong_passwords_and_two_step_login() {
         .failed_with(7);
     assert!(run.stderr.contains("two-step"), "{}", run.stderr);
 
+    // A wrong code is said to be that, and not confused with a wrong password.
+    let mut with_wrong_code = args.to_vec();
+    with_wrong_code.extend(["--code", "000000"]);
+    let run = profile
+        .nw_with_input(&with_wrong_code, &format!("{}\n", account.password))
+        .failed_with(7);
+    assert!(
+        run.stderr.contains("the code was not accepted"),
+        "{}",
+        run.stderr
+    );
+
     let code = next_authenticator_code(&key);
     let mut with_code = args.to_vec();
     with_code.extend(["--code", &code]);

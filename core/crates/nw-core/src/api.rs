@@ -255,7 +255,12 @@ impl Api {
         if status.is_success() {
             return parse_token(&body);
         }
-        Err(login_error(status, &body))
+        Err(login_error(
+            status,
+            &body,
+            two_factor.is_some(),
+            device_verification_code.is_some(),
+        ))
     }
 
     /// Exchanges the refresh token for a new access token.
@@ -496,8 +501,39 @@ impl ErrorBody {
 }
 
 /// Works out why a login was refused. The token endpoint answers 400 for all of these and the
-/// cases are told apart by the body.
-fn login_error(status: StatusCode, body: &str) -> Error {
+/// cases are told apart by the body, and by what the request had in it: whether it answered
+/// a request for a two-step login code, and whether it carried a device verification code.
+fn login_error(
+    status: StatusCode,
+    body: &str,
+    answered_two_factor: bool,
+    answered_device_verification: bool,
+) -> Error {
+    let error = login_refusal(status, body);
+    if status != StatusCode::BAD_REQUEST {
+        return error;
+    }
+    // A request is only answered with a question once the password has been accepted. So if
+    // the server refuses a request that carried the answer, or asks the same question again,
+    // it is the code that it does not like, whatever words it uses for that. A different
+    // question is still a question.
+    let code_refused = match &error {
+        Error::TwoFactorRequired(_) => answered_two_factor,
+        Error::DeviceVerificationRequired => answered_device_verification,
+        Error::InvalidCredentials | Error::Server(_) => {
+            answered_two_factor || answered_device_verification
+        }
+        _ => false,
+    };
+    if code_refused {
+        Error::InvalidCode(server_message(status, body))
+    } else {
+        error
+    }
+}
+
+/// What a refusal says, going by its body alone.
+fn login_refusal(status: StatusCode, body: &str) -> Error {
     let parsed = ErrorBody::parse(body);
     if let Some(providers) = &parsed.two_factor_providers {
         let mut providers: Vec<TwoFactorProvider> = providers
@@ -618,7 +654,7 @@ mod tests {
         let two_factor = r#"{"error":"invalid_grant","error_description":"Two factor required.",
             "TwoFactorProviders":["0","1"],"TwoFactorProviders2":{"1":{"Email":"a***@b.c"},"0":null}}"#;
         assert!(matches!(
-            login_error(StatusCode::BAD_REQUEST, two_factor),
+            login_error(StatusCode::BAD_REQUEST, two_factor, false, false),
             Error::TwoFactorRequired(providers)
                 if providers == [TwoFactorProvider::Authenticator, TwoFactorProvider::Email]
         ));
@@ -626,20 +662,85 @@ mod tests {
         let wrong = r#"{"error":"invalid_grant","error_description":"invalid_username_or_password",
             "ErrorModel":{"Message":"Username or password is incorrect. Try again","Object":"error"}}"#;
         assert!(matches!(
-            login_error(StatusCode::BAD_REQUEST, wrong),
+            login_error(StatusCode::BAD_REQUEST, wrong, false, false),
             Error::InvalidCredentials
         ));
 
         let new_device = r#"{"error":"invalid_grant","error_description":"invalid_username_or_password",
             "ErrorModel":{"Message":"new device verification required","Object":"error"}}"#;
         assert!(matches!(
-            login_error(StatusCode::BAD_REQUEST, new_device),
+            login_error(StatusCode::BAD_REQUEST, new_device, false, false),
             Error::DeviceVerificationRequired
         ));
 
         assert!(matches!(
-            login_error(StatusCode::BAD_GATEWAY, "<html>oops</html>"),
+            login_error(StatusCode::BAD_GATEWAY, "<html>oops</html>", false, false),
             Error::Server(message) if message.contains("502")
+        ));
+    }
+
+    #[test]
+    fn a_refused_code_is_told_apart_from_a_refused_password() {
+        let refused = |body: &str, two_factor: bool, device: bool| {
+            login_error(StatusCode::BAD_REQUEST, body, two_factor, device)
+        };
+
+        // What Vaultwarden says to a wrong authenticator code. With no code in the request,
+        // it would be some other complaint.
+        let vaultwarden = r#"{"error":"invalid_grant",
+            "error_description":"Invalid TOTP code! Server time: 2026-11-28 06:16:12 UTC",
+            "ErrorModel":{"Message":"Invalid TOTP code! Server time: 2026-11-28 06:16:12 UTC",
+            "Object":"error"}}"#;
+        assert!(matches!(
+            refused(vaultwarden, true, false),
+            Error::InvalidCode(said) if said.contains("Invalid TOTP code")
+        ));
+        assert!(matches!(
+            refused(vaultwarden, false, false),
+            Error::Server(_)
+        ));
+
+        // Bitwarden's own service files a wrong code under the same heading as a wrong
+        // password. The password had already been accepted when the code was asked for.
+        let hosted = r#"{"error":"invalid_grant",
+            "error_description":"invalid_username_or_password",
+            "ErrorModel":{"Message":"Two-step token is invalid. Try again.","Object":"error"}}"#;
+        assert!(matches!(
+            refused(hosted, true, false),
+            Error::InvalidCode(_)
+        ));
+        assert!(matches!(
+            refused(hosted, false, true),
+            Error::InvalidCode(_)
+        ));
+
+        // A server that answers a wrong code by asking for one again.
+        let asks_again = r#"{"error":"invalid_grant","TwoFactorProviders2":{"0":null}}"#;
+        assert!(matches!(
+            refused(asks_again, true, false),
+            Error::InvalidCode(_)
+        ));
+        let new_device = r#"{"error":"invalid_grant",
+            "ErrorModel":{"Message":"new device verification required","Object":"error"}}"#;
+        assert!(matches!(
+            refused(new_device, false, true),
+            Error::InvalidCode(_)
+        ));
+
+        // A different question from the one that was answered is still a question.
+        assert!(matches!(
+            refused(asks_again, false, true),
+            Error::TwoFactorRequired(_)
+        ));
+        assert!(matches!(
+            refused(new_device, true, false),
+            Error::DeviceVerificationRequired
+        ));
+
+        // And a server that is in trouble is not a wrong code.
+        assert!(matches!(
+            login_error(StatusCode::BAD_GATEWAY, "<html>oops</html>", true, false),
+            Error::Server(_)
         ));
     }
 

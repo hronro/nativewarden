@@ -1237,6 +1237,12 @@ async fn a_shell_is_asked_for_a_two_step_code_and_can_try_again() {
         .await;
     assert!(view.challenge.is_some());
     assert_eq!(view.screen, Screen::LoggedOut);
+    assert_eq!(
+        view.problem.as_ref().map(|problem| problem.code),
+        Some(ErrorCode::InvalidCode),
+        "{:?}",
+        view.problem
+    );
 
     shell.app.answer_two_factor(
         TwoFactorProvider::Authenticator,

@@ -120,6 +120,10 @@ typedef enum NwProblem {
    * Something went wrong in this program or on this machine.
    */
   NW_PROBLEM_INTERNAL = 15,
+  /**
+   * The server did not accept the two-step login code or the device verification code.
+   */
+  NW_PROBLEM_INVALID_CODE = 16,
 } NwProblem;
 
 /**

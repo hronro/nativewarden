@@ -34,6 +34,11 @@ pub enum Error {
     #[error("the server wants to verify this new device")]
     DeviceVerificationRequired,
 
+    /// The server did not accept the two-step login code, or the code it emailed to verify
+    /// this device. What it said about that comes along.
+    #[error("the code was not accepted: {0}")]
+    InvalidCode(String),
+
     /// The server no longer accepts our session, so the local copy of the vault was removed.
     #[error("the server ended the session; log in again")]
     SessionExpired,
@@ -99,6 +104,8 @@ pub enum ErrorCode {
     TwoFactorRequired,
     /// See [`Error::DeviceVerificationRequired`].
     DeviceVerificationRequired,
+    /// See [`Error::InvalidCode`].
+    InvalidCode,
     /// See [`Error::SessionExpired`].
     SessionExpired,
     /// See [`Error::NotFound`].
@@ -129,6 +136,7 @@ impl Error {
             Error::WrongPassword => ErrorCode::WrongPassword,
             Error::TwoFactorRequired(_) => ErrorCode::TwoFactorRequired,
             Error::DeviceVerificationRequired => ErrorCode::DeviceVerificationRequired,
+            Error::InvalidCode(_) => ErrorCode::InvalidCode,
             Error::SessionExpired => ErrorCode::SessionExpired,
             Error::NotFound(_) => ErrorCode::NotFound,
             Error::Ambiguous { .. } => ErrorCode::Ambiguous,
