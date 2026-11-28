@@ -1,0 +1,20 @@
+[package]
+name = "nw-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# Named after the product so the shells link `libnativewarden.a` (`nativewarden.lib` on
+# Windows) next to `nativewarden.h`.
+name = "nativewarden"
+crate-type = ["staticlib"]
+# A static library has no doctests; this silences cargo's warning about that.
+doctest = false
+
+[dependencies]
+nw-core = { workspace = true }
+
+[dev-dependencies]
+cbindgen = { version = "0.29.4", default-features = false }
