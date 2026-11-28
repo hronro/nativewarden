@@ -1,0 +1,174 @@
+//! The wire protocol between a client and the agent.
+//!
+//! It is newline-delimited JSON over a local socket. When a client connects, the agent sends one
+//! [`Greeting`] line. After that the client sends [`Envelope`] lines and the agent answers each
+//! with one [`Reply`] line, in order. A connection can carry any number of requests.
+//!
+//! The greeting comes first and never changes shape, so a client can always tell which agent it
+//! reached, even one too old or too new to understand its requests.
+
+use nw_core::{
+    Change, Error, ErrorCode, FieldSelector, Item, ItemQuery, ItemSummary, LoginRequest, NewLogin,
+    SavedAttachment, Status, TwoFactorProvider,
+};
+use serde::{Deserialize, Serialize};
+
+/// The version of the request and reply format. An agent refuses envelopes with another number.
+pub const PROTOCOL: u32 = 2;
+
+/// The first line an agent sends on every connection.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Greeting {
+    /// The agent's version of nativewarden.
+    pub version: String,
+    /// The [`PROTOCOL`] the agent speaks.
+    pub protocol: u32,
+    /// The agent's process id, so that a client that cannot talk to it can still stop it.
+    pub pid: u32,
+}
+
+/// One request, wrapped with the protocol version the client speaks.
+#[derive(Serialize, Deserialize)]
+pub struct Envelope {
+    /// The client's [`PROTOCOL`].
+    pub protocol: u32,
+    /// The request itself.
+    pub request: Request,
+}
+
+/// What a client can ask the agent to do. Each maps onto one call of the core.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Request {
+    /// Report the current state.
+    Status,
+    /// Log in. Answered with [`Reply::Status`], or a failure that says which code is needed.
+    Login(LoginRequest),
+    /// Ask the server to email a two-step login code.
+    RequestEmailCode {
+        /// The server's address.
+        server: String,
+        /// The account's email address.
+        email: String,
+        /// The master password.
+        password: String,
+    },
+    /// Unlock the vault with the master password.
+    Unlock {
+        /// The master password.
+        password: String,
+    },
+    /// Forget the keys.
+    Lock,
+    /// Download the vault again.
+    Sync,
+    /// List the outline of every item.
+    List,
+    /// Fetch one whole item.
+    Get(ItemQuery),
+    /// Fetch one value of one item.
+    GetField {
+        /// Which item.
+        query: ItemQuery,
+        /// Which value.
+        field: FieldSelector,
+    },
+    /// Create a login in the user's own vault.
+    CreateLogin(NewLogin),
+    /// Change an item.
+    Edit {
+        /// Which item.
+        query: ItemQuery,
+        /// What to change, in order.
+        changes: Vec<Change>,
+    },
+    /// Move an item to the trash.
+    Trash(ItemQuery),
+    /// Take an item back out of the trash.
+    Restore(ItemQuery),
+    /// Delete an item for good.
+    Delete(ItemQuery),
+    /// Download one of an item's attachments, decrypt it and write it to a file. The agent
+    /// does the writing, so the file's contents never travel over this connection.
+    SaveAttachment {
+        /// Which item.
+        query: ItemQuery,
+        /// The attachment's file name or id.
+        attachment: String,
+        /// An absolute path: the file to write, or a directory to write it into.
+        destination: String,
+        /// Replace a file that is already there.
+        overwrite: bool,
+    },
+    /// Log out and remove the account's local data.
+    Logout,
+    /// Shut the agent down.
+    Stop,
+}
+
+/// The agent's answer to one request.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Reply {
+    /// The request succeeded and has nothing to return.
+    Done,
+    /// The state after the request.
+    Status(Status),
+    /// The outline of every item.
+    Items(Vec<ItemSummary>),
+    /// One decrypted item.
+    Item(Box<Item>),
+    /// One value of one item.
+    Value(String),
+    /// The outline of the item a change was made to.
+    Summary(ItemSummary),
+    /// Where an attachment was saved.
+    Saved(SavedAttachment),
+    /// The request failed.
+    Failure(Failure),
+}
+
+/// Why a request failed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Failure {
+    /// The kind of failure, for the client to branch on.
+    pub code: ErrorCode,
+    /// A sentence for the user.
+    pub message: String,
+    /// For [`ErrorCode::TwoFactorRequired`]: the providers the account has enabled.
+    #[serde(default)]
+    pub two_factor_providers: Vec<TwoFactorProvider>,
+    /// For [`ErrorCode::Ambiguous`]: the items that matched.
+    #[serde(default)]
+    pub candidates: Vec<ItemSummary>,
+}
+
+impl Failure {
+    /// A failure that is not one of the core's.
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            two_factor_providers: Vec::new(),
+            candidates: Vec::new(),
+        }
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        let mut failure = Failure::new(error.code(), error.to_string());
+        match error {
+            Error::TwoFactorRequired(providers) => failure.two_factor_providers = providers,
+            Error::Ambiguous { candidates, .. } => failure.candidates = candidates,
+            _ => {}
+        }
+        failure
+    }
+}
+
+impl From<Failure> for Reply {
+    fn from(failure: Failure) -> Self {
+        Reply::Failure(failure)
+    }
+}

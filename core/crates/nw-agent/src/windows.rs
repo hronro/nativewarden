@@ -1,0 +1,288 @@
+//! The agent's transport on Windows: a named pipe.
+//!
+//! Pipe names are global to the machine, so two things have to be guarded against that a socket
+//! file in a private directory gets for free:
+//!
+//! - **Other users connecting.** The pipe is created with a security descriptor that admits
+//!   only the user running the agent (and the system account).
+//! - **Another user creating the pipe first** and waiting for our client to send it the master
+//!   password. The agent insists on creating the first instance of the name, and the client
+//!   checks that the process at the other end runs as the same user before it sends anything.
+
+use std::{
+    ffi::c_void,
+    fs, io,
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    ptr,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use nw_core::{Core, Paths};
+use tokio::{
+    net::windows::named_pipe::{NamedPipeServer, ServerOptions},
+    sync::Notify,
+};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, ERROR_PIPE_BUSY, HANDLE, LocalFree},
+    Security::{
+        Authorization::{
+            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        },
+        EqualSid, GetTokenInformation, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+        TOKEN_QUERY, TOKEN_USER, TokenUser,
+    },
+    System::{
+        Pipes::GetNamedPipeServerProcessId,
+        Threading::{
+            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+        },
+    },
+};
+
+use crate::server::{Housekeeper, connection};
+
+/// How long a client waits when every instance of the pipe is busy with another client.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Lets the server identify the client but not act as it. Windows names this
+/// `SECURITY_IDENTIFICATION`; the standard library adds the flag that makes it take effect.
+const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
+
+/// The revision of the security descriptor string format, `SDDL_REVISION_1`.
+const SDDL_REVISION: u32 = 1;
+
+/// What a client reads from and writes to: the pipe, opened like a file.
+pub(crate) type Stream = fs::File;
+
+/// Connects to the agent serving `paths`. Fails if none is listening, or if the process that
+/// answers is not running as the current user.
+pub(crate) fn connect(paths: &Paths) -> io::Result<Stream> {
+    let name = paths.pipe_name();
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    let pipe = loop {
+        let opened = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .security_qos_flags(SECURITY_IDENTIFICATION)
+            .open(&name);
+        match opened {
+            Ok(pipe) => break pipe,
+            Err(error)
+                if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error),
+        }
+    };
+
+    let mut server_process = 0u32;
+    // SAFETY: the handle is a pipe we own and the out-pointer is a valid `u32`.
+    let found =
+        unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle() as HANDLE, &mut server_process) };
+    if found == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let same_user = UserSid::of_process_id(server_process)
+        .and_then(|server| Ok(server.equals(&UserSid::current()?)))
+        .unwrap_or(false);
+    if !same_user {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the agent's pipe is being served by another user; refusing to talk to it",
+        ));
+    }
+    Ok(pipe)
+}
+
+/// Listens on the profile's pipe until told to stop. The caller holds the agent lock.
+pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
+    let name = core.paths().pipe_name();
+    let mut security = PipeSecurity::for_current_user()?;
+    // Insisting on the first instance makes this fail if anyone else already owns the name.
+    let mut listener = create_instance(&name, &mut security, true)?;
+
+    let stop = Arc::new(Notify::new());
+    let mut housekeeper = Housekeeper::new();
+
+    loop {
+        let tick = housekeeper.tick(&core);
+        tokio::select! {
+            connected = listener.connect() => {
+                if let Err(error) = connected {
+                    eprintln!("could not accept a connection: {error}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                // Each connection uses up one instance of the pipe, so put a fresh one in place
+                // for the next client before serving this one.
+                let stream = std::mem::replace(
+                    &mut listener,
+                    create_instance(&name, &mut security, false)?,
+                );
+                let core = core.clone();
+                let stop = stop.clone();
+                tokio::spawn(async move {
+                    // A client that goes away mid-request is not worth reporting.
+                    let _ = connection(stream, core, stop).await;
+                });
+            }
+            _ = stop.notified() => break,
+            _ = tokio::signal::ctrl_c() => break,
+            _ = tokio::time::sleep(tick) => {}
+        }
+    }
+    Ok(())
+}
+
+fn create_instance(
+    name: &str,
+    security: &mut PipeSecurity,
+    first: bool,
+) -> io::Result<NamedPipeServer> {
+    let mut options = ServerOptions::new();
+    options
+        .first_pipe_instance(first)
+        .reject_remote_clients(true);
+    let attributes: *mut SECURITY_ATTRIBUTES = &mut security.attributes;
+    // SAFETY: `attributes` points to a valid `SECURITY_ATTRIBUTES` whose security descriptor
+    // stays allocated for as long as `security` lives, which is longer than this call.
+    unsafe { options.create_with_security_attributes_raw(name, attributes.cast::<c_void>()) }
+}
+
+/// Security attributes for a pipe that only the current user and the system may open.
+struct PipeSecurity {
+    descriptor: PSECURITY_DESCRIPTOR,
+    attributes: SECURITY_ATTRIBUTES,
+}
+
+impl PipeSecurity {
+    fn for_current_user() -> io::Result<Self> {
+        let user = UserSid::current()?.to_string()?;
+        // A protected access list (it inherits nothing) with two entries: full access for the
+        // user and for the system account. Everyone else is denied by omission.
+        let description: Vec<u16> = format!("D:P(A;;GA;;;{user})(A;;GA;;;SY)")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        // SAFETY: the string is NUL-terminated UTF-16 and the out-pointer is valid. On success
+        // the descriptor is allocated by the system and freed in `drop`.
+        let converted = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                description.as_ptr(),
+                SDDL_REVISION,
+                &mut descriptor,
+                ptr::null_mut(),
+            )
+        };
+        if converted == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self {
+            descriptor,
+            attributes: SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor,
+                bInheritHandle: 0,
+            },
+        })
+    }
+}
+
+impl Drop for PipeSecurity {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor was allocated by the conversion function above, which documents
+        // `LocalFree` as the way to release it, and it is not used after this.
+        unsafe { LocalFree(self.descriptor) };
+    }
+}
+
+/// The user a process runs as, as the security identifier from its access token.
+struct UserSid {
+    /// A `TOKEN_USER` followed by the identifier it points to. `u64` elements keep it aligned.
+    token_user: Vec<u64>,
+}
+
+impl UserSid {
+    fn current() -> io::Result<Self> {
+        // SAFETY: this returns a pseudo-handle that is always valid and needs no closing.
+        Self::of_process(unsafe { GetCurrentProcess() })
+    }
+
+    fn of_process_id(process_id: u32) -> io::Result<Self> {
+        // SAFETY: plain call; a null result is checked below.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) };
+        if process.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let sid = Self::of_process(process);
+        // SAFETY: the handle was opened above and is not used again.
+        unsafe { CloseHandle(process) };
+        sid
+    }
+
+    fn of_process(process: HANDLE) -> io::Result<Self> {
+        let mut token: HANDLE = ptr::null_mut();
+        // SAFETY: `process` is a valid process handle and the out-pointer is valid.
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        let mut needed = 0u32;
+        // The first call only reports how much room the answer needs; it is expected to fail.
+        // SAFETY: a null buffer of length zero is allowed for exactly this purpose.
+        unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut needed) };
+        let mut token_user = vec![0u64; (needed as usize).div_ceil(size_of::<u64>())];
+        // SAFETY: the buffer is at least `needed` bytes long and suitably aligned.
+        let filled = unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                token_user.as_mut_ptr().cast::<c_void>(),
+                needed,
+                &mut needed,
+            )
+        };
+        let error = io::Error::last_os_error();
+        // SAFETY: the token handle was opened above and is not used again.
+        unsafe { CloseHandle(token) };
+        if filled == 0 || token_user.is_empty() {
+            return Err(error);
+        }
+        Ok(Self { token_user })
+    }
+
+    fn sid(&self) -> PSID {
+        // SAFETY: the buffer was filled by `GetTokenInformation` with a `TOKEN_USER`, whose
+        // identifier pointer refers to memory inside the same buffer.
+        unsafe { (*self.token_user.as_ptr().cast::<TOKEN_USER>()).User.Sid }
+    }
+
+    fn equals(&self, other: &UserSid) -> bool {
+        // SAFETY: both identifiers are valid for as long as their buffers live.
+        unsafe { EqualSid(self.sid(), other.sid()) != 0 }
+    }
+
+    /// The identifier in its text form, such as `S-1-5-21-...`.
+    fn to_string(&self) -> io::Result<String> {
+        let mut text: *mut u16 = ptr::null_mut();
+        // SAFETY: the identifier is valid and the out-pointer is valid.
+        if unsafe { ConvertSidToStringSidW(self.sid(), &mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: on success `text` is a NUL-terminated UTF-16 string allocated by the system.
+        let string = unsafe {
+            let mut length = 0;
+            while *text.add(length) != 0 {
+                length += 1;
+            }
+            String::from_utf16_lossy(std::slice::from_raw_parts(text, length))
+        };
+        // SAFETY: the conversion function documents `LocalFree` as the way to release it.
+        unsafe { LocalFree(text.cast::<c_void>()) };
+        Ok(string)
+    }
+}

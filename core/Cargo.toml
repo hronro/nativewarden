@@ -9,6 +9,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+nw-agent = { path = "crates/nw-agent" }
 nw-core = { path = "crates/nw-core" }
 nw-testkit = { path = "crates/nw-testkit" }
 
