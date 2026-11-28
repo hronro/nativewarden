@@ -109,7 +109,7 @@ pub enum Change {
 /// reads items without one, whereas items with one depend on what the server supports.
 pub(crate) fn new_login(
     new: &NewLogin,
-    crypto: &mut ItemCrypto<'_>,
+    crypto: &ItemCrypto<'_>,
     folder_id: Option<&str>,
     user_id: &str,
 ) -> Result<Value> {
@@ -151,7 +151,7 @@ pub(crate) fn new_login(
 pub(crate) fn edited(
     mut item: Value,
     changes: &[Change],
-    crypto: &mut ItemCrypto<'_>,
+    crypto: &ItemCrypto<'_>,
     folder_id: &dyn Fn(&str) -> Result<String>,
     user_id: &str,
     now: &str,
@@ -181,7 +181,7 @@ pub(crate) fn edited(
 fn apply(
     object: &mut Map<String, Value>,
     change: &Change,
-    crypto: &mut ItemCrypto<'_>,
+    crypto: &ItemCrypto<'_>,
     folder_id: &dyn Fn(&str) -> Result<String>,
     now: &str,
 ) -> Result<()> {
@@ -257,7 +257,7 @@ fn apply(
 fn change_password(
     object: &mut Map<String, Value>,
     new: Option<&str>,
-    crypto: &mut ItemCrypto<'_>,
+    crypto: &ItemCrypto<'_>,
     now: &str,
 ) -> Result<()> {
     let new = new.filter(|password| !password.is_empty());
@@ -311,7 +311,7 @@ fn position(
     list: &[Value],
     key: &str,
     wanted: &str,
-    crypto: &mut ItemCrypto<'_>,
+    crypto: &ItemCrypto<'_>,
 ) -> Result<Option<usize>> {
     for (index, entry) in list.iter().enumerate() {
         let stored = entry.get(key).and_then(Value::as_str);
@@ -325,7 +325,7 @@ fn position(
 /// An address as it is stored, with the checksum that Bitwarden's clients use to check that the
 /// address was not swapped for another: a client that finds the checksum missing or wrong
 /// discards the address.
-fn uri_entry(uri: &str, crypto: &mut ItemCrypto<'_>) -> Result<Value> {
+fn uri_entry(uri: &str, crypto: &ItemCrypto<'_>) -> Result<Value> {
     if uri.trim().is_empty() {
         return Err(Error::InvalidInput("an address cannot be empty".into()));
     }
@@ -337,7 +337,7 @@ fn uri_entry(uri: &str, crypto: &mut ItemCrypto<'_>) -> Result<Value> {
     }))
 }
 
-fn field_entry(field: &FieldInput, crypto: &mut ItemCrypto<'_>) -> Result<Value> {
+fn field_entry(field: &FieldInput, crypto: &ItemCrypto<'_>) -> Result<Value> {
     if field.name.is_empty() {
         return Err(Error::InvalidInput("a field needs a name".into()));
     }
@@ -350,7 +350,7 @@ fn field_entry(field: &FieldInput, crypto: &mut ItemCrypto<'_>) -> Result<Value>
 }
 
 /// Encrypts a value, or gives `null` for a missing or empty one.
-fn optional(value: Option<&str>, crypto: &mut ItemCrypto<'_>) -> Result<Value> {
+fn optional(value: Option<&str>, crypto: &ItemCrypto<'_>) -> Result<Value> {
     match value.filter(|value| !value.is_empty()) {
         Some(value) => Ok(json!(crypto.encrypt(value)?)),
         None => Ok(Value::Null),

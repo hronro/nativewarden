@@ -497,7 +497,7 @@ impl Directory {
         for folder in &data.folders {
             let name = keys
                 .for_item(None, None)
-                .and_then(|mut decryptor| decryptor.optional(folder.name.as_deref()));
+                .and_then(|decryptor| decryptor.optional(folder.name.as_deref()));
             if let Ok(Some(name)) = name {
                 directory.folders.insert(folder.id.clone(), name);
             }
@@ -571,7 +571,7 @@ impl Cipher {
     /// reader that decrypts one field at a time. For the newer format there is no such choice,
     /// because everything is sealed together, so the contents come back already plain.
     fn open<'a>(&'a self, keys: &'a KeyRing) -> Result<(Cow<'a, Contents>, Reader<'a>)> {
-        let mut decryptor = keys.for_item(self.organization()?, self.key.as_deref())?;
+        let decryptor = keys.for_item(self.organization()?, self.key.as_deref())?;
         let Some(sealed) = self.sealed_blob() else {
             return Ok((Cow::Borrowed(&self.contents), Reader::Encrypted(decryptor)));
         };
@@ -737,7 +737,7 @@ impl Cipher {
         if self.attachments.is_empty() {
             return Ok(Vec::new());
         }
-        let mut crypto = self.crypto(keys)?;
+        let crypto = self.crypto(keys)?;
         let mut views = Vec::with_capacity(self.attachments.len());
         for attachment in &self.attachments {
             views.push(AttachmentView {

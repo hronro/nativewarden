@@ -304,9 +304,15 @@ impl Core {
                     .into(),
             )
         })?;
-        let keys = KeyRing::unlock(&master_key, &protected_user_key).map_err(|_| {
-            Error::Crypto("the server accepted the password but its key does not open".into())
-        })?;
+        let keys =
+            KeyRing::unlock(&master_key, &protected_user_key).map_err(|error| match error {
+                // The server has just accepted this password, so it is not the password
+                // that is wrong.
+                Error::WrongPassword => Error::Crypto(
+                    "the server accepted the password but its key does not open".into(),
+                ),
+                other => other,
+            })?;
         let account = Account {
             server: urls,
             email,
@@ -500,8 +506,8 @@ impl Core {
                 Some(name) => Some(unlocked.directory.folder_id(name)?),
                 None => None,
             };
-            let mut crypto = unlocked.keys.for_item(None, None)?;
-            write::new_login(&new, &mut crypto, folder_id.as_deref(), user_id)?
+            let crypto = unlocked.keys.for_item(None, None)?;
+            write::new_login(&new, &crypto, folder_id.as_deref(), user_id)?
         };
         let created = self.authorized(&api, Call::CreateItem(&request)).await?;
         self.sync_with(&api).await?;
@@ -540,10 +546,10 @@ impl Core {
                     "changing an item stored in the newer sealed format".into(),
                 ));
             }
-            let mut crypto = cipher.crypto(&unlocked.keys)?;
+            let crypto = cipher.crypto(&unlocked.keys)?;
             let folder_id = |name: &str| unlocked.directory.folder_id(name);
             let now = iso_timestamp(unix_now());
-            write::edited(current, &changes, &mut crypto, &folder_id, user_id, &now)?
+            write::edited(current, &changes, &crypto, &folder_id, user_id, &now)?
         };
         self.authorized(&api, Call::UpdateItem(id, &request))
             .await?;
@@ -851,14 +857,9 @@ impl Core {
 
 impl State {
     /// What a change to the vault needs: the keys, and the id of the user the change is
-    /// encrypted for. Changes are only made for accounts with the classic kind of key.
+    /// encrypted for.
     fn writable(&self) -> Result<(&Unlocked, &str)> {
         let unlocked = self.unlocked()?;
-        if !unlocked.keys.is_classic() {
-            return Err(Error::Unsupported(
-                "changing the vault of an account that uses the newer encryption".into(),
-            ));
-        }
         let user_id = self
             .vault
             .as_ref()
@@ -1090,12 +1091,12 @@ mod tests {
         tamper(&mut original);
         let cipher: Cipher = serde_json::from_value(original.clone()).unwrap();
         let request = {
-            let mut crypto = cipher.crypto(&keys).unwrap();
+            let crypto = cipher.crypto(&keys).unwrap();
             let folder = |name: &str| Ok(format!("id-of-{name}"));
             write::edited(
                 original.clone(),
                 changes,
-                &mut crypto,
+                &crypto,
                 &folder,
                 "the-user-id",
                 "2026-01-02T03:04:05.000Z",
@@ -1324,17 +1325,42 @@ mod tests {
         ));
     }
 
+    /// Bitwarden's newer encryption is not implemented yet, and an account on it has to be
+    /// told that. The one thing it must not be told is that the password is wrong: the
+    /// password still proves itself to the server exactly as before.
     #[test]
-    fn a_newer_format_account_whose_items_are_sealed_blobs() {
-        check(include_str!(
-            "../tests/vectors/bitwarden/users/v2-pbkdf2-blob.json"
-        ));
-    }
+    fn an_account_on_the_newer_encryption_is_said_to_be_that_and_not_a_wrong_password() {
+        for vector in [
+            include_str!("../tests/vectors/bitwarden/users/v2-pbkdf2-blob.json"),
+            include_str!("../tests/vectors/bitwarden/users/v2-argon2id-blob.json"),
+        ] {
+            let vector: Value = serde_json::from_str(vector).unwrap();
+            let name = vector["name"].as_str().unwrap();
+            let account = &vector["account"];
+            let email = account["email"].as_str().unwrap();
+            let password = account["password"].as_str().unwrap();
+            let wrapped_user_key = vector["unlockMethods"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|method| method.get("masterPasswordUnlock"))
+                .map(|method| &method["master_password_unlock"]["masterKeyWrappedUserKey"])
+                .and_then(Value::as_str)
+                .expect("a master password unlock method");
 
-    #[test]
-    fn a_newer_format_argon2id_account_in_an_organisation() {
-        check(include_str!(
-            "../tests/vectors/bitwarden/users/v2-argon2id-blob.json"
-        ));
+            let master_key = MasterKey::derive(password, email, &kdf(&account["kdf"])).unwrap();
+            assert_eq!(
+                master_key.server_hash(password),
+                vector["masterPasswordAuthenticationHash"].as_str().unwrap(),
+                "{name}: master password hash"
+            );
+            match KeyRing::unlock(&master_key, wrapped_user_key) {
+                Err(Error::Unsupported(what)) => {
+                    assert!(what.contains("newer encryption"), "{name}: {what}");
+                }
+                Err(other) => panic!("{name}: {other}"),
+                Ok(_) => panic!("{name}: this client does not read the newer encryption yet"),
+            }
+        }
     }
 }

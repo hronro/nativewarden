@@ -1705,9 +1705,9 @@ dependencies = [
 name = "nw-core"
 version = "0.1.0"
 dependencies = [
- "bitwarden-crypto",
  "data-encoding",
  "hmac",
+ "nw-crypto",
  "nw-testkit",
  "reqwest",
  "rustls",
