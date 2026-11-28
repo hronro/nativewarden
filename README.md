@@ -230,12 +230,37 @@ cargo rustc -p nw-ffi --release -- --print native-static-libs
 A password manager's cryptography is the part that must not be wrong, so this is what was
 done, and what was not.
 
-`nw-crypto` does not implement a cipher. AES, HMAC, PBKDF2, Argon2, HKDF and RSA come from the
-[RustCrypto](https://github.com/RustCrypto) libraries. What it implements is Bitwarden's
-scheme on top of them: the master key derived from the master password, the user key it
-unwraps, values encrypted with AES-256-CBC and authenticated with HMAC-SHA256, and keys handed
-between accounts with RSA. It was written from the formats as Bitwarden documents them and as
-[rbw](https://github.com/doy/rbw) implements them.
+`nw-crypto` does not implement a cipher. AES, HMAC, PBKDF2, Argon2, HKDF, RSA, AES-GCM and
+XChaCha20-Poly1305 come from the [RustCrypto](https://github.com/RustCrypto) libraries. What
+it implements is Bitwarden's scheme on top of them, of which there are two.
+
+The **classic encryption**, which most accounts use: the master key derived from the master
+password, the user key it unwraps, values encrypted with AES-256-CBC and authenticated with
+HMAC-SHA256, and keys handed between accounts with RSA. This is read and written. It was
+written from the formats as Bitwarden documents them and as [rbw](https://github.com/doy/rbw)
+implements them.
+
+The **newer encryption**, which Bitwarden is moving accounts to: keys and values wrapped in
+[COSE](https://www.rfc-editor.org/rfc/rfc9052) objects that say which key and cipher made
+them and what they hold, encrypted with XChaCha20-Poly1305 or
+[XAES-256-GCM](https://c2sp.org/XAES-256-GCM), and the contents of a vault item sealed as one
+document instead of field by field. This is **read and not written**: such an account can be
+logged in to, searched and read from, and nothing can be added to it or edited in it.
+Signatures, which these accounts also carry, are not checked; reading a vault does not need
+them.
+
+Two things about the newer encryption are different in kind from the rest, and are said here
+rather than left to be found:
+
+- It was not written from an independent description, as the classic part was. Its layout,
+  down to the numbers of the fields and the order of the checks, was learned from Bitwarden's
+  own implementation and its test vectors, and then written anew here: a CBOR and COSE reader
+  of this project's own, in place of the libraries Bitwarden's is built on, and none of its
+  code.
+- One construction is put together here that a library could have supplied. XAES-256-GCM is
+  AES-256-GCM under a key derived for each value; no finished library for it has been
+  released, and it is a dozen lines over AES, which give the answers worked out in its
+  specification.
 
 Where there was a choice, it takes the stricter one:
 
@@ -243,6 +268,11 @@ Where there was a choice, it takes the stricter one:
   authentication code is not read at all. That includes the two obsolete formats that never
   had one: reading them would let whoever stores a vault swap an authenticated value for one
   that is not.
+- A value of the newer encryption is taken for what it says it is: it is only tried with the
+  key it names, a key is only taken out of a value that says it holds one, and what was
+  sealed as one thing does not open as another. In five places this refuses what Bitwarden's
+  own implementation would read and no client writes, such as padding that only looks right
+  from the end; a test keeps the list.
 - A server names the key derivation settings before a client has proved anything to it, so
   settings too weak to be safe are refused.
 - Keys are wiped from memory when they are no longer needed. They are not locked into memory,
@@ -323,9 +353,15 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 - **The Windows and Linux apps.** The macOS app is a first, read-only slice; see
   [the macOS app](#the-macos-app) for what it lacks. Unlocking by Touch ID, Windows Hello and
   the like is not there for any of them.
-- **Accounts that use Bitwarden's newer encryption cannot be opened yet.** Logging in to one
-  says so. So does an account whose key is still in the oldest format, the one without
-  authentication, which Bitwarden's own apps ask to have updated in the web vault.
+- **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
+  reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
+  would mean writing the older format into a vault that has left it. Moving an item to the
+  trash and back encrypts nothing, and is not held back. Reading such an account has been
+  checked against Bitwarden's test vectors and its implementation, and never against a real
+  account of that kind: there was none to try.
+- **An account whose key is still in the oldest format**, the one without authentication,
+  cannot be opened, and logging in to one says so. Bitwarden's own apps ask to have such a
+  key updated in the web vault.
 - **Creating anything but a login**, and creating items in an organisation. Any item can be
   edited or removed. Folders cannot be created yet.
 - **Uploading attachments.** They can be listed and downloaded.
@@ -341,6 +377,12 @@ How far each part has been checked:
 - The cryptography is checked three ways: against answers worked out with Python and OpenSSL,
   against Bitwarden's own implementation in both directions, and by trying to break it with
   altered, truncated and relabelled values.
+- The newer encryption is only read, so there the comparison with Bitwarden's implementation
+  runs one way: what it writes, this client reads, for every kind of key under every other
+  and for sealed items. The other way round it is the tests' own writer that Bitwarden's
+  implementation reads, so that the many values written to be refused are known to be real
+  ones with one thing wrong. Altered values are put to both, and neither reads one the
+  other refuses.
 - Writing is cross-checked with Bitwarden's official command-line client, `bw`: it reads what
   this client creates and edits, and this client reads, downloads from and edits what `bw`
   creates, including items that have a key of their own.
