@@ -4,10 +4,11 @@ An unofficial client for [Bitwarden](https://bitwarden.com) and
 [Vaultwarden](https://github.com/dani-garcia/vaultwarden) that uses each platform's native UI
 toolkit. It is not affiliated with or endorsed by Bitwarden.
 
-What exists today is the core, the command line `nw`, and [the C library](#the-c-library) the
-apps will be built on. `nw` runs on macOS, Linux and Windows and can log in, sync, read a vault
-and make changes to it. The three GUI apps have not been started. See
-[what is missing](#what-is-missing).
+What exists today is the core, the command line `nw`, [the C library](#the-c-library) the apps
+are built on, and a first slice of [the macOS app](#the-macos-app). `nw` runs on macOS, Linux
+and Windows and can log in, sync, read a vault and make changes to it. The macOS app can log
+in, unlock, search and show items, but not change them yet. The Windows and Linux apps have
+not been started. See [what is missing](#what-is-missing).
 
 ## The command line
 
@@ -97,6 +98,34 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
 
 Nothing on disk can be decrypted without the master password, which is never stored.
 
+## The macOS app
+
+Open `macos/Nativewarden.xcodeproj` in Xcode and run it. Besides Xcode 16 or later it needs
+Rust, because building the app builds the core: the first build takes a minute or two for that
+reason, and later ones only as long as what changed.
+
+It is a first slice, and read-only:
+
+- **Logging in**, to Bitwarden's service or a server of your own, with a two-step code from an
+  authenticator app, by email or from a YubiKey when the account asks for one, and with the
+  code a server emails to verify a new device.
+- **Unlocking and locking**, and logging out.
+- **The items**, searched as you type by name, username and address.
+- **One item**, with every field it has. Passwords and other secrets show as dots until you
+  ask to see one, and can be copied without being shown. A copied secret is marked so that
+  clipboard managers leave it alone. Verification codes are shown live with the time each
+  has left.
+- **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
+  either unlocks both, and locking in either locks both.
+
+The app is AppKit, written in Swift, with its interface made in code. It holds no logic: it
+draws what the core's snapshot says and passes on what the user does. What it adds is what
+only a shell can know: the words for things, where the windows are, the clipboard.
+
+Not there yet: changing anything, Touch ID, clearing the clipboard after a while, an icon, and
+a signed build to download. The app is not sandboxed, because it shares its files and its
+socket with `nw`.
+
 ## Layout
 
 ```
@@ -108,7 +137,7 @@ core/                 the Rust workspace (run cargo from here)
     nw-agent/         the local agent and its wire protocol
     nw-ffi/           the C ABI; builds the static library the GUI shells link
     nw-testkit/       test support: creates accounts and items on a test server
-macos/                Swift + AppKit (not started)
+macos/                Swift + AppKit: an Xcode project, and a script that builds the core
 windows/              C++/WinRT + WinUI 3 (not started)
 linux/                Vala + GTK4 (not started)
 cli/                  the `nw` command, a member of the core/ workspace
@@ -200,6 +229,17 @@ cargo build        # everything Rust, including the CLI at target/debug/nw
 cargo test         # needs no server; also fails if the committed C header is stale
 ```
 
+The macOS app has tests of its own, which run inside the app and drive its real window
+without putting it on screen:
+
+```sh
+xcodebuild test -project macos/Nativewarden.xcodeproj -scheme Nativewarden -destination 'platform=macOS'
+macos/live-tests.sh     # the same, plus the whole slice against the test server started above
+```
+
+Set `NW_RENDER_DIR` to a directory for the second and it saves a picture of every screen it
+visits.
+
 The tests include a small shell written in C and another in C++
 (`core/crates/nw-ffi/tests/c`). Both are compiled against the committed header with warnings
 as errors, linked with the static library, and run. That takes the platform's C compiler, which
@@ -223,7 +263,8 @@ independent check on what this client writes. They are skipped when it is not. I
 a data directory of its own, so it does not touch whatever you use `bw` for.
 
 On GitHub, every push to `master` and every pull request runs the formatter, the linter and the
-tests on Linux, macOS and Windows, and the server-backed tests on Linux.
+tests on Linux, macOS and Windows, the server-backed tests on Linux, and the macOS app's own
+tests that need no server.
 
 To try the CLI by hand, `cargo run -p nw-testkit --example seed` creates an account with a few
 sample items on that server and prints its email and master password.
@@ -240,8 +281,9 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 
 ## What is missing
 
-- **The GUI apps**, and with them unlocking by Touch ID, Windows Hello and the like. The
-  library they link is there for a first, read-only slice; see [the C library](#the-c-library).
+- **The Windows and Linux apps.** The macOS app is a first, read-only slice; see
+  [the macOS app](#the-macos-app) for what it lacks. Unlocking by Touch ID, Windows Hello and
+  the like is not there for any of them.
 - **Accounts that use Bitwarden's newer encryption can be read but not changed.** Their items
   are sealed as single blobs; this client opens them but does not yet write them.
 - **Creating anything but a login**, and creating items in an organisation. Any item can be
