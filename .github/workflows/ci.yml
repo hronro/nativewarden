@@ -45,10 +45,13 @@ jobs:
             core/target
           key: cargo-${{ runner.os }}-lint-${{ hashFiles('core/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-lint-
-      # Formatting is the same everywhere, so once is enough.
+      # Formatting is the same everywhere, so once is enough. The program that wraps
+      # Bitwarden's implementation is a workspace of its own, and is checked separately.
       - name: Check formatting
         if: runner.os == 'Linux'
-        run: cargo fmt --all --check
+        run: |
+          cargo fmt --all --check
+          cd reference && cargo fmt --check
       # The linter sees only what it compiles, and the agent and the command line each have
       # code that exists on one platform only.
       - name: Lint
@@ -86,7 +89,8 @@ jobs:
         run: cargo test --workspace --locked
 
       # The rest need a real server, and two of them Bitwarden's own client to check this one
-      # against. Both are easy to have on Linux, so that is where they run.
+      # against. Both are easy to have on Linux, so that is where they run. So do the tests
+      # that hold our cryptography against Bitwarden's implementation, which is built for it.
       - name: Install the official Bitwarden CLI
         if: runner.os == 'Linux'
         run: npm install --global @bitwarden/cli

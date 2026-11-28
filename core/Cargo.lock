@@ -1734,6 +1734,7 @@ dependencies = [
  "hmac",
  "pbkdf2",
  "rsa",
+ "serde_json",
  "sha1",
  "sha2",
  "thiserror",
