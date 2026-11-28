@@ -201,9 +201,7 @@ private final class ItemCellView: NSTableCellView {
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.font = .preferredFont(forTextStyle: .subheadline)
         subtitleLabel.textColor = .secondaryLabelColor
-        star.image = NSImage(
-            systemSymbolName: "star.fill",
-            accessibilityDescription: String(localized: "Favorite"))
+        star.image = Symbol.favorite.image(String(localized: "Favorite"))
         star.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .regular)
         star.contentTintColor = .systemYellow
         star.setContentHuggingPriority(.required, for: .horizontal)

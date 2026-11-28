@@ -133,9 +133,9 @@ final class VaultTests: XCTestCase {
 
         // A verification code is shown as it stands, with how long it has left.
         let shownCode = try XCTUnwrap(stage.text("field.2.value"))
-        XCTAssertNotNil(shownCode.wholeMatch(of: /\d{3} \d{3}/), shownCode)
+        XCTAssertTrue(matches(shownCode, #"\d{3} \d{3}"#), shownCode)
         let countdown = try XCTUnwrap(stage.text("field.2.countdown"))
-        XCTAssertNotNil(countdown.wholeMatch(of: /\d{1,2} s/), countdown)
+        XCTAssertTrue(matches(countdown, #"\d{1,2} s"#), countdown)
         XCTAssertNil(stage.find("field.2.reveal"), "there is nothing to reveal about a code")
 
         // MARK: Copying
@@ -156,7 +156,7 @@ final class VaultTests: XCTestCase {
         XCTAssertTrue(stage.offers(#selector(AppDelegate.copyVerificationCode(_:))))
         stage.delegate.copyVerificationCode(nil)
         let copiedCode = try XCTUnwrap(stage.pasteboard.string(forType: .string))
-        XCTAssertNotNil(copiedCode.wholeMatch(of: /\d{6}/), copiedCode)
+        XCTAssertTrue(matches(copiedCode, #"\d{6}"#), copiedCode)
         stage.delegate.copyUsername(nil)
         XCTAssertEqual(stage.pasteboard.string(forType: .string), "octocat")
 

@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 func makeCore(in test: XCTestCase) throws -> Core {
     let directory = FileManager.default.temporaryDirectory
-        .appending(path: "nativewarden-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        .appendingPathComponent("nativewarden-tests-\(UUID().uuidString)", isDirectory: true)
     test.addTeardownBlock {
         try? FileManager.default.removeItem(at: directory)
     }
@@ -42,6 +42,12 @@ extension XCTestCase {
         if !isDone {
             XCTFail("the core never showed \(what); it shows \(core.snapshot)", file: file, line: line)
         }
+    }
+
+    /// Whether the whole of `text` matches a regular expression. Swift's own `Regex` needs a
+    /// newer system than the oldest the app runs on.
+    func matches(_ text: String, _ pattern: String) -> Bool {
+        text.range(of: "^(?:\(pattern))$", options: .regularExpression) != nil
     }
 
     /// Lets the main run loop turn for a moment, for layout and for work queued on it.
@@ -138,9 +144,9 @@ final class Stage {
         view.layoutSubtreeIfNeeded()
         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: bitmap)
-        let url = URL(filePath: directory).appending(path: "\(name).png")
-        try? FileManager.default.createDirectory(
-            at: URL(filePath: directory), withIntermediateDirectories: true)
+        let folder = URL(fileURLWithPath: directory, isDirectory: true)
+        let url = folder.appendingPathComponent("\(name).png")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
     }
 }

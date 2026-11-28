@@ -162,9 +162,7 @@ final class ItemDetailViewController: NSViewController {
         var views: [NSView] = [icon, text]
         if detail.isFavorite {
             let star = NSImageView()
-            star.image = NSImage(
-                systemSymbolName: "star.fill",
-                accessibilityDescription: String(localized: "Favorite"))
+            star.image = Symbol.favorite.image(String(localized: "Favorite"))
             star.contentTintColor = .systemYellow
             views += [spacer(), star]
         }
@@ -251,7 +249,7 @@ final class ItemDetailViewController: NSViewController {
     static func webAddress(_ text: String) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
-            scheme == "http" || scheme == "https", url.host() != nil
+            scheme == "http" || scheme == "https", url.host != nil
         else { return nil }
         return url
     }
@@ -327,8 +325,6 @@ final class FieldRowView: NSView {
     private var revealButton: NSButton?
     private var copyButton: NSButton?
 
-    private static let copySymbol = "doc.on.doc"
-
     fileprivate init(field: ItemField, index: Int, owner: ItemDetailViewController) {
         self.field = field
         self.index = index
@@ -359,7 +355,7 @@ final class FieldRowView: NSView {
         var buttons: [NSView] = [countdown]
         if field.isConcealed && field.role != .totp {
             let button = NSButton.symbol(
-                "eye", described: String(localized: "Show"), target: self,
+                .show, described: String(localized: "Show"), target: self,
                 action: #selector(toggleReveal))
             button.named("field.\(index).reveal")
             revealButton = button
@@ -367,13 +363,13 @@ final class FieldRowView: NSView {
         }
         if field.role == .uri, field.value.flatMap(ItemDetailViewController.webAddress) != nil {
             let button = NSButton.symbol(
-                "safari", described: String(localized: "Open in Browser"), target: self,
+                .openInBrowser, described: String(localized: "Open in Browser"), target: self,
                 action: #selector(openAddress))
             button.named("field.\(index).open")
             buttons.append(button)
         }
         let copy = NSButton.symbol(
-            Self.copySymbol, described: String(localized: "Copy"), target: self,
+            .copy, described: String(localized: "Copy"), target: self,
             action: #selector(copyValue))
         copy.named("field.\(index).copy")
         copyButton = copy
@@ -420,8 +416,7 @@ final class FieldRowView: NSView {
         valueLabel.isSelectable = isRevealed
         guard let revealButton else { return }
         let description = isRevealed ? String(localized: "Hide") : String(localized: "Show")
-        revealButton.image = NSImage(
-            systemSymbolName: isRevealed ? "eye.slash" : "eye", accessibilityDescription: description)
+        revealButton.image = (isRevealed ? Symbol.hide : Symbol.show).image(description)
         revealButton.toolTip = description
         revealButton.setAccessibilityLabel(description)
     }
@@ -436,12 +431,9 @@ final class FieldRowView: NSView {
     /// Turns the copy button into a tick for a moment.
     fileprivate func confirmCopied() {
         guard let copyButton else { return }
-        copyButton.image = NSImage(
-            systemSymbolName: "checkmark", accessibilityDescription: String(localized: "Copied"))
+        copyButton.image = Symbol.copied.image(String(localized: "Copied"))
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak copyButton] in
-            copyButton?.image = NSImage(
-                systemSymbolName: Self.copySymbol,
-                accessibilityDescription: String(localized: "Copy"))
+            copyButton?.image = Symbol.copy.image(String(localized: "Copy"))
         }
     }
 

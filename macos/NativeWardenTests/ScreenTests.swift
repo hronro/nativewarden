@@ -125,9 +125,39 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(device.instructions.isEmpty)
     }
 
+    func testEverySymbolTheAppDrawsWithExistsOnTheOldestSystemItRunsOn() throws {
+        for symbol in Symbol.allCases {
+            XCTAssertNotNil(symbol.image(""), "\(symbol.rawValue) is not a system symbol")
+        }
+
+        // That says only that this Mac has them. The system also keeps a list of the version
+        // each symbol arrived with, which is the nearest thing to trying the app on an old one.
+        let list = URL(
+            fileURLWithPath:
+                "/System/Library/CoreServices/CoreGlyphs.bundle/Contents/Resources/name_availability.plist"
+        )
+        guard let data = try? Data(contentsOf: list),
+            let contents = try PropertyListSerialization.propertyList(from: data, format: nil)
+                as? [String: Any],
+            let releases = contents["symbols"] as? [String: String],
+            let systems = contents["year_to_release"] as? [String: [String: String]]
+        else {
+            throw XCTSkip("this system does not say when its symbols arrived")
+        }
+        let oldest = try XCTUnwrap(
+            Bundle.main.object(forInfoDictionaryKey: "LSMinimumSystemVersion") as? String)
+        for symbol in Symbol.allCases {
+            let release = try XCTUnwrap(releases[symbol.rawValue], symbol.rawValue)
+            let arrived = try XCTUnwrap(systems[release]?["macOS"], release)
+            XCTAssertNotEqual(
+                arrived.compare(oldest, options: .numeric), .orderedDescending,
+                "\(symbol.rawValue) arrived with macOS \(arrived), and the app runs on \(oldest)")
+        }
+    }
+
     func testOnlyWebAddressesAreOfferedToTheBrowser() {
         let address = ItemDetailViewController.webAddress
-        XCTAssertEqual(address("https://github.com/login")?.host(), "github.com")
+        XCTAssertEqual(address("https://github.com/login")?.host, "github.com")
         XCTAssertEqual(address(" http://example.com ")?.scheme, "http")
         // An item's address is data from the vault, and may name anything.
         XCTAssertNil(address("file:///etc/passwd"))

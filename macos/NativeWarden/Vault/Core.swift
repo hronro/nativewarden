@@ -44,7 +44,7 @@ final class Core {
         var failure: UnsafeMutablePointer<CChar>?
         let app: OpaquePointer?
         if let dataDirectory {
-            app = dataDirectory.path(percentEncoded: false).withCString { path in
+            app = dataDirectory.path.withCString { path in
                 options.data_dir = path
                 return nw_app_new(&options, &failure)
             }

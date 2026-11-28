@@ -42,13 +42,11 @@ extension NSTextField {
 extension NSButton {
     /// A borderless button that shows only a symbol, such as the ones beside a field.
     static func symbol(
-        _ name: String, described description: String, target: AnyObject?, action: Selector
+        _ symbol: Symbol, described description: String, target: AnyObject?, action: Selector
     ) -> NSButton {
-        let image =
-            NSImage(systemSymbolName: name, accessibilityDescription: description) ?? NSImage()
-        let button = NSButton(image: image, target: target, action: action)
+        let button = NSButton(
+            image: symbol.image(description) ?? NSImage(), target: target, action: action)
         button.isBordered = false
-        button.bezelStyle = .accessoryBarAction
         button.toolTip = description
         button.setAccessibilityLabel(description)
         button.contentTintColor = .secondaryLabelColor

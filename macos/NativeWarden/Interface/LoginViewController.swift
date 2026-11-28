@@ -54,7 +54,6 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
 
         serverField.stringValue = Core.defaultServer
         serverField.placeholderString = Core.defaultServer
-        serverField.contentType = .URL
         serverField.delegate = self
         serverField.named("login.server")
         serverWarning.textColor = .systemOrange

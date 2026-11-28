@@ -57,15 +57,15 @@ extension FieldRole {
 }
 
 extension ItemKind {
-    /// The name of the system symbol that stands for this kind of item.
-    var symbolName: String {
+    /// The symbol that stands for this kind of item.
+    private var mark: Symbol {
         switch self {
-        case .login: "key.horizontal"
-        case .secureNote: "note.text"
-        case .card: "creditcard"
-        case .identity: "person.text.rectangle"
-        case .sshKey: "terminal"
-        case .other: "questionmark.square.dashed"
+        case .login: .login
+        case .secureNote: .secureNote
+        case .card: .card
+        case .identity: .identity
+        case .sshKey: .sshKey
+        case .other: .otherItem
         }
     }
 
@@ -82,7 +82,7 @@ extension ItemKind {
 
     /// The symbol for this kind of item, described for VoiceOver by the kind's name.
     var symbol: NSImage? {
-        NSImage(systemSymbolName: symbolName, accessibilityDescription: label)
+        mark.image(label)
     }
 }
 

@@ -13,7 +13,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
             // unlocked vault: unlocking in either unlocks the other.
             start(with: try Core(hostsAgent: true))
             mainWindow?.showWindow(nil)
-            NSApp.activate()
+            if #available(macOS 14.0, *) {
+                NSApp.activate()
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+            }
         } catch {
             let alert = NSAlert()
             alert.alertStyle = .critical

@@ -102,11 +102,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
             return searchItem
         case .sync:
             return button(
-                itemIdentifier, symbol: "arrow.triangle.2.circlepath",
-                label: String(localized: "Sync"), action: #selector(AppDelegate.syncVault(_:)))
+                itemIdentifier, symbol: .sync, label: String(localized: "Sync"),
+                action: #selector(AppDelegate.syncVault(_:)))
         case .lock:
             return button(
-                itemIdentifier, symbol: "lock", label: String(localized: "Lock"),
+                itemIdentifier, symbol: .lock, label: String(localized: "Lock"),
                 action: #selector(AppDelegate.lockVault(_:)))
         default:
             return nil
@@ -116,12 +116,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
     /// A toolbar button. Its action goes up the responder chain to the app delegate, as the
     /// menu command of the same name does, and the app delegate says when it is available.
     private func button(
-        _ identifier: NSToolbarItem.Identifier, symbol: String, label: String, action: Selector
+        _ identifier: NSToolbarItem.Identifier, symbol: Symbol, label: String, action: Selector
     ) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = label
         item.toolTip = label
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.image = symbol.image(label)
         item.isBordered = true
         item.action = action
         return item

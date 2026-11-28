@@ -24,9 +24,7 @@ final class UnlockViewController: NSViewController {
 
     override func loadView() {
         let lock = NSImageView()
-        lock.image = NSImage(
-            systemSymbolName: "lock.fill",
-            accessibilityDescription: String(localized: "Locked"))
+        lock.image = Symbol.locked.image(String(localized: "Locked"))
         lock.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 40, weight: .regular)
         lock.contentTintColor = .secondaryLabelColor
 

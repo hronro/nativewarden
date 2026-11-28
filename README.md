@@ -102,8 +102,8 @@ Nothing on disk can be decrypted without the master password, which is never sto
 
 Open `macos/NativeWarden.xcodeproj` in Xcode and run it. Besides Xcode it needs Rust, because
 building the app builds the core: the first build takes a minute or two for that reason, and
-later ones only as long as what changed. It is built and tested with Xcode 26 and 27, and runs
-on macOS 14 and later.
+later ones only as long as what changed. It is built and tested with Xcode 26 and 27. It is
+built for macOS 12 and later, but has only ever been run on macOS 26 and 27.
 
 It is a first slice, and read-only:
 
