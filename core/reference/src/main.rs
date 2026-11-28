@@ -19,14 +19,60 @@ use std::{
 };
 
 use bitwarden_crypto::{
-    EncString, HashPurpose, Kdf, KeyDecryptable, KeyEncryptable, MasterKey, OctetStreamBytes,
-    Pkcs8PrivateKeyBytes, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm, SpkiPublicKeyBytes,
-    SymmetricCryptoKey, UnsignedSharedKey,
+    EncString, HashPurpose, Kdf, KeyDecryptable, KeyEncryptable, KeyStore, MasterKey,
+    OctetStreamBytes, Pkcs8PrivateKeyBytes, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm,
+    SpkiPublicKeyBytes, SymmetricCryptoKey, SymmetricKeyAlgorithm, UnsignedSharedKey,
+    generate_versioned_sealable, key_slot_ids,
+    safe::{DataEnvelope, DataEnvelopeNamespace, SealableData, SealableVersionedData},
 };
 use data_encoding::BASE64;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 type Answer = Result<Value, String>;
+
+// Wrapping one key with another, and sealing, are only offered on keys that are in a key
+// store, where a key is named by a slot. Nothing here keeps a key past one question, so
+// every key goes into a slot of its own for as long as the question takes.
+key_slot_ids! {
+    #[symmetric]
+    pub enum SymmetricKeyId {
+        User,
+        #[local]
+        Local(LocalId),
+    }
+
+    #[private]
+    pub enum PrivateKeyId {
+        User,
+        #[local]
+        Local(LocalId),
+    }
+
+    #[signing]
+    pub enum SigningKeyId {
+        User,
+        #[local]
+        Local(LocalId),
+    }
+
+    pub KeyIds => SymmetricKeyId, PrivateKeyId, SigningKeyId;
+}
+
+/// The contents of a sealed vault item, as whatever JSON a test cares to seal.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+struct ItemV1(Value);
+
+impl SealableData for ItemV1 {}
+
+// What is sealed carries the version of its layout. This makes the type that writes and
+// reads it: `{"version": "1", "content": …}`.
+generate_versioned_sealable!(
+    Item,
+    DataEnvelopeNamespace::VaultItem,
+    [ItemV1 => "1"]
+);
 
 fn main() {
     let mut output = std::io::stdout().lock();
@@ -130,6 +176,86 @@ fn answer(request: &Value) -> Answer {
                 .decapsulate_key_unsigned(&private)
                 .map_err(said)?;
             Ok(json!({ "key": opened.to_base64().to_string() }))
+        }
+        // A new key of the kind asked for. The last three are the newer encryption's.
+        "make_key" => {
+            let algorithm = match text(request, "kind")? {
+                "classic" => SymmetricKeyAlgorithm::Aes256CbcHmac,
+                "xchacha20-poly1305" => SymmetricKeyAlgorithm::XChaCha20Poly1305,
+                "xaes-256-gcm" => SymmetricKeyAlgorithm::XAes256Gcm,
+                "aes-256-gcm" => SymmetricKeyAlgorithm::Aes256Gcm,
+                other => return Err(format!("there is no kind of key called {other}")),
+            };
+            Ok(json!({ "key": SymmetricCryptoKey::make(algorithm).to_base64().to_string() }))
+        }
+        // Text, which the newer encryption pads and marks as text.
+        "encrypt_text" => {
+            let value = text(request, "text")?
+                .to_owned()
+                .encrypt_with_key(&key(request, "key")?)
+                .map_err(said)?;
+            Ok(json!({ "value": value.to_string() }))
+        }
+        "decrypt_text" => {
+            let text: String = enc_string(request, "value")?
+                .decrypt_with_key(&key(request, "key")?)
+                .map_err(said)?;
+            Ok(json!({ "text": text }))
+        }
+        // One key encrypted with another, as an item's key is with the user key.
+        "wrap_key" => {
+            let store = KeyStore::<KeyIds>::default();
+            let mut keys = store.context_mut();
+            let wrapping = keys.add_local_symmetric_key(key(request, "wrapping")?);
+            let wrapped = keys.add_local_symmetric_key(key(request, "key")?);
+            let value = keys.wrap_symmetric_key(wrapping, wrapped).map_err(said)?;
+            Ok(json!({ "value": value.to_string() }))
+        }
+        "unwrap_key" => {
+            let store = KeyStore::<KeyIds>::default();
+            let mut keys = store.context_mut();
+            let wrapping = keys.add_local_symmetric_key(key(request, "wrapping")?);
+            let unwrapped = keys
+                .unwrap_symmetric_key(wrapping, &enc_string(request, "value")?)
+                .map_err(said)?;
+            let unwrapped = keys.dangerous_get_symmetric_key(unwrapped).map_err(said)?;
+            Ok(json!({ "key": unwrapped.to_base64().to_string() }))
+        }
+        // A user key that already exists, wrapped with the master key.
+        "wrap_user_key" => {
+            let protected = master_key(request)?
+                .encrypt_user_key(&key(request, "user_key")?)
+                .map_err(said)?;
+            Ok(json!({ "protected": protected.to_string() }))
+        }
+        // The contents of a vault item sealed as a whole, with a key made for it that comes
+        // back wrapped with the key given.
+        "seal" => {
+            let store = KeyStore::<KeyIds>::default();
+            let mut keys = store.context_mut();
+            let wrapping = keys.add_local_symmetric_key(key(request, "key")?);
+            let contents = Item::from(ItemV1(request["contents"].clone()));
+            let (sealed, wrapped_key) =
+                DataEnvelope::seal_with_wrapping_key(contents, &wrapping, &mut keys)
+                    .map_err(said)?;
+            Ok(json!({
+                "sealed": String::from(sealed),
+                "wrapped_key": wrapped_key.to_string(),
+            }))
+        }
+        "unseal" => {
+            let store = KeyStore::<KeyIds>::default();
+            let mut keys = store.context_mut();
+            let wrapping = keys.add_local_symmetric_key(key(request, "key")?);
+            let sealed: DataEnvelope = text(request, "sealed")?.parse().map_err(said)?;
+            let Item::ItemV1(ItemV1(contents)) = sealed
+                .unseal_with_wrapping_key(
+                    &wrapping,
+                    &enc_string(request, "wrapped_key")?,
+                    &mut keys,
+                )
+                .map_err(said)?;
+            Ok(json!({ "contents": contents }))
         }
         other => Err(format!("there is no operation called {other}")),
     }
