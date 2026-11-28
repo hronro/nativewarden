@@ -1,3 +1,8 @@
-# The generated C header is compared byte for byte by nw-ffi's header test, so it
-# must not be checked out with CRLF line endings on Windows.
-/core/include/*.h text eol=lf
+# Keep the same bytes in the working tree on every platform. Git on Windows otherwise checks
+# text files out with CRLF line endings, and two things here do not survive that:
+#
+# - The generated C header is compared byte for byte with a freshly generated one. That needs
+#   LF in the header and in cbindgen.toml, whose text for the top of the header is copied
+#   into it line endings and all.
+# - The shell scripts do not run with CRLF.
+* text=auto eol=lf
