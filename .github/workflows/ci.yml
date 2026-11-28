@@ -106,3 +106,28 @@ jobs:
       - name: Show the server's log
         if: failure() && runner.os == 'Linux'
         run: docker logs nw-test-vaultwarden
+
+  macos-app:
+    name: macOS app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      # Xcode builds the core for an explicit target, into a directory of its own, so this
+      # cache is separate from the one the Rust tests fill.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: cargo-${{ runner.os }}-app-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-app-
+      # Builds the app as Xcode does on a developer's Mac, core and all, and runs its tests
+      # inside it. The one test that needs a server skips itself.
+      - name: Build and test
+        working-directory: macos
+        run: xcodebuild test -project Nativewarden.xcodeproj -scheme Nativewarden -destination 'platform=macOS'
