@@ -1,0 +1,25 @@
+[package]
+name = "nw-testkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Test support only: nothing that ships depends on this crate. It talks to a real server the way
+# a full client would, including the write operations nativewarden itself does not have yet.
+
+[dependencies]
+bitwarden-crypto = "4.0.0"
+data-encoding = "2"
+hmac = "0.13"
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring", "pem"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "form", "multipart"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = { workspace = true }
+sha1 = "0.11"
+tokio = { workspace = true, features = ["net", "io-util", "rt"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

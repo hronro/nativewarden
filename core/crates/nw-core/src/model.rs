@@ -1,0 +1,1154 @@
+//! The vault as the server sends it, the decrypted views the shells see, and item lookup.
+
+use std::{borrow::Cow, collections::HashMap};
+
+use serde::{Deserialize, Deserializer, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    crypto::{ItemCrypto, KeyRing},
+    error::{Error, Result},
+    totp,
+};
+
+// ---------------------------------------------------------------------------------------------
+// Wire format: the parts of a sync response that this client reads. Text fields are still
+// encrypted here. Unknown fields are ignored, and the raw response is what gets cached on disk,
+// so nothing the server sent is lost.
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SyncData {
+    pub profile: Profile,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub folders: Vec<Folder>,
+    /// Kept as raw JSON so that one item this client cannot parse does not hide all the others.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub ciphers: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Profile {
+    pub id: Option<String>,
+    pub key: Option<String>,
+    pub private_key: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub organizations: Vec<ProfileOrganization>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProfileOrganization {
+    pub id: String,
+    pub name: Option<String>,
+    pub key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Folder {
+    pub id: String,
+    pub name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Cipher {
+    pub id: String,
+    pub organization_id: Option<String>,
+    pub folder_id: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: u32,
+    /// The item's own key, wrapped with the user or organisation key. Newer clients create one
+    /// per item; older items have none and are encrypted with the user or organisation key.
+    pub key: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub favorite: bool,
+    pub deleted_date: Option<String>,
+    /// In the newer format, the whole of the item's contents sealed as one blob: a string
+    /// holding JSON. Some servers also use this field for an unrelated copy of the fields, as
+    /// an object, which is ignored.
+    pub data: Option<serde_json::Value>,
+    /// Files attached to the item. Their names are encrypted with the item's key in both
+    /// formats; their contents are fetched separately.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub attachments: Vec<Attachment>,
+    /// In the older format, the item's contents, each text field encrypted on its own.
+    #[serde(flatten)]
+    pub contents: Contents,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Attachment {
+    pub id: Option<String>,
+    pub file_name: Option<String>,
+    /// The attachment's own key, wrapped with the item's key. Absent on old attachments.
+    pub key: Option<String>,
+    /// The size in bytes. Servers send it as a string or as a number.
+    pub size: Option<serde_json::Value>,
+}
+
+/// What an item holds. In the older format every text here is an encrypted string and this is
+/// read straight from the item. In the newer format it is what comes out of the sealed blob,
+/// already plain.
+#[derive(Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Contents {
+    pub name: Option<String>,
+    pub notes: Option<String>,
+    pub login: Option<Login>,
+    pub card: Option<Card>,
+    pub identity: Option<Identity>,
+    pub ssh_key: Option<SshKey>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub fields: Vec<Field>,
+}
+
+/// The envelope a newer-format item keeps in its `data` field.
+#[derive(Deserialize)]
+struct SealedBlob {
+    format_version: u32,
+    wrapped_cek: String,
+    envelope: String,
+}
+
+/// The contents of a version 1 blob. The type-specific part is a map tagged with the item type,
+/// for example `{"type": "login", "username": ...}`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BlobV1 {
+    name: Option<String>,
+    notes: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    type_data: serde_json::Map<String, serde_json::Value>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    fields: Vec<Field>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Login {
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub totp: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub uris: Vec<LoginUri>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LoginUri {
+    pub uri: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Card {
+    pub cardholder_name: Option<String>,
+    pub brand: Option<String>,
+    pub number: Option<String>,
+    pub exp_month: Option<String>,
+    pub exp_year: Option<String>,
+    pub code: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Identity {
+    pub title: Option<String>,
+    pub first_name: Option<String>,
+    pub middle_name: Option<String>,
+    pub last_name: Option<String>,
+    pub address1: Option<String>,
+    pub address2: Option<String>,
+    pub address3: Option<String>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub postal_code: Option<String>,
+    pub country: Option<String>,
+    pub company: Option<String>,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub ssn: Option<String>,
+    pub username: Option<String>,
+    pub passport_number: Option<String>,
+    pub license_number: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SshKey {
+    pub private_key: Option<String>,
+    pub public_key: Option<String>,
+    // The older format calls this `keyFingerprint` and the blob calls it `fingerprint`.
+    #[serde(alias = "fingerprint")]
+    pub key_fingerprint: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Field {
+    pub name: Option<String>,
+    pub value: Option<String>,
+    #[serde(rename = "type", default, deserialize_with = "null_as_default")]
+    pub kind: u32,
+}
+
+/// Treats an explicit JSON `null` the same as a missing field.
+fn null_as_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Views: what a shell is given. These are plain data and cross the agent socket as JSON.
+// ---------------------------------------------------------------------------------------------
+
+/// What kind of vault item this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemKind {
+    /// A username and password, usually for a website.
+    Login,
+    /// Free text.
+    SecureNote,
+    /// A payment card.
+    Card,
+    /// Personal details.
+    Identity,
+    /// An SSH key pair.
+    SshKey,
+    /// A type this client does not know.
+    Other,
+}
+
+impl ItemKind {
+    fn from_wire(kind: u32) -> Self {
+        match kind {
+            1 => ItemKind::Login,
+            2 => ItemKind::SecureNote,
+            3 => ItemKind::Card,
+            4 => ItemKind::Identity,
+            5 => ItemKind::SshKey,
+            _ => ItemKind::Other,
+        }
+    }
+}
+
+/// The non-secret outline of an item: enough to list it and to find it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemSummary {
+    /// The item's id on the server.
+    pub id: String,
+    /// The item's name.
+    pub name: String,
+    /// What kind of item it is.
+    #[serde(rename = "type")]
+    pub kind: ItemKind,
+    /// The login's username, for logins that have one.
+    pub username: Option<String>,
+    /// The name of the folder the item is in.
+    pub folder: Option<String>,
+    /// The name of the organisation that owns the item.
+    pub organization: Option<String>,
+    /// The login's addresses.
+    pub uris: Vec<String>,
+    /// Whether the item is marked as a favourite.
+    pub favorite: bool,
+    /// Whether the item is in the trash.
+    pub trashed: bool,
+}
+
+/// A fully decrypted item. It holds secrets, so it deliberately has no `Debug` implementation.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Item {
+    /// The item's id on the server.
+    pub id: String,
+    /// The item's name.
+    pub name: String,
+    /// What kind of item it is.
+    #[serde(rename = "type")]
+    pub kind: ItemKind,
+    /// The name of the folder the item is in.
+    pub folder: Option<String>,
+    /// The name of the organisation that owns the item.
+    pub organization: Option<String>,
+    /// Whether the item is marked as a favourite.
+    pub favorite: bool,
+    /// Whether the item is in the trash.
+    pub trashed: bool,
+    /// The item's notes.
+    pub notes: Option<String>,
+    /// Present for logins.
+    pub login: Option<LoginView>,
+    /// Present for cards.
+    pub card: Option<CardView>,
+    /// Present for identities.
+    pub identity: Option<IdentityView>,
+    /// Present for SSH keys.
+    pub ssh_key: Option<SshKeyView>,
+    /// The item's custom fields, in order.
+    pub fields: Vec<FieldView>,
+    /// The files attached to the item.
+    #[serde(default)]
+    pub attachments: Vec<AttachmentView>,
+}
+
+/// A file attached to an item.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentView {
+    /// The attachment's id on the server.
+    pub id: String,
+    /// The file's name.
+    pub file_name: String,
+    /// The size of the encrypted file in bytes, if the server said.
+    pub size: Option<u64>,
+}
+
+/// The login part of an item.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LoginView {
+    /// The username.
+    pub username: Option<String>,
+    /// The password.
+    pub password: Option<String>,
+    /// The authenticator key as stored: a base32 secret or an `otpauth://` or `steam://` URI.
+    pub totp: Option<String>,
+    /// The addresses the login is for.
+    pub uris: Vec<String>,
+}
+
+/// The card part of an item.
+#[derive(Clone, Serialize, Deserialize)]
+#[allow(missing_docs)]
+pub struct CardView {
+    pub cardholder_name: Option<String>,
+    pub brand: Option<String>,
+    pub number: Option<String>,
+    pub exp_month: Option<String>,
+    pub exp_year: Option<String>,
+    pub code: Option<String>,
+}
+
+/// The identity part of an item.
+#[derive(Clone, Serialize, Deserialize)]
+#[allow(missing_docs)]
+pub struct IdentityView {
+    pub title: Option<String>,
+    pub first_name: Option<String>,
+    pub middle_name: Option<String>,
+    pub last_name: Option<String>,
+    pub address1: Option<String>,
+    pub address2: Option<String>,
+    pub address3: Option<String>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub postal_code: Option<String>,
+    pub country: Option<String>,
+    pub company: Option<String>,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub ssn: Option<String>,
+    pub username: Option<String>,
+    pub passport_number: Option<String>,
+    pub license_number: Option<String>,
+}
+
+/// The SSH key part of an item.
+#[derive(Clone, Serialize, Deserialize)]
+#[allow(missing_docs)]
+pub struct SshKeyView {
+    pub private_key: Option<String>,
+    pub public_key: Option<String>,
+    pub fingerprint: Option<String>,
+}
+
+/// One custom field.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FieldView {
+    /// The field's label.
+    pub name: String,
+    /// The field's value.
+    pub value: Option<String>,
+    /// How the field is meant to be shown.
+    #[serde(rename = "type")]
+    pub kind: FieldKind,
+}
+
+/// How a custom field is meant to be shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    /// Plain text.
+    Text,
+    /// Text that should be concealed.
+    Hidden,
+    /// `true` or `false`.
+    Boolean,
+    /// A reference to one of the item's built-in fields.
+    Linked,
+}
+
+/// A second factor that an account can require at login.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TwoFactorProvider {
+    /// A code from an authenticator app.
+    Authenticator,
+    /// A code sent by email.
+    Email,
+    /// Duo.
+    Duo,
+    /// A YubiKey one-time password.
+    Yubikey,
+    /// Duo, configured by an organisation.
+    OrganizationDuo,
+    /// A passkey or security key.
+    WebAuthn,
+    /// A provider this client does not know, by its number in the protocol.
+    Other(u32),
+}
+
+impl TwoFactorProvider {
+    /// The provider's number in the Bitwarden protocol.
+    pub fn wire_id(self) -> u32 {
+        match self {
+            TwoFactorProvider::Authenticator => 0,
+            TwoFactorProvider::Email => 1,
+            TwoFactorProvider::Duo => 2,
+            TwoFactorProvider::Yubikey => 3,
+            TwoFactorProvider::OrganizationDuo => 6,
+            TwoFactorProvider::WebAuthn => 7,
+            TwoFactorProvider::Other(id) => id,
+        }
+    }
+
+    pub(crate) fn from_wire_id(id: u32) -> Self {
+        match id {
+            0 => TwoFactorProvider::Authenticator,
+            1 => TwoFactorProvider::Email,
+            2 => TwoFactorProvider::Duo,
+            3 => TwoFactorProvider::Yubikey,
+            6 => TwoFactorProvider::OrganizationDuo,
+            7 => TwoFactorProvider::WebAuthn,
+            other => TwoFactorProvider::Other(other),
+        }
+    }
+
+    /// Whether this client can complete a login with this provider. The supported ones are those
+    /// where the user types a code; the others need a browser or a hardware protocol.
+    pub fn is_supported(self) -> bool {
+        matches!(
+            self,
+            TwoFactorProvider::Authenticator
+                | TwoFactorProvider::Email
+                | TwoFactorProvider::Yubikey
+        )
+    }
+}
+
+/// The user's answer to a two-step login challenge.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct TwoFactorAnswer {
+    /// Which provider the code is for.
+    pub provider: TwoFactorProvider,
+    /// The code the user entered.
+    pub code: String,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Decryption
+// ---------------------------------------------------------------------------------------------
+
+/// Names that items refer to by id.
+#[derive(Default)]
+pub(crate) struct Directory {
+    pub folders: HashMap<String, String>,
+    pub organizations: HashMap<String, String>,
+}
+
+impl Directory {
+    /// The id of the folder with exactly this name.
+    pub(crate) fn folder_id(&self, name: &str) -> Result<String> {
+        let mut matching = self
+            .folders
+            .iter()
+            .filter(|(_, folder)| folder.as_str() == name);
+        match (matching.next(), matching.next()) {
+            (Some((id, _)), None) => Ok(id.clone()),
+            (None, _) => Err(Error::NotFound(format!("folder {name}"))),
+            (Some(_), Some(_)) => Err(Error::InvalidInput(format!(
+                "more than one folder is named \"{name}\""
+            ))),
+        }
+    }
+
+    /// Decrypts folder names and collects organisation names. A folder whose name cannot be
+    /// decrypted is left out, which only costs its items their folder label.
+    pub(crate) fn build(data: &SyncData, keys: &KeyRing) -> Self {
+        let mut directory = Directory::default();
+        for folder in &data.folders {
+            let name = keys
+                .for_item(None, None)
+                .and_then(|mut decryptor| decryptor.optional(folder.name.as_deref()));
+            if let Ok(Some(name)) = name {
+                directory.folders.insert(folder.id.clone(), name);
+            }
+        }
+        for organization in &data.profile.organizations {
+            if let Some(name) = &organization.name {
+                directory
+                    .organizations
+                    .insert(organization.id.clone(), name.clone());
+            }
+        }
+        directory
+    }
+}
+
+impl Cipher {
+    fn organization(&self) -> Result<Option<Uuid>> {
+        self.organization_id
+            .as_deref()
+            .map(|id| {
+                Uuid::parse_str(id)
+                    .map_err(|_| Error::Crypto("an item has a malformed organisation id".into()))
+            })
+            .transpose()
+    }
+
+    fn base_summary(&self, name: String, directory: &Directory) -> ItemSummary {
+        ItemSummary {
+            id: self.id.clone(),
+            name,
+            kind: ItemKind::from_wire(self.kind),
+            username: None,
+            folder: self
+                .folder_id
+                .as_ref()
+                .and_then(|id| directory.folders.get(id).cloned()),
+            organization: self
+                .organization_id
+                .as_ref()
+                .and_then(|id| directory.organizations.get(id).cloned()),
+            uris: Vec::new(),
+            favorite: self.favorite,
+            trashed: self.deleted_date.is_some(),
+        }
+    }
+
+    /// The key context for this item's fields: the owner's key, or the item's own key if it
+    /// has one.
+    pub(crate) fn crypto<'a>(&self, keys: &'a KeyRing) -> Result<ItemCrypto<'a>> {
+        keys.for_item(self.organization()?, self.key.as_deref())
+    }
+
+    /// Whether the item is in the newer format, with its contents sealed as one blob.
+    pub(crate) fn is_sealed(&self) -> bool {
+        self.sealed_blob().is_some()
+    }
+
+    /// The sealed blob, if this item is in the newer format.
+    ///
+    /// The `data` field alone does not say. Bitwarden's service also sends a string there for
+    /// items in the older format: a redundant copy of their fields, as JSON. Only a string
+    /// that parses as a blob's envelope is one.
+    fn sealed_blob(&self) -> Option<SealedBlob> {
+        let text = self.data.as_ref()?.as_str()?;
+        serde_json::from_str(text).ok()
+    }
+
+    /// Gets at the item's contents, whichever format it is in.
+    ///
+    /// For the older format this decrypts nothing yet: it returns the encrypted contents and a
+    /// reader that decrypts one field at a time. For the newer format there is no such choice,
+    /// because everything is sealed together, so the contents come back already plain.
+    fn open<'a>(&'a self, keys: &'a KeyRing) -> Result<(Cow<'a, Contents>, Reader<'a>)> {
+        let mut decryptor = keys.for_item(self.organization()?, self.key.as_deref())?;
+        let Some(sealed) = self.sealed_blob() else {
+            return Ok((Cow::Borrowed(&self.contents), Reader::Encrypted(decryptor)));
+        };
+        if sealed.format_version != 1 {
+            return Err(Error::Unsupported(format!(
+                "an item uses blob format {}",
+                sealed.format_version
+            )));
+        }
+        let unreadable =
+            |_| Error::Crypto("an item's sealed contents are not in the expected shape".into());
+        let blob: BlobV1 =
+            serde_json::from_value(decryptor.open_blob(&sealed.wrapped_cek, &sealed.envelope)?)
+                .map_err(unreadable)?;
+
+        let mut contents = Contents {
+            name: blob.name,
+            notes: blob.notes,
+            fields: blob.fields,
+            ..Contents::default()
+        };
+        let kind = blob
+            .type_data
+            .get("type")
+            .and_then(|kind| kind.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let data = serde_json::Value::Object(blob.type_data);
+        match kind.as_str() {
+            "login" => contents.login = Some(serde_json::from_value(data).map_err(unreadable)?),
+            "card" => contents.card = Some(serde_json::from_value(data).map_err(unreadable)?),
+            "identity" => {
+                contents.identity = Some(serde_json::from_value(data).map_err(unreadable)?);
+            }
+            "sshKey" => contents.ssh_key = Some(serde_json::from_value(data).map_err(unreadable)?),
+            // Notes have no type-specific fields, and newer types are shown by name and notes.
+            _ => {}
+        }
+        Ok((Cow::Owned(contents), Reader::Plain))
+    }
+
+    /// Decrypts only what is needed to list and find the item.
+    ///
+    /// For an item in the older format, no secret is decrypted. An item in the newer format is
+    /// sealed as a whole, so it is opened and everything but the outline is dropped again.
+    pub(crate) fn summary(&self, keys: &KeyRing, directory: &Directory) -> Result<ItemSummary> {
+        let (contents, mut reader) = self.open(keys)?;
+        self.summarize(&contents, &mut reader, directory)
+    }
+
+    fn summarize(
+        &self,
+        contents: &Contents,
+        reader: &mut Reader<'_>,
+        directory: &Directory,
+    ) -> Result<ItemSummary> {
+        let name = reader
+            .optional(contents.name.as_deref())?
+            .unwrap_or_default();
+        let mut summary = self.base_summary(name, directory);
+        if let Some(login) = &contents.login {
+            summary.username = reader.optional(login.username.as_deref())?;
+            for uri in &login.uris {
+                if let Some(uri) = reader.optional(uri.uri.as_deref())? {
+                    summary.uris.push(uri);
+                }
+            }
+        }
+        Ok(summary)
+    }
+
+    /// Decrypts the whole item.
+    pub(crate) fn item(&self, keys: &KeyRing, directory: &Directory) -> Result<Item> {
+        let (contents, mut reader) = self.open(keys)?;
+        let summary = self.summarize(&contents, &mut reader, directory)?;
+        let d = &mut reader;
+
+        let login = match &contents.login {
+            Some(login) => Some(LoginView {
+                username: summary.username.clone(),
+                password: d.optional(login.password.as_deref())?,
+                totp: d.optional(login.totp.as_deref())?,
+                uris: summary.uris.clone(),
+            }),
+            None => None,
+        };
+        let card = match &contents.card {
+            Some(card) => Some(CardView {
+                cardholder_name: d.optional(card.cardholder_name.as_deref())?,
+                brand: d.optional(card.brand.as_deref())?,
+                number: d.optional(card.number.as_deref())?,
+                exp_month: d.optional(card.exp_month.as_deref())?,
+                exp_year: d.optional(card.exp_year.as_deref())?,
+                code: d.optional(card.code.as_deref())?,
+            }),
+            None => None,
+        };
+        let identity = match &contents.identity {
+            Some(identity) => Some(IdentityView {
+                title: d.optional(identity.title.as_deref())?,
+                first_name: d.optional(identity.first_name.as_deref())?,
+                middle_name: d.optional(identity.middle_name.as_deref())?,
+                last_name: d.optional(identity.last_name.as_deref())?,
+                address1: d.optional(identity.address1.as_deref())?,
+                address2: d.optional(identity.address2.as_deref())?,
+                address3: d.optional(identity.address3.as_deref())?,
+                city: d.optional(identity.city.as_deref())?,
+                state: d.optional(identity.state.as_deref())?,
+                postal_code: d.optional(identity.postal_code.as_deref())?,
+                country: d.optional(identity.country.as_deref())?,
+                company: d.optional(identity.company.as_deref())?,
+                email: d.optional(identity.email.as_deref())?,
+                phone: d.optional(identity.phone.as_deref())?,
+                ssn: d.optional(identity.ssn.as_deref())?,
+                username: d.optional(identity.username.as_deref())?,
+                passport_number: d.optional(identity.passport_number.as_deref())?,
+                license_number: d.optional(identity.license_number.as_deref())?,
+            }),
+            None => None,
+        };
+        let ssh_key = match &contents.ssh_key {
+            Some(key) => Some(SshKeyView {
+                private_key: d.optional(key.private_key.as_deref())?,
+                public_key: d.optional(key.public_key.as_deref())?,
+                fingerprint: d.optional(key.key_fingerprint.as_deref())?,
+            }),
+            None => None,
+        };
+        let mut fields = Vec::with_capacity(contents.fields.len());
+        for field in &contents.fields {
+            fields.push(FieldView {
+                name: d.optional(field.name.as_deref())?.unwrap_or_default(),
+                value: d.optional(field.value.as_deref())?,
+                kind: match field.kind {
+                    1 => FieldKind::Hidden,
+                    2 => FieldKind::Boolean,
+                    3 => FieldKind::Linked,
+                    _ => FieldKind::Text,
+                },
+            });
+        }
+
+        Ok(Item {
+            id: summary.id,
+            name: summary.name,
+            kind: summary.kind,
+            folder: summary.folder,
+            organization: summary.organization,
+            favorite: summary.favorite,
+            trashed: summary.trashed,
+            notes: d.optional(contents.notes.as_deref())?,
+            login,
+            card,
+            identity,
+            ssh_key,
+            fields,
+            attachments: self.attachment_views(keys)?,
+        })
+    }
+
+    /// The item's attachments with their names decrypted.
+    pub(crate) fn attachment_views(&self, keys: &KeyRing) -> Result<Vec<AttachmentView>> {
+        if self.attachments.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut crypto = self.crypto(keys)?;
+        let mut views = Vec::with_capacity(self.attachments.len());
+        for attachment in &self.attachments {
+            views.push(AttachmentView {
+                id: attachment.id.clone().unwrap_or_default(),
+                file_name: crypto
+                    .optional(attachment.file_name.as_deref())?
+                    .unwrap_or_default(),
+                size: attachment.size.as_ref().and_then(|size| match size {
+                    serde_json::Value::String(text) => text.parse().ok(),
+                    other => other.as_u64(),
+                }),
+            });
+        }
+        Ok(views)
+    }
+
+    /// Finds one attachment by its id or by its exact file name.
+    pub(crate) fn attachment(
+        &self,
+        which: &str,
+        keys: &KeyRing,
+    ) -> Result<(&Attachment, AttachmentView)> {
+        let views = self.attachment_views(keys)?;
+        let by_id = views.iter().position(|view| view.id == which);
+        let named: Vec<usize> = views
+            .iter()
+            .enumerate()
+            .filter(|(_, view)| view.file_name == which)
+            .map(|(index, _)| index)
+            .collect();
+        let index = match (by_id, named.as_slice()) {
+            (Some(index), _) => index,
+            (None, [index]) => *index,
+            (None, []) => return Err(Error::NoSuchField(format!("attachment named \"{which}\""))),
+            (None, _) => {
+                return Err(Error::InvalidInput(format!(
+                    "more than one attachment is named \"{which}\"; use its id"
+                )));
+            }
+        };
+        Ok((&self.attachments[index], views[index].clone()))
+    }
+}
+
+/// Reads the text fields of an item's contents: decrypting each one for the older format, or
+/// passing it through when the contents came out of a blob already plain.
+enum Reader<'a> {
+    Encrypted(ItemCrypto<'a>),
+    Plain,
+}
+
+impl Reader<'_> {
+    /// Reads a field that may be absent. An empty string counts as absent.
+    fn optional(&mut self, value: Option<&str>) -> Result<Option<String>> {
+        match self {
+            Reader::Encrypted(decryptor) => decryptor.optional(value),
+            Reader::Plain => Ok(value.filter(|text| !text.is_empty()).map(str::to_owned)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lookup
+// ---------------------------------------------------------------------------------------------
+
+/// What to look for when a shell asks for one item.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemQuery {
+    /// An item id, an item name, or the host of one of a login's addresses.
+    pub text: String,
+    /// Only consider logins with exactly this username.
+    pub username: Option<String>,
+    /// Only consider items in the folder with exactly this name.
+    pub folder: Option<String>,
+    /// Look among the items in the trash instead of the ones outside it.
+    #[serde(default)]
+    pub in_trash: bool,
+}
+
+/// Finds the one item a query refers to.
+///
+/// A lookup is meant to be safe to script against, so it never guesses: anything short of
+/// exactly one match is an error. The tiers are tried in order and the first one with any match
+/// decides: the item id, then the name compared exactly, then the name ignoring case, then the
+/// host of a login address. Items in the trash are only matched when the query asks for them,
+/// and then nothing else is.
+pub(crate) fn resolve(query: &ItemQuery, summaries: &[ItemSummary]) -> Result<usize> {
+    let text = query.text.trim();
+    if text.is_empty() {
+        return Err(Error::InvalidInput("the item to look for is empty".into()));
+    }
+
+    let candidates: Vec<usize> = summaries
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.trashed == query.in_trash)
+        .filter(|(_, item)| {
+            query
+                .username
+                .as_ref()
+                .is_none_or(|username| item.username.as_ref() == Some(username))
+        })
+        .filter(|(_, item)| {
+            query
+                .folder
+                .as_ref()
+                .is_none_or(|folder| item.folder.as_ref() == Some(folder))
+        })
+        .map(|(index, _)| index)
+        .collect();
+
+    let lowered = text.to_lowercase();
+    let wanted_host = host_of(text);
+    let tiers: [&dyn Fn(&ItemSummary) -> bool; 4] = [
+        &|item| item.id.eq_ignore_ascii_case(text),
+        &|item| item.name == text,
+        &|item| item.name.to_lowercase() == lowered,
+        &|item| {
+            wanted_host.as_ref().is_some_and(|wanted| {
+                item.uris
+                    .iter()
+                    .any(|uri| host_of(uri).as_ref() == Some(wanted))
+            })
+        },
+    ];
+
+    for tier in tiers {
+        let matches: Vec<usize> = candidates
+            .iter()
+            .copied()
+            .filter(|&index| tier(&summaries[index]))
+            .collect();
+        match matches.as_slice() {
+            [] => continue,
+            [only] => return Ok(*only),
+            many => {
+                return Err(Error::Ambiguous {
+                    query: text.to_owned(),
+                    candidates: many.iter().map(|&index| summaries[index].clone()).collect(),
+                });
+            }
+        }
+    }
+    Err(Error::NotFound(text.to_owned()))
+}
+
+/// The lower-cased host of something that looks like a web address, with or without a scheme.
+fn host_of(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.contains(char::is_whitespace) {
+        return None;
+    }
+    let with_scheme = if text.contains("://") {
+        text.to_owned()
+    } else {
+        format!("https://{text}")
+    };
+    let url = reqwest::Url::parse(&with_scheme).ok()?;
+    let host = url.host_str()?.to_lowercase();
+    // A bare word such as an item name parses as a host too; only dotted names and addresses
+    // typed with a scheme count as hosts.
+    (host.contains('.') || text.contains("://")).then_some(host)
+}
+
+/// Which single value of an item a shell wants.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldSelector {
+    /// The login's password.
+    Password,
+    /// The login's username.
+    Username,
+    /// The current code from the login's authenticator key.
+    Totp,
+    /// The login's first address.
+    Uri,
+    /// The item's notes.
+    Notes,
+    /// A custom field, or a built-in field of a card, identity or SSH key, by name.
+    Named(String),
+}
+
+impl FieldSelector {
+    /// Interprets a field name as a user would type it.
+    pub fn parse(name: &str) -> Self {
+        match normalize(name).as_str() {
+            "password" => FieldSelector::Password,
+            "username" => FieldSelector::Username,
+            "totp" | "code" => FieldSelector::Totp,
+            "uri" | "url" => FieldSelector::Uri,
+            "notes" | "note" => FieldSelector::Notes,
+            _ => FieldSelector::Named(name.to_owned()),
+        }
+    }
+}
+
+impl Item {
+    /// Extracts one value. `unix_time` is the moment authenticator codes are computed for.
+    pub fn field(&self, selector: &FieldSelector, unix_time: u64) -> Result<String> {
+        let missing = |what: &str| Error::NoSuchField(what.to_owned());
+        let login = self.login.as_ref();
+        match selector {
+            FieldSelector::Password => login
+                .and_then(|login| login.password.clone())
+                .ok_or_else(|| missing("password")),
+            FieldSelector::Username => login
+                .and_then(|login| login.username.clone())
+                .ok_or_else(|| missing("username")),
+            FieldSelector::Uri => login
+                .and_then(|login| login.uris.first().cloned())
+                .ok_or_else(|| missing("address")),
+            FieldSelector::Notes => self.notes.clone().ok_or_else(|| missing("notes")),
+            FieldSelector::Totp => {
+                let key = login
+                    .and_then(|login| login.totp.as_deref())
+                    .ok_or_else(|| missing("authenticator key"))?;
+                totp::code(key, unix_time)
+            }
+            FieldSelector::Named(name) => self
+                .named_field(name)
+                .ok_or_else(|| Error::NoSuchField(format!("field named \"{name}\""))),
+        }
+    }
+
+    /// Custom fields win over built-in ones, and an exact name wins over a case-insensitive one.
+    fn named_field(&self, name: &str) -> Option<String> {
+        let custom = |matches: &dyn Fn(&str) -> bool| {
+            self.fields
+                .iter()
+                .find(|field| matches(&field.name))
+                .map(|field| field.value.clone().unwrap_or_default())
+        };
+        if let Some(value) = custom(&|candidate| candidate == name) {
+            return Some(value);
+        }
+        let lowered = name.to_lowercase();
+        if let Some(value) = custom(&|candidate| candidate.to_lowercase() == lowered) {
+            return Some(value);
+        }
+
+        let key = normalize(name);
+        if let Some(card) = &self.card {
+            let value = match key.as_str() {
+                "cardholdername" | "cardholder" => &card.cardholder_name,
+                "brand" => &card.brand,
+                "number" => &card.number,
+                "expmonth" => &card.exp_month,
+                "expyear" => &card.exp_year,
+                "code" | "cvv" | "securitycode" => &card.code,
+                _ => &None,
+            };
+            if value.is_some() {
+                return value.clone();
+            }
+        }
+        if let Some(identity) = &self.identity {
+            let value = match key.as_str() {
+                "title" => &identity.title,
+                "firstname" => &identity.first_name,
+                "middlename" => &identity.middle_name,
+                "lastname" => &identity.last_name,
+                "address1" => &identity.address1,
+                "address2" => &identity.address2,
+                "address3" => &identity.address3,
+                "city" => &identity.city,
+                "state" => &identity.state,
+                "postalcode" => &identity.postal_code,
+                "country" => &identity.country,
+                "company" => &identity.company,
+                "email" => &identity.email,
+                "phone" => &identity.phone,
+                "ssn" => &identity.ssn,
+                "identityusername" => &identity.username,
+                "passportnumber" => &identity.passport_number,
+                "licensenumber" => &identity.license_number,
+                _ => &None,
+            };
+            if value.is_some() {
+                return value.clone();
+            }
+        }
+        if let Some(ssh_key) = &self.ssh_key {
+            let value = match key.as_str() {
+                "privatekey" => &ssh_key.private_key,
+                "publickey" => &ssh_key.public_key,
+                "fingerprint" => &ssh_key.fingerprint,
+                _ => &None,
+            };
+            if value.is_some() {
+                return value.clone();
+            }
+        }
+        None
+    }
+}
+
+/// Lower-cases a field name and drops the separators people vary: `exp-month`, `Exp Month` and
+/// `exp_month` all become `expmonth`.
+fn normalize(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '-' | '_' | ' '))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn summary(id: &str, name: &str) -> ItemSummary {
+        ItemSummary {
+            id: id.into(),
+            name: name.into(),
+            kind: ItemKind::Login,
+            username: None,
+            folder: None,
+            organization: None,
+            uris: Vec::new(),
+            favorite: false,
+            trashed: false,
+        }
+    }
+
+    fn query(text: &str) -> ItemQuery {
+        ItemQuery {
+            text: text.into(),
+            ..ItemQuery::default()
+        }
+    }
+
+    #[test]
+    fn an_exact_name_beats_a_case_insensitive_one() {
+        let items = [summary("1", "GitHub"), summary("2", "github")];
+        assert_eq!(resolve(&query("github"), &items).unwrap(), 1);
+        assert_eq!(resolve(&query("GitHub"), &items).unwrap(), 0);
+        // Neither is an exact match for this spelling, so both match ignoring case.
+        assert!(matches!(
+            resolve(&query("GITHUB"), &items),
+            Err(Error::Ambiguous { candidates, .. }) if candidates.len() == 2
+        ));
+    }
+
+    #[test]
+    fn it_never_matches_part_of_a_name() {
+        let items = [summary("1", "GitHub work")];
+        assert!(matches!(
+            resolve(&query("GitHub"), &items),
+            Err(Error::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn filters_narrow_an_ambiguous_name() {
+        let mut work = summary("1", "GitHub");
+        work.username = Some("work@example.com".into());
+        work.folder = Some("Work".into());
+        let mut home = summary("2", "GitHub");
+        home.username = Some("me@example.com".into());
+        let items = [work, home];
+
+        assert!(matches!(
+            resolve(&query("GitHub"), &items),
+            Err(Error::Ambiguous { .. })
+        ));
+        let by_user = ItemQuery {
+            username: Some("me@example.com".into()),
+            ..query("GitHub")
+        };
+        assert_eq!(resolve(&by_user, &items).unwrap(), 1);
+        let by_folder = ItemQuery {
+            folder: Some("Work".into()),
+            ..query("GitHub")
+        };
+        assert_eq!(resolve(&by_folder, &items).unwrap(), 0);
+    }
+
+    #[test]
+    fn an_id_matches_and_trashed_items_do_not() {
+        let mut trashed = summary("aaaa", "Old");
+        trashed.trashed = true;
+        let items = [trashed, summary("bbbb", "New")];
+        assert_eq!(resolve(&query("BBBB"), &items).unwrap(), 1);
+        assert!(matches!(
+            resolve(&query("Old"), &items),
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
+            resolve(&query("aaaa"), &items),
+            Err(Error::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn a_host_matches_a_login_address_when_no_name_does() {
+        let mut item = summary("1", "Code hosting");
+        item.uris = vec!["https://GitHub.com/login".into(), "example.org".into()];
+        let items = [item, summary("2", "Other")];
+        assert_eq!(resolve(&query("github.com"), &items).unwrap(), 0);
+        assert_eq!(resolve(&query("https://github.com/"), &items).unwrap(), 0);
+        assert_eq!(resolve(&query("example.org"), &items).unwrap(), 0);
+        // A subdomain is a different host.
+        assert!(resolve(&query("gist.github.com"), &items).is_err());
+    }
+
+    #[test]
+    fn field_names_are_forgiving_about_case_and_separators() {
+        assert_eq!(FieldSelector::parse("Password"), FieldSelector::Password);
+        assert_eq!(FieldSelector::parse("TOTP"), FieldSelector::Totp);
+        assert_eq!(FieldSelector::parse("url"), FieldSelector::Uri);
+        assert_eq!(
+            FieldSelector::parse("API key"),
+            FieldSelector::Named("API key".into())
+        );
+    }
+}

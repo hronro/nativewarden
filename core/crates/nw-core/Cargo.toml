@@ -1,0 +1,29 @@
+[package]
+name = "nw-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The only crate taken from Bitwarden's SDK. Every use of it is confined to `src/crypto.rs`.
+bitwarden-crypto = "4.0.0"
+data-encoding = "2"
+hmac = "0.13"
+# bitwarden-crypto already pulls in reqwest 0.13 with rustls and no crypto provider.
+# We use the same build and supply the provider (ring) ourselves, so nothing links OpenSSL.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "form", "query"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha1 = "0.11"
+sha2 = "0.11"
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+nw-testkit = { workspace = true }
+serde_json.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

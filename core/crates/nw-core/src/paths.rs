@@ -1,0 +1,138 @@
+//! Where the core keeps its files.
+
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
+
+use crate::error::{Error, Result};
+
+/// The environment variable that moves everything the core stores into one directory. Tests use
+/// it to stay away from the real profile.
+pub const DATA_DIR_VARIABLE: &str = "NW_DATA_DIR";
+
+/// The directories the core uses.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    /// Durable state: the account, the cached vault, settings.
+    pub data_dir: PathBuf,
+    /// State that should not outlive the session: the agent's socket.
+    pub runtime_dir: PathBuf,
+}
+
+impl Paths {
+    /// Uses one directory for everything.
+    pub fn in_dir(dir: impl Into<PathBuf>) -> Self {
+        let dir = dir.into();
+        Self {
+            runtime_dir: dir.clone(),
+            data_dir: dir,
+        }
+    }
+
+    /// The platform's conventional locations, or [`DATA_DIR_VARIABLE`] if it is set.
+    pub fn from_env() -> Result<Self> {
+        if let Some(dir) = env::var_os(DATA_DIR_VARIABLE).filter(|dir| !dir.is_empty()) {
+            return Ok(Self::in_dir(dir));
+        }
+        let home = || {
+            env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .filter(|home| !home.is_empty())
+                .map(PathBuf::from)
+                .ok_or_else(|| Error::Storage("cannot find the home directory".into()))
+        };
+        let set = |name: &str| {
+            env::var_os(name)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
+        const NAME: &str = "nativewarden";
+
+        if cfg!(target_os = "macos") {
+            return Ok(Self::in_dir(
+                home()?.join("Library/Application Support").join(NAME),
+            ));
+        }
+        if cfg!(windows) {
+            let base = match set("LOCALAPPDATA") {
+                Some(dir) => dir,
+                None => home()?.join("AppData").join("Local"),
+            };
+            return Ok(Self::in_dir(base.join(NAME)));
+        }
+        let data_dir = match set("XDG_DATA_HOME") {
+            Some(dir) => dir,
+            None => home()?.join(".local/share"),
+        }
+        .join(NAME);
+        let runtime_dir = match set("XDG_RUNTIME_DIR") {
+            Some(dir) => dir.join(NAME),
+            None => data_dir.clone(),
+        };
+        Ok(Self {
+            data_dir,
+            runtime_dir,
+        })
+    }
+
+    pub(crate) fn account_file(&self) -> PathBuf {
+        self.data_dir.join("account.json")
+    }
+
+    pub(crate) fn vault_file(&self) -> PathBuf {
+        self.data_dir.join("vault.json")
+    }
+
+    pub(crate) fn device_file(&self) -> PathBuf {
+        self.data_dir.join("device-id")
+    }
+
+    pub(crate) fn settings_file(&self) -> PathBuf {
+        self.data_dir.join("settings.json")
+    }
+
+    /// The agent's listening socket, on platforms that have Unix sockets.
+    pub fn socket_file(&self) -> PathBuf {
+        self.runtime_dir.join("agent.sock")
+    }
+
+    /// The name of the agent's pipe on Windows.
+    ///
+    /// Pipe names live in one namespace for the whole machine, so the name is derived from the
+    /// data directory: each profile, and so each user, gets its own.
+    pub fn pipe_name(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let directory = self.data_dir.to_string_lossy().to_lowercase();
+        let digest = Sha256::digest(directory.as_bytes());
+        let tag: String = digest
+            .iter()
+            .take(8)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!(r"\\.\pipe\nativewarden-{tag}")
+    }
+
+    /// The file the agent holds a lock on while it runs, so that only one agent serves a profile.
+    pub fn agent_lock_file(&self) -> PathBuf {
+        self.runtime_dir.join("agent.lock")
+    }
+
+    /// Where a background agent writes its diagnostics.
+    pub fn agent_log_file(&self) -> PathBuf {
+        self.data_dir.join("agent.log")
+    }
+}
+
+/// Creates a directory that only the current user can enter.
+pub fn create_private_dir(dir: &Path) -> Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(dir)
+        .map_err(|error| Error::Storage(format!("cannot create {}: {error}", dir.display())))
+}

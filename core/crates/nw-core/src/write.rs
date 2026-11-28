@@ -1,0 +1,369 @@
+//! Building the requests that change the vault.
+//!
+//! Changing an item means sending the server the whole item again, and whatever is left out is
+//! lost. A client that only knows some of an item's fields would therefore quietly delete the
+//! rest: passkeys, password history, anything a newer client added. So an edit here never
+//! rebuilds an item from this client's own model. It takes the item exactly as the server
+//! described it, replaces only the values being changed, and sends everything else back
+//! untouched, including fields this client has never heard of.
+
+use data_encoding::BASE64;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    crypto::ItemCrypto,
+    error::{Error, Result},
+};
+
+/// How many old passwords an item remembers. This is the limit Bitwarden's clients keep to.
+const MAX_PASSWORD_HISTORY: usize = 5;
+
+/// What a server says about an item that is not part of the item, and that an update must not
+/// carry. `data` is an older, redundant copy of the item's fields: Bitwarden's service sends it
+/// as a string of JSON and Vaultwarden as an object. `attachments` are managed through their
+/// own requests.
+const NOT_PART_OF_AN_UPDATE: &[&str] = &[
+    "id",
+    "object",
+    "revisionDate",
+    "creationDate",
+    "deletedDate",
+    "edit",
+    "viewPassword",
+    "permissions",
+    "organizationUseTotp",
+    "collectionIds",
+    "attachments",
+    "data",
+    "localData",
+];
+
+/// A custom field to add to an item or to change on it.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FieldInput {
+    /// The field's label. An existing field with exactly this label is the one that changes.
+    pub name: String,
+    /// The field's new value.
+    pub value: String,
+    /// Whether the value should be concealed. `None` keeps an existing field as it is and makes
+    /// a new one plain text.
+    pub hidden: Option<bool>,
+}
+
+/// A login to create.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct NewLogin {
+    /// The item's name.
+    pub name: String,
+    /// The username.
+    pub username: Option<String>,
+    /// The password.
+    pub password: Option<String>,
+    /// The authenticator key: a base32 secret or an `otpauth://` URI.
+    pub totp: Option<String>,
+    /// The addresses the login is for.
+    pub uris: Vec<String>,
+    /// The item's notes.
+    pub notes: Option<String>,
+    /// The name of the folder to put the item in. The folder must exist.
+    pub folder: Option<String>,
+    /// Whether to mark the item as a favourite.
+    pub favorite: bool,
+    /// Custom fields.
+    pub fields: Vec<FieldInput>,
+}
+
+/// One change to make to an existing item. A `None` clears the value.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    /// Rename the item.
+    Name(String),
+    /// Set or clear the login's username.
+    Username(Option<String>),
+    /// Set or clear the login's password. The old one goes into the item's password history.
+    Password(Option<String>),
+    /// Set or clear the login's authenticator key.
+    Totp(Option<String>),
+    /// Set or clear the item's notes.
+    Notes(Option<String>),
+    /// Add an address to the login, unless it is already there.
+    AddUri(String),
+    /// Remove an address from the login.
+    RemoveUri(String),
+    /// Move the item to the folder with this name, or out of any folder.
+    Folder(Option<String>),
+    /// Mark or unmark the item as a favourite.
+    Favorite(bool),
+    /// Add a custom field or change the value of an existing one.
+    SetField(FieldInput),
+    /// Remove the custom field with this label.
+    RemoveField(String),
+}
+
+/// Builds the request that creates a login in the user's own vault.
+///
+/// `crypto` must be for the user's key. The item is not given a key of its own: every client
+/// reads items without one, whereas items with one depend on what the server supports.
+pub(crate) fn new_login(
+    new: &NewLogin,
+    crypto: &mut ItemCrypto<'_>,
+    folder_id: Option<&str>,
+    user_id: &str,
+) -> Result<Value> {
+    let name = crypto.encrypt(usable_name(&new.name)?)?;
+    let mut uris = Vec::with_capacity(new.uris.len());
+    for uri in &new.uris {
+        uris.push(uri_entry(uri, crypto)?);
+    }
+    let mut fields = Vec::with_capacity(new.fields.len());
+    for field in &new.fields {
+        fields.push(field_entry(field, crypto)?);
+    }
+    Ok(json!({
+        "type": 1,
+        "name": name,
+        "notes": optional(new.notes.as_deref(), crypto)?,
+        "favorite": new.favorite,
+        "reprompt": 0,
+        "folderId": folder_id,
+        "organizationId": null,
+        "key": null,
+        "encryptedFor": user_id,
+        "login": {
+            "username": optional(new.username.as_deref(), crypto)?,
+            "password": optional(new.password.as_deref(), crypto)?,
+            "totp": optional(new.totp.as_deref(), crypto)?,
+            "uris": uris,
+        },
+        "fields": fields,
+    }))
+}
+
+/// Builds the request that updates an item.
+///
+/// `item` is the item as the server last described it, in the older format where each field is
+/// encrypted on its own, and `crypto` is for that item's key. The caller refuses sealed items.
+/// `folder_id` turns a folder's name into its id. `now` is the current time as the server
+/// writes times.
+pub(crate) fn edited(
+    mut item: Value,
+    changes: &[Change],
+    crypto: &mut ItemCrypto<'_>,
+    folder_id: &dyn Fn(&str) -> Result<String>,
+    user_id: &str,
+    now: &str,
+) -> Result<Value> {
+    let object = item.as_object_mut().ok_or_else(unexpected_shape)?;
+    if object.get("edit") == Some(&Value::Bool(false)) {
+        return Err(Error::InvalidInput(
+            "you do not have permission to change this item".into(),
+        ));
+    }
+
+    for change in changes {
+        apply(object, change, crypto, folder_id, now)?;
+    }
+
+    // The server refuses the update if the item changed since this revision, which is what
+    // stops two clients from silently overwriting each other.
+    let revision = object.get("revisionDate").cloned().unwrap_or(Value::Null);
+    for name in NOT_PART_OF_AN_UPDATE {
+        object.remove(*name);
+    }
+    object.insert("lastKnownRevisionDate".into(), revision);
+    object.insert("encryptedFor".into(), json!(user_id));
+    Ok(item)
+}
+
+fn apply(
+    object: &mut Map<String, Value>,
+    change: &Change,
+    crypto: &mut ItemCrypto<'_>,
+    folder_id: &dyn Fn(&str) -> Result<String>,
+    now: &str,
+) -> Result<()> {
+    match change {
+        Change::Name(name) => {
+            object.insert("name".into(), json!(crypto.encrypt(usable_name(name)?)?));
+        }
+        Change::Notes(notes) => {
+            object.insert("notes".into(), optional(notes.as_deref(), crypto)?);
+        }
+        Change::Favorite(favorite) => {
+            object.insert("favorite".into(), json!(favorite));
+        }
+        Change::Folder(folder) => {
+            let id = match folder {
+                Some(name) => json!(folder_id(name)?),
+                None => Value::Null,
+            };
+            object.insert("folderId".into(), id);
+        }
+        Change::Username(username) => {
+            let value = optional(username.as_deref(), crypto)?;
+            login(object)?.insert("username".into(), value);
+        }
+        Change::Totp(totp) => {
+            let value = optional(totp.as_deref(), crypto)?;
+            login(object)?.insert("totp".into(), value);
+        }
+        Change::Password(password) => change_password(object, password.as_deref(), crypto, now)?,
+        Change::AddUri(uri) => {
+            let uris = list(login(object)?, "uris")?;
+            if position(uris, "uri", uri, crypto)?.is_none() {
+                uris.push(uri_entry(uri, crypto)?);
+            }
+        }
+        Change::RemoveUri(uri) => {
+            let uris = list(login(object)?, "uris")?;
+            match position(uris, "uri", uri, crypto)? {
+                Some(index) => {
+                    uris.remove(index);
+                }
+                None => return Err(Error::NoSuchField(format!("address \"{uri}\""))),
+            }
+        }
+        Change::SetField(field) => {
+            let fields = list(object, "fields")?;
+            match position(fields, "name", &field.name, crypto)? {
+                Some(index) => {
+                    let existing = fields[index].as_object_mut().ok_or_else(unexpected_shape)?;
+                    existing.insert("value".into(), json!(crypto.encrypt(&field.value)?));
+                    if let Some(hidden) = field.hidden {
+                        existing.insert("type".into(), json!(u8::from(hidden)));
+                    }
+                }
+                None => fields.push(field_entry(field, crypto)?),
+            }
+        }
+        Change::RemoveField(name) => {
+            let fields = list(object, "fields")?;
+            match position(fields, "name", name, crypto)? {
+                Some(index) => {
+                    fields.remove(index);
+                }
+                None => return Err(Error::NoSuchField(format!("field named \"{name}\""))),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Replaces the password the way Bitwarden's clients do: the old one moves to the front of the
+/// item's history, which keeps the newest few, and the time of the change is recorded.
+fn change_password(
+    object: &mut Map<String, Value>,
+    new: Option<&str>,
+    crypto: &mut ItemCrypto<'_>,
+    now: &str,
+) -> Result<()> {
+    let new = new.filter(|password| !password.is_empty());
+    let stored = login(object)?
+        .get("password")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let old = crypto.optional(stored.as_str())?;
+    if old.as_deref() == new {
+        return Ok(());
+    }
+
+    let replacement = optional(new, crypto)?;
+    let login = login(object)?;
+    login.insert("password".into(), replacement);
+    login.insert("passwordRevisionDate".into(), json!(now));
+    if old.is_some() {
+        // The old password is already encrypted with this item's key, so it moves as it is.
+        let history = list(object, "passwordHistory")?;
+        history.insert(0, json!({ "password": stored, "lastUsedDate": now }));
+        history.truncate(MAX_PASSWORD_HISTORY);
+    }
+    Ok(())
+}
+
+/// The login part of an item, created if the item is a login that has none yet.
+fn login(object: &mut Map<String, Value>) -> Result<&mut Map<String, Value>> {
+    if object.get("type").and_then(Value::as_u64) != Some(1) {
+        return Err(Error::InvalidInput(
+            "only a login has a username, a password, an authenticator key and addresses".into(),
+        ));
+    }
+    let login = object.entry("login").or_insert(Value::Null);
+    if login.is_null() {
+        *login = json!({});
+    }
+    login.as_object_mut().ok_or_else(unexpected_shape)
+}
+
+/// The list under `name`, created if it is missing or null.
+fn list<'a>(object: &'a mut Map<String, Value>, name: &str) -> Result<&'a mut Vec<Value>> {
+    let list = object.entry(name).or_insert(Value::Null);
+    if list.is_null() {
+        *list = json!([]);
+    }
+    list.as_array_mut().ok_or_else(unexpected_shape)
+}
+
+/// Finds the entry of `list` whose encrypted `key` decrypts to exactly `wanted`.
+fn position(
+    list: &[Value],
+    key: &str,
+    wanted: &str,
+    crypto: &mut ItemCrypto<'_>,
+) -> Result<Option<usize>> {
+    for (index, entry) in list.iter().enumerate() {
+        let stored = entry.get(key).and_then(Value::as_str);
+        if crypto.optional(stored)?.as_deref() == Some(wanted) {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+/// An address as it is stored, with the checksum that Bitwarden's clients use to check that the
+/// address was not swapped for another: a client that finds the checksum missing or wrong
+/// discards the address.
+fn uri_entry(uri: &str, crypto: &mut ItemCrypto<'_>) -> Result<Value> {
+    if uri.trim().is_empty() {
+        return Err(Error::InvalidInput("an address cannot be empty".into()));
+    }
+    let checksum = BASE64.encode(&Sha256::digest(uri.as_bytes()));
+    Ok(json!({
+        "uri": crypto.encrypt(uri)?,
+        "match": null,
+        "uriChecksum": crypto.encrypt(&checksum)?,
+    }))
+}
+
+fn field_entry(field: &FieldInput, crypto: &mut ItemCrypto<'_>) -> Result<Value> {
+    if field.name.is_empty() {
+        return Err(Error::InvalidInput("a field needs a name".into()));
+    }
+    Ok(json!({
+        "type": u8::from(field.hidden.unwrap_or(false)),
+        "name": crypto.encrypt(&field.name)?,
+        "value": crypto.encrypt(&field.value)?,
+        "linkedId": null,
+    }))
+}
+
+/// Encrypts a value, or gives `null` for a missing or empty one.
+fn optional(value: Option<&str>, crypto: &mut ItemCrypto<'_>) -> Result<Value> {
+    match value.filter(|value| !value.is_empty()) {
+        Some(value) => Ok(json!(crypto.encrypt(value)?)),
+        None => Ok(Value::Null),
+    }
+}
+
+fn usable_name(name: &str) -> Result<&str> {
+    if name.trim().is_empty() {
+        return Err(Error::InvalidInput("an item needs a name".into()));
+    }
+    Ok(name)
+}
+
+fn unexpected_shape() -> Error {
+    Error::Server("the server described the item in a shape this client does not expect".into())
+}

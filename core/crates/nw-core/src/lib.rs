@@ -1,0 +1,42 @@
+//! The nativewarden core: everything that is not platform mechanism.
+//!
+//! Protocol, vault model, sync, storage and session state all live here, behind an ordinary Rust
+//! API whose entry point is [`Core`]. This crate knows nothing about the C ABI (`nw-ffi`) or the
+//! local agent protocol (`nw-agent`); both are thin layers over it.
+//!
+//! The module layout mirrors the layers:
+//!
+//! - `api`: the HTTP requests.
+//! - `crypto`: keys and decryption, and the only code that touches `bitwarden-crypto`.
+//! - `model`: the vault's wire format, the decrypted views, and item lookup.
+//! - `store`: the files on disk.
+//! - `write`: building the requests that change the vault.
+//! - `session`: the state machine that ties them together.
+
+#![warn(missing_docs)]
+
+mod api;
+mod crypto;
+mod error;
+mod generator;
+mod model;
+mod paths;
+mod session;
+mod store;
+mod totp;
+mod write;
+
+pub use api::ServerUrls;
+pub use error::{Error, ErrorCode, Result};
+pub use generator::{PasswordOptions, generate_password};
+pub use model::{
+    AttachmentView, CardView, FieldKind, FieldSelector, FieldView, IdentityView, Item, ItemKind,
+    ItemQuery, ItemSummary, LoginView, SshKeyView, TwoFactorAnswer, TwoFactorProvider,
+};
+pub use paths::{DATA_DIR_VARIABLE, Paths, create_private_dir};
+pub use session::{Core, LoginRequest, SavedAttachment, Status, VaultState};
+pub use store::Settings;
+pub use write::{Change, FieldInput, NewLogin};
+
+/// Version of the core, shared by every shell.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
