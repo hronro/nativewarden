@@ -3,3 +3,9 @@
 
 # macOS
 .DS_Store
+
+# Xcode. The project and its shared scheme are committed; what Xcode keeps for each user,
+# and what it builds, is not.
+xcuserdata/
+*.xcuserstate
+/macos/build/

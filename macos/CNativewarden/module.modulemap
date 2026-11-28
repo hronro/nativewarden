@@ -1,0 +1,6 @@
+// Lets Swift `import CNativewarden`: the C interface of the Rust core, as generated into
+// core/include/nativewarden.h. The library itself is built and linked by build-core.sh.
+module CNativewarden {
+    header "../../core/include/nativewarden.h"
+    export *
+}

@@ -4,6 +4,10 @@
 //! ```sh
 //! NW_TEST_SERVER=http://127.0.0.1:8181 cargo run -p nw-testkit --example seed
 //! ```
+//!
+//! With `--two-factor` the account also gets two-step login by authenticator app, and the
+//! output a `code` that completes one login if it is used within half a minute. That is for
+//! tests that cannot work out codes themselves, such as those of the macOS app.
 
 use nw_testkit::{LoginSpec, TestAccount, TestKdf};
 use serde_json::json;
@@ -42,8 +46,20 @@ async fn main() {
         }))
         .await;
 
+    let code = if std::env::args().any(|argument| argument == "--two-factor") {
+        let key = account.enable_authenticator().await;
+        Some(nw_testkit::next_authenticator_code(&key))
+    } else {
+        None
+    };
+
     println!(
         "{}",
-        json!({ "server": account.server, "email": account.email, "password": account.password })
+        json!({
+            "server": account.server,
+            "email": account.email,
+            "password": account.password,
+            "code": code,
+        })
     );
 }
