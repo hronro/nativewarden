@@ -117,14 +117,15 @@ fn keys_wrap_keys() {
     let wrapped = user_key.wrap_key(&item_key).unwrap();
     let unwrapped = user_key.unwrap_key(&wrapped).unwrap();
     assert_eq!(*unwrapped.to_bytes(), *item_key.to_bytes());
-    // A key of Bitwarden's newer kind is wrapped in the same way, but is longer than a key
-    // of this kind can be, having a description of itself around it. It is named for what
-    // it is, so that an account on the newer encryption can be told so.
-    let newer = user_key.encrypt(&[0xA5; 69]).unwrap();
-    assert_eq!(
-        user_key.unwrap_key(&newer).unwrap_err(),
-        Error::NewerEncryption
-    );
+    // A key of one of the newer kinds is wrapped in the same way, and is longer, having a
+    // description of itself around it. What is longer and is no such key is no key at all.
+    for not_a_key in [&[0xA5; 69][..], &[0x01; 65], &[0x00; 128]] {
+        let wrapped = user_key.encrypt(not_a_key).unwrap();
+        assert!(matches!(
+            user_key.unwrap_key(&wrapped),
+            Err(Error::Malformed(_))
+        ));
+    }
     let protected = master_key
         .wrap_user_key(&SymmetricKey::generate().unwrap())
         .unwrap();

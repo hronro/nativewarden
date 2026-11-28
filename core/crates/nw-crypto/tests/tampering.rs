@@ -99,7 +99,7 @@ fn a_value_is_only_read_with_the_key_that_wrote_it() {
     assert_eq!(other.decrypt(&encrypted).unwrap_err(), Error::NotAuthentic);
 
     // The same encryption half with another authentication half is another key.
-    let mut bytes = *key().to_bytes();
+    let mut bytes = key().to_bytes();
     bytes[63] ^= 1;
     let near = SymmetricKey::from_bytes(&bytes).unwrap();
     assert_eq!(near.decrypt(&encrypted).unwrap_err(), Error::NotAuthentic);
@@ -152,11 +152,11 @@ fn types_this_crate_does_not_implement_are_named_not_guessed_at() {
         key.decrypt(&format!("4294967295.{rest}")).unwrap_err(),
         Error::UnsupportedType(u32::MAX)
     );
-    // Bitwarden's newer encryption is said to be that, so that a shell can say so too.
+    // A value of Bitwarden's newer encryption is not one this kind of key made.
     assert_eq!(
         key.decrypt("7.g1gcowEYQAN6ZXhhbXBsZaEFWBgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFggAAAA")
             .unwrap_err(),
-        Error::NewerEncryption
+        Error::WrongKind
     );
     // A value for a private key is not one for a symmetric key.
     assert_eq!(key.decrypt("4.AAAA").unwrap_err(), Error::WrongKind);
@@ -257,7 +257,7 @@ fn files_are_held_to_the_same_rules() {
     };
     assert_eq!(relabelled(0), Error::UnsupportedType(0));
     assert_eq!(relabelled(1), Error::UnsupportedType(1));
-    assert_eq!(relabelled(7), Error::NewerEncryption);
+    assert_eq!(relabelled(7), Error::WrongKind);
     assert_eq!(relabelled(255), Error::UnsupportedType(255));
 
     assert!(matches!(key.decrypt_file(&[]), Err(Error::Malformed(_))));
@@ -282,13 +282,21 @@ fn files_are_held_to_the_same_rules() {
 
 #[test]
 fn key_material_of_another_length_is_not_a_key() {
-    for length in [0, 1, 16, 31, 32, 33, 63, 65, 128] {
+    for length in [0, 1, 16, 31, 32, 33, 63] {
         assert_eq!(
             SymmetricKey::from_bytes(&vec![7; length]).unwrap_err(),
             Error::KeyLength(length)
         );
     }
     assert!(SymmetricKey::from_bytes(&[7; 64]).is_ok());
+    // Anything longer has to be a key of a newer kind, which is more than bytes of the
+    // right number: `tests/newer.rs` has those.
+    for length in [65, 128] {
+        assert!(matches!(
+            SymmetricKey::from_bytes(&vec![7; length]),
+            Err(Error::Malformed(_))
+        ));
+    }
 }
 
 #[test]

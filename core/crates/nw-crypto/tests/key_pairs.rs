@@ -63,8 +63,8 @@ fn the_other_kinds_that_clients_have_written_are_read_too() {
     // The same public key as the RSA library sees it, to make what this crate only reads.
     let public =
         rsa::PublicKey::from_public_key_der(&OURS.public_key().to_spki_der().unwrap()).unwrap();
-    let with_sha256 = BASE64.encode(&public.oaep_encrypt::<Sha256>(&*key.to_bytes()).unwrap());
-    let with_sha1 = BASE64.encode(&public.oaep_encrypt::<Sha1>(&*key.to_bytes()).unwrap());
+    let with_sha256 = BASE64.encode(&public.oaep_encrypt::<Sha256>(&key.to_bytes()).unwrap());
+    let with_sha1 = BASE64.encode(&public.oaep_encrypt::<Sha1>(&key.to_bytes()).unwrap());
 
     for encapsulated in [
         format!("3.{with_sha256}"),
@@ -82,12 +82,17 @@ fn the_other_kinds_that_clients_have_written_are_read_too() {
 fn only_a_whole_key_comes_out() {
     let public =
         rsa::PublicKey::from_public_key_der(&OURS.public_key().to_spki_der().unwrap()).unwrap();
-    for length in [0, 16, 32, 63, 65] {
-        let encapsulated = BASE64.encode(&public.oaep_encrypt::<Sha1>(&vec![7; length]).unwrap());
-        assert_eq!(
-            OURS.unwrap_key(&format!("4.{encapsulated}")).unwrap_err(),
-            Error::KeyLength(length)
-        );
+    let unwrapped = |bytes: &[u8]| {
+        let encapsulated = BASE64.encode(&public.oaep_encrypt::<Sha1>(bytes).unwrap());
+        OURS.unwrap_key(&format!("4.{encapsulated}")).unwrap_err()
+    };
+    for length in [0, 16, 32, 63] {
+        assert_eq!(unwrapped(&vec![7; length]), Error::KeyLength(length));
+    }
+    // What is longer than a key of the classic kind has to be one of a newer kind, which
+    // describes itself, and bytes that describe nothing are not one.
+    for length in [65, 100] {
+        assert!(matches!(unwrapped(&vec![7; length]), Error::Malformed(_)));
     }
 }
 
@@ -101,10 +106,8 @@ fn values_of_the_wrong_kind_are_turned_away() {
         OURS.unwrap_key("4.!!!!"),
         Err(Error::Malformed(_))
     ));
-    assert_eq!(
-        OURS.unwrap_key("7.AAAA").unwrap_err(),
-        Error::NewerEncryption
-    );
+    // Nor is a value of the newer encryption, which is always symmetric.
+    assert_eq!(OURS.unwrap_key("7.AAAA").unwrap_err(), Error::WrongKind);
     assert_eq!(
         OURS.unwrap_key("9.AAAA").unwrap_err(),
         Error::UnsupportedType(9)

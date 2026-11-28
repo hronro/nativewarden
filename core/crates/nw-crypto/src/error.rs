@@ -5,20 +5,32 @@ pub enum Error {
     #[error("the encrypted value is malformed: {0}")]
     Malformed(&'static str),
 
-    /// The value uses Bitwarden's newer encryption (encryption type 7), which this crate does
-    /// not implement yet.
-    #[error("the value uses Bitwarden's newer encryption, which is not supported yet")]
-    NewerEncryption,
+    /// The value or the key names a cipher this crate does not have, by the number COSE
+    /// knows it under.
+    #[error("cipher {0} is not one this crate decrypts with")]
+    UnsupportedAlgorithm(i64),
 
     /// The value uses an encryption type that is obsolete or unknown. The obsolete ones carry
     /// no authentication code, and are refused for that reason rather than for want of code.
     #[error("encryption type {0} is obsolete or unknown, and is not accepted")]
     UnsupportedType(u32),
 
-    /// A symmetric value was given where one encrypted to a public key was expected, or the
-    /// other way round.
+    /// The value is not of a kind that this key, or this operation, reads: a value encrypted
+    /// to a public key where a symmetric one was expected, a value of the newer encryption
+    /// under a key of the classic kind, a value that holds text where a key was asked for,
+    /// data sealed as one thing where another was asked for, and each of those the other way
+    /// round.
     #[error("the value is not of the kind this key decrypts")]
     WrongKind,
+
+    /// The value names the key it was encrypted with, and it is not this one.
+    #[error("the value was encrypted with another key")]
+    WrongKey,
+
+    /// The key is of one of the newer kinds, which this crate reads with and does not write
+    /// with.
+    #[error("this crate does not encrypt with keys of the newer kinds")]
+    ReadOnlyKey,
 
     /// The authentication code does not match: the value was altered, or the key is not the
     /// one it was encrypted with. Nothing is decrypted in that case.

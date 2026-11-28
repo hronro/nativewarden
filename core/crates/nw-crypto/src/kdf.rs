@@ -150,7 +150,7 @@ impl MasterKey {
         expander
             .expand(b"enc", encryption)
             .and_then(|()| expander.expand(b"mac", authentication))
-            .map_err(|_| Error::KeyLength(SymmetricKey::LENGTH))?;
+            .map_err(|_| Error::KeyLength(SymmetricKey::CLASSIC_LENGTH))?;
         SymmetricKey::from_bytes(&*bytes)
     }
 }

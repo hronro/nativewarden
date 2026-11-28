@@ -98,7 +98,7 @@ impl PublicKey {
     /// every client writes and reads for this.
     pub fn wrap_key(&self, key: &SymmetricKey) -> Result<String, Error> {
         self.0
-            .oaep_encrypt::<Sha1>(&*key.to_bytes())
+            .oaep_encrypt::<Sha1>(&key.to_bytes())
             .map(|data| format::encapsulated_to_text(&data))
             .map_err(|_| Error::Random)
     }

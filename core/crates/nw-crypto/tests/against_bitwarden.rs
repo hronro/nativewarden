@@ -151,7 +151,7 @@ fn from_b64(text: &str) -> Vec<u8> {
 }
 
 fn key_text(key: &SymmetricKey) -> String {
-    b64(&*key.to_bytes())
+    b64(&key.to_bytes())
 }
 
 fn kdf_json(kdf: &Kdf) -> Value {

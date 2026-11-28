@@ -529,6 +529,9 @@ impl Core {
         if changes.is_empty() {
             return Err(Error::InvalidInput("nothing to change".into()));
         }
+        // Whether this account's vault is one this client changes at all is known without
+        // asking the server anything.
+        self.state().unlocked()?.keys.check_writable()?;
         let _network = self.network.lock().await;
         let api = self.api(self.account()?.server)?;
         let id = self.id_of(query)?;
@@ -857,9 +860,10 @@ impl Core {
 
 impl State {
     /// What a change to the vault needs: the keys, and the id of the user the change is
-    /// encrypted for.
+    /// encrypted for. Changes are only made for accounts whose encryption this client writes.
     fn writable(&self) -> Result<(&Unlocked, &str)> {
         let unlocked = self.unlocked()?;
+        unlocked.keys.check_writable()?;
         let user_id = self
             .vault
             .as_ref()
@@ -1325,42 +1329,72 @@ mod tests {
         ));
     }
 
-    /// Bitwarden's newer encryption is not implemented yet, and an account on it has to be
-    /// told that. The one thing it must not be told is that the password is wrong: the
-    /// password still proves itself to the server exactly as before.
     #[test]
-    fn an_account_on_the_newer_encryption_is_said_to_be_that_and_not_a_wrong_password() {
+    fn a_newer_format_account_whose_items_are_sealed_blobs() {
+        check(include_str!(
+            "../tests/vectors/bitwarden/users/v2-pbkdf2-blob.json"
+        ));
+    }
+
+    #[test]
+    fn a_newer_format_argon2id_account_in_an_organisation() {
+        check(include_str!(
+            "../tests/vectors/bitwarden/users/v2-argon2id-blob.json"
+        ));
+    }
+
+    /// The keys of the account a vector describes.
+    fn keys_of(vector: &str) -> KeyRing {
+        let vector: Value = serde_json::from_str(vector).unwrap();
+        let account = &vector["account"];
+        let wrapped_user_key = vector["unlockMethods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|method| method.get("masterPasswordUnlock"))
+            .map(|method| &method["master_password_unlock"]["masterKeyWrappedUserKey"])
+            .and_then(Value::as_str)
+            .expect("a master password unlock method");
+        let master_key = MasterKey::derive(
+            account["password"].as_str().unwrap(),
+            account["email"].as_str().unwrap(),
+            &kdf(&account["kdf"]),
+        )
+        .unwrap();
+        KeyRing::unlock(&master_key, wrapped_user_key).unwrap()
+    }
+
+    /// An account on Bitwarden's newer encryption is read. Nothing in it is changed, because
+    /// this client would have to write the older format into a vault that has left it.
+    #[test]
+    fn an_account_on_the_newer_encryption_is_read_and_not_written() {
+        let classic = keys_of(include_str!(
+            "../tests/vectors/bitwarden/users/v1-pbkdf2-password.json"
+        ));
+        assert!(classic.check_writable().is_ok());
+        assert!(classic.for_item(None, None).unwrap().encrypt("x").is_ok());
+
         for vector in [
             include_str!("../tests/vectors/bitwarden/users/v2-pbkdf2-blob.json"),
             include_str!("../tests/vectors/bitwarden/users/v2-argon2id-blob.json"),
         ] {
-            let vector: Value = serde_json::from_str(vector).unwrap();
-            let name = vector["name"].as_str().unwrap();
-            let account = &vector["account"];
-            let email = account["email"].as_str().unwrap();
-            let password = account["password"].as_str().unwrap();
-            let wrapped_user_key = vector["unlockMethods"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find_map(|method| method.get("masterPasswordUnlock"))
-                .map(|method| &method["master_password_unlock"]["masterKeyWrappedUserKey"])
-                .and_then(Value::as_str)
-                .expect("a master password unlock method");
-
-            let master_key = MasterKey::derive(password, email, &kdf(&account["kdf"])).unwrap();
-            assert_eq!(
-                master_key.server_hash(password),
-                vector["masterPasswordAuthenticationHash"].as_str().unwrap(),
-                "{name}: master password hash"
-            );
-            match KeyRing::unlock(&master_key, wrapped_user_key) {
+            let keys = keys_of(vector);
+            let refused = |result: Result<()>| match result {
                 Err(Error::Unsupported(what)) => {
-                    assert!(what.contains("newer encryption"), "{name}: {what}");
+                    assert!(what.contains("newer encryption"), "{what}");
                 }
-                Err(other) => panic!("{name}: {other}"),
-                Ok(_) => panic!("{name}: this client does not read the newer encryption yet"),
-            }
+                Err(other) => panic!("refused for another reason: {other}"),
+                Ok(()) => panic!("an account that is only read was written to"),
+            };
+            refused(keys.check_writable());
+            // Should anything get past that, there is still no encrypting with the key.
+            let crypto = keys.for_item(None, None).unwrap();
+            refused(crypto.encrypt("x").map(drop));
+            let new = NewLogin {
+                name: "New".into(),
+                ..NewLogin::default()
+            };
+            refused(write::new_login(&new, &crypto, None, "user").map(drop));
         }
     }
 }

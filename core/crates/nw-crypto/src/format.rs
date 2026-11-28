@@ -16,7 +16,7 @@ const RSA_OAEP_SHA256_HMAC: u32 = 5;
 /// RSA-OAEP with SHA-1, and the same followed by a code nobody checks any more.
 const RSA_OAEP_SHA1: u32 = 4;
 const RSA_OAEP_SHA1_HMAC: u32 = 6;
-/// A COSE object: Bitwarden's newer encryption.
+/// A COSE object: Bitwarden's newer encryption. What is in it is the `cose` module's to read.
 const COSE: u32 = 7;
 
 pub(crate) const IV_LENGTH: usize = 16;
@@ -47,6 +47,14 @@ pub(crate) struct Encapsulated {
 pub(crate) enum Parsed {
     Sealed(Sealed),
     Encapsulated(Encapsulated),
+    /// A value of the newer encryption, still as the bytes of its COSE object.
+    Cose(Vec<u8>),
+}
+
+/// An encrypted file, taken apart.
+pub(crate) enum Stored {
+    Sealed(Sealed),
+    Cose(Vec<u8>),
 }
 
 /// Takes a text value apart. Nothing is decrypted or checked against a key here.
@@ -94,7 +102,33 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, Error> {
             };
             Ok(Parsed::Encapsulated(Encapsulated { hash, data }))
         }
-        COSE => Err(Error::NewerEncryption),
+        COSE => {
+            if parts.contains('|') {
+                return Err(Error::Malformed(
+                    "a value of the newer encryption has one part",
+                ));
+            }
+            Ok(Parsed::Cose(decode(parts)?))
+        }
+        other => Err(Error::UnsupportedType(other)),
+    }
+}
+
+/// Takes a file's bytes apart: the type in the first byte, and the value after it.
+pub(crate) fn parse_buffer(buffer: &[u8]) -> Result<Stored, Error> {
+    let (&kind, rest) = buffer
+        .split_first()
+        .ok_or(Error::Malformed("the file is empty"))?;
+    match u32::from(kind) {
+        AES_CBC_HMAC => {
+            if rest.len() < IV_LENGTH + MAC_LENGTH {
+                return Err(Error::Malformed("the file is cut short"));
+            }
+            let (iv, rest) = rest.split_at(IV_LENGTH);
+            let (mac, data) = rest.split_at(MAC_LENGTH);
+            Sealed::from_parts(iv, mac, data.to_vec()).map(Stored::Sealed)
+        }
+        COSE => Ok(Stored::Cose(rest.to_vec())),
         other => Err(Error::UnsupportedType(other)),
     }
 }
@@ -134,24 +168,6 @@ impl Sealed {
         buffer.extend_from_slice(&self.data);
         buffer
     }
-
-    /// Takes a file's bytes apart.
-    pub(crate) fn from_buffer(buffer: &[u8]) -> Result<Self, Error> {
-        let (&kind, rest) = buffer
-            .split_first()
-            .ok_or(Error::Malformed("the file is empty"))?;
-        match u32::from(kind) {
-            AES_CBC_HMAC => {}
-            COSE => return Err(Error::NewerEncryption),
-            other => return Err(Error::UnsupportedType(other)),
-        }
-        if rest.len() < IV_LENGTH + MAC_LENGTH {
-            return Err(Error::Malformed("the file is cut short"));
-        }
-        let (iv, rest) = rest.split_at(IV_LENGTH);
-        let (mac, data) = rest.split_at(MAC_LENGTH);
-        Self::from_parts(iv, mac, data.to_vec())
-    }
 }
 
 /// A value encrypted to a public key with RSA-OAEP and SHA-1, as text. That is the kind every
@@ -160,7 +176,9 @@ pub(crate) fn encapsulated_to_text(data: &[u8]) -> String {
     format!("{RSA_OAEP_SHA1}.{}", BASE64.encode(data))
 }
 
-fn decode(part: &str) -> Result<Vec<u8>, Error> {
+/// Reads base64 as it is written by every client: the standard alphabet, padded, and
+/// nothing else.
+pub(crate) fn decode(part: &str) -> Result<Vec<u8>, Error> {
     BASE64
         .decode(part.as_bytes())
         .map_err(|_| Error::Malformed("a part is not base64"))

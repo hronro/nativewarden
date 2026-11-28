@@ -8,9 +8,11 @@ publish.workspace = true
 [dependencies]
 # The primitives. Nothing here invents or implements a cipher: this crate only puts these
 # together the way Bitwarden's formats say to.
-aes = "0.9"
+aes = { version = "0.9", features = ["zeroize"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 cbc = { version = "0.2", features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 data-encoding = "2"
 getrandom = { version = "0.4", features = ["sys_rng"] }
 hkdf = "0.13"
@@ -24,7 +26,12 @@ zeroize = "1"
 
 [dev-dependencies]
 # The tests reach under this crate to the same primitives, to make values of kinds it only
-# reads and to take values apart in ways it will not.
+# reads and to take values apart in ways it will not. `cmac` is there to derive the keys of
+# XAES-256-GCM a second way, by the definition, next to the shortcut the crate takes.
+aes = "0.9"
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+cmac = "0.8"
 data-encoding = "2"
 getrandom = { version = "0.4", features = ["sys_rng"] }
 rsa = "0.10"

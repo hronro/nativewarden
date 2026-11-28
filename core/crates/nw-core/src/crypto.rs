@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, PoisonError, RwLock},
 };
 
-use nw_crypto::{Kdf, PrivateKey, SymmetricKey};
+use nw_crypto::{Kdf, PrivateKey, SealedAs, SymmetricKey, cbor};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -89,34 +89,51 @@ pub(crate) struct KeyRing {
 impl KeyRing {
     /// Unwraps the user key with the master key. A wrong master password fails here, with
     /// [`Error::WrongPassword`], because the wrapped key is authenticated.
+    ///
+    /// The user key can be of the classic kind or of one of the kinds Bitwarden's newer
+    /// encryption uses. Either way it is kept under the master key in the same way.
     pub(crate) fn unlock(master_key: &MasterKey, protected_user_key: &str) -> Result<Self> {
-        let user =
-            master_key
-                .0
-                .unwrap_user_key(protected_user_key)
-                .map_err(|error| match error {
-                    nw_crypto::Error::NotAuthentic => Error::WrongPassword,
-                    nw_crypto::Error::NewerEncryption => Error::Unsupported(
-                        "this account uses Bitwarden's newer encryption, which this client cannot \
-                     read yet"
+        let user = master_key
+            .0
+            .unwrap_user_key(protected_user_key)
+            .map_err(|error| match error {
+                nw_crypto::Error::NotAuthentic => Error::WrongPassword,
+                // Half a key, with nothing to authenticate with, or a value of a kind that
+                // never carried an authentication code.
+                nw_crypto::Error::KeyLength(32) | nw_crypto::Error::UnsupportedType(_) => {
+                    Error::Unsupported(
+                        "this account's key is still in an old format that carries no                          authentication; logging in to the web vault once brings it up to date"
                             .into(),
-                    ),
-                    // Half a key, with nothing to authenticate with, or a value of a kind
-                    // that never carried an authentication code.
-                    nw_crypto::Error::KeyLength(32) | nw_crypto::Error::UnsupportedType(_) => {
-                        Error::Unsupported(
-                            "this account's key is still in an old format that carries no \
-                     authentication; logging in to the web vault once brings it up to date"
-                                .into(),
-                        )
-                    }
-                    other => Error::Crypto(format!("could not decrypt the user key: {other}")),
-                })?;
+                    )
+                }
+                nw_crypto::Error::UnsupportedAlgorithm(_) => Error::Unsupported(format!(
+                    "this account's key is for a cipher this client does not have yet: {error}"
+                )),
+                other => Error::Crypto(format!("could not decrypt the user key: {other}")),
+            })?;
         Ok(Self {
             user: Arc::new(user),
             private: RwLock::default(),
             organizations: RwLock::default(),
         })
+    }
+
+    /// Refuses, for an account whose vault this client reads and does not change.
+    ///
+    /// That is an account on Bitwarden's newer encryption. Its keys are of kinds that are
+    /// only read with here, and its items are sealed as a whole, which is not written here
+    /// either. Changing one field of such a vault in the old way would leave it half in one
+    /// format and half in the other.
+    pub(crate) fn check_writable(&self) -> Result<()> {
+        if self.user.can_encrypt() {
+            Ok(())
+        } else {
+            Err(Error::Unsupported(
+                "changing the vault of an account that uses Bitwarden's newer encryption, \
+                 which this client reads but does not write yet"
+                    .into(),
+            ))
+        }
     }
 
     /// Unwraps the account's private key, which is needed to unwrap organisation keys.
@@ -205,17 +222,16 @@ impl ItemCrypto<'_> {
 
     /// Opens an item whose contents are sealed as one blob, the format newer accounts use.
     ///
-    /// That format belongs to Bitwarden's newer encryption, which is not implemented yet. An
-    /// account of that kind does not unlock at all, so this is only reached by an item that
-    /// claims the format inside an account that does not use it.
-    pub(crate) fn open_blob(
-        &self,
-        _wrapped_cek: &str,
-        _envelope: &str,
-    ) -> Result<serde_json::Value> {
-        Err(Error::Unsupported(
-            "an item sealed with Bitwarden's newer encryption".into(),
-        ))
+    /// `wrapped_cek` is the blob's own key, wrapped with this decryptor's key, and `envelope`
+    /// is the sealed data. What is sealed says which version of the contents it is; version 1
+    /// is the one there is, and its contents come back as generic JSON for the model to read.
+    pub(crate) fn open_blob(&self, wrapped_cek: &str, envelope: &str) -> Result<serde_json::Value> {
+        let sealed = self
+            .key
+            .unseal(wrapped_cek, envelope, SealedAs::VaultItem)
+            .map_err(crypto_error("could not open an item's sealed contents"))?;
+        let sealed = cbor::decode(&sealed).map_err(|_| unreadable_contents())?;
+        item_contents(&sealed)
     }
 
     /// Decrypts a file attached to the item.
@@ -247,7 +263,12 @@ impl ItemCrypto<'_> {
     pub(crate) fn encrypt(&self, text: &str) -> Result<String> {
         self.key
             .encrypt(text.as_bytes())
-            .map_err(crypto_error("could not encrypt a field"))
+            .map_err(|error| match error {
+                nw_crypto::Error::ReadOnlyKey => Error::Unsupported(
+                    "changing an item that is under a key of Bitwarden's newer encryption".into(),
+                ),
+                other => Error::Crypto(format!("could not encrypt a field: {other}")),
+            })
     }
 
     /// Decrypts a text field that may be absent. An empty string counts as absent.
@@ -265,8 +286,177 @@ fn crypto_error(context: &'static str) -> impl Fn(nw_crypto::Error) -> Error + '
     move |error| Error::Crypto(format!("{context}: {error}"))
 }
 
+fn unreadable_contents() -> Error {
+    Error::Crypto("an item's sealed contents are not in the expected shape".into())
+}
+
+/// The contents of an item out of what was sealed for it, which is the contents and the
+/// version of their layout: `{"version": "1", "content": …}`. Version 1 is the one there is.
+/// Another is said to be that, rather than read as if it were the one this client knows.
+fn item_contents(sealed: &cbor::Value) -> Result<serde_json::Value> {
+    let Some(serde_json::Value::Object(mut sealed)) = json_from(sealed) else {
+        return Err(unreadable_contents());
+    };
+    match sealed.get("version").and_then(|version| version.as_str()) {
+        Some("1") => sealed.remove("content").ok_or_else(unreadable_contents),
+        Some(other) => Err(Error::Unsupported(format!(
+            "an item's sealed contents are of version {other}"
+        ))),
+        None => Err(unreadable_contents()),
+    }
+}
+
+/// What was read from CBOR, as JSON, which is what the model reads items from.
+///
+/// CBOR can say things JSON cannot. Of those, bytes become a list of numbers, the way they
+/// would be written to JSON, and a tag is dropped in favour of what it is on. The rest has
+/// no JSON to become and makes the whole value unreadable: a map with a key that is not
+/// text, or with the same key twice, a whole number too large for JSON, and a fraction that
+/// is not a number. The value is at most as deep as the CBOR reader lets it be.
+fn json_from(value: &cbor::Value) -> Option<serde_json::Value> {
+    use serde_json::Value as Json;
+    Some(match value {
+        cbor::Value::Null => Json::Null,
+        cbor::Value::Bool(bool) => Json::Bool(*bool),
+        cbor::Value::Integer(integer) => match u64::try_from(*integer) {
+            Ok(positive) => Json::from(positive),
+            Err(_) => Json::from(i64::try_from(*integer).ok()?),
+        },
+        cbor::Value::Float(float) => Json::Number(serde_json::Number::from_f64(*float)?),
+        cbor::Value::Text(text) => Json::String(text.clone()),
+        cbor::Value::Bytes(bytes) => bytes.iter().copied().map(Json::from).collect(),
+        cbor::Value::Array(items) => {
+            Json::Array(items.iter().map(json_from).collect::<Option<_>>()?)
+        }
+        cbor::Value::Map(pairs) => {
+            let mut object = serde_json::Map::with_capacity(pairs.len());
+            for (key, value) in pairs {
+                let cbor::Value::Text(key) = key else {
+                    return None;
+                };
+                if object.insert(key.clone(), json_from(value)?).is_some() {
+                    return None;
+                }
+            }
+            Json::Object(object)
+        }
+        cbor::Value::Tagged(_, value) => json_from(value)?,
+    })
+}
+
 /// Thirty-two bytes from the operating system's secure random number generator.
 pub(crate) fn random_block() -> [u8; 32] {
     // There is nothing to fall back on, and nothing sensible to do without it.
     nw_crypto::random_bytes().expect("the operating system's random number generator")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn sealed_contents_are_read_in_the_version_that_is_known_and_no_other() {
+        use nw_crypto::cbor::Value as Cbor;
+        let text = |text: &str| Cbor::Text(text.to_owned());
+        let contents = || Cbor::Map(vec![(text("name"), text("An item"))]);
+        let sealed = |version: Cbor| {
+            item_contents(&Cbor::Map(vec![
+                (text("version"), version),
+                (text("content"), contents()),
+            ]))
+        };
+
+        assert_eq!(sealed(text("1")).unwrap(), json!({ "name": "An item" }));
+        // The order the two are written in does not matter.
+        let reversed = Cbor::Map(vec![
+            (text("content"), contents()),
+            (text("version"), text("1")),
+        ]);
+        assert_eq!(
+            item_contents(&reversed).unwrap(),
+            json!({ "name": "An item" })
+        );
+
+        for version in ["2", "0", "1.0", "", " 1"] {
+            match sealed(text(version)) {
+                Err(Error::Unsupported(what)) => {
+                    assert!(what.ends_with(&format!("version {version}")), "{what}");
+                }
+                other => panic!("version {version:?} was read: {other:?}"),
+            }
+        }
+        // A version is a word, as Bitwarden writes it, and without one there is no telling.
+        for unreadable in [
+            sealed(Cbor::Integer(1)),
+            sealed(Cbor::Null),
+            item_contents(&Cbor::Map(vec![(text("content"), contents())])),
+            item_contents(&Cbor::Map(vec![(text("version"), text("1"))])),
+            item_contents(&contents()),
+            item_contents(&Cbor::Array(vec![text("1"), contents()])),
+            item_contents(&text("1")),
+        ] {
+            assert!(
+                matches!(unreadable, Err(Error::Crypto(_))),
+                "{unreadable:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_is_read_from_cbor_becomes_json_or_nothing() {
+        use nw_crypto::cbor::Value as Cbor;
+        let text = |text: &str| Cbor::Text(text.to_owned());
+
+        let contents = Cbor::Map(vec![
+            (text("name"), text("An item")),
+            (text("notes"), Cbor::Null),
+            (text("reprompt"), Cbor::Integer(0)),
+            (text("favorite"), Cbor::Bool(true)),
+            (text("score"), Cbor::Float(1.5)),
+            (text("large"), Cbor::Integer(i128::from(u64::MAX))),
+            (text("negative"), Cbor::Integer(i128::from(i64::MIN))),
+            (text("raw"), Cbor::Bytes(vec![1, 2, 255])),
+            (
+                text("when"),
+                Cbor::Tagged(0, Box::new(text("2024-01-08T00:00:00Z"))),
+            ),
+            (
+                text("uris"),
+                Cbor::Array(vec![Cbor::Map(vec![(
+                    text("uri"),
+                    text("https://a.example"),
+                )])]),
+            ),
+        ]);
+        assert_eq!(
+            json_from(&contents),
+            Some(json!({
+                "name": "An item",
+                "notes": null,
+                "reprompt": 0,
+                "favorite": true,
+                "score": 1.5,
+                "large": u64::MAX,
+                "negative": i64::MIN,
+                "raw": [1, 2, 255],
+                "when": "2024-01-08T00:00:00Z",
+                "uris": [{ "uri": "https://a.example" }],
+            }))
+        );
+
+        // What JSON has no way of saying is not made to fit.
+        for unsayable in [
+            Cbor::Map(vec![(Cbor::Integer(1), text("a numbered field"))]),
+            Cbor::Map(vec![(text("twice"), text("a")), (text("twice"), text("b"))]),
+            Cbor::Integer(i128::from(u64::MAX) + 1),
+            Cbor::Integer(i128::from(i64::MIN) - 1),
+            Cbor::Float(f64::NAN),
+            Cbor::Float(f64::INFINITY),
+            Cbor::Array(vec![text("fine"), Cbor::Float(f64::NAN)]),
+        ] {
+            assert_eq!(json_from(&unsayable), None, "{unsayable:?}");
+        }
+    }
 }
