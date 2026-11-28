@@ -135,9 +135,11 @@ core/                 the Rust workspace (run cargo from here)
   crates/
     nw-core/          all logic: protocol, vault, sync, storage, session state, and
                       what an app shows
+    nw-crypto/        Bitwarden's encryption: keys, and what is encrypted with them
     nw-agent/         the local agent and its wire protocol
     nw-ffi/           the C ABI; builds the static library the GUI shells link
     nw-testkit/       test support: creates accounts and items on a test server
+  reference/          Bitwarden's own implementation, as a program the tests compare with
 macos/                Swift + AppKit: an Xcode project, and a script that builds the core
 windows/              C++/WinRT + WinUI 3 (not started)
 linux/                Vala + GTK4 (not started)
@@ -156,9 +158,10 @@ toolchain, and the only thing it takes from `core/` is a static library and a he
 - **The GUI shells link the core statically** through the C ABI in `nw-ffi`.
 - **The CLI is the fourth shell.** `nw` is a thin client of the agent; asking for the master
   password on a terminal is its platform mechanism.
-- **Cryptography is Bitwarden's.** Key derivation and every decryption go through the
-  `bitwarden-crypto` crate, and only `nw-core/src/crypto.rs` touches it. The vault model, the API
-  client and everything else are written here.
+- **Everything is written here, the cryptography included.** `nw-crypto` implements
+  Bitwarden's encryption on the RustCrypto libraries, the same ones Bitwarden's own Rust code
+  is built on: it contains no cipher, only the rules for which key encrypts what and how the
+  result is written down. See [the cryptography](#the-cryptography).
 
 ## The C library
 
@@ -222,6 +225,35 @@ cd core
 cargo rustc -p nw-ffi --release -- --print native-static-libs
 ```
 
+## The cryptography
+
+A password manager's cryptography is the part that must not be wrong, so this is what was
+done, and what was not.
+
+`nw-crypto` does not implement a cipher. AES, HMAC, PBKDF2, Argon2, HKDF and RSA come from the
+[RustCrypto](https://github.com/RustCrypto) libraries. What it implements is Bitwarden's
+scheme on top of them: the master key derived from the master password, the user key it
+unwraps, values encrypted with AES-256-CBC and authenticated with HMAC-SHA256, and keys handed
+between accounts with RSA. It was written from the formats as Bitwarden documents them and as
+[rbw](https://github.com/doy/rbw) implements them.
+
+Where there was a choice, it takes the stricter one:
+
+- A value is authenticated before anything else is done with it, and a value with no
+  authentication code is not read at all. That includes the two obsolete formats that never
+  had one: reading them would let whoever stores a vault swap an authenticated value for one
+  that is not.
+- A server names the key derivation settings before a client has proved anything to it, so
+  settings too weak to be safe are refused.
+- Keys are wiped from memory when they are no longer needed. They are not locked into memory,
+  so one could still reach swap or a core dump.
+
+It has not been audited. Until this crate, the project used Bitwarden's own implementation,
+which is part of software that Bitwarden has audited by outside firms and that far more people
+have read. That assurance is what was given up for a library whose licence is the project's
+to choose. What stands in for it is the testing described under
+[what is missing](#what-is-missing), and the code being short enough to read.
+
 ## Building and testing
 
 ```sh
@@ -272,7 +304,13 @@ sample items on that server and prints its email and master password.
 
 The offline tests include Bitwarden's own cryptographic test vectors
 (`core/crates/nw-core/tests/vectors/bitwarden`), so decryption is checked against an
-implementation other than this one.
+implementation other than this one. A further set of tests holds `nw-crypto` directly against
+Bitwarden's implementation, each reading what the other wrote. It builds that implementation
+first, which needs the network and a few minutes, so it is run only when asked for:
+
+```sh
+cargo test -p nw-crypto -- --ignored
+```
 
 After changing the C ABI in `nw-ffi`, regenerate the header and commit it:
 
@@ -285,8 +323,9 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 - **The Windows and Linux apps.** The macOS app is a first, read-only slice; see
   [the macOS app](#the-macos-app) for what it lacks. Unlocking by Touch ID, Windows Hello and
   the like is not there for any of them.
-- **Accounts that use Bitwarden's newer encryption can be read but not changed.** Their items
-  are sealed as single blobs; this client opens them but does not yet write them.
+- **Accounts that use Bitwarden's newer encryption cannot be opened yet.** Logging in to one
+  says so. So does an account whose key is still in the oldest format, the one without
+  authentication, which Bitwarden's own apps ask to have updated in the web vault.
 - **Creating anything but a login**, and creating items in an organisation. Any item can be
   edited or removed. Folders cannot be created yet.
 - **Uploading attachments.** They can be listed and downloaded.
@@ -298,8 +337,10 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 How far each part has been checked:
 
 - Everything is tested against Vaultwarden, on macOS, Linux and Windows.
-- Reading is also checked against Bitwarden's own test vectors, which include the newer
-  encryption.
+- Reading is also checked against Bitwarden's own test vectors.
+- The cryptography is checked three ways: against answers worked out with Python and OpenSSL,
+  against Bitwarden's own implementation in both directions, and by trying to break it with
+  altered, truncated and relabelled values.
 - Writing is cross-checked with Bitwarden's official command-line client, `bw`: it reads what
   this client creates and edits, and this client reads, downloads from and edits what `bw`
   creates, including items that have a key of their own.
@@ -326,6 +367,10 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 [GNU General Public License](LICENSE) for more details.
 
-The program links [`bitwarden-crypto`](https://crates.io/crates/bitwarden-crypto), which is
-licensed under version 3 of the GPL only, so binaries are distributed under version 3. The test
-vectors under `core/crates/nw-core/tests/vectors/bitwarden` are Bitwarden's; see the note there.
+Nothing that is built for users contains anyone else's copyleft code: the library and `nw` are
+this project's own code on libraries under permissive licences, and a test fails if that stops
+being so. Two things in the repository are Bitwarden's, and neither is shipped. The test vectors
+under `core/crates/nw-core/tests/vectors/bitwarden` are theirs; see the note there. And the
+program in `core/reference`, which exists for the tests to compare with, links Bitwarden's
+[`bitwarden-crypto`](https://crates.io/crates/bitwarden-crypto), taken under version 3 of the
+GPL.
