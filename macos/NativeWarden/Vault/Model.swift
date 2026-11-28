@@ -20,6 +20,24 @@ enum Activity: Equatable, Sendable {
     case loggingIn
     case unlocking
     case syncing
+    /// A change is being sent to the server.
+    case saving
+}
+
+/// Which of the vault's items the list shows.
+enum Scope: Equatable, Sendable, CaseIterable {
+    /// Everything that is not in the trash.
+    case all
+    case favorites
+    case trash
+}
+
+/// What the editor is open on.
+enum Editing: Equatable, Sendable {
+    /// The selected item.
+    case item
+    /// A login that does not exist yet.
+    case newLogin
 }
 
 /// Why the last command failed.
@@ -154,9 +172,46 @@ struct ItemDetail: Equatable, Sendable {
     let isFavorite: Bool
     let folder: String?
     let organization: String?
+    /// Whether the item is in the trash, where it can be restored or deleted and nothing else.
+    let isTrashed: Bool
     /// The fields that have a value, in the order to show them. A field's position here is
     /// what `Core.reveal` takes.
     let fields: [ItemField]
+}
+
+/// One field of an item that is being edited.
+struct DraftField: Equatable {
+    /// What the field is. For `.totp` the value is the key that codes are made from.
+    let role: FieldRole
+    /// A custom field's own name. Empty for the others.
+    let label: String
+    /// The value as it stands, secret or not.
+    let value: String
+    /// Whether the value is one to conceal while it is typed.
+    let isConcealed: Bool
+    /// Whether the field can be taken away again, as an address and a custom field can.
+    let canRemove: Bool
+}
+
+/// An item as it is being edited, copied out of the core.
+///
+/// It holds the item's secrets, so it is not part of a `Snapshot`. The editor fetches one to
+/// build its controls from, and lets go of it once it has.
+struct Draft: Equatable {
+    let kind: ItemKind
+    let name: String
+    /// The folder the item is in, by name.
+    let folder: String?
+    let isFavorite: Bool
+    /// Every field that can be edited, in the order to show them. A field with no value is
+    /// among them all the same. A field's position here is how the core knows it.
+    let fields: [DraftField]
+    /// The folders there are to choose from.
+    let folders: [String]
+    /// Whether another address can be added, which only a login has.
+    let canAddWebsite: Bool
+    /// Whether another custom field can be added.
+    let canAddField: Bool
 }
 
 /// The account that is logged in.
@@ -178,10 +233,24 @@ struct Snapshot: Equatable, Sendable {
     var lastSync: Date?
     /// The text the list is filtered by.
     var search: String
+    /// Which of the vault's items the list shows.
+    var scope: Scope
     /// Goes up whenever `items` changes.
     var itemsRevision: UInt64
     var items: [ItemRow]
     /// Goes up whenever `detail` changes.
     var detailRevision: UInt64
     var detail: ItemDetail?
+    /// Whether the vault that is open is one that can be added to and edited. An account on
+    /// Bitwarden's newer encryption is only read.
+    var canChange: Bool
+    /// What the editor is open on, if it is open.
+    var editing: Editing?
+    /// Goes up whenever the draft has to be fetched again: when the editor opens, when a row
+    /// is added or removed, and when the core sets a value itself.
+    var draftRevision: UInt64
+    /// Whether closing the editor would lose something.
+    var draftChanged: Bool
+    /// Whether there is something to save, and nothing missing from it.
+    var draftCanSave: Bool
 }

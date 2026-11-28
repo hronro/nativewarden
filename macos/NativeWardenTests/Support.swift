@@ -15,6 +15,108 @@ func makeCore(in test: XCTestCase) throws -> Core {
     return try Core(dataDirectory: directory, hostsAgent: false)
 }
 
+/// One of Bitwarden's own test accounts, as the core's tests use them: who it is, its keys as
+/// a server stores them, and a small vault both encrypted and decrypted.
+struct Vector {
+    /// An account on the classic encryption.
+    static let classic = "v1-pbkdf2-password"
+    /// An account on Bitwarden's newer encryption, which is read and not written.
+    static let newer = "v2-pbkdf2-blob"
+
+    let contents: [String: Any]
+
+    init(named name: String) throws {
+        // The vectors are kept with the core's tests, three directories up from this file.
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("core/crates/nw-core/tests/vectors/bitwarden/users/\(name).json")
+        let parsed = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+        contents = try XCTUnwrap(parsed as? [String: Any])
+    }
+
+    var account: [String: Any] { contents["account"] as? [String: Any] ?? [:] }
+    var password: String { account["password"] as? String ?? "" }
+}
+
+/// A core whose vault is already there, and unlocked, with no server anywhere: one of
+/// Bitwarden's test accounts, written into the data directory the way a login and a sync
+/// would have left it. Unlocking and reading work from what is on disk. Anything that needs
+/// the server finds that it is not there, which is worth testing too.
+@MainActor
+func makeUnlockedCore(in test: XCTestCase, vector name: String = Vector.classic) throws -> Core {
+    let vector = try Vector(named: name)
+    let account = vector.account
+    let unlock = try XCTUnwrap(
+        (vector.contents["unlockMethods"] as? [[String: Any]])?
+            .compactMap { $0["masterPasswordUnlock"] as? [String: Any] }
+            .compactMap { $0["master_password_unlock"] as? [String: Any] }
+            .first)
+    let userKey = try XCTUnwrap(unlock["masterKeyWrappedUserKey"] as? String)
+    let state = try XCTUnwrap(account["accountCryptographicState"] as? [String: [String: Any]])
+    let privateKey = try XCTUnwrap((state["V1"] ?? state["V2"])?["private_key"] as? String)
+    let settings = try XCTUnwrap(account["kdf"] as? [String: [String: Any]])
+    let kdf: [String: Any]
+    if let pbkdf2 = settings["pBKDF2"] {
+        kdf = ["kind": "pbkdf2", "iterations": pbkdf2["iterations"] ?? 0]
+    } else {
+        let argon2 = settings["argon2id"] ?? [:]
+        kdf = [
+            "kind": "argon2id", "iterations": argon2["iterations"] ?? 0,
+            "memory_mib": argon2["memory"] ?? 0, "parallelism": argon2["parallelism"] ?? 0,
+        ]
+    }
+    let vault = vector.contents["vault"] as? [String: Any] ?? [:]
+    let encrypted = { (name: String) -> [Any] in
+        (vault[name] as? [[String: Any]] ?? []).compactMap { $0["encrypted"] }
+    }
+
+    // Nothing listens on that port.
+    let server = "http://127.0.0.1:9"
+    let now = Int(Date().timeIntervalSince1970)
+    let storedAccount: [String: Any] = [
+        "server": ["base": server, "api": server + "/api", "identity": server + "/identity"],
+        "email": account["email"] ?? "",
+        "kdf": kdf,
+        "protected_user_key": userKey,
+        "protected_private_key": privateKey,
+        "refresh_token": NSNull(),
+        "access_token": "not a token",
+        "access_token_expires_at": now + 86_400,
+    ]
+    let storedVault: [String: Any] = [
+        "synced_at": now,
+        "data": [
+            "profile": [
+                "id": account["userId"] ?? "", "email": account["email"] ?? "",
+                "key": userKey, "privateKey": privateKey, "organizations": [Any](),
+            ] as [String: Any],
+            "folders": encrypted("folders"),
+            "ciphers": encrypted("ciphers"),
+        ] as [String: Any],
+    ]
+
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("nativewarden-tests-\(UUID().uuidString)", isDirectory: true)
+    test.addTeardownBlock {
+        try? FileManager.default.removeItem(at: directory)
+    }
+    try FileManager.default.createDirectory(
+        at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    for (name, contents) in [("account.json", storedAccount), ("vault.json", storedVault)] {
+        let file = directory.appendingPathComponent(name)
+        try JSONSerialization.data(withJSONObject: contents).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+
+    let core = try Core(dataDirectory: directory, hostsAgent: false)
+    XCTAssertEqual(core.snapshot.screen, .locked)
+    core.unlock(password: vector.password)
+    test.wait(for: core, toShow: "the open vault") { snapshot in
+        snapshot.screen == .unlocked && snapshot.activity == .idle
+    }
+    return core
+}
+
 extension XCTestCase {
     /// Waits, by being told of changes, until the core's snapshot satisfies `wanted`.
     @MainActor
@@ -122,6 +224,55 @@ final class Stage {
         field.stringValue = text
         // What a field tells its delegate when the user types.
         NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: field)
+    }
+
+    /// Types into the notes of an editor, which are a text view where the rest are fields.
+    func type(
+        _ text: String, intoNotes name: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        guard let notes = find(name, as: NSTextView.self) else {
+            return XCTFail("there are no notes named \(name)", file: file, line: line)
+        }
+        notes.string = text
+        // What a text view tells its delegate when the user types.
+        notes.delegate?.textDidChange?(
+            Notification(name: NSText.didChangeNotification, object: notes))
+    }
+
+    /// Chooses from a pop-up button by what the choice says.
+    func choose(
+        _ title: String, from name: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        guard let button = find(name, as: NSPopUpButton.self) else {
+            return XCTFail("there is no pop-up button named \(name)", file: file, line: line)
+        }
+        XCTAssertTrue(button.isEnabled, "the pop-up \(name) is disabled", file: file, line: line)
+        guard button.itemTitles.contains(title) else {
+            return XCTFail("\(name) does not offer \(title)", file: file, line: line)
+        }
+        button.selectItem(withTitle: title)
+        _ = button.sendAction(button.action, to: button.target)
+    }
+
+    /// Selects a row of the item list, as a click on it does.
+    func selectItem(named name: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let table = find("vault.list", as: NSTableView.self),
+            let row = namesListed().firstIndex(of: name)
+        else {
+            return XCTFail("\(name) is not in the list", file: file, line: line)
+        }
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+
+    /// The names in the item list, read from the cells the table shows.
+    func namesListed() -> [String] {
+        guard let table = find("vault.list", as: NSTableView.self) else { return [] }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        return (0..<table.numberOfRows).map { row in
+            let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView
+            return cell?.textField?.stringValue ?? "?"
+        }
     }
 
     func click(_ name: String, file: StaticString = #filePath, line: UInt = #line) {

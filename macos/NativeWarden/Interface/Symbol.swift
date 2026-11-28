@@ -22,6 +22,11 @@ enum Symbol: String, CaseIterable {
     case copied = "checkmark"
     case sync = "arrow.triangle.2.circlepath"
     case lock = "lock"
+    case add = "plus"
+    case notFavorite = "star"
+    case trash = "trash"
+    case remove = "minus.circle"
+    case generate = "dice"
 
     /// The symbol as an image, described in words for someone who cannot see it.
     func image(_ description: String) -> NSImage? {

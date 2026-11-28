@@ -43,6 +43,16 @@ extension FieldRole {
         }
     }
 
+    /// What a field of this kind is called where it is edited. An authenticator shows codes
+    /// and is edited as the key they are made from.
+    var editingLabel: String {
+        switch self {
+        case .totp: String(localized: "Authenticator Key")
+        case .custom: String(localized: "Value")
+        default: label
+        }
+    }
+
     /// Whether values of this kind read better in a fixed-width font: things that are typed
     /// or compared character by character.
     var prefersFixedWidth: Bool {
@@ -83,6 +93,51 @@ extension ItemKind {
     /// The symbol for this kind of item, described for VoiceOver by the kind's name.
     var symbol: NSImage? {
         mark.image(label)
+    }
+}
+
+extension Scope {
+    /// What this part of the vault is called.
+    var label: String {
+        switch self {
+        case .all: String(localized: "All Items")
+        case .favorites: String(localized: "Favorites")
+        case .trash: String(localized: "Trash")
+        }
+    }
+
+    /// What to say when there is nothing in it.
+    var emptyLabel: String {
+        switch self {
+        case .all: String(localized: "No Items")
+        case .favorites: String(localized: "No Favorites")
+        case .trash: String(localized: "The Trash Is Empty")
+        }
+    }
+}
+
+extension NSAlert {
+    /// The question asked before an item is deleted for good.
+    static func deleteConfirmation(itemName: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Delete “\(itemName)” permanently?")
+        alert.informativeText = String(
+            localized: "It will be gone from the server and from every device. This cannot be undone.")
+        alert.addButton(withTitle: String(localized: "Delete")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        return alert
+    }
+
+    /// The question asked before an editor is closed with changes in it.
+    static func discardConfirmation() -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Discard your changes?")
+        alert.informativeText = String(localized: "What you changed has not been saved.")
+        alert.addButton(withTitle: String(localized: "Discard")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Keep Editing"))
+        return alert
     }
 }
 

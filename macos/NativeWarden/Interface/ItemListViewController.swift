@@ -1,9 +1,12 @@
 import AppKit
 
-/// The list of items that match the search. Choosing one selects it in the core.
+/// The list of items: which part of the vault it shows, and the items in it that match the
+/// search. Choosing one selects it in the core.
 final class ItemListViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     private let core: Core
 
+    /// Chooses which part of the vault is listed.
+    private let scopeButton = NSPopUpButton()
     private let tableView = NSTableView()
     private let emptyLabel = NSTextField.paragraph()
     /// Under the list: when the vault was last fetched, that it is being fetched, or why
@@ -40,6 +43,15 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
         tableView.setAccessibilityLabel(String(localized: "Items"))
         tableView.named("vault.list")
 
+        scopeButton.addItems(withTitles: Scope.allCases.map(\.label))
+        scopeButton.isBordered = false
+        scopeButton.font = .preferredFont(forTextStyle: .headline)
+        scopeButton.target = self
+        scopeButton.action = #selector(scopeChosen)
+        scopeButton.setAccessibilityLabel(String(localized: "Show"))
+        scopeButton.named("vault.scope")
+        scopeButton.translatesAutoresizingMaskIntoConstraints = false
+
         let scrollView = NSScrollView()
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
@@ -61,13 +73,19 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
         separator.translatesAutoresizingMaskIntoConstraints = false
 
         let container = NSView()
+        container.addSubview(scopeButton)
         container.addSubview(scrollView)
         container.addSubview(emptyLabel)
         container.addSubview(separator)
         container.addSubview(statusLabel)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: container.topAnchor),
+            scopeButton.topAnchor.constraint(
+                equalTo: container.safeAreaLayoutGuide.topAnchor, constant: 8),
+            scopeButton.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            scopeButton.trailingAnchor.constraint(
+                lessThanOrEqualTo: container.trailingAnchor, constant: -12),
+            scrollView.topAnchor.constraint(equalTo: scopeButton.bottomAnchor, constant: 6),
             scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: separator.topAnchor),
@@ -96,10 +114,23 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
         update()
     }
 
+    @objc private func scopeChosen() {
+        let index = scopeButton.indexOfSelectedItem
+        if Scope.allCases.indices.contains(index) {
+            core.setScope(Scope.allCases[index])
+        }
+    }
+
     private func update() {
         let snapshot = core.snapshot
         isApplyingSnapshot = true
         defer { isApplyingSnapshot = false }
+
+        // Which part of the vault is showing is the core's to say, and while the editor is
+        // open neither that nor the selection is to change.
+        scopeButton.selectItem(at: Scope.allCases.firstIndex(of: snapshot.scope) ?? 0)
+        scopeButton.isEnabled = snapshot.editing == nil
+        tableView.isEnabled = snapshot.editing == nil
 
         if shownItemsRevision != snapshot.itemsRevision {
             shownItemsRevision = snapshot.itemsRevision
@@ -123,7 +154,7 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
             let search = snapshot.search.trimmingCharacters(in: .whitespaces)
             emptyLabel.stringValue =
                 search.isEmpty
-                ? String(localized: "No Items")
+                ? snapshot.scope.emptyLabel
                 : String(localized: "No Results for “\(search)”")
         }
         emptyLabel.isHidden = !rows.isEmpty
@@ -131,11 +162,14 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
     }
 
     private func updateStatus(for snapshot: Snapshot) {
-        if snapshot.activity == .syncing {
-            statusLabel.stringValue = String(localized: "Syncing…")
+        if snapshot.activity == .syncing || snapshot.activity == .saving {
+            statusLabel.stringValue =
+                snapshot.activity == .syncing
+                ? String(localized: "Syncing…") : String(localized: "Saving…")
             statusLabel.textColor = .secondaryLabelColor
             statusLabel.toolTip = nil
-        } else if let problem = snapshot.problem {
+        } else if let problem = snapshot.problem, snapshot.editing == nil {
+            // A problem with what is being edited is the editor's to show.
             statusLabel.stringValue = problem.summary
             statusLabel.textColor = .systemRed
             statusLabel.toolTip = problem.detail

@@ -2,6 +2,7 @@ import AppKit
 
 extension NSToolbarItem.Identifier {
     fileprivate static let search = NSToolbarItem.Identifier("search")
+    fileprivate static let newLogin = NSToolbarItem.Identifier("newLogin")
     fileprivate static let sync = NSToolbarItem.Identifier("sync")
     fileprivate static let lock = NSToolbarItem.Identifier("lock")
 }
@@ -86,11 +87,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
     // MARK: The toolbar
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, .sync, .lock, .search]
+        [.newLogin, .flexibleSpace, .sync, .lock, .search]
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace, .sync, .lock, .search]
+        [.newLogin, .flexibleSpace, .sync, .lock, .search]
     }
 
     func toolbar(
@@ -100,6 +101,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
         switch itemIdentifier {
         case .search:
             return searchItem
+        case .newLogin:
+            return button(
+                itemIdentifier, symbol: .add, label: String(localized: "New Login"),
+                action: #selector(AppDelegate.newLogin(_:)))
         case .sync:
             return button(
                 itemIdentifier, symbol: .sync, label: String(localized: "Sync"),

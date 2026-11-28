@@ -54,6 +54,11 @@ extension NSButton {
     }
 }
 
+/// A view whose origin is at the top, so that a scroll view starts at its beginning.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 /// A stack of views one above the other, each as wide as the stack.
 @MainActor
 func column(_ views: [NSView], spacing: CGFloat) -> NSStackView {

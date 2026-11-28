@@ -230,6 +230,182 @@ final class VaultTests: XCTestCase {
         XCTAssertNil(stage.find("login.problem"))
     }
 
+    /// Making a login, changing it, marking it, and taking it through the trash, with the
+    /// app's own controls and a real server. It uses an account without two-step login, so
+    /// as not to need a second code.
+    func testMakingChangingAndThrowingAwayAnItem() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["NW_TEST_SERVER"],
+            let email = environment["NW_TEST_PLAIN_EMAIL"],
+            let password = environment["NW_TEST_PLAIN_PASSWORD"]
+        else {
+            throw XCTSkip("needs a test server and an account on it; see macos/live-tests.sh")
+        }
+        let stage = Stage(core: try makeCore(in: self))
+        defer { stage.close() }
+        let core = stage.core
+        /// Waits for what was just asked for to be done, and checks that it was.
+        func done(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+            wait(for: core, toShow: what, file: file, line: line) { $0.activity == .idle }
+            XCTAssertNil(core.snapshot.problem, what, file: file, line: line)
+            settle()
+        }
+
+        // Logging in through the screen is the other test's business.
+        core.login(server: server, email: email, password: password)
+        wait(for: core, toShow: "the open vault", timeout: 60) { snapshot in
+            snapshot.screen == .unlocked && snapshot.activity == .idle
+        }
+        XCTAssertEqual(stage.namesListed(), ["Example", "GitHub", "Wifi"])
+        XCTAssertTrue(core.snapshot.canChange)
+
+        // MARK: A new login
+
+        stage.delegate.newLogin(nil)
+        XCTAssertEqual(stage.text("editor.title"), "New Login")
+        stage.type("Bank", into: "editor.name")
+        stage.type("someone", into: "editor.field.0")
+        stage.click("editor.generate")
+        let generated = try XCTUnwrap(stage.text("editor.field.1"))
+        XCTAssertEqual(generated.count, 20)
+        stage.type("https://bank.example", into: "editor.field.3")
+        stage.click("editor.addField")
+        stage.type("PIN", into: "editor.field.4.label")
+        stage.type("1234", into: "editor.field.4")
+        stage.click("editor.field.4.concealed")
+        stage.type("Made by a test.", intoNotes: "editor.field.5")
+        stage.choose("Work", from: "editor.folder")
+        stage.click("editor.favorite")
+        // The password that was generated is still in sight after the rows were rebuilt.
+        XCTAssertNil(stage.find("editor.field.1", as: NSSecureTextField.self))
+        stage.render(as: "editor-filled")
+
+        stage.click("editor.save")
+        XCTAssertEqual(stage.text("vault.status"), "Saving…")
+        done("the login saved")
+        XCTAssertNil(core.snapshot.editing)
+        XCTAssertNil(stage.find("editor.name"), "the editor is gone, and what was typed with it")
+
+        // It is in the list, and it is the selected one.
+        XCTAssertEqual(stage.namesListed(), ["Bank", "Example", "GitHub", "Wifi"])
+        XCTAssertEqual(stage.find("vault.list", as: NSTableView.self)?.selectedRow, 0)
+        XCTAssertEqual(stage.text("detail.name"), "Bank")
+        XCTAssertEqual(stage.text("detail.place"), "Login · Work")
+        XCTAssertEqual(
+            stage.find("detail.favorite", as: NSButton.self)?.toolTip, "Remove from Favorites")
+        XCTAssertEqual(stage.text("field.0.value"), "someone")
+        XCTAssertEqual(stage.text("field.2.value"), "https://bank.example")
+        XCTAssertEqual(stage.find("field.3.value")?.accessibilityLabel(), "PIN")
+        XCTAssertEqual(stage.text("field.4.value"), "Made by a test.")
+        XCTAssertNil(stage.find("field.5"))
+        stage.click("field.1.reveal")
+        XCTAssertEqual(stage.text("field.1.value"), generated)
+        stage.render(as: "item-new")
+
+        // MARK: Changing it
+
+        stage.click("detail.edit")
+        XCTAssertEqual(stage.text("editor.title"), "Edit Login")
+        XCTAssertEqual(stage.text("editor.name"), "Bank")
+        XCTAssertEqual(stage.text("editor.field.1"), generated)
+        XCTAssertNotNil(stage.find("editor.field.1", as: NSSecureTextField.self), "concealed again")
+        XCTAssertEqual(stage.text("editor.field.3"), "https://bank.example")
+        XCTAssertEqual(stage.text("editor.field.4.label"), "PIN")
+        XCTAssertEqual(
+            stage.find("editor.folder", as: NSPopUpButton.self)?.titleOfSelectedItem, "Work")
+        XCTAssertEqual(stage.find("editor.favorite", as: NSButton.self)?.state, .on)
+
+        stage.type("Bank (joint)", into: "editor.name")
+        stage.type("hunter3", into: "editor.field.1")
+        // The address goes, and the field after it moves up.
+        stage.click("editor.field.3.remove")
+        XCTAssertEqual(stage.text("editor.field.3.label"), "PIN")
+        stage.type("4321", into: "editor.field.3")
+        stage.choose("No Folder", from: "editor.folder")
+        stage.click("editor.save")
+        done("the login changed")
+
+        XCTAssertEqual(stage.namesListed(), ["Bank (joint)", "Example", "GitHub", "Wifi"])
+        XCTAssertEqual(stage.text("detail.name"), "Bank (joint)")
+        XCTAssertEqual(stage.text("detail.place"), "Login")
+        XCTAssertEqual(stage.find("field.2.value")?.accessibilityLabel(), "PIN")
+        XCTAssertNil(stage.find("field.4"), "username, password, the field and the notes")
+        stage.click("field.1.reveal")
+        XCTAssertEqual(stage.text("field.1.value"), "hunter3")
+        stage.click("field.2.reveal")
+        XCTAssertEqual(stage.text("field.2.value"), "4321")
+
+        // MARK: Favourites
+
+        stage.choose("Favorites", from: "vault.scope")
+        XCTAssertEqual(stage.namesListed(), ["Bank (joint)"])
+        stage.click("detail.favorite")
+        done("the mark taken off")
+        XCTAssertEqual(stage.namesListed(), [])
+        XCTAssertEqual(stage.text("vault.empty"), "No Favorites")
+        XCTAssertEqual(
+            stage.find("detail.favorite", as: NSButton.self)?.toolTip, "Add to Favorites")
+        stage.choose("All Items", from: "vault.scope")
+
+        // MARK: The trash
+
+        stage.selectItem(named: "Bank (joint)")
+        stage.click("detail.trash")
+        done("the login thrown away")
+        XCTAssertEqual(stage.namesListed(), ["Example", "GitHub", "Wifi"])
+        XCTAssertEqual(stage.text("vault.noSelection"), "No Item Selected")
+
+        stage.choose("Trash", from: "vault.scope")
+        XCTAssertEqual(stage.namesListed(), ["Bank (joint)"])
+        stage.selectItem(named: "Bank (joint)")
+        XCTAssertEqual(stage.text("detail.place"), "Login · In Trash")
+        // What is in the trash can be taken out or deleted, and nothing else.
+        XCTAssertNotNil(stage.find("detail.restore"))
+        XCTAssertNotNil(stage.find("detail.delete"))
+        XCTAssertNil(stage.find("detail.edit"))
+        XCTAssertNil(stage.find("detail.trash"))
+        XCTAssertFalse(stage.offers(#selector(AppDelegate.editItem(_:))))
+        XCTAssertFalse(stage.offers(#selector(AppDelegate.moveToTrash(_:))))
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.restoreItem(_:))))
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.deleteItem(_:))))
+        stage.render(as: "item-in-trash")
+
+        stage.click("detail.restore")
+        done("the login taken out again")
+        XCTAssertEqual(stage.text("vault.empty"), "The Trash Is Empty")
+        stage.choose("All Items", from: "vault.scope")
+        XCTAssertEqual(stage.namesListed(), ["Bank (joint)", "Example", "GitHub", "Wifi"])
+
+        // Thrown away again, and this time deleted. The question that is asked first is the
+        // alert's; what happens on "Delete" is this.
+        stage.selectItem(named: "Bank (joint)")
+        stage.delegate.moveToTrash(nil)
+        done("the login thrown away again")
+        stage.choose("Trash", from: "vault.scope")
+        stage.selectItem(named: "Bank (joint)")
+        core.deleteSelected()
+        done("the login deleted")
+        XCTAssertEqual(stage.namesListed(), [])
+        stage.choose("All Items", from: "vault.scope")
+        XCTAssertEqual(stage.namesListed(), ["Example", "GitHub", "Wifi"])
+
+        // MARK: An editor does not outlast the open vault
+
+        stage.selectItem(named: "GitHub")
+        stage.click("detail.edit")
+        stage.type("GitHub (renamed)", into: "editor.name")
+        stage.delegate.lockVault(nil)
+        XCTAssertEqual(core.snapshot.screen, .locked)
+        XCTAssertNil(stage.find("editor.name"))
+        XCTAssertNil(core.draft())
+        core.unlock(password: password)
+        wait(for: core, toShow: "the vault open again") { snapshot in
+            snapshot.screen == .unlocked && snapshot.activity == .idle
+        }
+        settle()
+        XCTAssertEqual(stage.namesListed(), ["Example", "GitHub", "Wifi"], "nothing of it was saved")
+    }
+
     /// The names in the list, read from the cells the table shows.
     private func namesShown(in table: NSTableView) -> [String] {
         settle()

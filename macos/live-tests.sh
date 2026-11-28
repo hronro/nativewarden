@@ -18,15 +18,23 @@ xcode=(xcodebuild -project "$here/NativeWarden.xcodeproj" -scheme NativeWarden
 # Build first: the code that completes the two-step login is good for half a minute.
 "${xcode[@]}" build-for-testing -quiet
 
-account=$(cd "$here/../core" && cargo run --quiet --package nw-testkit --example seed -- --two-factor)
+# Two accounts: one for the test that changes things, and one with two-step login for the
+# test that logs in through the screen. That one last, since its code does not keep.
+seed() {
+  (cd "$here/../core" && cargo run --quiet --package nw-testkit --example seed -- "$@")
+}
+plain=$(seed)
+account=$(seed --two-factor)
 value() {
-  printf '%s' "$account" | plutil -extract "$1" raw -o - -
+  printf '%s' "$1" | plutil -extract "$2" raw -o - -
 }
 
 # xcodebuild hands the tests every variable that starts with TEST_RUNNER_, without the prefix.
-TEST_RUNNER_NW_TEST_SERVER=$(value server) \
-TEST_RUNNER_NW_TEST_EMAIL=$(value email) \
-TEST_RUNNER_NW_TEST_PASSWORD=$(value password) \
-TEST_RUNNER_NW_TEST_CODE=$(value code) \
+TEST_RUNNER_NW_TEST_SERVER=$(value "$account" server) \
+TEST_RUNNER_NW_TEST_EMAIL=$(value "$account" email) \
+TEST_RUNNER_NW_TEST_PASSWORD=$(value "$account" password) \
+TEST_RUNNER_NW_TEST_CODE=$(value "$account" code) \
+TEST_RUNNER_NW_TEST_PLAIN_EMAIL=$(value "$plain" email) \
+TEST_RUNNER_NW_TEST_PLAIN_PASSWORD=$(value "$plain" password) \
 TEST_RUNNER_NW_RENDER_DIR=${NW_RENDER_DIR:-} \
   "${xcode[@]}" test-without-building

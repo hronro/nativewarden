@@ -89,6 +89,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         mainWindow?.focusSearch()
     }
 
+    @objc func showScope(_ sender: NSMenuItem) {
+        guard Scope.allCases.indices.contains(sender.tag) else { return }
+        mainWindow?.showWindow(nil)
+        core?.setScope(Scope.allCases[sender.tag])
+    }
+
+    @objc func newLogin(_ sender: Any?) {
+        mainWindow?.showWindow(nil)
+        core?.newLogin()
+    }
+
+    @objc func editItem(_ sender: Any?) {
+        core?.editSelected()
+    }
+
+    @objc func saveItem(_ sender: Any?) {
+        core?.save()
+    }
+
+    @objc func toggleFavorite(_ sender: Any?) {
+        mainWindow?.root.vault?.detail.toggleFavorite()
+    }
+
+    @objc func moveToTrash(_ sender: Any?) {
+        core?.trashSelected()
+    }
+
+    @objc func restoreItem(_ sender: Any?) {
+        core?.restoreSelected()
+    }
+
+    @objc func deleteItem(_ sender: Any?) {
+        mainWindow?.root.vault?.detail.askToDelete()
+    }
+
     @objc func copyUsername(_ sender: Any?) {
         mainWindow?.root.vault?.detail.copyField(withRole: .username)
     }
@@ -107,19 +142,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         guard let core else { return false }
         let snapshot = core.snapshot
         let detail = mainWindow?.root.vault?.detail
+        let isUnlocked = snapshot.screen == .unlocked
+        // One thing at a time: nothing else starts while something is being sent, and while
+        // the editor is open what is selected stays as it is.
+        let isFree = isUnlocked && snapshot.activity == .idle && snapshot.editing == nil
+        let selected = isFree ? snapshot.detail : nil
+        let menuItem = item as? NSMenuItem
         switch item.action {
         case #selector(syncVault(_:)):
-            return snapshot.screen == .unlocked && snapshot.activity == .idle
+            return isUnlocked && snapshot.activity == .idle
         case #selector(lockVault(_:)), #selector(findInVault(_:)):
-            return snapshot.screen == .unlocked
+            return isUnlocked
         case #selector(logOut(_:)):
             return snapshot.screen != .loggedOut
+        case #selector(showScope(_:)):
+            if let menuItem, Scope.allCases.indices.contains(menuItem.tag) {
+                menuItem.state = isUnlocked && Scope.allCases[menuItem.tag] == snapshot.scope ? .on : .off
+            }
+            return isUnlocked && snapshot.editing == nil
+        case #selector(newLogin(_:)):
+            return isFree && snapshot.canChange
+        case #selector(editItem(_:)):
+            return selected?.isTrashed == false && snapshot.canChange
+        case #selector(saveItem(_:)):
+            return snapshot.editing != nil && snapshot.draftCanSave && snapshot.activity == .idle
+        case #selector(toggleFavorite(_:)):
+            menuItem?.title =
+                snapshot.detail?.isFavorite == true
+                ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
+            return selected?.isTrashed == false && snapshot.canChange
+        case #selector(moveToTrash(_:)):
+            // Its shortcut is also how the text up to the cursor is deleted. While something
+            // is being typed, in the search field for one, that is what the keys are for.
+            let isTyping = mainWindow?.window?.firstResponder is NSText
+            return selected?.isTrashed == false && !isTyping
+        case #selector(restoreItem(_:)), #selector(deleteItem(_:)):
+            return selected?.isTrashed == true
         case #selector(copyUsername(_:)):
-            return detail?.hasField(withRole: .username) ?? false
+            return snapshot.editing == nil && detail?.hasField(withRole: .username) ?? false
         case #selector(copyPassword(_:)):
-            return detail?.hasField(withRole: .password) ?? false
+            return snapshot.editing == nil && detail?.hasField(withRole: .password) ?? false
         case #selector(copyVerificationCode(_:)):
-            return detail?.hasField(withRole: .totp) ?? false
+            return snapshot.editing == nil && detail?.hasField(withRole: .totp) ?? false
         default:
             return true
         }

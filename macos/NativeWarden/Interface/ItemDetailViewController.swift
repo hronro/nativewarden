@@ -1,6 +1,7 @@
 import AppKit
 
-/// The selected item: its name and its fields, each with what can be done with it.
+/// The selected item: its name, what can be done with it, and its fields, each with what
+/// can be done with that.
 ///
 /// The snapshot holds no secrets. A concealed field shows dots until the user asks to see it,
 /// and its value is fetched from the core at that moment, as it is when the user copies it.
@@ -18,6 +19,10 @@ final class ItemDetailViewController: NSViewController {
     /// The positions of the concealed fields the user has asked to see.
     private var revealedFields: Set<Int> = []
     private var fieldRows: [FieldRowView] = []
+    /// The buttons in the header, which come and go with the item and are available or not
+    /// with what the core is doing.
+    private var changeButtons: [NSButton] = []
+    private var otherButtons: [NSButton] = []
 
     /// Ticks once a second while a verification code is on screen.
     private var codeTimer: Timer?
@@ -91,16 +96,26 @@ final class ItemDetailViewController: NSViewController {
 
     private func update() {
         let snapshot = core.snapshot
-        guard shownDetailRevision != snapshot.detailRevision else { return }
-        shownDetailRevision = snapshot.detailRevision
+        if shownDetailRevision != snapshot.detailRevision {
+            shownDetailRevision = snapshot.detailRevision
 
-        let detail = snapshot.detail
-        if detail?.id != shownItemID {
-            // Another item, or none: whatever was revealed is concealed again.
+            // Another item, or none, or this one changed: whatever was revealed is concealed
+            // again. A field is known by its position, and after a change the position may
+            // be another field's.
+            let detail = snapshot.detail
             shownItemID = detail?.id
             revealedFields = []
+            rebuild(for: detail)
         }
-        rebuild(for: detail)
+
+        // One thing at a time, and nothing that would add to a vault that is only read.
+        let isFree = snapshot.activity == .idle && snapshot.editing == nil
+        for button in changeButtons {
+            button.isEnabled = isFree && snapshot.canChange
+        }
+        for button in otherButtons {
+            button.isEnabled = isFree
+        }
     }
 
     private func rebuild(for detail: ItemDetail?) {
@@ -110,6 +125,8 @@ final class ItemDetailViewController: NSViewController {
             view.removeFromSuperview()
         }
         fieldRows = []
+        changeButtons = []
+        otherButtons = []
         placeholder.isHidden = detail != nil
         scrollView.isHidden = detail == nil
         guard let detail else { return }
@@ -148,6 +165,7 @@ final class ItemDetailViewController: NSViewController {
         var places: [String] = []
         if let folder = detail.folder { places.append(folder) }
         if let organization = detail.organization { places.append(organization) }
+        if detail.isTrashed { places.append(String(localized: "In Trash")) }
         let place = NSTextField(
             labelWithString: ([detail.kind.label] + places).joined(separator: " · "))
         place.textColor = .secondaryLabelColor
@@ -159,16 +177,81 @@ final class ItemDetailViewController: NSViewController {
         text.alignment = .leading
         text.spacing = 2
 
-        var views: [NSView] = [icon, text]
-        if detail.isFavorite {
-            let star = NSImageView()
-            star.image = Symbol.favorite.image(String(localized: "Favorite"))
-            star.contentTintColor = .systemYellow
-            views += [spacer(), star]
+        // What can be done with the item. In the trash that is to take it out again or to
+        // delete it; anywhere else, to mark it, throw it away or change it.
+        var buttons: [NSButton] = []
+        if detail.isTrashed {
+            let restore = NSButton(
+                title: String(localized: "Restore"), target: self, action: #selector(restore))
+            restore.named("detail.restore")
+            let delete = NSButton(
+                title: String(localized: "Delete…"), target: self, action: #selector(askToDelete))
+            delete.hasDestructiveAction = true
+            delete.named("detail.delete")
+            buttons = [restore, delete]
+            otherButtons = buttons
+        } else {
+            let marking =
+                detail.isFavorite
+                ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
+            let favorite = NSButton.symbol(
+                detail.isFavorite ? .favorite : .notFavorite, described: marking, target: self,
+                action: #selector(toggleFavorite))
+            favorite.contentTintColor = detail.isFavorite ? .systemYellow : .secondaryLabelColor
+            favorite.named("detail.favorite")
+            let trash = NSButton.symbol(
+                .trash, described: String(localized: "Move to Trash"), target: self,
+                action: #selector(moveToTrash))
+            trash.named("detail.trash")
+            let edit = NSButton(
+                title: String(localized: "Edit"), target: self, action: #selector(edit))
+            edit.named("detail.edit")
+            buttons = [favorite, trash, edit]
+            changeButtons = [favorite, edit]
+            otherButtons = [trash]
         }
-        let line = row(views, spacing: 12)
+        for button in buttons {
+            if button.isBordered {
+                button.bezelStyle = .rounded
+            }
+            button.setContentHuggingPriority(.required, for: .horizontal)
+        }
+
+        let line = row([icon, text, spacer()] + buttons, spacing: 12)
         line.alignment = .centerY
         return line
+    }
+
+    // MARK: The item as a whole
+
+    @objc private func edit() {
+        core.editSelected()
+    }
+
+    /// Marks the item as a favourite, or no longer one.
+    @objc func toggleFavorite() {
+        guard let detail = core.snapshot.detail else { return }
+        core.setFavorite(!detail.isFavorite)
+    }
+
+    @objc private func moveToTrash() {
+        core.trashSelected()
+    }
+
+    @objc private func restore() {
+        core.restoreSelected()
+    }
+
+    /// Deleting cannot be undone, so it is asked about first.
+    @objc func askToDelete() {
+        guard let detail = core.snapshot.detail, detail.isTrashed, let window = view.window
+        else { return }
+        let alert = NSAlert.deleteConfirmation(itemName: detail.name)
+        alert.beginSheetModal(for: window) { [core] response in
+            if response == .alertFirstButtonReturn {
+                core.deleteSelected()
+            }
+        }
     }
 
     // MARK: A field's value
@@ -292,11 +375,6 @@ final class ItemDetailViewController: NSViewController {
             }
         }
     }
-}
-
-/// A view whose origin is at the top, so that a scroll view starts at its beginning.
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
 }
 
 /// One field of an item: its caption, its value, and buttons for what can be done with it.

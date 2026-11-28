@@ -35,6 +35,10 @@ enum MainMenu {
 
         let file = submenu(of: main, titled: String(localized: "File"))
         file.addItem(
+            withTitle: String(localized: "New Login"), action: #selector(AppDelegate.newLogin(_:)),
+            keyEquivalent: "n")
+        file.addItem(.separator())
+        file.addItem(
             withTitle: String(localized: "Sync Vault"), action: #selector(AppDelegate.syncVault(_:)),
             keyEquivalent: "r")
         file.addItem(
@@ -71,8 +75,37 @@ enum MainMenu {
             withTitle: String(localized: "Find"), action: #selector(AppDelegate.findInVault(_:)),
             keyEquivalent: "f")
 
-        // The shortcuts are the ones Bitwarden's own desktop app uses for the same commands.
+        let view = submenu(of: main, titled: String(localized: "View"))
+        for (index, scope) in Scope.allCases.enumerated() {
+            let item = view.addItem(
+                withTitle: scope.label, action: #selector(AppDelegate.showScope(_:)),
+                keyEquivalent: "\(index + 1)")
+            item.tag = index
+        }
+
         let item = submenu(of: main, titled: String(localized: "Item"))
+        item.addItem(
+            withTitle: String(localized: "Edit"), action: #selector(AppDelegate.editItem(_:)),
+            keyEquivalent: "e")
+        item.addItem(
+            withTitle: String(localized: "Save"), action: #selector(AppDelegate.saveItem(_:)),
+            keyEquivalent: "s")
+        item.addItem(.separator())
+        // Its title says which way it would go; the app delegate sets it.
+        item.addItem(
+            withTitle: String(localized: "Add to Favorites"),
+            action: #selector(AppDelegate.toggleFavorite(_:)), keyEquivalent: "")
+        item.addItem(
+            withTitle: String(localized: "Move to Trash"),
+            action: #selector(AppDelegate.moveToTrash(_:)), keyEquivalent: "\u{8}")
+        item.addItem(
+            withTitle: String(localized: "Restore"), action: #selector(AppDelegate.restoreItem(_:)),
+            keyEquivalent: "")
+        item.addItem(
+            withTitle: String(localized: "Delete Permanently…"),
+            action: #selector(AppDelegate.deleteItem(_:)), keyEquivalent: "")
+        item.addItem(.separator())
+        // The shortcuts are the ones Bitwarden's own desktop app uses for the same commands.
         item.addItem(
             withTitle: String(localized: "Copy Username"),
             action: #selector(AppDelegate.copyUsername(_:)), keyEquivalent: "u")

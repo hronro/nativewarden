@@ -126,9 +126,133 @@ final class Core {
         refresh()
     }
 
+    /// Chooses which of the vault's items the list shows.
+    func setScope(_ scope: Scope) {
+        nw_app_set_scope(handle.app, scope.wireValue)
+        refresh()
+    }
+
     /// Selects the item to show in detail, or none.
     func select(itemID: String?) {
         nw_app_select(handle.app, itemID)
+        refresh()
+    }
+
+    // MARK: Changing the vault
+
+    /// Marks the selected item as a favourite, or as no longer one.
+    func setFavorite(_ isFavorite: Bool) {
+        nw_app_set_favorite(handle.app, isFavorite)
+        refresh()
+    }
+
+    /// Moves the selected item to the trash.
+    func trashSelected() {
+        nw_app_trash_selected(handle.app)
+        refresh()
+    }
+
+    /// Takes the selected item back out of the trash.
+    func restoreSelected() {
+        nw_app_restore_selected(handle.app)
+        refresh()
+    }
+
+    /// Deletes the selected item, which has to be in the trash, for good.
+    func deleteSelected() {
+        nw_app_delete_selected(handle.app)
+        refresh()
+    }
+
+    /// Opens the editor on a login that does not exist yet.
+    func newLogin() {
+        nw_app_new_login(handle.app)
+        refresh()
+    }
+
+    /// Opens the editor on the selected item.
+    func editSelected() {
+        nw_app_edit_selected(handle.app)
+        refresh()
+    }
+
+    /// Starts saving the item being edited. The editor closes when it has been saved.
+    func save() {
+        nw_app_save(handle.app)
+        refresh()
+    }
+
+    /// Closes the editor and forgets what was in it.
+    func cancelEdit() {
+        nw_app_cancel_edit(handle.app)
+        refresh()
+    }
+
+    // MARK: The item being edited
+
+    /// The item being edited as it stands, secrets included, or `nil` if the editor is not
+    /// open.
+    func draft() -> Draft? {
+        guard let raw = nw_app_draft(handle.app) else { return nil }
+        defer { nw_draft_free(raw) }
+        return Draft(readingFrom: raw)
+    }
+
+    func setDraftName(_ name: String) {
+        nw_app_draft_set_name(handle.app, name)
+        refresh()
+    }
+
+    /// Sets the value of a field, by its position in `Draft.fields`.
+    func setDraftValue(_ value: String, ofField field: Int) {
+        nw_app_draft_set_value(handle.app, field, value)
+        refresh()
+    }
+
+    /// Sets the name of a custom field.
+    func setDraftLabel(_ label: String, ofField field: Int) {
+        nw_app_draft_set_label(handle.app, field, label)
+        refresh()
+    }
+
+    /// Says whether the value of a custom field is to be concealed.
+    func setDraftConcealed(_ isConcealed: Bool, ofField field: Int) {
+        nw_app_draft_set_concealed(handle.app, field, isConcealed)
+        refresh()
+    }
+
+    /// Adds an empty address after the last one.
+    func addDraftWebsite() {
+        nw_app_draft_add_field(handle.app, NW_FIELD_ROLE_URI.rawValue)
+        refresh()
+    }
+
+    /// Adds an empty custom field after the last one.
+    func addDraftField() {
+        nw_app_draft_add_field(handle.app, NW_FIELD_ROLE_CUSTOM.rawValue)
+        refresh()
+    }
+
+    /// Takes away a field that `DraftField.canRemove` says can go.
+    func removeDraftField(_ field: Int) {
+        nw_app_draft_remove_field(handle.app, field)
+        refresh()
+    }
+
+    /// Puts the item into the folder with this name, or into none.
+    func setDraftFolder(_ folder: String?) {
+        nw_app_draft_set_folder(handle.app, folder)
+        refresh()
+    }
+
+    func setDraftFavorite(_ isFavorite: Bool) {
+        nw_app_draft_set_favorite(handle.app, isFavorite)
+        refresh()
+    }
+
+    /// Replaces the password of the login being edited with a newly generated one.
+    func generateDraftPassword() {
+        nw_app_draft_generate_password(handle.app)
         refresh()
     }
 
@@ -263,6 +387,7 @@ extension Snapshot {
             case NW_ACTIVITY_LOGGING_IN: .loggingIn
             case NW_ACTIVITY_UNLOCKING: .unlocking
             case NW_ACTIVITY_SYNCING: .syncing
+            case NW_ACTIVITY_SAVING: .saving
             default: .idle
             }
         problem = Problem.Kind(nw_snapshot_problem(raw)).map { kind in
@@ -286,6 +411,22 @@ extension Snapshot {
         let syncedAt = nw_snapshot_last_sync(raw)
         lastSync = syncedAt < 0 ? nil : Date(timeIntervalSince1970: TimeInterval(syncedAt))
         search = string(nw_snapshot_search(raw)) ?? ""
+        scope =
+            switch nw_snapshot_scope(raw) {
+            case NW_SCOPE_FAVORITES: .favorites
+            case NW_SCOPE_TRASH: .trash
+            default: .all
+            }
+        canChange = nw_snapshot_can_change(raw)
+        editing =
+            switch nw_snapshot_editing(raw) {
+            case NW_EDITING_ITEM: .item
+            case NW_EDITING_NEW_LOGIN: .newLogin
+            default: nil
+            }
+        draftRevision = nw_snapshot_draft_revision(raw)
+        draftChanged = nw_snapshot_draft_changed(raw)
+        draftCanSave = nw_snapshot_draft_can_save(raw)
 
         itemsRevision = nw_snapshot_items_revision(raw)
         if let previous, previous.itemsRevision == itemsRevision {
@@ -312,6 +453,7 @@ extension Snapshot {
                 isFavorite: nw_snapshot_detail_favorite(raw),
                 folder: string(nw_snapshot_detail_folder(raw)),
                 organization: string(nw_snapshot_detail_organization(raw)),
+                isTrashed: nw_snapshot_detail_trashed(raw),
                 fields: (0..<nw_snapshot_detail_field_count(raw)).map { index in
                     ItemField(
                         role: FieldRole(nw_snapshot_detail_field_role(raw, index)),
@@ -322,6 +464,42 @@ extension Snapshot {
         } else {
             detail = nil
         }
+    }
+}
+
+extension Draft {
+    /// Copies the item being edited out of what the core returned.
+    fileprivate init(readingFrom raw: OpaquePointer) {
+        kind = ItemKind(nw_draft_kind(raw))
+        name = string(nw_draft_name(raw)) ?? ""
+        folder = string(nw_draft_folder(raw))
+        isFavorite = nw_draft_favorite(raw)
+        fields = (0..<nw_draft_field_count(raw)).map { index in
+            DraftField(
+                role: FieldRole(nw_draft_field_role(raw, index)),
+                label: string(nw_draft_field_label(raw, index)) ?? "",
+                value: string(nw_draft_field_value(raw, index)) ?? "",
+                isConcealed: nw_draft_field_concealed(raw, index),
+                canRemove: nw_draft_field_can_remove(raw, index))
+        }
+        folders = (0..<nw_draft_folder_count(raw)).compactMap { index in
+            string(nw_draft_folder_name(raw, index))
+        }
+        canAddWebsite = nw_draft_can_add(raw, NW_FIELD_ROLE_URI.rawValue)
+        canAddField = nw_draft_can_add(raw, NW_FIELD_ROLE_CUSTOM.rawValue)
+    }
+}
+
+extension Scope {
+    /// The scope's number, which is what the core takes.
+    fileprivate var wireValue: UInt32 {
+        let scope =
+            switch self {
+            case .all: NW_SCOPE_ALL
+            case .favorites: NW_SCOPE_FAVORITES
+            case .trash: NW_SCOPE_TRASH
+            }
+        return scope.rawValue
     }
 }
 
