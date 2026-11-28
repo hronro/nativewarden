@@ -58,6 +58,16 @@ if [ -z "$system_libs" ]; then
   exit 1
 fi
 
+# Xcode links libSystem into every program by itself, and some versions of its linker warn
+# when it is asked for a second time.
+wanted=""
+for flag in $system_libs; do
+  if [ "$flag" != "-lSystem" ]; then
+    wanted="$wanted $flag"
+  fi
+done
+system_libs=${wanted# }
+
 # Both files are replaced only when they differ, so that an unchanged core does not make
 # Xcode link the app again.
 replace_if_changed() {
