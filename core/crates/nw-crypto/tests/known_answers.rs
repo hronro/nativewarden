@@ -117,6 +117,24 @@ fn keys_wrap_keys() {
     let wrapped = user_key.wrap_key(&item_key).unwrap();
     let unwrapped = user_key.unwrap_key(&wrapped).unwrap();
     assert_eq!(*unwrapped.to_bytes(), *item_key.to_bytes());
+    // A key of Bitwarden's newer kind is wrapped in the same way, but is longer than a key
+    // of this kind can be, having a description of itself around it. It is named for what
+    // it is, so that an account on the newer encryption can be told so.
+    let newer = user_key.encrypt(&[0xA5; 69]).unwrap();
+    assert_eq!(
+        user_key.unwrap_key(&newer).unwrap_err(),
+        Error::NewerEncryption
+    );
+    let protected = master_key
+        .wrap_user_key(&SymmetricKey::generate().unwrap())
+        .unwrap();
+    assert!(master_key.unwrap_user_key(&protected).is_ok());
+    // Half a key is the old kind that could not authenticate. It is not a key here.
+    let half = user_key.encrypt(&[0xA5; 32]).unwrap();
+    assert_eq!(
+        user_key.unwrap_key(&half).unwrap_err(),
+        Error::KeyLength(32)
+    );
     // A value that is not a key does not become one.
     let not_a_key = user_key
         .encrypt(b"sixty-three bytes would be a strange length for a key")

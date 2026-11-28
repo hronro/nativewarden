@@ -86,8 +86,17 @@ impl SymmetricKey {
     }
 
     /// Decrypts a key that was encrypted with this one.
+    ///
+    /// A key of Bitwarden's newer kind can be wrapped this way too: an account that has moved
+    /// to the newer encryption still keeps its user key under the master key as before. Such
+    /// a key does not travel as bare bytes but with a description of itself, which makes it
+    /// longer than a key of this kind can be, and that is how it is told apart here.
     pub fn unwrap_key(&self, wrapped: &str) -> Result<SymmetricKey, Error> {
-        SymmetricKey::from_bytes(&self.decrypt(wrapped)?)
+        let bytes = self.decrypt(wrapped)?;
+        if bytes.len() > Self::LENGTH {
+            return Err(Error::NewerEncryption);
+        }
+        SymmetricKey::from_bytes(&bytes)
     }
 
     /// Encrypts a private key with this key, which is how an account's private key is kept.
