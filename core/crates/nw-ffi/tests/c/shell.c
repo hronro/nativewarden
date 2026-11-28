@@ -234,6 +234,16 @@ int main(int argc, char **argv) {
   CHECK(nw_snapshot_detail_field_label(first, 0) == NULL);
   CHECK(nw_snapshot_detail_field_value(first, 0) == NULL);
   CHECK(!nw_snapshot_detail_field_concealed(first, 0));
+  CHECK(!nw_snapshot_detail_trashed(first));
+  /* Nothing to change, and no editor. */
+  CHECK(nw_snapshot_scope(first) == NW_SCOPE_ALL);
+  CHECK(!nw_snapshot_can_change(first));
+  CHECK(nw_snapshot_editing(first) == NW_EDITING_NONE);
+  CHECK(nw_snapshot_draft_revision(first) == 0);
+  CHECK(!nw_snapshot_draft_changed(first));
+  CHECK(!nw_snapshot_draft_can_save(first));
+  CHECK(nw_app_draft(app) == NULL);
+  CHECK(nw_app_clear_clipboard_seconds(app) == 90);
   revision = nw_snapshot_revision(first);
   items_revision = nw_snapshot_items_revision(first);
   detail_revision = nw_snapshot_detail_revision(first);
@@ -277,6 +287,33 @@ int main(int argc, char **argv) {
   nw_app_request_email_code(app);
   wait_for(&shell, app, "that no login is waiting for an email", invalid_input);
 
+  /* Nor is there anything to change, or to open an editor on. */
+  nw_app_new_login(app);
+  wait_for(&shell, app, "that nobody is logged in, to make a login", not_logged_in);
+  nw_app_save(app);
+  wait_for(&shell, app, "that nothing is being edited", invalid_input);
+  nw_app_edit_selected(app);
+  wait_for(&shell, app, "that nobody is logged in, to edit an item", not_logged_in);
+  nw_app_trash_selected(app);
+  wait_for(&shell, app, "that nothing is selected", invalid_input);
+  nw_app_restore_selected(app);
+  nw_app_delete_selected(app);
+  nw_app_set_favorite(app, true);
+  /* What would go into an editor goes nowhere when none is open. */
+  nw_app_draft_set_name(app, "x");
+  nw_app_draft_set_value(app, 0, "x");
+  nw_app_draft_set_label(app, 0, "x");
+  nw_app_draft_set_concealed(app, 0, true);
+  nw_app_draft_add_field(app, NW_FIELD_ROLE_URI);
+  nw_app_draft_remove_field(app, 0);
+  nw_app_draft_set_folder(app, NULL);
+  nw_app_draft_set_favorite(app, false);
+  nw_app_draft_generate_password(app);
+  CHECK(nw_app_draft(app) == NULL);
+  nw_app_set_scope(app, NW_SCOPE_TRASH);
+  nw_app_cancel_edit(app);
+  wait_for(&shell, app, "the problem gone a fourth time", no_problem);
+
   nw_app_set_search(app, "abc");
   wait_for(&shell, app, "the search text", searching_for_abc);
   nw_app_select(app, "no-such-item");
@@ -293,6 +330,22 @@ int main(int argc, char **argv) {
   CHECK(nw_snapshot_search(NULL) == NULL);
   CHECK(nw_app_reveal(NULL, NULL, 0) == NULL);
   CHECK(nw_app_totp(app, NULL, NULL) == NULL);
+  nw_app_save(NULL);
+  nw_app_set_scope(NULL, NW_SCOPE_ALL);
+  nw_app_draft_set_value(NULL, 0, NULL);
+  CHECK(nw_app_draft(NULL) == NULL);
+  CHECK(nw_draft_name(NULL) == NULL);
+  CHECK(nw_draft_folder(NULL) == NULL);
+  CHECK(nw_draft_kind(NULL) == NW_ITEM_KIND_OTHER);
+  CHECK(nw_draft_field_count(NULL) == 0);
+  CHECK(nw_draft_field_role(NULL, 0) == NW_FIELD_ROLE_CUSTOM);
+  CHECK(nw_draft_field_value(NULL, 0) == NULL);
+  CHECK(nw_draft_folder_count(NULL) == 0);
+  CHECK(!nw_draft_can_add(NULL, NW_FIELD_ROLE_CUSTOM));
+  CHECK(!nw_draft_field_can_remove(NULL, 0));
+  CHECK(nw_snapshot_scope(NULL) == NW_SCOPE_ALL);
+  CHECK(nw_snapshot_editing(NULL) == NW_EDITING_NONE);
+  nw_draft_free(NULL);
   nw_snapshot_free(NULL);
   nw_string_free(NULL);
   nw_app_free(NULL);

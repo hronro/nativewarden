@@ -13,6 +13,82 @@
 #include <stdlib.h>
 
 /**
+ * What kind of item this is.
+ */
+typedef enum NwItemKind {
+  /**
+   * A username and password.
+   */
+  NW_ITEM_KIND_LOGIN = 0,
+  /**
+   * Free text.
+   */
+  NW_ITEM_KIND_SECURE_NOTE = 1,
+  /**
+   * A payment card.
+   */
+  NW_ITEM_KIND_CARD = 2,
+  /**
+   * Personal details.
+   */
+  NW_ITEM_KIND_IDENTITY = 3,
+  /**
+   * An SSH key pair.
+   */
+  NW_ITEM_KIND_SSH_KEY = 4,
+  /**
+   * A kind this client does not know.
+   */
+  NW_ITEM_KIND_OTHER = 5,
+} NwItemKind;
+
+/**
+ * What a field of an item is. A shell picks its own label for each of these; only a custom
+ * field has a label of its own, from `nw_snapshot_detail_field_label`.
+ */
+typedef enum NwFieldRole {
+  NW_FIELD_ROLE_USERNAME = 0,
+  NW_FIELD_ROLE_PASSWORD = 1,
+  /**
+   * An authenticator code. Revealing it gives the current code.
+   */
+  NW_FIELD_ROLE_TOTP = 2,
+  NW_FIELD_ROLE_URI = 3,
+  NW_FIELD_ROLE_NOTES = 4,
+  NW_FIELD_ROLE_CARDHOLDER_NAME = 5,
+  NW_FIELD_ROLE_CARD_BRAND = 6,
+  NW_FIELD_ROLE_CARD_NUMBER = 7,
+  NW_FIELD_ROLE_CARD_EXPIRY_MONTH = 8,
+  NW_FIELD_ROLE_CARD_EXPIRY_YEAR = 9,
+  NW_FIELD_ROLE_CARD_SECURITY_CODE = 10,
+  NW_FIELD_ROLE_IDENTITY_TITLE = 11,
+  NW_FIELD_ROLE_IDENTITY_FIRST_NAME = 12,
+  NW_FIELD_ROLE_IDENTITY_MIDDLE_NAME = 13,
+  NW_FIELD_ROLE_IDENTITY_LAST_NAME = 14,
+  NW_FIELD_ROLE_IDENTITY_USERNAME = 15,
+  NW_FIELD_ROLE_IDENTITY_COMPANY = 16,
+  NW_FIELD_ROLE_IDENTITY_SSN = 17,
+  NW_FIELD_ROLE_IDENTITY_PASSPORT_NUMBER = 18,
+  NW_FIELD_ROLE_IDENTITY_LICENSE_NUMBER = 19,
+  NW_FIELD_ROLE_IDENTITY_EMAIL = 20,
+  NW_FIELD_ROLE_IDENTITY_PHONE = 21,
+  NW_FIELD_ROLE_IDENTITY_ADDRESS1 = 22,
+  NW_FIELD_ROLE_IDENTITY_ADDRESS2 = 23,
+  NW_FIELD_ROLE_IDENTITY_ADDRESS3 = 24,
+  NW_FIELD_ROLE_IDENTITY_CITY = 25,
+  NW_FIELD_ROLE_IDENTITY_STATE = 26,
+  NW_FIELD_ROLE_IDENTITY_POSTAL_CODE = 27,
+  NW_FIELD_ROLE_IDENTITY_COUNTRY = 28,
+  NW_FIELD_ROLE_SSH_PUBLIC_KEY = 29,
+  NW_FIELD_ROLE_SSH_FINGERPRINT = 30,
+  NW_FIELD_ROLE_SSH_PRIVATE_KEY = 31,
+  /**
+   * A field the user defined.
+   */
+  NW_FIELD_ROLE_CUSTOM = 32,
+} NwFieldRole;
+
+/**
  * Which screen a shell should be showing.
  */
 typedef enum NwScreen {
@@ -50,6 +126,10 @@ typedef enum NwActivity {
    * The vault is being downloaded.
    */
   NW_ACTIVITY_SYNCING = 3,
+  /**
+   * A change is being sent to the server.
+   */
+  NW_ACTIVITY_SAVING = 4,
 } NwActivity;
 
 /**
@@ -180,85 +260,50 @@ typedef enum NwTwoFactorProvider {
 } NwTwoFactorProvider;
 
 /**
- * What kind of item this is.
+ * Which of the vault's items the list shows. These are what `nw_app_set_scope` takes.
  */
-typedef enum NwItemKind {
+typedef enum NwScope {
   /**
-   * A username and password.
+   * Everything that is not in the trash.
    */
-  NW_ITEM_KIND_LOGIN = 0,
+  NW_SCOPE_ALL = 0,
   /**
-   * Free text.
+   * The favourites.
    */
-  NW_ITEM_KIND_SECURE_NOTE = 1,
+  NW_SCOPE_FAVORITES = 1,
   /**
-   * A payment card.
+   * What is in the trash.
    */
-  NW_ITEM_KIND_CARD = 2,
-  /**
-   * Personal details.
-   */
-  NW_ITEM_KIND_IDENTITY = 3,
-  /**
-   * An SSH key pair.
-   */
-  NW_ITEM_KIND_SSH_KEY = 4,
-  /**
-   * A kind this client does not know.
-   */
-  NW_ITEM_KIND_OTHER = 5,
-} NwItemKind;
+  NW_SCOPE_TRASH = 2,
+} NwScope;
 
 /**
- * What a field of an item is. A shell picks its own label for each of these; only a custom
- * field has a label of its own, from `nw_snapshot_detail_field_label`.
+ * What the editor is open on.
  */
-typedef enum NwFieldRole {
-  NW_FIELD_ROLE_USERNAME = 0,
-  NW_FIELD_ROLE_PASSWORD = 1,
+typedef enum NwEditing {
   /**
-   * An authenticator code. Revealing it gives the current code.
+   * The editor is not open.
    */
-  NW_FIELD_ROLE_TOTP = 2,
-  NW_FIELD_ROLE_URI = 3,
-  NW_FIELD_ROLE_NOTES = 4,
-  NW_FIELD_ROLE_CARDHOLDER_NAME = 5,
-  NW_FIELD_ROLE_CARD_BRAND = 6,
-  NW_FIELD_ROLE_CARD_NUMBER = 7,
-  NW_FIELD_ROLE_CARD_EXPIRY_MONTH = 8,
-  NW_FIELD_ROLE_CARD_EXPIRY_YEAR = 9,
-  NW_FIELD_ROLE_CARD_SECURITY_CODE = 10,
-  NW_FIELD_ROLE_IDENTITY_TITLE = 11,
-  NW_FIELD_ROLE_IDENTITY_FIRST_NAME = 12,
-  NW_FIELD_ROLE_IDENTITY_MIDDLE_NAME = 13,
-  NW_FIELD_ROLE_IDENTITY_LAST_NAME = 14,
-  NW_FIELD_ROLE_IDENTITY_USERNAME = 15,
-  NW_FIELD_ROLE_IDENTITY_COMPANY = 16,
-  NW_FIELD_ROLE_IDENTITY_SSN = 17,
-  NW_FIELD_ROLE_IDENTITY_PASSPORT_NUMBER = 18,
-  NW_FIELD_ROLE_IDENTITY_LICENSE_NUMBER = 19,
-  NW_FIELD_ROLE_IDENTITY_EMAIL = 20,
-  NW_FIELD_ROLE_IDENTITY_PHONE = 21,
-  NW_FIELD_ROLE_IDENTITY_ADDRESS1 = 22,
-  NW_FIELD_ROLE_IDENTITY_ADDRESS2 = 23,
-  NW_FIELD_ROLE_IDENTITY_ADDRESS3 = 24,
-  NW_FIELD_ROLE_IDENTITY_CITY = 25,
-  NW_FIELD_ROLE_IDENTITY_STATE = 26,
-  NW_FIELD_ROLE_IDENTITY_POSTAL_CODE = 27,
-  NW_FIELD_ROLE_IDENTITY_COUNTRY = 28,
-  NW_FIELD_ROLE_SSH_PUBLIC_KEY = 29,
-  NW_FIELD_ROLE_SSH_FINGERPRINT = 30,
-  NW_FIELD_ROLE_SSH_PRIVATE_KEY = 31,
+  NW_EDITING_NONE = 0,
   /**
-   * A field the user defined.
+   * The selected item.
    */
-  NW_FIELD_ROLE_CUSTOM = 32,
-} NwFieldRole;
+  NW_EDITING_ITEM = 1,
+  /**
+   * A login that does not exist yet.
+   */
+  NW_EDITING_NEW_LOGIN = 2,
+} NwEditing;
 
 /**
  * The app: the core, its background threads, and the state a shell draws.
  */
 typedef struct NwApp NwApp;
+
+/**
+ * A copy of the item being edited, secrets included. See the accessors named `nw_draft_*`.
+ */
+typedef struct NwDraft NwDraft;
 
 /**
  * An immutable picture of the state. See the accessors named `nw_snapshot_*`.
@@ -472,6 +517,334 @@ void nw_app_set_search(const struct NwApp *app, const char *text);
 void nw_app_select(const struct NwApp *app, const char *item_id);
 
 /**
+ * Chooses which of the vault's items the list shows. `scope` is an `NwScope` value; anything
+ * else is ignored, and so is the call while the editor is open. Nothing stays selected that
+ * is not in the scope.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_set_scope(const struct NwApp *app, uint32_t scope);
+
+/**
+ * Marks the selected item as a favourite, or as no longer one.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_set_favorite(const struct NwApp *app, bool favorite);
+
+/**
+ * Moves the selected item to the trash.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_trash_selected(const struct NwApp *app);
+
+/**
+ * Takes the selected item, which has to be in the trash, back out of it.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_restore_selected(const struct NwApp *app);
+
+/**
+ * Deletes the selected item for good. Only an item in the trash can be deleted. A shell asks
+ * the user before it calls this: there is no way back.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_delete_selected(const struct NwApp *app);
+
+/**
+ * Opens the editor on a login that does not exist yet. The list goes back to showing
+ * everything, with nothing selected.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_new_login(const struct NwApp *app);
+
+/**
+ * Opens the editor on the selected item.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_edit_selected(const struct NwApp *app);
+
+/**
+ * Starts saving the item being edited. When it has been saved, the editor closes and the
+ * item is the selected one. If it cannot be saved, the editor stays open and the snapshot
+ * has the problem.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_save(const struct NwApp *app);
+
+/**
+ * Closes the editor and forgets what was in it. A shell asks the user first if
+ * `nw_snapshot_draft_changed` says something would be lost.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_cancel_edit(const struct NwApp *app);
+
+/**
+ * Sets the name of the item being edited.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `name` must be null or NUL-terminated.
+ */
+void nw_app_draft_set_name(const struct NwApp *app, const char *name);
+
+/**
+ * Sets the value of a field of the item being edited, by the field's position in the draft.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `value` must be null or NUL-terminated.
+ */
+void nw_app_draft_set_value(const struct NwApp *app, size_t field, const char *value);
+
+/**
+ * Sets the name of a custom field of the item being edited. Other fields have no name of
+ * their own, and are left alone.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `label` must be null or NUL-terminated.
+ */
+void nw_app_draft_set_label(const struct NwApp *app, size_t field, const char *label);
+
+/**
+ * Says whether the value of a custom field of the item being edited is to be concealed.
+ * This changes how the field is to be drawn, so the draft's revision goes up.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_draft_set_concealed(const struct NwApp *app, size_t field, bool concealed);
+
+/**
+ * Adds an empty field to the item being edited, after the last one of its kind. `role` is an
+ * `NwFieldRole` value for which `nw_draft_can_add` says yes; anything else is ignored.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_draft_add_field(const struct NwApp *app, uint32_t role);
+
+/**
+ * Takes a field of the item being edited away, if `nw_draft_field_can_remove` says it can
+ * go. The fields after it move up by one.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_draft_remove_field(const struct NwApp *app, size_t field);
+
+/**
+ * Puts the item being edited into the folder with this name, which has to be one the draft
+ * lists, or into none if `folder` is null.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `folder` must be null or NUL-terminated.
+ */
+void nw_app_draft_set_folder(const struct NwApp *app, const char *folder);
+
+/**
+ * Says whether the item being edited is a favourite.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_draft_set_favorite(const struct NwApp *app, bool favorite);
+
+/**
+ * Replaces the password of the login being edited with a newly generated one. The draft's
+ * revision goes up, since the shell did not type it.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_draft_generate_password(const struct NwApp *app);
+
+/**
+ * How many seconds a secret may stay on the clipboard after a shell copied it there, or
+ * zero if it is to be left. A shell that copies a secret takes it off again after this long,
+ * if it is still what is on the clipboard. The number is the user's setting and does not
+ * change while the app runs.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+uint32_t nw_app_clear_clipboard_seconds(const struct NwApp *app);
+
+/**
+ * Returns a copy of the item being edited, as it stands, or null if the editor is not open.
+ * It holds the item's secrets: the caller reads what it needs and frees it with
+ * `nw_draft_free`, promptly.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+struct NwDraft *nw_app_draft(const struct NwApp *app);
+
+/**
+ * Frees a draft, and with it every string its accessors returned. Null is ignored.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a pointer from `nw_app_draft` that has not been freed.
+ */
+void nw_draft_free(struct NwDraft *draft);
+
+/**
+ * What kind of item is being edited.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+enum NwItemKind nw_draft_kind(const struct NwDraft *draft);
+
+/**
+ * The name of the item being edited. Null only if `draft` is null.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+const char *nw_draft_name(const struct NwDraft *draft);
+
+/**
+ * The name of the folder the item being edited is in, or null if it is in none.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+const char *nw_draft_folder(const struct NwDraft *draft);
+
+/**
+ * Whether the item being edited is a favourite.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_favorite(const struct NwDraft *draft);
+
+/**
+ * How many folders there are to choose from.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+size_t nw_draft_folder_count(const struct NwDraft *draft);
+
+/**
+ * The name of one of the folders there are to choose from, or null if out of range.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+const char *nw_draft_folder_name(const struct NwDraft *draft, size_t index);
+
+/**
+ * Whether a field of this kind can be added to the item being edited: an address to a
+ * login, a custom field to anything. `role` is an `NwFieldRole` value.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_can_add(const struct NwDraft *draft, uint32_t role);
+
+/**
+ * How many fields the item being edited has. They are in the order to show them, and a
+ * field with no value is among them all the same, to be given one.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+size_t nw_draft_field_count(const struct NwDraft *draft);
+
+/**
+ * What a field of the item being edited is. For `NW_FIELD_ROLE_TOTP` the value is the key
+ * that codes are made from, not a code.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+enum NwFieldRole nw_draft_field_role(const struct NwDraft *draft, size_t index);
+
+/**
+ * A custom field's own name. An empty string for the other fields; null if out of range.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+const char *nw_draft_field_label(const struct NwDraft *draft, size_t index);
+
+/**
+ * A field's value as it stands, secret or not. Null if out of range.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+const char *nw_draft_field_value(const struct NwDraft *draft, size_t index);
+
+/**
+ * Whether a field's value is one to conceal while it is typed.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_field_concealed(const struct NwDraft *draft, size_t index);
+
+/**
+ * Whether a field can be taken away again with `nw_app_draft_remove_field`: an address or a
+ * custom field. The others can only be emptied.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_field_can_remove(const struct NwDraft *draft, size_t index);
+
+/**
  * Returns the value of one field of an item, by the field's position in the item's detail.
  * This is how a concealed value is shown or copied. For an authenticator field the result is
  * the current code.
@@ -630,6 +1003,68 @@ int64_t nw_snapshot_last_sync(const struct NwSnapshot *snapshot);
 const char *nw_snapshot_search(const struct NwSnapshot *snapshot);
 
 /**
+ * Which of the vault's items the list shows.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwScope nw_snapshot_scope(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the vault that is open is one this client changes. It is not for an account on
+ * Bitwarden's newer encryption, which is read and not written: there a shell offers nothing
+ * that would add an item or edit one. Moving an item to the trash and back, and deleting
+ * one, are possible all the same.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_can_change(const struct NwSnapshot *snapshot);
+
+/**
+ * What the editor is open on, or `NW_EDITING_NONE`. While it is open the selection and the
+ * scope stay as they are, and a shell shows the editor in place of the selected item.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwEditing nw_snapshot_editing(const struct NwSnapshot *snapshot);
+
+/**
+ * A number that goes up whenever the draft has to be fetched again with `nw_app_draft`:
+ * when the editor opens, when a field is added or removed, and when the core itself sets a
+ * value, as it does with a generated password. What a shell passes on of the user's typing
+ * does not count, so that typing never rebuilds the editor under the user's hands.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_draft_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the item being edited differs from what it was when the editor opened, which is
+ * to say whether closing the editor would lose something.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_draft_changed(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the item being edited can be saved: it has changed, and nothing in it is missing.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_draft_can_save(const struct NwSnapshot *snapshot);
+
+/**
  * A number that goes up whenever the item list changes, so that a shell can leave its list
  * alone when it has not.
  *
@@ -747,6 +1182,16 @@ enum NwItemKind nw_snapshot_detail_kind(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 bool nw_snapshot_detail_favorite(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the selected item is in the trash, where it can be restored or deleted and nothing
+ * else.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_trashed(const struct NwSnapshot *snapshot);
 
 /**
  * The name of the folder the selected item is in, or null.

@@ -92,6 +92,66 @@ impl Shell {
         }
     }
 
+    /// Takes a copy of the item being edited, hands it to `read`, and frees it.
+    fn draft<T>(&self, read: impl FnOnce(*const NwDraft) -> T) -> T {
+        // SAFETY: the app is valid; the draft is freed before returning.
+        unsafe {
+            let draft = nw_app_draft(self.app);
+            assert!(!draft.is_null(), "the editor is not open");
+            let result = read(draft);
+            nw_draft_free(draft);
+            result
+        }
+    }
+
+    /// The roles of the fields of the item being edited, in order.
+    fn draft_roles(&self) -> Vec<NwFieldRole> {
+        self.draft(|draft| unsafe {
+            (0..nw_draft_field_count(draft))
+                .map(|index| nw_draft_field_role(draft, index))
+                .collect()
+        })
+    }
+
+    /// The position of the last field of a kind in the item being edited.
+    fn last_field(&self, role: NwFieldRole) -> usize {
+        self.draft_roles()
+            .iter()
+            .rposition(|&found| found == role)
+            .expect("the draft has a field of that kind")
+    }
+
+    /// The names in the list, in order.
+    fn names(&self) -> Vec<String> {
+        self.read(|snapshot| unsafe {
+            (0..nw_snapshot_item_count(snapshot))
+                .map(|index| string(nw_snapshot_item_name(snapshot, index)).unwrap())
+                .collect()
+        })
+    }
+
+    /// Selects the item with this name, which has to be in the list.
+    fn select(&self, name: &str) {
+        let id = self.read(|snapshot| unsafe {
+            (0..nw_snapshot_item_count(snapshot))
+                .find(|&index| {
+                    string(nw_snapshot_item_name(snapshot, index)).as_deref() == Some(name)
+                })
+                .map(|index| c(&string(nw_snapshot_item_id(snapshot, index)).unwrap()))
+        });
+        let id = id.unwrap_or_else(|| panic!("{name} is not in the list"));
+        // SAFETY: the app is valid and the id is a NUL-terminated string.
+        unsafe { nw_app_select(self.app, id.as_ptr()) };
+    }
+
+    /// Waits until whatever was started has finished, and returns the problem it left.
+    fn settled(&self, what: &str) -> NwProblem {
+        self.until(what, |snapshot| unsafe {
+            nw_snapshot_activity(snapshot) == NwActivity::Idle
+        });
+        self.read(|snapshot| unsafe { nw_snapshot_problem(snapshot) })
+    }
+
     /// Waits, by being called back, until a snapshot satisfies `wanted`.
     fn until(&self, what: &str, wanted: impl Fn(*const NwSnapshot) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -169,10 +229,18 @@ fn a_new_app_is_logged_out_and_its_snapshot_can_be_read_in_full() {
         assert!(nw_snapshot_server(snapshot).is_null());
         assert_eq!(nw_snapshot_last_sync(snapshot), -1);
         assert_eq!(string(nw_snapshot_search(snapshot)).as_deref(), Some(""));
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::All);
         assert_eq!(nw_snapshot_item_count(snapshot), 0);
         assert!(!nw_snapshot_has_detail(snapshot));
         assert!(nw_snapshot_detail_id(snapshot).is_null());
         assert_eq!(nw_snapshot_detail_field_count(snapshot), 0);
+        assert!(!nw_snapshot_detail_trashed(snapshot));
+        // There is nothing to change and no editor.
+        assert!(!nw_snapshot_can_change(snapshot));
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+        assert_eq!(nw_snapshot_draft_revision(snapshot), 0);
+        assert!(!nw_snapshot_draft_changed(snapshot));
+        assert!(!nw_snapshot_draft_can_save(snapshot));
         // Asking past the end of a list is answered, not punished.
         assert!(nw_snapshot_item_id(snapshot, 0).is_null());
         assert!(nw_snapshot_item_name(snapshot, 7).is_null());
@@ -189,7 +257,55 @@ fn a_new_app_is_logged_out_and_its_snapshot_can_be_read_in_full() {
     unsafe {
         assert!(nw_app_reveal(shell.app, id.as_ptr(), 0).is_null());
         assert!(nw_app_totp(shell.app, id.as_ptr(), ptr::null_mut()).is_null());
+        assert!(nw_app_draft(shell.app).is_null());
+        // A setting, which is there whoever is logged in.
+        assert_eq!(nw_app_clear_clipboard_seconds(shell.app), 90);
     }
+}
+
+#[test]
+fn with_no_vault_open_there_is_nothing_to_edit_and_asking_says_so() {
+    let shell = Shell::new(false);
+    let problem = |command: unsafe extern "C" fn(*const NwApp)| {
+        // SAFETY: the app is valid.
+        unsafe { command(shell.app) };
+        shell.read(|snapshot| unsafe {
+            assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+            assert_eq!(nw_snapshot_activity(snapshot), NwActivity::Idle);
+            nw_snapshot_problem(snapshot)
+        })
+    };
+    assert_eq!(problem(nw_app_new_login), NwProblem::NotLoggedIn);
+    assert_eq!(problem(nw_app_edit_selected), NwProblem::NotLoggedIn);
+    assert_eq!(problem(nw_app_save), NwProblem::InvalidInput);
+    assert_eq!(problem(nw_app_trash_selected), NwProblem::InvalidInput);
+    assert_eq!(problem(nw_app_restore_selected), NwProblem::InvalidInput);
+    assert_eq!(problem(nw_app_delete_selected), NwProblem::InvalidInput);
+
+    // With no editor open, what would go into one goes nowhere.
+    let text = c("text");
+    unsafe {
+        nw_app_draft_set_name(shell.app, text.as_ptr());
+        nw_app_draft_set_value(shell.app, 0, text.as_ptr());
+        nw_app_draft_set_label(shell.app, 0, text.as_ptr());
+        nw_app_draft_set_concealed(shell.app, 0, true);
+        nw_app_draft_add_field(shell.app, NwFieldRole::Uri as u32);
+        nw_app_draft_remove_field(shell.app, 0);
+        nw_app_draft_set_folder(shell.app, text.as_ptr());
+        nw_app_draft_set_favorite(shell.app, true);
+        nw_app_draft_generate_password(shell.app);
+        nw_app_cancel_edit(shell.app);
+        assert!(nw_app_draft(shell.app).is_null());
+        // A scope can be asked for, and a number that is no scope is ignored.
+        nw_app_set_scope(shell.app, NwScope::Trash as u32);
+        nw_app_set_scope(shell.app, 99);
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+        assert_eq!(nw_snapshot_draft_revision(snapshot), 0);
+        // A vault that is not open has only the one scope to come back to.
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::All);
+    });
 }
 
 #[test]
@@ -214,6 +330,50 @@ fn null_arguments_are_answered_with_nulls_and_zeros() {
         nw_app_select(nothing, ptr::null());
         assert!(nw_app_reveal(nothing, ptr::null(), 0).is_null());
         assert!(nw_app_totp(nothing, ptr::null(), ptr::null_mut()).is_null());
+        nw_app_set_scope(nothing, 0);
+        nw_app_set_favorite(nothing, true);
+        nw_app_trash_selected(nothing);
+        nw_app_restore_selected(nothing);
+        nw_app_delete_selected(nothing);
+        nw_app_new_login(nothing);
+        nw_app_edit_selected(nothing);
+        nw_app_save(nothing);
+        nw_app_cancel_edit(nothing);
+        nw_app_draft_set_name(nothing, ptr::null());
+        nw_app_draft_set_value(nothing, 0, ptr::null());
+        nw_app_draft_set_label(nothing, 0, ptr::null());
+        nw_app_draft_set_concealed(nothing, 0, true);
+        nw_app_draft_add_field(nothing, 0);
+        nw_app_draft_remove_field(nothing, 0);
+        nw_app_draft_set_folder(nothing, ptr::null());
+        nw_app_draft_set_favorite(nothing, true);
+        nw_app_draft_generate_password(nothing);
+        assert_eq!(nw_app_clear_clipboard_seconds(nothing), 0);
+        assert!(nw_app_draft(nothing).is_null());
+
+        let no_draft: *const NwDraft = ptr::null();
+        nw_draft_free(ptr::null_mut());
+        assert_eq!(nw_draft_kind(no_draft), NwItemKind::Other);
+        assert!(nw_draft_name(no_draft).is_null());
+        assert!(nw_draft_folder(no_draft).is_null());
+        assert!(!nw_draft_favorite(no_draft));
+        assert_eq!(nw_draft_folder_count(no_draft), 0);
+        assert!(nw_draft_folder_name(no_draft, 0).is_null());
+        assert!(!nw_draft_can_add(no_draft, NwFieldRole::Custom as u32));
+        assert_eq!(nw_draft_field_count(no_draft), 0);
+        assert_eq!(nw_draft_field_role(no_draft, 0), NwFieldRole::Custom);
+        assert!(nw_draft_field_label(no_draft, 0).is_null());
+        assert!(nw_draft_field_value(no_draft, 0).is_null());
+        assert!(!nw_draft_field_concealed(no_draft, 0));
+        assert!(!nw_draft_field_can_remove(no_draft, 0));
+
+        assert_eq!(nw_snapshot_scope(no_snapshot), NwScope::All);
+        assert!(!nw_snapshot_can_change(no_snapshot));
+        assert_eq!(nw_snapshot_editing(no_snapshot), NwEditing::None);
+        assert_eq!(nw_snapshot_draft_revision(no_snapshot), 0);
+        assert!(!nw_snapshot_draft_changed(no_snapshot));
+        assert!(!nw_snapshot_draft_can_save(no_snapshot));
+        assert!(!nw_snapshot_detail_trashed(no_snapshot));
 
         assert_eq!(nw_snapshot_revision(no_snapshot), 0);
         assert_eq!(nw_snapshot_screen(no_snapshot), NwScreen::LoggedOut);
@@ -698,4 +858,472 @@ fn the_whole_first_slice_through_the_c_abi() {
         |snapshot| unsafe { nw_snapshot_screen(snapshot) == NwScreen::Locked },
     );
     assert_eq!(state_seen_by(&mut client), VaultState::Locked);
+}
+
+/// Logs a shell in to a new account that has a folder and one login in it.
+fn logged_in_shell() -> (Shell, nw_testkit::TestAccount) {
+    use nw_testkit::{LoginSpec, TestAccount, TestKdf};
+
+    let server = nw_testkit::server().expect("set NW_TEST_SERVER to the address of a test server");
+    let setup = tokio::runtime::Runtime::new().unwrap();
+    let account = setup.block_on(async {
+        let account = TestAccount::register(&server, TestKdf::Pbkdf2).await;
+        account.create_folder("Work").await;
+        account.create_folder("Personal").await;
+        account
+            .create_login(&LoginSpec {
+                name: "GitHub",
+                username: Some("octocat"),
+                password: Some("hunter2"),
+                totp: Some("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+                uris: &["https://github.com/login", "https://gist.github.com"],
+                notes: Some("A sample login."),
+                fields: &[("Plan", "free", false), ("PIN", "1234", true)],
+                ..LoginSpec::default()
+            })
+            .await;
+        account
+    });
+
+    let shell = Shell::new(false);
+    let (address, email, password) = (c(&account.server), c(&account.email), c(&account.password));
+    unsafe {
+        nw_app_login(
+            shell.app,
+            address.as_ptr(),
+            email.as_ptr(),
+            password.as_ptr(),
+        )
+    };
+    shell.until("the unlocked vault", |snapshot| unsafe {
+        nw_snapshot_screen(snapshot) == NwScreen::Unlocked
+            && nw_snapshot_activity(snapshot) == NwActivity::Idle
+    });
+    (shell, account)
+}
+
+#[test]
+#[ignore = "needs NW_TEST_SERVER"]
+fn an_item_is_made_and_changed_through_the_c_abi() {
+    let (shell, account) = logged_in_shell();
+    let app = shell.app;
+    let check = tokio::runtime::Runtime::new().unwrap();
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_can_change(snapshot));
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+    });
+
+    // MARK: a new login
+
+    unsafe { nw_app_new_login(app) };
+    let opened_at = shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewLogin);
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
+        assert!(!nw_snapshot_draft_changed(snapshot));
+        assert!(!nw_snapshot_draft_can_save(snapshot), "it has no name yet");
+        nw_snapshot_draft_revision(snapshot)
+    });
+    assert!(opened_at > 0);
+    shell.draft(|draft| unsafe {
+        assert_eq!(nw_draft_kind(draft), NwItemKind::Login);
+        assert_eq!(string(nw_draft_name(draft)).as_deref(), Some(""));
+        assert!(nw_draft_folder(draft).is_null());
+        assert!(!nw_draft_favorite(draft));
+        // The folders there are, in alphabetical order.
+        assert_eq!(nw_draft_folder_count(draft), 2);
+        assert_eq!(
+            string(nw_draft_folder_name(draft, 0)).as_deref(),
+            Some("Personal")
+        );
+        assert_eq!(
+            string(nw_draft_folder_name(draft, 1)).as_deref(),
+            Some("Work")
+        );
+        assert!(nw_draft_folder_name(draft, 2).is_null());
+        assert!(nw_draft_can_add(draft, NwFieldRole::Uri as u32));
+        assert!(nw_draft_can_add(draft, NwFieldRole::Custom as u32));
+        assert!(!nw_draft_can_add(draft, NwFieldRole::Password as u32));
+        assert!(!nw_draft_can_add(draft, 9_999));
+        // Past the end.
+        assert!(nw_draft_field_value(draft, 99).is_null());
+        assert!(!nw_draft_field_can_remove(draft, 99));
+    });
+    assert_eq!(
+        shell.draft_roles(),
+        [
+            NwFieldRole::Username,
+            NwFieldRole::Password,
+            NwFieldRole::Totp,
+            NwFieldRole::Uri,
+            NwFieldRole::Notes,
+        ]
+    );
+
+    // Saving what cannot be saved says why and leaves the editor open.
+    unsafe { nw_app_save(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewLogin);
+    });
+
+    // What is typed goes in without the draft having to be read again.
+    let (name, username, address) = (c("Example"), c("someone"), c("https://example.com"));
+    unsafe {
+        nw_app_draft_set_name(app, name.as_ptr());
+        nw_app_draft_set_value(app, 0, username.as_ptr());
+        nw_app_draft_set_value(app, 3, address.as_ptr());
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_draft_revision(snapshot), opened_at);
+        assert!(nw_snapshot_draft_changed(snapshot));
+        assert!(nw_snapshot_draft_can_save(snapshot));
+    });
+
+    // A generated password is something the shell has to read back.
+    unsafe { nw_app_draft_generate_password(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_draft_revision(snapshot), opened_at + 1);
+    });
+    let generated = shell.draft(|draft| unsafe {
+        assert!(nw_draft_field_concealed(draft, 1));
+        string(nw_draft_field_value(draft, 1)).unwrap()
+    });
+    assert_eq!(generated.len(), 20);
+
+    // Rows are added after the last of their kind, and the draft is to be read again.
+    unsafe {
+        nw_app_draft_add_field(app, NwFieldRole::Uri as u32);
+        nw_app_draft_add_field(app, NwFieldRole::Custom as u32);
+        // Neither of these is a kind there can be more of.
+        nw_app_draft_add_field(app, NwFieldRole::Password as u32);
+        nw_app_draft_add_field(app, 9_999);
+    }
+    assert_eq!(
+        shell.draft_roles(),
+        [
+            NwFieldRole::Username,
+            NwFieldRole::Password,
+            NwFieldRole::Totp,
+            NwFieldRole::Uri,
+            NwFieldRole::Uri,
+            NwFieldRole::Custom,
+            NwFieldRole::Notes,
+        ]
+    );
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_draft_revision(snapshot), opened_at + 3);
+    });
+    shell.draft(|draft| unsafe {
+        let can_remove: Vec<bool> = (0..7)
+            .map(|index| nw_draft_field_can_remove(draft, index))
+            .collect();
+        assert_eq!(can_remove, [false, false, false, true, true, true, false]);
+    });
+    let (label, pin, notes, folder) = (c("PIN"), c("4321"), c("Made in a test."), c("Work"));
+    let no_such_folder = c("No such folder");
+    unsafe {
+        // The second address is left empty, and is not saved.
+        nw_app_draft_set_label(app, 5, label.as_ptr());
+        nw_app_draft_set_value(app, 5, pin.as_ptr());
+        nw_app_draft_set_concealed(app, 5, true);
+        nw_app_draft_set_value(app, 6, notes.as_ptr());
+        nw_app_draft_set_folder(app, no_such_folder.as_ptr());
+        nw_app_draft_set_folder(app, folder.as_ptr());
+        nw_app_draft_set_favorite(app, true);
+        // A name is for a custom field. The username has none to set.
+        nw_app_draft_set_label(app, 0, label.as_ptr());
+    }
+    shell.draft(|draft| unsafe {
+        assert_eq!(string(nw_draft_name(draft)).as_deref(), Some("Example"));
+        assert_eq!(string(nw_draft_folder(draft)).as_deref(), Some("Work"));
+        assert!(nw_draft_favorite(draft));
+        assert_eq!(string(nw_draft_field_label(draft, 0)).as_deref(), Some(""));
+        assert_eq!(
+            string(nw_draft_field_label(draft, 5)).as_deref(),
+            Some("PIN")
+        );
+        assert_eq!(
+            string(nw_draft_field_value(draft, 5)).as_deref(),
+            Some("4321")
+        );
+        assert!(nw_draft_field_concealed(draft, 5));
+    });
+
+    // While the editor is open, what is selected and what is listed stay put.
+    unsafe {
+        nw_app_set_scope(app, NwScope::Trash as u32);
+        nw_app_trash_selected(app);
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::All);
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewLogin);
+        assert_eq!(nw_snapshot_item_count(snapshot), 1);
+    });
+
+    unsafe { nw_app_save(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_activity(snapshot), NwActivity::Saving);
+    });
+    assert_eq!(shell.settled("the login saved"), NwProblem::None);
+    let example = shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+        assert!(!nw_snapshot_draft_changed(snapshot));
+        // The new login is the selected one.
+        assert_eq!(
+            string(nw_snapshot_detail_name(snapshot)).as_deref(),
+            Some("Example")
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_folder(snapshot)).as_deref(),
+            Some("Work")
+        );
+        assert!(nw_snapshot_detail_favorite(snapshot));
+        assert!(!nw_snapshot_detail_trashed(snapshot));
+        // Username, password, one address, the field, the notes.
+        assert_eq!(nw_snapshot_detail_field_count(snapshot), 5);
+        assert!(nw_snapshot_detail_field_concealed(snapshot, 3));
+        string(nw_snapshot_detail_id(snapshot)).unwrap()
+    });
+    assert_eq!(shell.names(), ["Example", "GitHub"]);
+    assert!(unsafe { nw_app_draft(app) }.is_null());
+    unsafe {
+        let id = c(&example);
+        let revealed = nw_app_reveal(app, id.as_ptr(), 1);
+        assert_eq!(string(revealed), Some(generated));
+        nw_string_free(revealed);
+    }
+
+    // MARK: an existing item
+
+    shell.select("GitHub");
+    unsafe { nw_app_edit_selected(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::Item);
+        assert!(!nw_snapshot_draft_changed(snapshot));
+        assert!(!nw_snapshot_draft_can_save(snapshot), "nothing has changed");
+    });
+    let github = shell.read(|snapshot| unsafe { string(nw_snapshot_detail_id(snapshot)).unwrap() });
+    assert_eq!(
+        shell.draft_roles(),
+        [
+            NwFieldRole::Username,
+            NwFieldRole::Password,
+            NwFieldRole::Totp,
+            NwFieldRole::Uri,
+            NwFieldRole::Uri,
+            NwFieldRole::Custom,
+            NwFieldRole::Custom,
+            NwFieldRole::Notes,
+        ]
+    );
+    shell.draft(|draft| unsafe {
+        let value = |index| string(nw_draft_field_value(draft, index)).unwrap();
+        assert_eq!(string(nw_draft_name(draft)).as_deref(), Some("GitHub"));
+        assert_eq!(value(0), "octocat");
+        // The secrets are there to be edited,
+        assert_eq!(value(1), "hunter2");
+        // and of the authenticator, the key and not a code.
+        assert_eq!(value(2), "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+        assert_eq!(value(4), "https://gist.github.com");
+        assert_eq!(
+            string(nw_draft_field_label(draft, 6)).as_deref(),
+            Some("PIN")
+        );
+        assert_eq!(value(6), "1234");
+        assert!(nw_draft_field_concealed(draft, 6));
+        assert!(!nw_draft_field_concealed(draft, 5));
+    });
+
+    // Selecting something else is not done while an editor is open.
+    let other = c(&example);
+    unsafe { nw_app_select(app, other.as_ptr()) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(
+            string(nw_snapshot_detail_id(snapshot)),
+            Some(github.clone())
+        );
+    });
+
+    // Abandoning an edit leaves the item as it was.
+    let renamed = c("GitHub (renamed)");
+    unsafe { nw_app_draft_set_name(app, renamed.as_ptr()) };
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_draft_changed(snapshot));
+        assert!(nw_snapshot_draft_can_save(snapshot));
+    });
+    unsafe { nw_app_cancel_edit(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+        assert_eq!(
+            string(nw_snapshot_detail_name(snapshot)).as_deref(),
+            Some("GitHub")
+        );
+    });
+
+    // A real edit: a new name and password, the first address gone, a field shown that was
+    // concealed, another added, and out of favour with no folder.
+    unsafe { nw_app_edit_selected(app) };
+    let (name, password, tier, gold) =
+        (c("GitHub (work)"), c("correct horse"), c("Tier"), c("gold"));
+    unsafe {
+        nw_app_draft_set_name(app, name.as_ptr());
+        nw_app_draft_set_value(app, 1, password.as_ptr());
+        nw_app_draft_remove_field(app, 3);
+        // The username cannot be taken away, only emptied.
+        nw_app_draft_remove_field(app, 0);
+    }
+    assert_eq!(shell.draft_roles().len(), 7);
+    let pin = shell.last_field(NwFieldRole::Custom);
+    unsafe {
+        nw_app_draft_set_concealed(app, pin, false);
+        nw_app_draft_add_field(app, NwFieldRole::Custom as u32);
+    }
+    let added = shell.last_field(NwFieldRole::Custom);
+    assert_eq!(added, pin + 1);
+    unsafe {
+        nw_app_draft_set_label(app, added, tier.as_ptr());
+        nw_app_draft_set_value(app, added, gold.as_ptr());
+        nw_app_draft_set_folder(app, folder.as_ptr());
+        nw_app_save(app);
+    }
+    assert_eq!(shell.settled("the item saved"), NwProblem::None);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+        assert_eq!(
+            string(nw_snapshot_detail_id(snapshot)),
+            Some(github.clone())
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_name(snapshot)).as_deref(),
+            Some("GitHub (work)")
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_folder(snapshot)).as_deref(),
+            Some("Work")
+        );
+        let fields: Vec<(NwFieldRole, Option<String>)> =
+            (0..nw_snapshot_detail_field_count(snapshot))
+                .map(|index| {
+                    (
+                        nw_snapshot_detail_field_role(snapshot, index),
+                        string(nw_snapshot_detail_field_value(snapshot, index)),
+                    )
+                })
+                .collect();
+        assert_eq!(
+            fields,
+            [
+                (NwFieldRole::Username, Some("octocat".into())),
+                (NwFieldRole::Password, None),
+                (NwFieldRole::Totp, None),
+                (NwFieldRole::Uri, Some("https://gist.github.com".into())),
+                (NwFieldRole::Custom, Some("free".into())),
+                // No longer concealed.
+                (NwFieldRole::Custom, Some("1234".into())),
+                (NwFieldRole::Custom, Some("gold".into())),
+                (NwFieldRole::Notes, Some("A sample login.".into())),
+            ]
+        );
+    });
+    assert_eq!(shell.names(), ["Example", "GitHub (work)"]);
+    // The server has it, with the old password in its history.
+    let stored = check.block_on(account.item(&github));
+    assert_eq!(stored["passwordHistory"].as_array().map(Vec::len), Some(1));
+    assert_eq!(stored["login"]["uris"].as_array().map(Vec::len), Some(1));
+    assert_eq!(stored["fields"].as_array().map(Vec::len), Some(3));
+
+    // MARK: favourites, the trash, and for good
+
+    unsafe { nw_app_set_scope(app, NwScope::Favorites as u32) };
+    assert_eq!(shell.names(), ["Example"]);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::Favorites);
+        // What is not in the trash stays selected across these two scopes.
+        assert!(nw_snapshot_has_detail(snapshot));
+    });
+    unsafe { nw_app_set_favorite(app, true) };
+    assert_eq!(shell.settled("the item marked"), NwProblem::None);
+    assert_eq!(shell.names(), ["Example", "GitHub (work)"]);
+    unsafe { nw_app_set_favorite(app, false) };
+    assert_eq!(shell.settled("the item unmarked"), NwProblem::None);
+    assert_eq!(shell.names(), ["Example"]);
+    unsafe { nw_app_set_scope(app, NwScope::All as u32) };
+
+    // Into the trash: out of the list, and no longer selected.
+    shell.select("GitHub (work)");
+    unsafe { nw_app_trash_selected(app) };
+    assert_eq!(shell.settled("the item trashed"), NwProblem::None);
+    assert_eq!(shell.names(), ["Example"]);
+    shell.read(|snapshot| unsafe { assert!(!nw_snapshot_has_detail(snapshot)) });
+    // With nothing selected there is nothing to trash.
+    unsafe { nw_app_trash_selected(app) };
+    assert_eq!(shell.settled("nothing"), NwProblem::InvalidInput);
+
+    unsafe { nw_app_set_scope(app, NwScope::Trash as u32) };
+    assert_eq!(shell.names(), ["GitHub (work)"]);
+    shell.select("GitHub (work)");
+    shell.read(|snapshot| unsafe { assert!(nw_snapshot_detail_trashed(snapshot)) });
+    // What is in the trash is not edited, marked or trashed again.
+    for refused in [
+        nw_app_edit_selected as unsafe extern "C" fn(*const NwApp),
+        nw_app_trash_selected,
+    ] {
+        unsafe { refused(app) };
+        assert_eq!(shell.settled("a refusal"), NwProblem::InvalidInput);
+        shell.read(|snapshot| unsafe {
+            assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+        });
+    }
+
+    // Back out of it.
+    unsafe { nw_app_restore_selected(app) };
+    assert_eq!(shell.settled("the item restored"), NwProblem::None);
+    assert!(shell.names().is_empty());
+    shell.read(|snapshot| unsafe { assert!(!nw_snapshot_has_detail(snapshot)) });
+    unsafe { nw_app_set_scope(app, NwScope::All as u32) };
+    assert_eq!(shell.names(), ["Example", "GitHub (work)"]);
+
+    // An item that is not in the trash is not deleted, whatever is asked.
+    shell.select("Example");
+    unsafe { nw_app_delete_selected(app) };
+    assert_eq!(shell.settled("a refusal"), NwProblem::InvalidInput);
+    unsafe { nw_app_restore_selected(app) };
+    assert_eq!(shell.settled("a refusal"), NwProblem::InvalidInput);
+    assert_eq!(shell.names(), ["Example", "GitHub (work)"]);
+
+    // Thrown away, and then deleted.
+    unsafe { nw_app_trash_selected(app) };
+    assert_eq!(shell.settled("the item trashed"), NwProblem::None);
+    unsafe { nw_app_set_scope(app, NwScope::Trash as u32) };
+    shell.select("Example");
+    unsafe { nw_app_delete_selected(app) };
+    assert_eq!(shell.settled("the item deleted"), NwProblem::None);
+    assert!(shell.names().is_empty());
+    unsafe { nw_app_set_scope(app, NwScope::All as u32) };
+    assert_eq!(shell.names(), ["GitHub (work)"]);
+
+    // MARK: an editor does not outlast the open vault
+
+    shell.select("GitHub (work)");
+    unsafe {
+        nw_app_edit_selected(app);
+        nw_app_draft_set_name(app, renamed.as_ptr());
+        nw_app_set_scope(app, NwScope::Favorites as u32);
+        nw_app_lock(app);
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Locked);
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+        assert!(!nw_snapshot_draft_changed(snapshot));
+        assert!(!nw_snapshot_can_change(snapshot));
+    });
+    assert!(unsafe { nw_app_draft(app) }.is_null());
+    let password = c(&account.password);
+    unsafe { nw_app_unlock(app, password.as_ptr()) };
+    shell.until("the vault open again", |snapshot| unsafe {
+        nw_snapshot_screen(snapshot) == NwScreen::Unlocked
+            && nw_snapshot_activity(snapshot) == NwActivity::Idle
+    });
+    // Nothing of the abandoned edit was saved.
+    assert_eq!(shell.names(), ["GitHub (work)"]);
 }

@@ -50,7 +50,13 @@ int main(int argc, char **argv) {
   const NwScreen screen = nw_snapshot_screen(snapshot);
   const bool logged_out = screen == NW_SCREEN_LOGGED_OUT;
   const bool empty = nw_snapshot_item_count(snapshot) == 0;
+  const NwScope scope = nw_snapshot_scope(snapshot);
+  const NwEditing editing = nw_snapshot_editing(snapshot);
   nw_snapshot_free(snapshot);
+  // A draft is another pointer to something opaque, and there is none while nothing is edited.
+  NwDraft *draft = nw_app_draft(app);
+  const bool no_draft = draft == nullptr && nw_draft_field_count(draft) == 0;
+  nw_draft_free(draft);
 
   // A command that changes the state says so before it returns when nothing dispatches it.
   nw_app_set_search(app, "abc");
@@ -61,6 +67,8 @@ int main(int argc, char **argv) {
 
   if (!logged_out) return fail("a new app is logged out");
   if (!empty) return fail("a new app lists nothing");
+  if (scope != NW_SCOPE_ALL) return fail("a new app shows everything");
+  if (editing != NW_EDITING_NONE || !no_draft) return fail("a new app edits nothing");
   if (!searching) return fail("the search text is what was set");
   if (announced.load() < 1) return fail("the change was announced");
 

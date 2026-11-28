@@ -23,6 +23,12 @@
 //! - **Snapshots hold no secrets.** A concealed field has no value in a snapshot.
 //!   `nw_app_reveal` returns one when the user asks, as a string the shell frees with
 //!   `nw_string_free`.
+//! - **An item is edited in the core.** `nw_app_edit_selected` and `nw_app_new_login` open an
+//!   editor, and the snapshot says that it is open. What is in it, the draft, holds the item's
+//!   secrets and so is not in the snapshot: `nw_app_draft` returns a copy, to build the
+//!   editor's controls from, and to build them again whenever `nw_snapshot_draft_revision`
+//!   has gone up. What the user types is passed on with the `nw_app_draft_set_*` functions,
+//!   and the snapshot says whether there is anything to save.
 //! - **Nothing here unwinds into C.** A null pointer, an index out of range or text that is not
 //!   UTF-8 gets a null or zero answer, never a crash.
 //! - **Strings are UTF-8 and NUL-terminated**, in both directions.
@@ -38,8 +44,8 @@ use std::{
 
 use nw_agent::{Client, ServeError, protocol::Request};
 use nw_core::{
-    Activity, App, Challenge, Core, ErrorCode, FieldRole, ItemKind, Paths, Screen, ServerUrls,
-    TwoFactorProvider, View, keep_house,
+    Activity, App, Challenge, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind, Paths, Scope,
+    Screen, ServerUrls, TwoFactorProvider, View, keep_house,
 };
 
 #[cfg(test)]
@@ -81,6 +87,16 @@ struct DetailText {
     organization: Option<CString>,
     /// For each field, its label and its value.
     fields: Vec<(CString, Option<CString>)>,
+}
+
+/// A copy of the item being edited, secrets included. See the accessors named `nw_draft_*`.
+pub struct NwDraft {
+    draft: Draft,
+    name: CString,
+    folder: Option<CString>,
+    /// For each field, its label and its value.
+    fields: Vec<(CString, CString)>,
+    folders: Vec<CString>,
 }
 
 /// How to create the app. Zero it and fill in what is needed.
@@ -134,6 +150,32 @@ pub enum NwActivity {
     Unlocking = 2,
     /// The vault is being downloaded.
     Syncing = 3,
+    /// A change is being sent to the server.
+    Saving = 4,
+}
+
+/// Which of the vault's items the list shows. These are what `nw_app_set_scope` takes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwScope {
+    /// Everything that is not in the trash.
+    All = 0,
+    /// The favourites.
+    Favorites = 1,
+    /// What is in the trash.
+    Trash = 2,
+}
+
+/// What the editor is open on.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwEditing {
+    /// The editor is not open.
+    None = 0,
+    /// The selected item.
+    Item = 1,
+    /// A login that does not exist yet.
+    NewLogin = 2,
 }
 
 /// Why the last command failed.
@@ -593,6 +635,513 @@ pub unsafe extern "C" fn nw_app_select(app: *const NwApp, item_id: *const c_char
     });
 }
 
+/// Chooses which of the vault's items the list shows. `scope` is an `NwScope` value; anything
+/// else is ignored, and so is the call while the editor is open. Nothing stays selected that
+/// is not in the scope.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_scope(app: *const NwApp, scope: u32) {
+    with_app(app, |app| {
+        if let Some(scope) = scope_of(scope) {
+            app.set_scope(scope);
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Changing the vault
+// ---------------------------------------------------------------------------------------------
+
+/// Marks the selected item as a favourite, or as no longer one.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_favorite(app: *const NwApp, favorite: bool) {
+    with_app(app, |app| app.set_favorite(favorite));
+}
+
+/// Moves the selected item to the trash.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_trash_selected(app: *const NwApp) {
+    with_app(app, |app| app.trash_selected());
+}
+
+/// Takes the selected item, which has to be in the trash, back out of it.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_restore_selected(app: *const NwApp) {
+    with_app(app, |app| app.restore_selected());
+}
+
+/// Deletes the selected item for good. Only an item in the trash can be deleted. A shell asks
+/// the user before it calls this: there is no way back.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_delete_selected(app: *const NwApp) {
+    with_app(app, |app| app.delete_selected());
+}
+
+/// Opens the editor on a login that does not exist yet. The list goes back to showing
+/// everything, with nothing selected.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_new_login(app: *const NwApp) {
+    with_app(app, |app| app.new_login());
+}
+
+/// Opens the editor on the selected item.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_edit_selected(app: *const NwApp) {
+    with_app(app, |app| app.edit_selected());
+}
+
+/// Starts saving the item being edited. When it has been saved, the editor closes and the
+/// item is the selected one. If it cannot be saved, the editor stays open and the snapshot
+/// has the problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_save(app: *const NwApp) {
+    with_app(app, |app| app.save());
+}
+
+/// Closes the editor and forgets what was in it. A shell asks the user first if
+/// `nw_snapshot_draft_changed` says something would be lost.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_cancel_edit(app: *const NwApp) {
+    with_app(app, |app| app.cancel_edit());
+}
+
+/// Sets the name of the item being edited.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `name` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_set_name(app: *const NwApp, name: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let Some(app) = unsafe { app_of(app) } {
+            // SAFETY: as above.
+            app.set_draft_name(unsafe { str_from(name) }.unwrap_or_default());
+        }
+    });
+}
+
+/// Sets the value of a field of the item being edited, by the field's position in the draft.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `value` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_set_value(
+    app: *const NwApp,
+    field: usize,
+    value: *const c_char,
+) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let Some(app) = unsafe { app_of(app) } {
+            // SAFETY: as above.
+            app.set_draft_value(field, unsafe { str_from(value) }.unwrap_or_default());
+        }
+    });
+}
+
+/// Sets the name of a custom field of the item being edited. Other fields have no name of
+/// their own, and are left alone.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `label` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_set_label(
+    app: *const NwApp,
+    field: usize,
+    label: *const c_char,
+) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let Some(app) = unsafe { app_of(app) } {
+            // SAFETY: as above.
+            app.set_draft_label(field, unsafe { str_from(label) }.unwrap_or_default());
+        }
+    });
+}
+
+/// Says whether the value of a custom field of the item being edited is to be concealed.
+/// This changes how the field is to be drawn, so the draft's revision goes up.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_set_concealed(
+    app: *const NwApp,
+    field: usize,
+    concealed: bool,
+) {
+    with_app(app, |app| app.set_draft_concealed(field, concealed));
+}
+
+/// Adds an empty field to the item being edited, after the last one of its kind. `role` is an
+/// `NwFieldRole` value for which `nw_draft_can_add` says yes; anything else is ignored.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_add_field(app: *const NwApp, role: u32) {
+    with_app(app, |app| {
+        if let Some(role) = addable_role(role) {
+            app.add_draft_field(role);
+        }
+    });
+}
+
+/// Takes a field of the item being edited away, if `nw_draft_field_can_remove` says it can
+/// go. The fields after it move up by one.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_remove_field(app: *const NwApp, field: usize) {
+    with_app(app, |app| app.remove_draft_field(field));
+}
+
+/// Puts the item being edited into the folder with this name, which has to be one the draft
+/// lists, or into none if `folder` is null.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `folder` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_set_folder(app: *const NwApp, folder: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let Some(app) = unsafe { app_of(app) } {
+            // SAFETY: as above.
+            app.set_draft_folder(unsafe { str_from(folder) });
+        }
+    });
+}
+
+/// Says whether the item being edited is a favourite.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_set_favorite(app: *const NwApp, favorite: bool) {
+    with_app(app, |app| app.set_draft_favorite(favorite));
+}
+
+/// Replaces the password of the login being edited with a newly generated one. The draft's
+/// revision goes up, since the shell did not type it.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_generate_password(app: *const NwApp) {
+    with_app(app, |app| app.generate_draft_password());
+}
+
+/// How many seconds a secret may stay on the clipboard after a shell copied it there, or
+/// zero if it is to be left. A shell that copies a secret takes it off again after this long,
+/// if it is still what is on the clipboard. The number is the user's setting and does not
+/// change while the app runs.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_clear_clipboard_seconds(app: *const NwApp) -> u32 {
+    guard(0, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        unsafe { app_of(app) }.map_or(0, |app| {
+            u32::try_from(app.clear_clipboard_secs()).unwrap_or(u32::MAX)
+        })
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// The item being edited
+// ---------------------------------------------------------------------------------------------
+
+/// Returns a copy of the item being edited, as it stands, or null if the editor is not open.
+/// It holds the item's secrets: the caller reads what it needs and frees it with
+/// `nw_draft_free`, promptly.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft(app: *const NwApp) -> *mut NwDraft {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let Some(draft) = unsafe { app_of(app) }.and_then(|app| app.draft()) else {
+            return ptr::null_mut();
+        };
+        Box::into_raw(Box::new(NwDraft {
+            name: text(&draft.name),
+            folder: draft.folder.as_deref().map(text),
+            fields: draft
+                .fields
+                .iter()
+                .map(|field| (text(&field.label), text(&field.value)))
+                .collect(),
+            folders: draft.folders.iter().map(|folder| text(folder)).collect(),
+            draft,
+        }))
+    })
+}
+
+/// Frees a draft, and with it every string its accessors returned. Null is ignored.
+///
+/// # Safety
+///
+/// `draft` must be null or a pointer from `nw_app_draft` that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_free(draft: *mut NwDraft) {
+    guard((), || {
+        if !draft.is_null() {
+            // SAFETY: the caller promises the pointer came from `nw_app_draft`.
+            drop(unsafe { Box::from_raw(draft) });
+        }
+    });
+}
+
+/// What kind of item is being edited.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_kind(draft: *const NwDraft) -> NwItemKind {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, NwItemKind::Other, |draft| {
+            item_kind(draft.draft.kind)
+        })
+    }
+}
+
+/// The name of the item being edited. Null only if `draft` is null.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_name(draft: *const NwDraft) -> *const c_char {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe { read_draft(draft, ptr::null(), |draft| draft.name.as_ptr()) }
+}
+
+/// The name of the folder the item being edited is in, or null if it is in none.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_folder(draft: *const NwDraft) -> *const c_char {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe { read_draft(draft, ptr::null(), |draft| optional(&draft.folder)) }
+}
+
+/// Whether the item being edited is a favourite.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_favorite(draft: *const NwDraft) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe { read_draft(draft, false, |draft| draft.draft.favorite) }
+}
+
+/// How many folders there are to choose from.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_folder_count(draft: *const NwDraft) -> usize {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe { read_draft(draft, 0, |draft| draft.folders.len()) }
+}
+
+/// The name of one of the folders there are to choose from, or null if out of range.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_folder_name(
+    draft: *const NwDraft,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, ptr::null(), |draft| {
+            draft
+                .folders
+                .get(index)
+                .map_or(ptr::null(), |folder| folder.as_ptr())
+        })
+    }
+}
+
+/// Whether a field of this kind can be added to the item being edited: an address to a
+/// login, a custom field to anything. `role` is an `NwFieldRole` value.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_can_add(draft: *const NwDraft, role: u32) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, false, |draft| {
+            addable_role(role).is_some_and(|role| draft.draft.can_add(role))
+        })
+    }
+}
+
+/// How many fields the item being edited has. They are in the order to show them, and a
+/// field with no value is among them all the same, to be given one.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_count(draft: *const NwDraft) -> usize {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe { read_draft(draft, 0, |draft| draft.fields.len()) }
+}
+
+/// What a field of the item being edited is. For `NW_FIELD_ROLE_TOTP` the value is the key
+/// that codes are made from, not a code.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_role(draft: *const NwDraft, index: usize) -> NwFieldRole {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, NwFieldRole::Custom, |draft| {
+            draft
+                .draft
+                .fields
+                .get(index)
+                .map_or(NwFieldRole::Custom, |field| field_role(field.role))
+        })
+    }
+}
+
+/// A custom field's own name. An empty string for the other fields; null if out of range.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_label(
+    draft: *const NwDraft,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, ptr::null(), |draft| {
+            draft
+                .fields
+                .get(index)
+                .map_or(ptr::null(), |(label, _)| label.as_ptr())
+        })
+    }
+}
+
+/// A field's value as it stands, secret or not. Null if out of range.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_value(
+    draft: *const NwDraft,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, ptr::null(), |draft| {
+            draft
+                .fields
+                .get(index)
+                .map_or(ptr::null(), |(_, value)| value.as_ptr())
+        })
+    }
+}
+
+/// Whether a field's value is one to conceal while it is typed.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_concealed(draft: *const NwDraft, index: usize) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, false, |draft| {
+            draft
+                .draft
+                .fields
+                .get(index)
+                .is_some_and(|field| field.concealed)
+        })
+    }
+}
+
+/// Whether a field can be taken away again with `nw_app_draft_remove_field`: an address or a
+/// custom field. The others can only be emptied.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_can_remove(draft: *const NwDraft, index: usize) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe { read_draft(draft, false, |draft| draft.draft.can_remove(index)) }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Secrets, on request
 // ---------------------------------------------------------------------------------------------
@@ -772,6 +1321,7 @@ pub unsafe extern "C" fn nw_snapshot_activity(snapshot: *const NwSnapshot) -> Nw
                 Activity::LoggingIn => NwActivity::LoggingIn,
                 Activity::Unlocking => NwActivity::Unlocking,
                 Activity::Syncing => NwActivity::Syncing,
+                Activity::Saving => NwActivity::Saving,
             }
         })
     }
@@ -919,6 +1469,96 @@ pub unsafe extern "C" fn nw_snapshot_last_sync(snapshot: *const NwSnapshot) -> i
 pub unsafe extern "C" fn nw_snapshot_search(snapshot: *const NwSnapshot) -> *const c_char {
     // SAFETY: the caller promises `snapshot` is null or valid.
     unsafe { read(snapshot, ptr::null(), |snapshot| snapshot.search.as_ptr()) }
+}
+
+/// Which of the vault's items the list shows.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_scope(snapshot: *const NwSnapshot) -> NwScope {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwScope::All, |snapshot| {
+            match snapshot.view.scope {
+                Scope::All => NwScope::All,
+                Scope::Favorites => NwScope::Favorites,
+                Scope::Trash => NwScope::Trash,
+            }
+        })
+    }
+}
+
+/// Whether the vault that is open is one this client changes. It is not for an account on
+/// Bitwarden's newer encryption, which is read and not written: there a shell offers nothing
+/// that would add an item or edit one. Moving an item to the trash and back, and deleting
+/// one, are possible all the same.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_can_change(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, false, |snapshot| snapshot.view.can_change) }
+}
+
+/// What the editor is open on, or `NW_EDITING_NONE`. While it is open the selection and the
+/// scope stay as they are, and a shell shows the editor in place of the selected item.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_editing(snapshot: *const NwSnapshot) -> NwEditing {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwEditing::None, |snapshot| {
+            match snapshot.view.editing {
+                None => NwEditing::None,
+                Some(Editing::Item) => NwEditing::Item,
+                Some(Editing::NewLogin) => NwEditing::NewLogin,
+            }
+        })
+    }
+}
+
+/// A number that goes up whenever the draft has to be fetched again with `nw_app_draft`:
+/// when the editor opens, when a field is added or removed, and when the core itself sets a
+/// value, as it does with a generated password. What a shell passes on of the user's typing
+/// does not count, so that typing never rebuilds the editor under the user's hands.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_draft_revision(snapshot: *const NwSnapshot) -> u64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| snapshot.view.draft_revision) }
+}
+
+/// Whether the item being edited differs from what it was when the editor opened, which is
+/// to say whether closing the editor would lose something.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_draft_changed(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, false, |snapshot| snapshot.view.draft_changed) }
+}
+
+/// Whether the item being edited can be saved: it has changed, and nothing in it is missing.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_draft_can_save(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, false, |snapshot| snapshot.view.draft_can_save) }
 }
 
 /// A number that goes up whenever the item list changes, so that a shell can leave its list
@@ -1144,6 +1784,26 @@ pub unsafe extern "C" fn nw_snapshot_detail_favorite(snapshot: *const NwSnapshot
                 .detail
                 .as_ref()
                 .is_some_and(|detail| detail.favorite)
+        })
+    }
+}
+
+/// Whether the selected item is in the trash, where it can be restored or deleted and nothing
+/// else.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_trashed(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.trashed)
         })
     }
 }
@@ -1419,6 +2079,43 @@ unsafe fn read<T: Copy>(
         // SAFETY: the caller promises `snapshot` is null or valid.
         unsafe { snapshot.as_ref() }.map_or(fallback, get)
     })
+}
+
+/// Reads one thing from a draft. A null draft, or a panic, gives `fallback`.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+unsafe fn read_draft<T: Copy>(
+    draft: *const NwDraft,
+    fallback: T,
+    get: impl FnOnce(&NwDraft) -> T,
+) -> T {
+    guard(fallback, || {
+        // SAFETY: the caller promises `draft` is null or valid.
+        unsafe { draft.as_ref() }.map_or(fallback, get)
+    })
+}
+
+/// The scope a shell named by its number, if there is one with that number.
+fn scope_of(scope: u32) -> Option<Scope> {
+    [
+        (NwScope::All, Scope::All),
+        (NwScope::Favorites, Scope::Favorites),
+        (NwScope::Trash, Scope::Trash),
+    ]
+    .into_iter()
+    .find_map(|(number, scope_named)| (number as u32 == scope).then_some(scope_named))
+}
+
+/// The kind of field a shell named by its number, if it is a kind there can be more of.
+fn addable_role(role: u32) -> Option<FieldRole> {
+    [
+        (NwFieldRole::Uri, FieldRole::Uri),
+        (NwFieldRole::Custom, FieldRole::Custom),
+    ]
+    .into_iter()
+    .find_map(|(number, role_named)| (number as u32 == role).then_some(role_named))
 }
 
 /// Runs a command that takes only the app.
