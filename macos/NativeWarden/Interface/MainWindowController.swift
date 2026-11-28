@@ -16,9 +16,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
     /// The field in the toolbar that the item list is searched with.
     var searchField: NSSearchField { searchItem.searchField }
 
-    init(core: Core, pasteboard: NSPasteboard = .general) {
+    init(core: Core, clipboard: Clipboard) {
         self.core = core
-        root = RootViewController(core: core, pasteboard: pasteboard)
+        root = RootViewController(core: core, clipboard: clipboard)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 920, height: 580),

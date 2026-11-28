@@ -4,6 +4,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidations {
     private var core: Core?
+    private var clipboard: Clipboard?
     private(set) var mainWindow: MainWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -30,8 +31,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
 
     /// Makes the window for `core`, without showing it.
     func start(with core: Core, pasteboard: NSPasteboard = .general) {
+        let clipboard = Clipboard(pasteboard: pasteboard, clearsAfter: core.clearsClipboardAfter)
         self.core = core
-        mainWindow = MainWindowController(core: core, pasteboard: pasteboard)
+        self.clipboard = clipboard
+        mainWindow = MainWindowController(core: core, clipboard: clipboard)
+    }
+
+    /// A secret that is still on the clipboard does not outlive the app that was going to
+    /// take it off.
+    func applicationWillTerminate(_ notification: Notification) {
+        clipboard?.takeSecretOff()
     }
 
     /// Closing the window leaves the app running: it still holds the vault for `nw`.

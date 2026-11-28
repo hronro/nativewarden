@@ -3,15 +3,15 @@ import AppKit
 /// Shows whichever of the three screens the core says is current.
 final class RootViewController: NSViewController {
     private let core: Core
-    private let pasteboard: NSPasteboard
+    private let clipboard: Clipboard
 
     private var shownScreen: Screen?
     /// The screen that is showing, as a view controller.
     private(set) var current: NSViewController?
 
-    init(core: Core, pasteboard: NSPasteboard = .general) {
+    init(core: Core, clipboard: Clipboard) {
         self.core = core
-        self.pasteboard = pasteboard
+        self.clipboard = clipboard
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -52,7 +52,7 @@ final class RootViewController: NSViewController {
             switch screen {
             case .loggedOut: LoginViewController(core: core)
             case .locked: UnlockViewController(core: core)
-            case .unlocked: VaultViewController(core: core, pasteboard: pasteboard)
+            case .unlocked: VaultViewController(core: core, clipboard: clipboard)
             }
         addChild(next)
         view.addSubview(next.view)

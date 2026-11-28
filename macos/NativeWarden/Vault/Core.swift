@@ -132,6 +132,15 @@ final class Core {
         refresh()
     }
 
+    // MARK: Secrets, on request
+
+    /// How long a copied secret may stay on the clipboard, or `nil` if it is to be left there.
+    /// It is the user's setting, and the same for as long as the app runs.
+    var clearsClipboardAfter: TimeInterval? {
+        let seconds = nw_app_clear_clipboard_seconds(handle.app)
+        return seconds == 0 ? nil : TimeInterval(seconds)
+    }
+
     /// The value of one field of an item, by its position in `ItemDetail.fields`. This is how
     /// a concealed value is shown or copied. `nil` if the vault is locked or there is no such
     /// field.

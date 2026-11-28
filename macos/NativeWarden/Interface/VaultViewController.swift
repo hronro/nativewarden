@@ -5,9 +5,9 @@ final class VaultViewController: NSSplitViewController {
     let list: ItemListViewController
     let detail: ItemDetailViewController
 
-    init(core: Core, pasteboard: NSPasteboard = .general) {
+    init(core: Core, clipboard: Clipboard) {
         list = ItemListViewController(core: core)
-        detail = ItemDetailViewController(core: core, pasteboard: pasteboard)
+        detail = ItemDetailViewController(core: core, clipboard: clipboard)
         super.init(nibName: nil, bundle: nil)
     }
 

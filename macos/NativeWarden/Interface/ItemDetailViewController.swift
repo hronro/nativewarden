@@ -6,8 +6,8 @@ import AppKit
 /// and its value is fetched from the core at that moment, as it is when the user copies it.
 final class ItemDetailViewController: NSViewController {
     private let core: Core
-    /// Where copied values go. The tests give it a pasteboard of their own.
-    private let pasteboard: NSPasteboard
+    /// Where copied values go.
+    private let clipboard: Clipboard
 
     private let scrollView = NSScrollView()
     private let content = NSStackView()
@@ -23,9 +23,9 @@ final class ItemDetailViewController: NSViewController {
     private var codeTimer: Timer?
     private var codeExpiry: Date?
 
-    init(core: Core, pasteboard: NSPasteboard = .general) {
+    init(core: Core, clipboard: Clipboard) {
         self.core = core
-        self.pasteboard = pasteboard
+        self.clipboard = clipboard
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -210,7 +210,7 @@ final class ItemDetailViewController: NSViewController {
             value = row.field.value
         }
         guard let value else { return }
-        copy(value, isSecret: row.field.isConcealed)
+        clipboard.copy(value, isSecret: row.field.isConcealed)
         row.confirmCopied()
     }
 
@@ -232,15 +232,6 @@ final class ItemDetailViewController: NSViewController {
     /// Whether the item on screen has a field with this role, for enabling menu commands.
     func hasField(withRole role: FieldRole) -> Bool {
         core.snapshot.detail?.fields.contains { $0.role == role } ?? false
-    }
-
-    private func copy(_ value: String, isSecret: Bool) {
-        pasteboard.clearContents()
-        pasteboard.setString(value, forType: .string)
-        if isSecret {
-            // The convention by which clipboard managers know not to keep a copy.
-            pasteboard.setString("", forType: .concealed)
-        }
     }
 
     /// The address as something a browser can open, or `nil` if it is not a web address.
@@ -301,11 +292,6 @@ final class ItemDetailViewController: NSViewController {
             }
         }
     }
-}
-
-extension NSPasteboard.PasteboardType {
-    /// Marks what is on the pasteboard as a secret. See nspasteboard.org.
-    static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 }
 
 /// A view whose origin is at the top, so that a scroll view starts at its beginning.
