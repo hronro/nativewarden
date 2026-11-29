@@ -15,7 +15,8 @@
 set -eu
 
 NAME=nw-test-vaultwarden
-IMAGE=${NW_TEST_IMAGE:-vaultwarden/server:latest}
+# A named version, so that what the tests run against only changes when this line does.
+IMAGE=${NW_TEST_IMAGE:-vaultwarden/server:1.37.5}
 PORT=${NW_TEST_PORT:-8181}
 BIND=${NW_TEST_BIND:-127.0.0.1}
 MAIL_HOST=${NW_TEST_MAIL_HOST:-host.docker.internal}

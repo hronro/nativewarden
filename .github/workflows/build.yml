@@ -52,7 +52,7 @@ jobs:
     outputs:
       sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The version is the core's, which is also what `nw --version` says. A release is
       # tagged with it, and a tag that says something else is a mistake caught here rather
@@ -81,7 +81,7 @@ jobs:
 
       # A build that is handed out under a signature is made from nothing but the sources.
       # The others may start from what the last one left.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !inputs.sign }}
         with:
           path: |
@@ -495,7 +495,7 @@ jobs:
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
           echo "NativeWarden.dmg is $sha256."
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: NativeWarden
           path: NativeWarden.dmg

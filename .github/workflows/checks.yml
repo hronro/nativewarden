@@ -28,12 +28,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
           rustup default stable
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -61,12 +61,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -87,9 +87,11 @@ jobs:
       # The rest need a real server, and two of them Bitwarden's own client to check this one
       # against. Both are easy to have on Linux, so that is where they run. So do the tests
       # that hold our cryptography against Bitwarden's implementation, which is built for it.
+      # A named version, like the server's in `test-server.sh`: what is run here is then
+      # what was run the last time, and moving to a newer one is a change someone made.
       - name: Install the official Bitwarden CLI
         if: runner.os == 'Linux'
-        run: npm install --global @bitwarden/cli
+        run: npm install --global @bitwarden/cli@2026.11.1
       - name: Start a throwaway Vaultwarden
         if: runner.os == 'Linux'
         run: |
@@ -111,14 +113,14 @@ jobs:
     name: macOS app
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
       # Xcode builds the core for an explicit target, into a directory of its own, so this
       # cache is separate from the one the Rust tests fill.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
