@@ -8,14 +8,14 @@
 //! reached, even one too old or too new to understand its requests.
 
 use nw_core::{
-    Change, Error, ErrorCode, FieldSelector, Item, ItemQuery, ItemSummary, LoginRequest, NewItem,
-    NewLogin, NewSend, SavedAttachment, SendChange, SendView, SshAgentStatus, SshAsk, Status,
-    TwoFactorProvider,
+    Change, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential, FillTarget, Item,
+    ItemQuery, ItemSummary, LoginRequest, NewItem, NewLogin, NewSend, SavedAttachment, SendChange,
+    SendView, SshAgentStatus, SshAsk, Status, TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -146,10 +146,43 @@ pub enum Request {
         /// When it is to ask before it uses a key.
         ask: Option<SshAsk>,
     },
+    /// The logins to offer to whatever asks for one: those for any of `targets`, or, with
+    /// `search`, those anywhere in the vault that it finds. Answered with
+    /// [`Reply::Candidates`].
+    FillCandidates {
+        /// What asks: a page's address, or the domains an app belongs to.
+        targets: Vec<FillTarget>,
+        /// What is looked for, if anything.
+        #[serde(default)]
+        search: String,
+    },
+    /// One login, to be filled in. Answered with [`Reply::Credential`].
+    FillCredential {
+        /// The item's id, as a candidate has it.
+        id: String,
+        /// The master password, for an item that asks for it again.
+        #[serde(default)]
+        password: Option<String>,
+    },
     /// Log out and remove the account's local data.
     Logout,
     /// Shut the agent down.
     Stop,
+}
+
+impl Request {
+    /// Whether this is something that fills logins in may ask: how the vault stands, to
+    /// have it unlocked, which logins there are to offer, and the one that was chosen.
+    /// That is all the socket for filling in answers. See [`crate::serve_fills`].
+    pub fn is_for_filling(&self) -> bool {
+        matches!(
+            self,
+            Request::Status
+                | Request::Unlock { .. }
+                | Request::FillCandidates { .. }
+                | Request::FillCredential { .. }
+        )
+    }
 }
 
 /// The agent's answer to one request.
@@ -176,6 +209,10 @@ pub enum Reply {
     Send(Box<SendView>),
     /// How the SSH agent stands.
     SshAgent(SshAgentStatus),
+    /// The logins to offer.
+    Candidates(Vec<FillCandidate>),
+    /// The login to fill in.
+    Credential(FillCredential),
     /// The request failed.
     Failure(Failure),
 }

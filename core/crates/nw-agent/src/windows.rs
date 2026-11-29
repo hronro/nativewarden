@@ -41,7 +41,11 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{process, server::connection, ssh};
+use crate::{
+    process,
+    server::{Scope, connection},
+    ssh,
+};
 
 /// How long a client waits when every instance of the pipe is busy with another client.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -135,7 +139,7 @@ pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
                 let stop = stop.clone();
                 tokio::spawn(async move {
                     // A client that goes away mid-request is not worth reporting.
-                    let _ = connection(stream, core, stop).await;
+                    let _ = connection(stream, core, stop, Scope::Everything).await;
                 });
             }
             _ = stop.notified() => break,

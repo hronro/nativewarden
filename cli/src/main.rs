@@ -16,9 +16,9 @@ use nw_agent::{
     protocol::{Failure, Reply, Request},
 };
 use nw_core::{
-    Change, ErrorCode, FieldInput, FieldSelector, ItemKind, ItemQuery, ItemSummary, LoginRequest,
-    NewItem, PasswordOptions, Paths, Property, ServerUrls, TwoFactorAnswer, TwoFactorProvider,
-    UriInput,
+    Change, ErrorCode, FieldInput, FieldSelector, FillTarget, ItemKind, ItemQuery, ItemSummary,
+    LoginRequest, NewItem, PasswordOptions, Paths, Property, ServerUrls, TwoFactorAnswer,
+    TwoFactorProvider, UriInput,
 };
 
 /// The name of the binary, taken from cargo so that renaming it is a manifest-only change.
@@ -101,6 +101,10 @@ enum Command {
         /// Include items in the trash
         #[arg(long)]
         trash: bool,
+        /// Only the logins for this address: those that would be offered to be filled in
+        /// on the page there, going by how each login says its addresses are matched
+        #[arg(long = "for", value_name = "ADDRESS", conflicts_with = "trash")]
+        address: Option<String>,
     },
     /// Print one value of one item: its password, unless --field says otherwise
     ///
@@ -629,13 +633,27 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Command::List { json, trash } => {
+        Command::List {
+            json,
+            trash,
+            address,
+        } => {
             let mut client = agent::connect(&Paths::from_env()?)?;
             let reply = call_unlocked(&mut client, prompting, || Request::List)?;
             let Reply::Items(mut items) = reply else {
                 return Err(unexpected());
             };
             items.retain(|item| trash || !item.trashed);
+            if let Some(address) = address {
+                let reply = call_unlocked(&mut client, prompting, || Request::FillCandidates {
+                    targets: vec![FillTarget::Url(address.clone())],
+                    search: String::new(),
+                })?;
+                let Reply::Candidates(offered) = reply else {
+                    return Err(unexpected());
+                };
+                items.retain(|item| offered.iter().any(|login| login.id == item.id));
+            }
             if json {
                 print_json(&items)?;
             } else {

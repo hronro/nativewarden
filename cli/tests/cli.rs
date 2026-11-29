@@ -772,6 +772,21 @@ async fn log_in_and_read_values() {
         profile.nw(&["get", "github", "-f", "uri"]).ok().stdout,
         "https://github.com/login\n"
     );
+    // The logins for an address are those that would be offered on the page there: by
+    // domain, since the login's address says nothing else.
+    let offered = profile
+        .nw(&["list", "--for", "https://gist.github.com/octocat"])
+        .ok()
+        .stdout;
+    assert!(offered.starts_with("GitHub\toctocat\t"), "{offered}");
+    assert_eq!(offered.lines().count(), 1, "{offered}");
+    assert_eq!(
+        profile
+            .nw(&["list", "--for", "https://github.com.example.org"])
+            .ok()
+            .stdout,
+        ""
+    );
     assert_eq!(
         profile
             .nw(&["get", "github.com", "-f", "API key"])

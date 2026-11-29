@@ -9,6 +9,7 @@
 //! - [`serve`] is the agent's side, for an app that hosts it, and [`serve_standalone`] the
 //!   same for a process that is nothing but the agent. Both need a Tokio runtime.
 //! - [`Client`] is the client's side. It is synchronous and needs none.
+//! - [`serve_fills`] is a second, narrower socket, for whatever fills logins in.
 //!
 //! Whoever serves the agent is also the SSH agent, for as long as the settings say so: a
 //! second socket or pipe, on which `ssh` and `git` ask for the vault's SSH keys to be used.
@@ -31,4 +32,4 @@ mod platform;
 mod platform;
 
 pub use client::Client;
-pub use server::{ServeError, serve, serve_standalone};
+pub use server::{ServeError, serve, serve_fills, serve_standalone};

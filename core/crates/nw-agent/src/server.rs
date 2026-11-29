@@ -42,6 +42,31 @@ impl From<io::Error> for ServeError {
     }
 }
 
+/// Answers whatever fills logins in, on a socket of the caller's choosing, until the future
+/// is dropped.
+///
+/// What fills logins in may be a process that cannot reach the agent's own socket: on a
+/// Mac it is an extension of the app that the system keeps in a sandbox, and the one place
+/// the two share is a directory the system gives them. So whoever hosts the agent listens
+/// there as well, and says where. The socket is the user's alone, each peer's user is
+/// checked, and it answers only what filling in takes: see [`Request::is_for_filling`].
+///
+/// There are such sockets on Unix only.
+pub async fn serve_fills(core: Arc<Core>, socket: std::path::PathBuf) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        platform::serve_fills(core, socket).await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (core, socket);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "there are no socket files on this system",
+        ))
+    }
+}
+
 /// Serves `core` until a client asks it to stop.
 ///
 /// Only one agent serves a profile at a time; that is enforced with a lock file, which the
@@ -151,8 +176,23 @@ fn lock(paths: &Paths) -> Result<fs::File, ServeError> {
     }
 }
 
+/// What a connection may ask for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// Anything: the agent's own socket, for the command line.
+    Everything,
+    /// Only what filling logins in takes. See [`Request::is_for_filling`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Filling,
+}
+
 /// Talks to one client until it hangs up: a greeting, then a reply for every request.
-pub(crate) async fn connection<S>(stream: S, core: Arc<Core>, stop: Arc<Notify>) -> io::Result<()>
+pub(crate) async fn connection<S>(
+    stream: S,
+    core: Arc<Core>,
+    stop: Arc<Notify>,
+    scope: Scope,
+) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -167,6 +207,17 @@ where
     let mut lines = BufReader::new(read).lines();
     while let Some(line) = lines.next_line().await? {
         let reply = match serde_json::from_str::<Envelope>(&line) {
+            Ok(envelope)
+                if envelope.protocol == PROTOCOL
+                    && scope == Scope::Filling
+                    && !envelope.request.is_for_filling() =>
+            {
+                Failure::new(
+                    ErrorCode::InvalidInput,
+                    "this connection is for filling logins in, and answers nothing else",
+                )
+                .into()
+            }
             Ok(envelope) if envelope.protocol == PROTOCOL => {
                 handle(envelope.request, &core, &stop).await
             }
@@ -246,6 +297,13 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
         Request::RemoveSendPassword(which) => core.remove_send_password(&which).await.map(one_send),
         Request::DeleteSend(which) => core.delete_send(&which).await.map(one_send),
         Request::SshAgent { enabled, ask } => core.set_ssh_agent(enabled, ask).map(Reply::SshAgent),
+        Request::FillCandidates { targets, search } => core
+            .fill_candidates(&targets, &search)
+            .map(Reply::Candidates),
+        Request::FillCredential { id, password } => core
+            .fill_credential(&id, password.as_deref())
+            .await
+            .map(Reply::Credential),
         Request::Logout => core.logout().map(|()| Reply::Done),
         Request::Stop => {
             stop.notify_one();
