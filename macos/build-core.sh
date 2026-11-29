@@ -6,11 +6,18 @@
 # It leaves two files in Xcode's directory for derived files:
 #   libnativewarden.a              the core, for every architecture being built
 #   nativewarden-system-libs.txt   the system libraries the core needs, as linker arguments
+#
+# With NW_CORE_PREBUILT=YES it runs no cargo at all, and only puts together what an earlier
+# run of this script built. That is for a build that is signed: cargo runs the build scripts
+# and macros of every dependency, so the build that signs is told that this was done before
+# there was a certificate to sign with. See `.github/workflows/build.yml`.
 set -euo pipefail
+
+prebuilt=${NW_CORE_PREBUILT:-NO}
 
 # Xcode runs scripts with a bare PATH, and cargo lives in the user's home directory.
 PATH="$HOME/.cargo/bin:$PATH"
-if ! command -v cargo >/dev/null 2>&1; then
+if [ "$prebuilt" != YES ] && ! command -v cargo >/dev/null 2>&1; then
   echo "error: cargo was not found. Install Rust from https://rustup.rs and build again." >&2
   exit 1
 fi
@@ -35,6 +42,7 @@ else
 fi
 
 libraries=()
+system_libs=""
 for arch in $ARCHS; do
   case "$arch" in
     arm64) target=aarch64-apple-darwin ;;
@@ -45,23 +53,40 @@ for arch in $ARCHS; do
       ;;
   esac
 
-  # `--print native-static-libs` makes the compiler say which system libraries a program that
-  # links the static library needs. Its answer is kept, so that the list the app links with
-  # can never fall behind the core's dependencies.
-  log="$out/cargo-$arch.log"
-  (
-    cd "$core"
-    CARGO_TERM_COLOR=never cargo rustc --package nw-ffi --lib --locked \
-      --target "$target" --target-dir "$build" ${profile_flag[@]+"${profile_flag[@]}"} \
-      -- --print native-static-libs
-  ) 2>&1 | tee "$log" >&2
+  library="$build/$target/$profile/libnativewarden.a"
+  # Which system libraries the library needs is kept beside it, as the compiler said it.
+  needs="$build/$target/$profile/libnativewarden.system-libs"
 
-  libraries+=("$build/$target/$profile/libnativewarden.a")
+  if [ "$prebuilt" = YES ]; then
+    if [ ! -f "$library" ] || [ ! -s "$needs" ]; then
+      echo "error: the core was to have been built for $arch already, and is not at $library." >&2
+      exit 1
+    fi
+  else
+    # `--print native-static-libs` makes the compiler say which system libraries a program
+    # that links the static library needs. Its answer is kept, so that the list the app
+    # links with can never fall behind the core's dependencies.
+    log="$out/cargo-$arch.log"
+    (
+      cd "$core"
+      CARGO_TERM_COLOR=never cargo rustc --package nw-ffi --lib --locked \
+        --target "$target" --target-dir "$build" ${profile_flag[@]+"${profile_flag[@]}"} \
+        -- --print native-static-libs
+    ) 2>&1 | tee "$log" >&2
+    said=$(sed -n 's/^.*native-static-libs: //p' "$log" | tail -n 1)
+    if [ -z "$said" ]; then
+      echo "error: cargo did not say which system libraries the core needs." >&2
+      exit 1
+    fi
+    printf '%s\n' "$said" > "$needs"
+  fi
+
+  libraries+=("$library")
+  system_libs=$(cat "$needs")
 done
 
-system_libs=$(sed -n 's/^.*native-static-libs: //p' "$out"/cargo-*.log | tail -n 1)
 if [ -z "$system_libs" ]; then
-  echo "error: cargo did not say which system libraries the core needs." >&2
+  echo "error: nothing says which system libraries the core needs." >&2
   exit 1
 fi
 
