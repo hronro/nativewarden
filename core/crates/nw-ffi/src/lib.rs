@@ -49,8 +49,11 @@ use nw_core::{
     linked_role,
 };
 
+mod fill;
 #[cfg(test)]
 mod tests;
+
+pub use fill::*;
 
 // ---------------------------------------------------------------------------------------------
 // Types
@@ -59,6 +62,10 @@ mod tests;
 /// The app: the core, its background threads, and the state a shell draws.
 pub struct NwApp {
     app: Arc<App>,
+    /// The core under the app, for what is asked of it directly.
+    core: Arc<Core>,
+    /// What listens for whatever fills logins in, once the shell has said where.
+    fills: Mutex<Option<tokio::task::JoinHandle<()>>>,
     hooks: Arc<Hooks>,
     /// Dropped last, which is what stops the background work.
     runtime: Option<tokio::runtime::Runtime>,
@@ -594,12 +601,14 @@ pub unsafe extern "C" fn nw_app_new(
             move || hooks.changed()
         });
         if options.is_some_and(|options| options.host_agent) {
-            runtime.spawn(host_agent(core));
+            runtime.spawn(host_agent(core.clone()));
         } else {
-            runtime.spawn(keep_house(core));
+            runtime.spawn(keep_house(core.clone()));
         }
         Ok(NwApp {
             app,
+            core,
+            fills: Mutex::default(),
             hooks,
             runtime: Some(runtime),
         })

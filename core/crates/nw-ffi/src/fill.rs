@@ -1,0 +1,837 @@
+//! Filling logins in where they are asked for.
+//!
+//! Two sides meet here. The app that holds the vault says what the system may suggest
+//! (`nw_app_fill_identities`) and listens for whatever does the filling in
+//! (`nw_app_serve_fills`). That other thing is a process of its own, and on a Mac one the
+//! system keeps in a sandbox: an extension of the app that the system's AutoFill asks. It
+//! links this same library and is a client of the app, through an `NwFiller`.
+//!
+//! The functions of a filler talk to the app and wait for its answer. Unlocking takes as
+//! long as it does anywhere, so none of them is for a thread that draws.
+
+use std::{
+    ffi::{CString, c_char},
+    path::{Path, PathBuf},
+    ptr,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+use nw_agent::{
+    Client,
+    protocol::{Reply, Request},
+};
+use nw_core::{
+    ErrorCode, FillCandidate, FillCredential, FillIdentity, FillTarget, Status, VaultState,
+};
+
+use super::{NwApp, NwProblem, guard, problem_code, str_from, text};
+
+// ---------------------------------------------------------------------------------------------
+// The app's side
+// ---------------------------------------------------------------------------------------------
+
+/// Starts answering whatever fills logins in, on a socket at `socket`: a path the app and
+/// that other process can both reach, which on a Mac is in the directory the system gives
+/// the two of them. Only the app that hosts the agent does this, since it is the one that
+/// holds the vault. Called again, it listens at the new path and no longer at the old.
+///
+/// The socket is the user's alone and answers only what filling in takes: how the vault
+/// stands, unlocking it, which logins there are to offer, and the one that was chosen.
+///
+/// Returns false if `socket` is null or not text, and where there are no socket files.
+///
+/// # Safety
+///
+/// `app` must be null or valid, and `socket` null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_serve_fills(app: *const NwApp, socket: *const c_char) -> bool {
+    guard(false, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let Some(app) = (unsafe { app.as_ref() }) else {
+            return false;
+        };
+        // SAFETY: the caller promises `socket` is null or a NUL-terminated string.
+        let Some(socket) = (unsafe { str_from(socket) }).map(PathBuf::from) else {
+            return false;
+        };
+        let Some(runtime) = &app.runtime else {
+            return false;
+        };
+        if !cfg!(unix) {
+            return false;
+        }
+        let core = app.core.clone();
+        let serving = runtime.spawn(async move {
+            if let Err(error) = nw_agent::serve_fills(core, socket).await {
+                eprintln!("cannot listen for what fills logins in: {error}");
+            }
+        });
+        let mut fills = app.fills.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(before) = fills.replace(serving) {
+            before.abort();
+        }
+        true
+    })
+}
+
+/// What a system that suggests logins by itself may be told. See `nw_app_fill_identities`.
+pub struct NwFillIdentities {
+    rows: Vec<IdentityRow>,
+}
+
+struct IdentityRow {
+    id: CString,
+    username: CString,
+    service: CString,
+    is_url: bool,
+    has_code: bool,
+}
+
+/// What a system that suggests logins by itself may be told about the vault that is open:
+/// for every login with a username and a password, and for each place it belongs, the
+/// place, the username, and the id to ask for the login by. Nothing in it is secret, and
+/// taking it does not count as use of the vault.
+///
+/// Null while no vault is open. The caller frees the result with
+/// `nw_fill_identities_free`.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_fill_identities(app: *const NwApp) -> *mut NwFillIdentities {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let Some(app) = (unsafe { app.as_ref() }) else {
+            return ptr::null_mut();
+        };
+        let Ok(identities) = app.core.fill_identities() else {
+            return ptr::null_mut();
+        };
+        let rows = identities.into_iter().map(identity_row).collect();
+        Box::into_raw(Box::new(NwFillIdentities { rows }))
+    })
+}
+
+fn identity_row(identity: FillIdentity) -> IdentityRow {
+    let (service, is_url) = match &identity.service {
+        FillTarget::Url(address) => (address, true),
+        FillTarget::Domain(domain) => (domain, false),
+    };
+    IdentityRow {
+        id: text(&identity.id),
+        username: text(&identity.username),
+        service: text(service),
+        is_url,
+        has_code: identity.has_code,
+    }
+}
+
+/// Reads one row of identities. Null, an index past the end, or a panic give `fallback`.
+///
+/// # Safety
+///
+/// `identities` must be null or valid.
+unsafe fn identity<T>(
+    identities: *const NwFillIdentities,
+    index: usize,
+    fallback: T,
+    of: impl FnOnce(&IdentityRow) -> T,
+) -> T {
+    // SAFETY: the caller promises `identities` is null or valid.
+    let row = unsafe { identities.as_ref() }.and_then(|identities| identities.rows.get(index));
+    match row {
+        Some(row) => of(row),
+        None => fallback,
+    }
+}
+
+/// How many there are.
+///
+/// # Safety
+///
+/// `identities` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_identities_count(identities: *const NwFillIdentities) -> usize {
+    // SAFETY: the caller promises `identities` is null or valid.
+    unsafe { identities.as_ref() }.map_or(0, |identities| identities.rows.len())
+}
+
+/// The id of the item, by which the login is asked for. The text lives as long as the list.
+///
+/// # Safety
+///
+/// `identities` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_identities_id(
+    identities: *const NwFillIdentities,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `identities` is null or valid.
+    unsafe { identity(identities, index, ptr::null(), |row| row.id.as_ptr()) }
+}
+
+/// The username. The text lives as long as the list.
+///
+/// # Safety
+///
+/// `identities` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_identities_username(
+    identities: *const NwFillIdentities,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `identities` is null or valid.
+    unsafe { identity(identities, index, ptr::null(), |row| row.username.as_ptr()) }
+}
+
+/// Where the login belongs: a domain, `login.example.com`, or, if
+/// `nw_fill_identities_service_is_url` says so, an address. The text lives as long as the
+/// list.
+///
+/// # Safety
+///
+/// `identities` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_identities_service(
+    identities: *const NwFillIdentities,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `identities` is null or valid.
+    unsafe { identity(identities, index, ptr::null(), |row| row.service.as_ptr()) }
+}
+
+/// Whether where the login belongs is an address and not a domain.
+///
+/// # Safety
+///
+/// `identities` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_identities_service_is_url(
+    identities: *const NwFillIdentities,
+    index: usize,
+) -> bool {
+    // SAFETY: the caller promises `identities` is null or valid.
+    unsafe { identity(identities, index, false, |row| row.is_url) }
+}
+
+/// Whether the login has an authenticator key, and so a one-time code to give as well.
+///
+/// # Safety
+///
+/// `identities` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_identities_has_code(
+    identities: *const NwFillIdentities,
+    index: usize,
+) -> bool {
+    // SAFETY: the caller promises `identities` is null or valid.
+    unsafe { identity(identities, index, false, |row| row.has_code) }
+}
+
+/// Frees what `nw_app_fill_identities` returned. Null is ignored.
+///
+/// # Safety
+///
+/// `identities` must be null or a pointer from `nw_app_fill_identities` not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_identities_free(identities: *mut NwFillIdentities) {
+    if !identities.is_null() {
+        // SAFETY: the caller promises it came from `nw_app_fill_identities`.
+        drop(unsafe { Box::from_raw(identities) });
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The side of what fills in
+// ---------------------------------------------------------------------------------------------
+
+/// How things stand between what fills logins in and the app that holds the vault.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwFillerState {
+    /// Nothing answers: the app is not running, or cannot be reached.
+    Unreachable = 0,
+    /// The app answers, and is another version than this: one of the two is still the one
+    /// from before an update.
+    Incompatible = 1,
+    /// Nobody is logged in.
+    LoggedOut = 2,
+    /// The vault is locked.
+    Locked = 3,
+    /// The vault is open.
+    Unlocked = 4,
+}
+
+/// A client of the app that holds the vault, for what fills logins in. See the top of this
+/// file, and the functions named `nw_filler_*`.
+pub struct NwFiller {
+    socket: PathBuf,
+    inner: Mutex<Inner>,
+}
+
+#[derive(Default)]
+struct Inner {
+    client: Option<Client>,
+    targets: Vec<FillTarget>,
+    /// What the last failure said, for the user.
+    message: Option<String>,
+    /// The account the app has open, as it last said.
+    account: Option<String>,
+}
+
+impl NwFiller {
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Why a request to the app came to nothing.
+enum Unanswered {
+    Unreachable,
+    Incompatible,
+    Failed(ErrorCode),
+}
+
+impl Inner {
+    /// Sends one request and reads the answer, over a connection that is made if there is
+    /// none. A connection that has gone, as it has when the app was started again, is made
+    /// anew once.
+    fn ask(&mut self, socket: &Path, request: impl Fn() -> Request) -> Result<Reply, Unanswered> {
+        self.message = None;
+        for attempt in 0..2 {
+            if self.client.is_none() {
+                match Client::connect_at(socket) {
+                    Ok(client) if client.is_compatible() => self.client = Some(client),
+                    Ok(_) => return Err(Unanswered::Incompatible),
+                    Err(_) => return Err(Unanswered::Unreachable),
+                }
+            }
+            let Some(client) = &mut self.client else {
+                return Err(Unanswered::Unreachable);
+            };
+            match client.call(request()) {
+                Ok(Reply::Failure(failure)) => {
+                    self.message = Some(failure.message);
+                    return Err(Unanswered::Failed(failure.code));
+                }
+                Ok(reply) => return Ok(reply),
+                Err(_) if attempt == 0 => self.client = None,
+                Err(_) => {
+                    self.client = None;
+                    return Err(Unanswered::Unreachable);
+                }
+            }
+        }
+        Err(Unanswered::Unreachable)
+    }
+
+    fn note(&mut self, status: &Status) -> NwFillerState {
+        self.account = status.email.clone();
+        match status.state {
+            VaultState::LoggedOut => NwFillerState::LoggedOut,
+            VaultState::Locked => NwFillerState::Locked,
+            VaultState::Unlocked => NwFillerState::Unlocked,
+        }
+    }
+}
+
+impl Unanswered {
+    fn problem(&self) -> NwProblem {
+        match self {
+            Unanswered::Unreachable | Unanswered::Incompatible => NwProblem::Network,
+            Unanswered::Failed(code) => problem_code(*code),
+        }
+    }
+}
+
+/// A client of the app that listens at `socket`: the path the app gave
+/// `nw_app_serve_fills`. Nothing is connected yet, and the app need not be running.
+///
+/// Returns null if `socket` is null or not text. The caller frees the result with
+/// `nw_filler_free`.
+///
+/// # Safety
+///
+/// `socket` must be null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_new(socket: *const c_char) -> *mut NwFiller {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `socket` is null or a NUL-terminated string.
+        match unsafe { str_from(socket) } {
+            Some(socket) => Box::into_raw(Box::new(NwFiller {
+                socket: PathBuf::from(socket),
+                inner: Mutex::default(),
+            })),
+            None => ptr::null_mut(),
+        }
+    })
+}
+
+/// Frees a filler. Null is ignored.
+///
+/// # Safety
+///
+/// `filler` must be null or a pointer from `nw_filler_new` not yet freed, and no other
+/// thread may be using it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_free(filler: *mut NwFiller) {
+    if !filler.is_null() {
+        // SAFETY: the caller promises it came from `nw_filler_new`.
+        drop(unsafe { Box::from_raw(filler) });
+    }
+}
+
+/// Says what asks for a login: a page's address if `is_url`, and otherwise a domain that
+/// an app or a page belongs to. Said more than once, a login for any of them is offered.
+///
+/// # Safety
+///
+/// `filler` must be null or valid, and `value` null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_add_target(
+    filler: *const NwFiller,
+    value: *const c_char,
+    is_url: bool,
+) {
+    guard((), || {
+        // SAFETY: the caller promises both are null or valid.
+        let (Some(filler), Some(value)) = (unsafe { filler.as_ref() }, unsafe { str_from(value) })
+        else {
+            return;
+        };
+        let target = if is_url {
+            FillTarget::Url(value.to_owned())
+        } else {
+            FillTarget::Domain(value.to_owned())
+        };
+        filler.inner().targets.push(target);
+    });
+}
+
+/// Asks the app how things stand.
+///
+/// # Safety
+///
+/// `filler` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_state(filler: *const NwFiller) -> NwFillerState {
+    guard(NwFillerState::Unreachable, || {
+        // SAFETY: the caller promises `filler` is null or valid.
+        let Some(filler) = (unsafe { filler.as_ref() }) else {
+            return NwFillerState::Unreachable;
+        };
+        let mut inner = filler.inner();
+        match inner.ask(&filler.socket, || Request::Status) {
+            Ok(Reply::Status(status)) => inner.note(&status),
+            Err(Unanswered::Incompatible) => NwFillerState::Incompatible,
+            Ok(_) | Err(_) => NwFillerState::Unreachable,
+        }
+    })
+}
+
+/// The email address of the account the app has open, as it said the last time it was
+/// asked how things stand or was unlocked. Null if it said none. The caller frees the
+/// result with `nw_string_free`.
+///
+/// # Safety
+///
+/// `filler` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_account(filler: *const NwFiller) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `filler` is null or valid.
+        let Some(filler) = (unsafe { filler.as_ref() }) else {
+            return ptr::null_mut();
+        };
+        match &filler.inner().account {
+            Some(account) => text(account).into_raw(),
+            None => ptr::null_mut(),
+        }
+    })
+}
+
+/// What the last thing that failed said about it, in a sentence for the user. Null if the
+/// last thing asked did not fail, or failed without a word, as it does when nothing
+/// answers. The caller frees the result with `nw_string_free`.
+///
+/// # Safety
+///
+/// `filler` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_message(filler: *const NwFiller) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `filler` is null or valid.
+        let Some(filler) = (unsafe { filler.as_ref() }) else {
+            return ptr::null_mut();
+        };
+        match &filler.inner().message {
+            Some(message) => text(message).into_raw(),
+            None => ptr::null_mut(),
+        }
+    })
+}
+
+/// Unlocks the vault with the master password: the app's vault, which is then open for
+/// the app and the command line as well. It takes as long as unlocking does.
+///
+/// `NW_PROBLEM_NONE` if the vault is open now, `NW_PROBLEM_WRONG_PASSWORD` if that was
+/// not the password, and `NW_PROBLEM_NETWORK` if the app did not answer.
+///
+/// # Safety
+///
+/// `filler` must be null or valid, and `password` null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_unlock(
+    filler: *const NwFiller,
+    password: *const c_char,
+) -> NwProblem {
+    guard(NwProblem::Internal, || {
+        // SAFETY: the caller promises both are null or valid.
+        let (Some(filler), Some(password)) =
+            (unsafe { filler.as_ref() }, unsafe { str_from(password) })
+        else {
+            return NwProblem::InvalidInput;
+        };
+        let mut inner = filler.inner();
+        let asked = inner.ask(&filler.socket, || Request::Unlock {
+            password: password.to_owned(),
+        });
+        match asked {
+            Ok(Reply::Status(status)) => {
+                inner.note(&status);
+                NwProblem::None
+            }
+            Ok(_) => NwProblem::Internal,
+            Err(unanswered) => unanswered.problem(),
+        }
+    })
+}
+
+/// The logins to offer. See `nw_filler_candidates`.
+pub struct NwFillCandidates {
+    rows: Vec<CandidateRow>,
+}
+
+struct CandidateRow {
+    id: CString,
+    name: CString,
+    username: Option<CString>,
+    has_password: bool,
+    has_code: bool,
+    reprompt: bool,
+}
+
+impl From<FillCandidate> for CandidateRow {
+    fn from(candidate: FillCandidate) -> Self {
+        Self {
+            id: text(&candidate.id),
+            name: text(&candidate.name),
+            username: candidate.username.as_deref().map(text),
+            has_password: candidate.has_password,
+            has_code: candidate.has_code,
+            reprompt: candidate.reprompt,
+        }
+    }
+}
+
+/// The logins to offer, by name: those for what `nw_filler_add_target` said asks, or, if
+/// `search` is not empty, those anywhere in the vault that have it in their name, their
+/// username or one of their addresses.
+///
+/// Null if the app did not give any, which it does not while the vault is locked. The
+/// caller frees the result with `nw_fill_candidates_free`.
+///
+/// # Safety
+///
+/// `filler` must be null or valid, and `search` null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_candidates(
+    filler: *const NwFiller,
+    search: *const c_char,
+) -> *mut NwFillCandidates {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `filler` is null or valid.
+        let Some(filler) = (unsafe { filler.as_ref() }) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: the caller promises `search` is null or a NUL-terminated string.
+        let search = unsafe { str_from(search) }.unwrap_or_default();
+        let mut inner = filler.inner();
+        let targets = inner.targets.clone();
+        let asked = inner.ask(&filler.socket, || Request::FillCandidates {
+            targets: targets.clone(),
+            search: search.to_owned(),
+        });
+        match asked {
+            Ok(Reply::Candidates(candidates)) => Box::into_raw(Box::new(NwFillCandidates {
+                rows: candidates.into_iter().map(CandidateRow::from).collect(),
+            })),
+            _ => ptr::null_mut(),
+        }
+    })
+}
+
+/// Reads one candidate. Null, an index past the end, or a panic give `fallback`.
+///
+/// # Safety
+///
+/// `candidates` must be null or valid.
+unsafe fn candidate<T>(
+    candidates: *const NwFillCandidates,
+    index: usize,
+    fallback: T,
+    of: impl FnOnce(&CandidateRow) -> T,
+) -> T {
+    // SAFETY: the caller promises `candidates` is null or valid.
+    let row = unsafe { candidates.as_ref() }.and_then(|candidates| candidates.rows.get(index));
+    match row {
+        Some(row) => of(row),
+        None => fallback,
+    }
+}
+
+/// How many there are.
+///
+/// # Safety
+///
+/// `candidates` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_candidates_count(candidates: *const NwFillCandidates) -> usize {
+    // SAFETY: the caller promises `candidates` is null or valid.
+    unsafe { candidates.as_ref() }.map_or(0, |candidates| candidates.rows.len())
+}
+
+/// The id of the item, by which the login is asked for. The text lives as long as the list.
+///
+/// # Safety
+///
+/// `candidates` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_candidates_id(
+    candidates: *const NwFillCandidates,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `candidates` is null or valid.
+    unsafe { candidate(candidates, index, ptr::null(), |row| row.id.as_ptr()) }
+}
+
+/// The item's name. The text lives as long as the list.
+///
+/// # Safety
+///
+/// `candidates` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_candidates_name(
+    candidates: *const NwFillCandidates,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `candidates` is null or valid.
+    unsafe { candidate(candidates, index, ptr::null(), |row| row.name.as_ptr()) }
+}
+
+/// The username, or null for a login that has none. The text lives as long as the list.
+///
+/// # Safety
+///
+/// `candidates` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_candidates_username(
+    candidates: *const NwFillCandidates,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `candidates` is null or valid.
+    unsafe {
+        candidate(candidates, index, ptr::null(), |row| {
+            row.username.as_ref().map_or(ptr::null(), |it| it.as_ptr())
+        })
+    }
+}
+
+/// Whether the login has a password.
+///
+/// # Safety
+///
+/// `candidates` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_candidates_has_password(
+    candidates: *const NwFillCandidates,
+    index: usize,
+) -> bool {
+    // SAFETY: the caller promises `candidates` is null or valid.
+    unsafe { candidate(candidates, index, false, |row| row.has_password) }
+}
+
+/// Whether the login has an authenticator key, and so a one-time code.
+///
+/// # Safety
+///
+/// `candidates` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_candidates_has_code(
+    candidates: *const NwFillCandidates,
+    index: usize,
+) -> bool {
+    // SAFETY: the caller promises `candidates` is null or valid.
+    unsafe { candidate(candidates, index, false, |row| row.has_code) }
+}
+
+/// Whether the item asks for the master password again before it gives anything.
+///
+/// # Safety
+///
+/// `candidates` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_candidates_reprompt(
+    candidates: *const NwFillCandidates,
+    index: usize,
+) -> bool {
+    // SAFETY: the caller promises `candidates` is null or valid.
+    unsafe { candidate(candidates, index, false, |row| row.reprompt) }
+}
+
+/// Frees what `nw_filler_candidates` returned. Null is ignored.
+///
+/// # Safety
+///
+/// `candidates` must be null or a pointer from `nw_filler_candidates` not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_candidates_free(candidates: *mut NwFillCandidates) {
+    if !candidates.is_null() {
+        // SAFETY: the caller promises it came from `nw_filler_candidates`.
+        drop(unsafe { Box::from_raw(candidates) });
+    }
+}
+
+/// A login to fill in. It holds secrets: see `nw_fill_credential_free`.
+pub struct NwFillCredential {
+    username: CString,
+    password: CString,
+    code: Option<CString>,
+}
+
+/// The login with this id, to be filled in: its username, its password, and its
+/// authenticator's code for now if it has one.
+///
+/// An item that asks for the master password again gives nothing without it: with a null
+/// `password`, `problem` is set to `NW_PROBLEM_PASSWORD_REQUIRED`, and with the wrong one
+/// to `NW_PROBLEM_WRONG_PASSWORD`. Checking takes as long as unlocking does. A locked
+/// vault says `NW_PROBLEM_LOCKED`, an item that is gone `NW_PROBLEM_NOT_FOUND`, and an app
+/// that does not answer `NW_PROBLEM_NETWORK`.
+///
+/// Returns null if there is nothing to give, with `problem` saying why. The caller frees
+/// the result with `nw_fill_credential_free`, promptly.
+///
+/// # Safety
+///
+/// `filler` must be null or valid, `id` and `password` null or NUL-terminated strings, and
+/// `problem` null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_credential(
+    filler: *const NwFiller,
+    id: *const c_char,
+    password: *const c_char,
+    problem: *mut NwProblem,
+) -> *mut NwFillCredential {
+    let (credential, why) = guard((ptr::null_mut(), NwProblem::Internal), || {
+        // SAFETY: the caller promises both are null or valid.
+        let (Some(filler), Some(id)) = (unsafe { filler.as_ref() }, unsafe { str_from(id) }) else {
+            return (ptr::null_mut(), NwProblem::InvalidInput);
+        };
+        // SAFETY: the caller promises `password` is null or a NUL-terminated string.
+        let password = unsafe { str_from(password) };
+        let mut inner = filler.inner();
+        let asked = inner.ask(&filler.socket, || Request::FillCredential {
+            id: id.to_owned(),
+            password: password.map(str::to_owned),
+        });
+        match asked {
+            Ok(Reply::Credential(credential)) => {
+                let FillCredential {
+                    username,
+                    password,
+                    code,
+                } = credential;
+                let credential = NwFillCredential {
+                    username: text(&username),
+                    password: text(&password),
+                    code: code.as_deref().map(text),
+                };
+                (Box::into_raw(Box::new(credential)), NwProblem::None)
+            }
+            Ok(_) => (ptr::null_mut(), NwProblem::Internal),
+            Err(unanswered) => (ptr::null_mut(), unanswered.problem()),
+        }
+    });
+    if !problem.is_null() {
+        // SAFETY: the caller promises `problem` is null or writable.
+        unsafe { problem.write(why) };
+    }
+    credential
+}
+
+/// The username, which may be empty. The text lives as long as the credential.
+///
+/// # Safety
+///
+/// `credential` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_credential_username(
+    credential: *const NwFillCredential,
+) -> *const c_char {
+    // SAFETY: the caller promises `credential` is null or valid.
+    unsafe { credential.as_ref() }.map_or(ptr::null(), |it| it.username.as_ptr())
+}
+
+/// The password, which may be empty. The text lives as long as the credential.
+///
+/// # Safety
+///
+/// `credential` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_credential_password(
+    credential: *const NwFillCredential,
+) -> *const c_char {
+    // SAFETY: the caller promises `credential` is null or valid.
+    unsafe { credential.as_ref() }.map_or(ptr::null(), |it| it.password.as_ptr())
+}
+
+/// The authenticator's code for now, or null for a login that has no authenticator key.
+/// The text lives as long as the credential.
+///
+/// # Safety
+///
+/// `credential` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_credential_code(
+    credential: *const NwFillCredential,
+) -> *const c_char {
+    // SAFETY: the caller promises `credential` is null or valid.
+    unsafe { credential.as_ref() }
+        .and_then(|it| it.code.as_ref())
+        .map_or(ptr::null(), |code| code.as_ptr())
+}
+
+/// Frees what `nw_filler_credential` returned, after writing over the secrets in it. Null
+/// is ignored.
+///
+/// # Safety
+///
+/// `credential` must be null or a pointer from `nw_filler_credential` not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_fill_credential_free(credential: *mut NwFillCredential) {
+    if credential.is_null() {
+        return;
+    }
+    // SAFETY: the caller promises it came from `nw_filler_credential`.
+    let credential = unsafe { Box::from_raw(credential) };
+    let NwFillCredential {
+        username,
+        password,
+        code,
+    } = *credential;
+    for secret in [Some(username), Some(password), code].into_iter().flatten() {
+        let mut bytes = secret.into_bytes();
+        bytes.fill(0);
+    }
+}

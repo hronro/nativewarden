@@ -3074,3 +3074,213 @@ fn data_encoding_blob(public_key: &str) -> Vec<u8> {
     }
     bytes
 }
+
+#[test]
+#[cfg(unix)]
+#[ignore = "needs NW_TEST_SERVER"]
+fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
+    const GITHUB_KEY: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    let (shell, account) = logged_in_shell();
+    let app = shell.app;
+
+    // What the system may be told: the login's two places, and nothing secret.
+    let told = unsafe { nw_app_fill_identities(app) };
+    let places: Vec<(String, bool, String, bool)> = (0..unsafe { nw_fill_identities_count(told) })
+        .map(|index| unsafe {
+            assert!(string(nw_fill_identities_id(told, index)).is_some());
+            (
+                string(nw_fill_identities_service(told, index)).unwrap(),
+                nw_fill_identities_service_is_url(told, index),
+                string(nw_fill_identities_username(told, index)).unwrap(),
+                nw_fill_identities_has_code(told, index),
+            )
+        })
+        .collect();
+    assert_eq!(
+        places,
+        [
+            ("github.com".to_owned(), false, "octocat".to_owned(), true),
+            (
+                "gist.github.com".to_owned(),
+                false,
+                "octocat".to_owned(),
+                true
+            ),
+        ]
+    );
+    unsafe {
+        assert!(nw_fill_identities_id(told, places.len()).is_null());
+        nw_fill_identities_free(told);
+    }
+
+    // The app listens where it and its extension can both reach. Until it does, and for
+    // anyone who looks somewhere else, nothing answers.
+    let socket = shell.dir.path().join("fills.sock");
+    let nowhere = c(shell.dir.path().join("nowhere.sock").to_str().unwrap());
+    let lost = unsafe { nw_filler_new(nowhere.as_ptr()) };
+    unsafe {
+        assert_eq!(nw_filler_state(lost), NwFillerState::Unreachable);
+        assert_eq!(nw_filler_unlock(lost, c("x").as_ptr()), NwProblem::Network);
+        assert!(nw_filler_candidates(lost, ptr::null()).is_null());
+        assert!(nw_filler_message(lost).is_null());
+        nw_filler_free(lost);
+    }
+    let path = c(socket.to_str().unwrap());
+    assert!(unsafe { nw_app_serve_fills(app, path.as_ptr()) });
+    let filler = unsafe { nw_filler_new(path.as_ptr()) };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while unsafe { nw_filler_state(filler) } == NwFillerState::Unreachable {
+        assert!(Instant::now() < deadline, "the app never listened");
+        thread::sleep(Duration::from_millis(20));
+    }
+    unsafe {
+        assert_eq!(nw_filler_state(filler), NwFillerState::Unlocked);
+        let said = nw_filler_account(filler);
+        assert_eq!(string(said), Some(account.email.clone()));
+        nw_string_free(said);
+    }
+
+    // A page asks: the login for its site is offered, and nothing is for another site.
+    let names = |candidates: *const NwFillCandidates| -> Vec<String> {
+        (0..unsafe { nw_fill_candidates_count(candidates) })
+            .map(|index| unsafe { string(nw_fill_candidates_name(candidates, index)).unwrap() })
+            .collect()
+    };
+    unsafe { nw_filler_add_target(filler, c("https://github.com/session").as_ptr(), true) };
+    let offered = unsafe { nw_filler_candidates(filler, ptr::null()) };
+    assert_eq!(names(offered), ["GitHub"]);
+    let id = unsafe {
+        assert_eq!(
+            string(nw_fill_candidates_username(offered, 0)).unwrap(),
+            "octocat"
+        );
+        assert!(nw_fill_candidates_has_password(offered, 0));
+        assert!(nw_fill_candidates_has_code(offered, 0));
+        assert!(!nw_fill_candidates_reprompt(offered, 0));
+        assert!(nw_fill_candidates_name(offered, 1).is_null());
+        let id = c(&string(nw_fill_candidates_id(offered, 0)).unwrap());
+        nw_fill_candidates_free(offered);
+        id
+    };
+    let elsewhere = unsafe { nw_filler_new(path.as_ptr()) };
+    unsafe {
+        nw_filler_add_target(elsewhere, c("example.org").as_ptr(), false);
+        let offered = nw_filler_candidates(elsewhere, ptr::null());
+        assert!(!offered.is_null());
+        assert_eq!(nw_fill_candidates_count(offered), 0);
+        nw_fill_candidates_free(offered);
+        // Looked for, it is found whatever asks.
+        let found = nw_filler_candidates(elsewhere, c("octo").as_ptr());
+        assert_eq!(names(found), ["GitHub"]);
+        nw_fill_candidates_free(found);
+    }
+
+    // The login is given whole, with the code for now.
+    let mut problem = NwProblem::Internal;
+    let given = unsafe { nw_filler_credential(filler, id.as_ptr(), ptr::null(), &mut problem) };
+    assert_eq!(problem, NwProblem::None);
+    unsafe {
+        assert_eq!(
+            string(nw_fill_credential_username(given)).unwrap(),
+            "octocat"
+        );
+        assert_eq!(
+            string(nw_fill_credential_password(given)).unwrap(),
+            "hunter2"
+        );
+        let code = string(nw_fill_credential_code(given)).unwrap();
+        assert!(
+            code == nw_testkit::authenticator_code(GITHUB_KEY)
+                || code == nw_testkit::next_authenticator_code(GITHUB_KEY),
+            "{code}"
+        );
+        nw_fill_credential_free(given);
+    }
+    let missing = unsafe {
+        nw_filler_credential(
+            filler,
+            c("no such item").as_ptr(),
+            ptr::null(),
+            &mut problem,
+        )
+    };
+    assert!(missing.is_null());
+    assert_eq!(problem, NwProblem::NotFound);
+    unsafe {
+        let said = nw_filler_message(filler);
+        assert!(string(said).unwrap().contains("no such item"));
+        nw_string_free(said);
+    }
+
+    // Locked in the app, the vault is locked for what fills in, which can unlock it: and
+    // then it is open in the app as well.
+    unsafe { nw_app_lock(app) };
+    shell.until("the lock screen", |snapshot| unsafe {
+        nw_snapshot_screen(snapshot) == NwScreen::Locked
+    });
+    unsafe {
+        assert_eq!(nw_filler_state(filler), NwFillerState::Locked);
+        assert!(nw_filler_candidates(filler, ptr::null()).is_null());
+        assert!(nw_filler_credential(filler, id.as_ptr(), ptr::null(), &mut problem).is_null());
+        assert_eq!(problem, NwProblem::Locked);
+        assert_eq!(
+            nw_filler_unlock(filler, c("not the password").as_ptr()),
+            NwProblem::WrongPassword
+        );
+        assert_eq!(nw_filler_state(filler), NwFillerState::Locked);
+        assert_eq!(
+            nw_filler_unlock(filler, c(&account.password).as_ptr()),
+            NwProblem::None
+        );
+        assert_eq!(nw_filler_state(filler), NwFillerState::Unlocked);
+    }
+    shell.until("the open vault", |snapshot| unsafe {
+        nw_snapshot_screen(snapshot) == NwScreen::Unlocked
+    });
+    let offered = unsafe { nw_filler_candidates(filler, ptr::null()) };
+    assert_eq!(names(offered), ["GitHub"]);
+    unsafe {
+        nw_fill_candidates_free(offered);
+        nw_filler_free(elsewhere);
+        nw_filler_free(filler);
+    }
+}
+
+#[test]
+fn filling_in_is_answered_with_nulls_where_there_is_nothing_to_ask() {
+    unsafe {
+        assert!(!nw_app_serve_fills(ptr::null(), ptr::null()));
+        assert!(nw_app_fill_identities(ptr::null()).is_null());
+        assert_eq!(nw_fill_identities_count(ptr::null()), 0);
+        assert!(nw_fill_identities_id(ptr::null(), 0).is_null());
+        assert!(!nw_fill_identities_service_is_url(ptr::null(), 0));
+        nw_fill_identities_free(ptr::null_mut());
+
+        assert!(nw_filler_new(ptr::null()).is_null());
+        assert_eq!(nw_filler_state(ptr::null()), NwFillerState::Unreachable);
+        assert!(nw_filler_account(ptr::null()).is_null());
+        assert!(nw_filler_message(ptr::null()).is_null());
+        assert_eq!(
+            nw_filler_unlock(ptr::null(), ptr::null()),
+            NwProblem::InvalidInput
+        );
+        nw_filler_add_target(ptr::null(), ptr::null(), true);
+        assert!(nw_filler_candidates(ptr::null(), ptr::null()).is_null());
+        assert_eq!(nw_fill_candidates_count(ptr::null()), 0);
+        assert!(nw_fill_candidates_username(ptr::null(), 0).is_null());
+        assert!(!nw_fill_candidates_reprompt(ptr::null(), 0));
+        nw_fill_candidates_free(ptr::null_mut());
+        let mut problem = NwProblem::None;
+        assert!(
+            nw_filler_credential(ptr::null(), ptr::null(), ptr::null(), &mut problem).is_null()
+        );
+        assert_eq!(problem, NwProblem::InvalidInput);
+        assert!(nw_fill_credential_password(ptr::null()).is_null());
+        assert!(nw_fill_credential_code(ptr::null()).is_null());
+        nw_fill_credential_free(ptr::null_mut());
+        nw_filler_free(ptr::null_mut());
+    }
+    // A shell with nobody logged in has nothing to tell the system.
+    let shell = Shell::new(false);
+    assert!(unsafe { nw_app_fill_identities(shell.app) }.is_null());
+}

@@ -458,6 +458,33 @@ typedef enum NwEditing {
 } NwEditing;
 
 /**
+ * How things stand between what fills logins in and the app that holds the vault.
+ */
+typedef enum NwFillerState {
+  /**
+   * Nothing answers: the app is not running, or cannot be reached.
+   */
+  NW_FILLER_STATE_UNREACHABLE = 0,
+  /**
+   * The app answers, and is another version than this: one of the two is still the one
+   * from before an update.
+   */
+  NW_FILLER_STATE_INCOMPATIBLE = 1,
+  /**
+   * Nobody is logged in.
+   */
+  NW_FILLER_STATE_LOGGED_OUT = 2,
+  /**
+   * The vault is locked.
+   */
+  NW_FILLER_STATE_LOCKED = 3,
+  /**
+   * The vault is open.
+   */
+  NW_FILLER_STATE_UNLOCKED = 4,
+} NwFillerState;
+
+/**
  * Something about how the app behaves that the user decides. Each is a number: of seconds,
  * where zero means never, or for a yes or a no, one or zero.
  */
@@ -571,6 +598,27 @@ typedef struct NwApp NwApp;
  * A copy of the item being edited, secrets included. See the accessors named `nw_draft_*`.
  */
 typedef struct NwDraft NwDraft;
+
+/**
+ * The logins to offer. See `nw_filler_candidates`.
+ */
+typedef struct NwFillCandidates NwFillCandidates;
+
+/**
+ * A login to fill in. It holds secrets: see `nw_fill_credential_free`.
+ */
+typedef struct NwFillCredential NwFillCredential;
+
+/**
+ * What a system that suggests logins by itself may be told. See `nw_app_fill_identities`.
+ */
+typedef struct NwFillIdentities NwFillIdentities;
+
+/**
+ * A client of the app that holds the vault, for what fills logins in. See the top of this
+ * file, and the functions named `nw_filler_*`.
+ */
+typedef struct NwFiller NwFiller;
 
 /**
  * An immutable picture of the state. See the accessors named `nw_snapshot_*`.
@@ -2310,6 +2358,327 @@ const char *nw_snapshot_detail_attachment_name(const struct NwSnapshot *snapshot
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 int64_t nw_snapshot_detail_attachment_size(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Starts answering whatever fills logins in, on a socket at `socket`: a path the app and
+ * that other process can both reach, which on a Mac is in the directory the system gives
+ * the two of them. Only the app that hosts the agent does this, since it is the one that
+ * holds the vault. Called again, it listens at the new path and no longer at the old.
+ *
+ * The socket is the user's alone and answers only what filling in takes: how the vault
+ * stands, unlocking it, which logins there are to offer, and the one that was chosen.
+ *
+ * Returns false if `socket` is null or not text, and where there are no socket files.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid, and `socket` null or a NUL-terminated string.
+ */
+bool nw_app_serve_fills(const struct NwApp *app, const char *socket);
+
+/**
+ * What a system that suggests logins by itself may be told about the vault that is open:
+ * for every login with a username and a password, and for each place it belongs, the
+ * place, the username, and the id to ask for the login by. Nothing in it is secret, and
+ * taking it does not count as use of the vault.
+ *
+ * Null while no vault is open. The caller frees the result with
+ * `nw_fill_identities_free`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+struct NwFillIdentities *nw_app_fill_identities(const struct NwApp *app);
+
+/**
+ * How many there are.
+ *
+ * # Safety
+ *
+ * `identities` must be null or valid.
+ */
+size_t nw_fill_identities_count(const struct NwFillIdentities *identities);
+
+/**
+ * The id of the item, by which the login is asked for. The text lives as long as the list.
+ *
+ * # Safety
+ *
+ * `identities` must be null or valid.
+ */
+const char *nw_fill_identities_id(const struct NwFillIdentities *identities, size_t index);
+
+/**
+ * The username. The text lives as long as the list.
+ *
+ * # Safety
+ *
+ * `identities` must be null or valid.
+ */
+const char *nw_fill_identities_username(const struct NwFillIdentities *identities, size_t index);
+
+/**
+ * Where the login belongs: a domain, `login.example.com`, or, if
+ * `nw_fill_identities_service_is_url` says so, an address. The text lives as long as the
+ * list.
+ *
+ * # Safety
+ *
+ * `identities` must be null or valid.
+ */
+const char *nw_fill_identities_service(const struct NwFillIdentities *identities, size_t index);
+
+/**
+ * Whether where the login belongs is an address and not a domain.
+ *
+ * # Safety
+ *
+ * `identities` must be null or valid.
+ */
+bool nw_fill_identities_service_is_url(const struct NwFillIdentities *identities, size_t index);
+
+/**
+ * Whether the login has an authenticator key, and so a one-time code to give as well.
+ *
+ * # Safety
+ *
+ * `identities` must be null or valid.
+ */
+bool nw_fill_identities_has_code(const struct NwFillIdentities *identities, size_t index);
+
+/**
+ * Frees what `nw_app_fill_identities` returned. Null is ignored.
+ *
+ * # Safety
+ *
+ * `identities` must be null or a pointer from `nw_app_fill_identities` not yet freed.
+ */
+void nw_fill_identities_free(struct NwFillIdentities *identities);
+
+/**
+ * A client of the app that listens at `socket`: the path the app gave
+ * `nw_app_serve_fills`. Nothing is connected yet, and the app need not be running.
+ *
+ * Returns null if `socket` is null or not text. The caller frees the result with
+ * `nw_filler_free`.
+ *
+ * # Safety
+ *
+ * `socket` must be null or a NUL-terminated string.
+ */
+struct NwFiller *nw_filler_new(const char *socket);
+
+/**
+ * Frees a filler. Null is ignored.
+ *
+ * # Safety
+ *
+ * `filler` must be null or a pointer from `nw_filler_new` not yet freed, and no other
+ * thread may be using it.
+ */
+void nw_filler_free(struct NwFiller *filler);
+
+/**
+ * Says what asks for a login: a page's address if `is_url`, and otherwise a domain that
+ * an app or a page belongs to. Said more than once, a login for any of them is offered.
+ *
+ * # Safety
+ *
+ * `filler` must be null or valid, and `value` null or a NUL-terminated string.
+ */
+void nw_filler_add_target(const struct NwFiller *filler, const char *value, bool is_url);
+
+/**
+ * Asks the app how things stand.
+ *
+ * # Safety
+ *
+ * `filler` must be null or valid.
+ */
+enum NwFillerState nw_filler_state(const struct NwFiller *filler);
+
+/**
+ * The email address of the account the app has open, as it said the last time it was
+ * asked how things stand or was unlocked. Null if it said none. The caller frees the
+ * result with `nw_string_free`.
+ *
+ * # Safety
+ *
+ * `filler` must be null or valid.
+ */
+char *nw_filler_account(const struct NwFiller *filler);
+
+/**
+ * What the last thing that failed said about it, in a sentence for the user. Null if the
+ * last thing asked did not fail, or failed without a word, as it does when nothing
+ * answers. The caller frees the result with `nw_string_free`.
+ *
+ * # Safety
+ *
+ * `filler` must be null or valid.
+ */
+char *nw_filler_message(const struct NwFiller *filler);
+
+/**
+ * Unlocks the vault with the master password: the app's vault, which is then open for
+ * the app and the command line as well. It takes as long as unlocking does.
+ *
+ * `NW_PROBLEM_NONE` if the vault is open now, `NW_PROBLEM_WRONG_PASSWORD` if that was
+ * not the password, and `NW_PROBLEM_NETWORK` if the app did not answer.
+ *
+ * # Safety
+ *
+ * `filler` must be null or valid, and `password` null or a NUL-terminated string.
+ */
+enum NwProblem nw_filler_unlock(const struct NwFiller *filler, const char *password);
+
+/**
+ * The logins to offer, by name: those for what `nw_filler_add_target` said asks, or, if
+ * `search` is not empty, those anywhere in the vault that have it in their name, their
+ * username or one of their addresses.
+ *
+ * Null if the app did not give any, which it does not while the vault is locked. The
+ * caller frees the result with `nw_fill_candidates_free`.
+ *
+ * # Safety
+ *
+ * `filler` must be null or valid, and `search` null or a NUL-terminated string.
+ */
+struct NwFillCandidates *nw_filler_candidates(const struct NwFiller *filler, const char *search);
+
+/**
+ * How many there are.
+ *
+ * # Safety
+ *
+ * `candidates` must be null or valid.
+ */
+size_t nw_fill_candidates_count(const struct NwFillCandidates *candidates);
+
+/**
+ * The id of the item, by which the login is asked for. The text lives as long as the list.
+ *
+ * # Safety
+ *
+ * `candidates` must be null or valid.
+ */
+const char *nw_fill_candidates_id(const struct NwFillCandidates *candidates, size_t index);
+
+/**
+ * The item's name. The text lives as long as the list.
+ *
+ * # Safety
+ *
+ * `candidates` must be null or valid.
+ */
+const char *nw_fill_candidates_name(const struct NwFillCandidates *candidates, size_t index);
+
+/**
+ * The username, or null for a login that has none. The text lives as long as the list.
+ *
+ * # Safety
+ *
+ * `candidates` must be null or valid.
+ */
+const char *nw_fill_candidates_username(const struct NwFillCandidates *candidates, size_t index);
+
+/**
+ * Whether the login has a password.
+ *
+ * # Safety
+ *
+ * `candidates` must be null or valid.
+ */
+bool nw_fill_candidates_has_password(const struct NwFillCandidates *candidates, size_t index);
+
+/**
+ * Whether the login has an authenticator key, and so a one-time code.
+ *
+ * # Safety
+ *
+ * `candidates` must be null or valid.
+ */
+bool nw_fill_candidates_has_code(const struct NwFillCandidates *candidates, size_t index);
+
+/**
+ * Whether the item asks for the master password again before it gives anything.
+ *
+ * # Safety
+ *
+ * `candidates` must be null or valid.
+ */
+bool nw_fill_candidates_reprompt(const struct NwFillCandidates *candidates, size_t index);
+
+/**
+ * Frees what `nw_filler_candidates` returned. Null is ignored.
+ *
+ * # Safety
+ *
+ * `candidates` must be null or a pointer from `nw_filler_candidates` not yet freed.
+ */
+void nw_fill_candidates_free(struct NwFillCandidates *candidates);
+
+/**
+ * The login with this id, to be filled in: its username, its password, and its
+ * authenticator's code for now if it has one.
+ *
+ * An item that asks for the master password again gives nothing without it: with a null
+ * `password`, `problem` is set to `NW_PROBLEM_PASSWORD_REQUIRED`, and with the wrong one
+ * to `NW_PROBLEM_WRONG_PASSWORD`. Checking takes as long as unlocking does. A locked
+ * vault says `NW_PROBLEM_LOCKED`, an item that is gone `NW_PROBLEM_NOT_FOUND`, and an app
+ * that does not answer `NW_PROBLEM_NETWORK`.
+ *
+ * Returns null if there is nothing to give, with `problem` saying why. The caller frees
+ * the result with `nw_fill_credential_free`, promptly.
+ *
+ * # Safety
+ *
+ * `filler` must be null or valid, `id` and `password` null or NUL-terminated strings, and
+ * `problem` null or writable.
+ */
+struct NwFillCredential *nw_filler_credential(const struct NwFiller *filler,
+                                              const char *id,
+                                              const char *password,
+                                              enum NwProblem *problem);
+
+/**
+ * The username, which may be empty. The text lives as long as the credential.
+ *
+ * # Safety
+ *
+ * `credential` must be null or valid.
+ */
+const char *nw_fill_credential_username(const struct NwFillCredential *credential);
+
+/**
+ * The password, which may be empty. The text lives as long as the credential.
+ *
+ * # Safety
+ *
+ * `credential` must be null or valid.
+ */
+const char *nw_fill_credential_password(const struct NwFillCredential *credential);
+
+/**
+ * The authenticator's code for now, or null for a login that has no authenticator key.
+ * The text lives as long as the credential.
+ *
+ * # Safety
+ *
+ * `credential` must be null or valid.
+ */
+const char *nw_fill_credential_code(const struct NwFillCredential *credential);
+
+/**
+ * Frees what `nw_filler_credential` returned, after writing over the secrets in it. Null
+ * is ignored.
+ *
+ * # Safety
+ *
+ * `credential` must be null or a pointer from `nw_filler_credential` not yet freed.
+ */
+void nw_fill_credential_free(struct NwFillCredential *credential);
 
 #ifdef __cplusplus
 }  // extern "C"
