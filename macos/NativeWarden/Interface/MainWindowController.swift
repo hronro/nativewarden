@@ -96,7 +96,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
             window.title = snapshot.scope.label
             let count = snapshot.items.count
             window.subtitle =
-                count == 1 ? String(localized: "1 item") : String(localized: "\(count) items")
+                switch (snapshot.scope, count) {
+                case (.sends, 1): String(localized: "1 Send")
+                case (.sends, _): String(localized: "\(count) Sends")
+                case (_, 1): String(localized: "1 item")
+                default: String(localized: "\(count) items")
+                }
         } else {
             window.title = "NativeWarden"
             window.subtitle = ""

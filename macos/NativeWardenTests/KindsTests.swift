@@ -250,6 +250,7 @@ final class KindsTests: XCTestCase {
         XCTAssertEqual(core.snapshot.scope, .sends)
         XCTAssertEqual(stage.placeChosen(), "Sends")
         XCTAssertEqual(stage.window.title, "Sends")
+        XCTAssertEqual(stage.window.subtitle, "0 Sends")
         XCTAssertEqual(stage.text("vault.empty"), "Nothing Shared")
         XCTAssertEqual(core.draft()?.kind, .textSend)
         XCTAssertEqual(stage.text("editor.title"), "New Text Send")
