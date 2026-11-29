@@ -1500,6 +1500,357 @@ async fn items_of_every_kind_from_the_command_line() {
     profile.nw(&["get", "Wrong"]).failed_with(3);
 }
 
+/// A program of OpenSSH's, pointed at the agent of a profile and at nothing of the user's.
+#[cfg(unix)]
+fn openssh(program: &str, socket: &str, args: &[&str]) -> Command {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .env("SSH_AUTH_SOCK", socket)
+        .env_remove("SSH_ASKPASS")
+        .stdin(Stdio::null());
+    command
+}
+
+/// The SSH agent, used by the programs it is for: OpenSSH's own `ssh-add`, `ssh-keygen` and,
+/// where there is an `sshd` to log in to, `ssh`. Nothing here is this program's reading of
+/// the protocol checking itself.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn openssh_uses_the_keys_in_the_vault() {
+    let account = account_with_github().await;
+    let profile = Profile::new();
+    profile.login(&account).ok();
+    let dir = profile.dir.path();
+    let file = |name: &str| dir.join(name).to_string_lossy().into_owned();
+
+    // Two keys: one made here, and an RSA key that `ssh-keygen` made for the tests.
+    profile.nw(&["add", "Server", "--type", "ssh-key"]).ok();
+    profile
+        .nw_with_input(
+            &[
+                "--no-prompt",
+                "add",
+                "Old RSA",
+                "--type",
+                "ssh-key",
+                "--private-key-stdin",
+            ],
+            include_str!("../../core/crates/nw-crypto/tests/vectors/ssh/rsa"),
+        )
+        .ok();
+    let public = |name: &str| {
+        profile
+            .nw(&["get", name, "--field", "publickey"])
+            .ok()
+            .stdout
+            .trim()
+            .to_owned()
+    };
+    let (server_key, rsa_key) = (public("Server"), public("Old RSA"));
+    assert!(server_key.starts_with("ssh-ed25519 "), "{server_key}");
+    assert!(rsa_key.starts_with("ssh-rsa "), "{rsa_key}");
+
+    // It is off until it is turned on, and says how to turn it on.
+    let off = profile.nw(&["ssh-agent"]).ok();
+    assert!(
+        off.stdout.contains("The SSH agent is off"),
+        "{}",
+        off.stdout
+    );
+    let before = profile.nw(&["ssh-agent", "--json"]).ok().json();
+    assert_eq!(before["enabled"], false);
+    let socket = before["address"].as_str().unwrap().to_owned();
+    assert!(!std::path::Path::new(&socket).exists());
+
+    // Turned on, with nothing asked before a key is used: there is only the command line
+    // here, and so nothing to ask with.
+    let on = profile.nw(&["ssh-agent", "on", "--ask", "never"]).ok();
+    assert!(on.stdout.contains("SSH agent:  on"), "{}", on.stdout);
+    assert!(on.stdout.contains("Asks:       never"), "{}", on.stdout);
+    assert!(on.stdout.contains("Keys:       2"), "{}", on.stdout);
+    assert!(
+        on.stdout.contains(&format!("Listens at: {socket}")),
+        "{}",
+        on.stdout
+    );
+    assert!(on.stdout.contains("export SSH_AUTH_SOCK="), "{}", on.stdout);
+    assert!(on.stdout.contains("IdentityAgent \""), "{}", on.stdout);
+    assert!(!on.stdout.contains("will be refused"), "{}", on.stdout);
+    let now = profile.nw(&["ssh-agent", "--json"]).ok().json();
+    assert_eq!(now["enabled"], true);
+    assert_eq!(now["ask"], "never");
+    assert_eq!(now["keys"], 2);
+    assert_eq!(now["can_ask"], false);
+    // And written down, for the next agent.
+    let settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(settings["ssh_agent"], true);
+    assert_eq!(settings["ssh_agent_ask"], "never");
+
+    // `ssh-add` lists the keys, by name, each with the name of its item.
+    let listed = || {
+        let output = openssh("ssh-add", &socket, &["-L"]).output().unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+        )
+    };
+    let (code, keys) = listed();
+    assert_eq!(code, Some(0), "{keys}");
+    assert_eq!(keys, format!("{rsa_key} Old RSA\n{server_key} Server"));
+
+    // `ssh-keygen` has the agent sign a file with each key, and then verifies what it got.
+    // This is also what git does to sign a commit.
+    std::fs::write(file("signed.txt"), "what is signed\n").unwrap();
+    let sign = |key_file: &str, namespace: &str| {
+        let _ = std::fs::remove_file(file("signed.txt.sig"));
+        openssh(
+            "ssh-keygen",
+            &socket,
+            &[
+                "-Y",
+                "sign",
+                "-f",
+                &file(key_file),
+                "-n",
+                namespace,
+                &file("signed.txt"),
+            ],
+        )
+        .output()
+        .unwrap()
+    };
+    let verified = |key: &str, namespace: &str| {
+        std::fs::write(file("allowed"), format!("someone@example.com {key}\n")).unwrap();
+        let mut verify = openssh(
+            "ssh-keygen",
+            &socket,
+            &[
+                "-Y",
+                "verify",
+                "-f",
+                &file("allowed"),
+                "-I",
+                "someone@example.com",
+                "-n",
+                namespace,
+                "-s",
+                &file("signed.txt.sig"),
+            ],
+        );
+        verify.stdin(std::fs::File::open(file("signed.txt")).unwrap());
+        verify.output().unwrap().status.success()
+    };
+    for (key_file, key, namespace) in [
+        ("server.pub", &server_key, "file"),
+        ("rsa.pub", &rsa_key, "git"),
+    ] {
+        std::fs::write(file(key_file), format!("{key}\n")).unwrap();
+        let signed = sign(key_file, namespace);
+        assert!(signed.status.success(), "{signed:?}");
+        assert!(verified(key, namespace), "{key_file}");
+        // Under another key or for another purpose it is no signature.
+        let other = if key_file == "rsa.pub" {
+            &server_key
+        } else {
+            &rsa_key
+        };
+        assert!(!verified(other, namespace));
+        assert!(!verified(key, "something-else"));
+    }
+
+    // A real login, where this machine has an `sshd` to log in to: `ssh` asks the agent to
+    // sign, and the server takes the signature.
+    log_in_over_ssh(
+        dir,
+        &socket,
+        &[("server.pub", &server_key), ("rsa.pub", &rsa_key)],
+    );
+
+    // Locked, the keys are still listed, which is what lets an app offer to unlock. With
+    // only the command line there is nothing to ask with, so the signature is refused.
+    profile.nw(&["lock"]).ok();
+    assert_eq!(listed(), (Some(0), keys.clone()));
+    let refused = sign("server.pub", "file");
+    assert!(!refused.status.success(), "{refused:?}");
+    profile
+        .nw_with_input(
+            &["unlock", "--password-stdin"],
+            &format!("{}\n", account.password),
+        )
+        .ok();
+    assert!(sign("server.pub", "file").status.success());
+
+    // Set to ask, with nothing to ask with: refused, and `nw` says why that is.
+    let asking = profile.nw(&["ssh-agent", "on", "--ask", "always"]).ok();
+    assert!(
+        asking.stdout.contains("before every use"),
+        "{}",
+        asking.stdout
+    );
+    assert!(
+        asking.stdout.contains("will be refused"),
+        "{}",
+        asking.stdout
+    );
+    assert!(
+        asking.stdout.contains("nw ssh-agent on --ask never"),
+        "{}",
+        asking.stdout
+    );
+    assert!(!sign("server.pub", "file").status.success());
+    profile.nw(&["ssh-agent", "on", "--ask", "never"]).ok();
+
+    // `ssh-add` manages nothing here. The keys are the vault's items.
+    let removed = openssh("ssh-add", &socket, &["-D"]).output().unwrap();
+    assert!(!removed.status.success(), "{removed:?}");
+    assert_eq!(listed(), (Some(0), keys));
+    profile.nw(&["rm", "Server"]).ok();
+    assert_eq!(listed(), (Some(0), format!("{rsa_key} Old RSA")));
+    assert!(!sign("server.pub", "file").status.success());
+    profile.nw(&["restore", "Server"]).ok();
+    assert!(sign("server.pub", "file").status.success());
+
+    // Turned off, nothing listens.
+    let off = profile.nw(&["ssh-agent", "off"]).ok();
+    assert!(
+        off.stdout.contains("The SSH agent is off"),
+        "{}",
+        off.stdout
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::path::Path::new(&socket).exists() {
+        assert!(Instant::now() < deadline, "the socket should be gone");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Two is how `ssh-add` says that it reached no agent.
+    assert_eq!(listed().0, Some(2));
+}
+
+/// Starts an `sshd` of this user's own on a port of this machine and logs in to it with each
+/// key, through the agent at `socket`. Where there is no `sshd`, or it will not run without
+/// being root, this says so and tries nothing.
+#[cfg(unix)]
+fn log_in_over_ssh(dir: &std::path::Path, socket: &str, keys: &[(&str, &String)]) {
+    struct Server(std::process::Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let file = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    let Some(sshd) = [
+        "/usr/sbin/sshd",
+        "/usr/local/sbin/sshd",
+        "/opt/homebrew/sbin/sshd",
+    ]
+    .into_iter()
+    .find(|path| std::path::Path::new(path).exists()) else {
+        eprintln!("no sshd on this machine: logging in over ssh was not tried");
+        return;
+    };
+    let user = std::env::var("USER").unwrap_or_default();
+    if user.is_empty() {
+        eprintln!("no user name: logging in over ssh was not tried");
+        return;
+    }
+
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f", &file("host_key")])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let authorized: String = keys.iter().map(|(_, key)| format!("{key}\n")).collect();
+    std::fs::write(file("authorized_keys"), authorized).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    std::fs::write(
+        file("sshd_config"),
+        format!(
+            "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\n\
+             AuthorizedKeysFile {}\nStrictModes no\nUsePAM no\nPasswordAuthentication no\n\
+             KbdInteractiveAuthentication no\nPubkeyAuthentication yes\nLogLevel DEBUG1\n",
+            file("host_key"),
+            file("sshd.pid"),
+            file("authorized_keys"),
+        ),
+    )
+    .unwrap();
+    let log = std::fs::File::create(file("sshd.log")).unwrap();
+    let server = Command::new(sshd)
+        .args(["-D", "-e", "-f", &file("sshd_config")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn();
+    let Ok(server) = server else {
+        eprintln!("sshd did not start: logging in over ssh was not tried");
+        return;
+    };
+    let mut server = Server(server);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        let gone = server.0.try_wait().ok().flatten().is_some();
+        if gone || Instant::now() > deadline {
+            eprintln!(
+                "sshd would not run as this user: logging in over ssh was not tried\n{}",
+                std::fs::read_to_string(file("sshd.log")).unwrap_or_default()
+            );
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    for (key_file, _) in keys {
+        let login = openssh(
+            "ssh",
+            socket,
+            &[
+                "-F",
+                "none",
+                "-p",
+                &port.to_string(),
+                "-o",
+                &format!("IdentityAgent={socket}"),
+                "-o",
+                &format!("IdentityFile={}", file(key_file)),
+                "-o",
+                "IdentitiesOnly=yes",
+                "-o",
+                &format!("UserKnownHostsFile={}", file("known_hosts")),
+                "-o",
+                "StrictHostKeyChecking=accept-new",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "PreferredAuthentications=publickey",
+                "-o",
+                "ConnectTimeout=10",
+                &format!("{user}@127.0.0.1"),
+                "echo",
+                "logged-in-with-the-vaults-key",
+            ],
+        )
+        .output()
+        .unwrap();
+        assert!(
+            login.status.success()
+                && String::from_utf8_lossy(&login.stdout).contains("logged-in-with-the-vaults-key"),
+            "{key_file}: {login:?}\n{}",
+            std::fs::read_to_string(file("sshd.log")).unwrap_or_default()
+        );
+    }
+    eprintln!("logged in over ssh with {} keys from the vault", keys.len());
+}
+
 #[test]
 fn generated_passwords_follow_the_options() {
     let profile = Profile::new();

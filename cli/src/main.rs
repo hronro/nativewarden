@@ -311,6 +311,19 @@ enum Command {
         #[command(subcommand)]
         action: send::Action,
     },
+    /// Let ssh and git use the SSH keys in the vault
+    ///
+    /// With no more said, this shows whether the SSH agent is on and how to point ssh at it.
+    /// The keys stay in the vault: ssh is given a list of the public keys and, each time it
+    /// asks and is allowed, one signature. Keys are added and removed as items, with `add`
+    /// and `rm`, and not with ssh-add.
+    SshAgent {
+        #[command(subcommand)]
+        action: Option<SshAgentAction>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Run the agent in the foreground, or stop the running one
     ///
     /// The agent holds the unlocked vault between commands. It is started in the background
@@ -375,6 +388,31 @@ impl Method {
             Method::Yubikey => TwoFactorProvider::Yubikey,
         }
     }
+}
+
+#[derive(Subcommand)]
+enum SshAgentAction {
+    /// Turn the SSH agent on
+    On {
+        /// When to ask before a key is used. Asking is done by the app: with only the
+        /// command line running there is nothing to ask with, and anything but `never`
+        /// refuses every request
+        #[arg(long, value_enum)]
+        ask: Option<Ask>,
+    },
+    /// Turn the SSH agent off
+    Off,
+}
+
+/// When the SSH agent asks before it uses a key.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Ask {
+    /// Every time
+    Always,
+    /// The first time for each key after the vault is unlocked
+    UntilLocked,
+    /// Never: a key is used whenever something asks, while the vault is unlocked
+    Never,
 }
 
 #[derive(Subcommand)]
@@ -532,6 +570,41 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             let mut client = agent::connect(&Paths::from_env()?)?;
             status(call(&mut client, Request::Sync)?)?;
             println!("The vault is up to date.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::SshAgent { action, json } => {
+            let (enabled, ask) = match action {
+                None => (None, None),
+                Some(SshAgentAction::Off) => (Some(false), None),
+                Some(SshAgentAction::On { ask }) => (
+                    Some(true),
+                    ask.map(|ask| match ask {
+                        Ask::Always => nw_core::SshAsk::Always,
+                        Ask::UntilLocked => nw_core::SshAsk::UntilLocked,
+                        Ask::Never => nw_core::SshAsk::Never,
+                    }),
+                ),
+            };
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            let Reply::SshAgent(agent) =
+                ok(call(&mut client, Request::SshAgent { enabled, ask })?)?
+            else {
+                return Err(unexpected());
+            };
+            let setup = nw_core::SshSetup::at(&agent.address);
+            if json {
+                print_json(&serde_json::json!({
+                    "enabled": agent.enabled,
+                    "ask": agent.ask,
+                    "address": agent.address,
+                    "can_ask": agent.can_ask,
+                    "keys": agent.keys,
+                    "shell": setup.shell,
+                    "config": setup.config,
+                }))?;
+            } else {
+                terminal::print_ssh_agent(&agent, &setup);
+            }
             Ok(ExitCode::SUCCESS)
         }
         Command::Status { json } => {

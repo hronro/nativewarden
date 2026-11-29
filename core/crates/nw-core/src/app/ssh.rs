@@ -34,6 +34,14 @@ pub struct SshHostSetup {
     pub config: String,
 }
 
+impl SshSetup {
+    /// How to point `ssh` at an agent that listens at `address`, on the platform this
+    /// program was built for.
+    pub fn at(address: &str) -> Self {
+        setup(address, cfg!(windows))
+    }
+}
+
 impl App {
     /// Answers the request to use an SSH key that the view is showing. Yes is taken only
     /// while the vault is open.
@@ -44,7 +52,7 @@ impl App {
 
     /// How to point `ssh` at the agent, for a shell to show and to copy from.
     pub fn ssh_setup(&self) -> SshSetup {
-        setup(&self.core.ssh_agent_address(), cfg!(windows))
+        SshSetup::at(&self.core.ssh_agent_address())
     }
 
     /// How to make `ssh` use the key of this SSH key item, and no other, for one server.

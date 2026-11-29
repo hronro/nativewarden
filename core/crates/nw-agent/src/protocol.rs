@@ -9,12 +9,13 @@
 
 use nw_core::{
     Change, Error, ErrorCode, FieldSelector, Item, ItemQuery, ItemSummary, LoginRequest, NewItem,
-    NewLogin, NewSend, SavedAttachment, SendChange, SendView, Status, TwoFactorProvider,
+    NewLogin, NewSend, SavedAttachment, SendChange, SendView, SshAgentStatus, SshAsk, Status,
+    TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -122,6 +123,14 @@ pub enum Request {
     RemoveSendPassword(String),
     /// Delete a Send.
     DeleteSend(String),
+    /// Say how the SSH agent stands, after turning it on or off or changing when it asks,
+    /// for whichever of the two is given.
+    SshAgent {
+        /// Whether it is to be on.
+        enabled: Option<bool>,
+        /// When it is to ask before it uses a key.
+        ask: Option<SshAsk>,
+    },
     /// Log out and remove the account's local data.
     Logout,
     /// Shut the agent down.
@@ -150,6 +159,8 @@ pub enum Reply {
     Sends(Vec<SendView>),
     /// One Send: the one asked for, or the one a change was made to.
     Send(Box<SendView>),
+    /// How the SSH agent stands.
+    SshAgent(SshAgentStatus),
     /// The request failed.
     Failure(Failure),
 }

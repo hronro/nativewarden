@@ -22,6 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 use super::{Core, State};
@@ -83,6 +84,22 @@ pub struct SshRequest {
     /// Whether the user is to say yes or no. If not, the request waits only for the vault
     /// to be unlocked, and goes ahead when it is.
     pub needs_approval: bool,
+}
+
+/// How the SSH agent stands: what a shell without a screen of its own tells the user.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshAgentStatus {
+    /// Whether the agent is turned on.
+    pub enabled: bool,
+    /// When it asks before it uses a key.
+    pub ask: SshAsk,
+    /// Where `ssh` is to look for it: what `SSH_AUTH_SOCK` is set to.
+    pub address: String,
+    /// Whether something is running that it can ask the user with. If not, a request that
+    /// would have to ask is refused.
+    pub can_ask: bool,
+    /// How many keys it lists just now.
+    pub keys: usize,
 }
 
 /// What the session keeps for the agent.
@@ -207,6 +224,35 @@ impl Core {
     /// Where `ssh` is to look for the agent: what `SSH_AUTH_SOCK` is set to.
     pub fn ssh_agent_address(&self) -> String {
         self.paths().ssh_agent_address()
+    }
+
+    /// How the SSH agent stands.
+    pub fn ssh_agent_status(&self) -> SshAgentStatus {
+        let settings = self.settings();
+        SshAgentStatus {
+            enabled: settings.ssh_agent,
+            ask: settings.ssh_agent_ask,
+            address: self.ssh_agent_address(),
+            keys: self.ssh_identities().len(),
+            can_ask: self.state().ssh.can_ask,
+        }
+    }
+
+    /// Turns the SSH agent on or off, or changes when it asks, or both, and says how it
+    /// stands afterwards. What is `None` stays as it is. Whoever serves this core starts or
+    /// stops listening accordingly.
+    pub fn set_ssh_agent(
+        &self,
+        enabled: Option<bool>,
+        ask: Option<SshAsk>,
+    ) -> Result<SshAgentStatus> {
+        if enabled.is_some() || ask.is_some() {
+            let mut settings = self.settings();
+            settings.ssh_agent = enabled.unwrap_or(settings.ssh_agent);
+            settings.ssh_agent_ask = ask.unwrap_or(settings.ssh_agent_ask);
+            self.set_settings(settings)?;
+        }
+        Ok(self.ssh_agent_status())
     }
 
     /// The keys the agent lists: those of the SSH key items that are not in the trash, by

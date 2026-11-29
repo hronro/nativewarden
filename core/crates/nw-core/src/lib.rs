@@ -57,7 +57,8 @@ pub use send::{
     SendView,
 };
 pub use session::{
-    Core, LoginRequest, SavedAttachment, SshIdentity, SshPeer, SshRequest, Status, VaultState,
+    Core, LoginRequest, SavedAttachment, SshAgentStatus, SshIdentity, SshPeer, SshRequest, Status,
+    VaultState,
 };
 pub use ssh_agent::SshUse;
 pub use store::{Settings, SshAsk};

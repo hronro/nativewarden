@@ -237,6 +237,7 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
         Request::EditSend { send, changes } => core.edit_send(&send, changes).await.map(one_send),
         Request::RemoveSendPassword(which) => core.remove_send_password(&which).await.map(one_send),
         Request::DeleteSend(which) => core.delete_send(&which).await.map(one_send),
+        Request::SshAgent { enabled, ask } => core.set_ssh_agent(enabled, ask).map(Reply::SshAgent),
         Request::Logout => core.logout().map(|()| Reply::Done),
         Request::Stop => {
             stop.notify_one();

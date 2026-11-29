@@ -145,6 +145,45 @@ pub(crate) fn print_status(status: &Status) {
     }
 }
 
+/// Prints how the SSH agent stands and, where it is on, how to point `ssh` at it.
+pub(crate) fn print_ssh_agent(agent: &nw_core::SshAgentStatus, setup: &nw_core::SshSetup) {
+    use nw_core::SshAsk;
+
+    if !agent.enabled {
+        println!("The SSH agent is off. `nw ssh-agent on` turns it on.");
+        return;
+    }
+    println!("SSH agent:  on");
+    println!(
+        "Asks:       {}",
+        match agent.ask {
+            SshAsk::Always => "before every use of a key",
+            SshAsk::UntilLocked => "the first time a key is used after the vault is unlocked",
+            SshAsk::Never => "never",
+        }
+    );
+    println!("Keys:       {}", agent.keys);
+    println!("Listens at: {}", agent.address);
+    if !agent.can_ask && agent.ask != SshAsk::Never {
+        println!();
+        println!("Nothing is running that could ask you, so every request will be refused.");
+        println!("The app asks while it runs. With the command line alone, turn asking off:");
+        println!("    nw ssh-agent on --ask never");
+    }
+    if agent.keys == 0 {
+        println!();
+        println!("It has no keys to offer until the vault has been unlocked once, and then");
+        println!("offers those of its SSH key items.");
+    }
+    println!();
+    println!("To use it from this shell:");
+    println!("    {}", setup.shell);
+    println!("Or from every program, in ~/.ssh/config:");
+    for line in setup.config.lines() {
+        println!("    {line}");
+    }
+}
+
 /// One line that identifies an item to a person, for lists of candidates.
 pub(crate) fn describe(item: &ItemSummary) -> String {
     let mut line = item.name.clone();

@@ -6,7 +6,7 @@
 mod sends;
 mod ssh;
 
-pub use ssh::{SshIdentity, SshPeer, SshRequest};
+pub use ssh::{SshAgentStatus, SshIdentity, SshPeer, SshRequest};
 
 use std::{
     fs,
