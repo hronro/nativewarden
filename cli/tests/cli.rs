@@ -1786,14 +1786,21 @@ async fn this_client_reads_and_changes_what_the_official_client_writes() {
         profile.nw(&["get", "From bw", "-f", "notes"]).ok().stdout,
         "official notes\n"
     );
-    // Both clients compute the same authenticator code from the same key.
-    let ours = profile.nw(&["get", "From bw", "-f", "totp"]).ok().stdout;
+    // Both clients compute the same authenticator code from the same key. A code is only
+    // good for half a minute, and the official client takes a moment to answer, so ours is
+    // asked for on either side of theirs: if a new code began in between, theirs is the
+    // second of ours and not the first.
+    let code = || profile.nw(&["get", "From bw", "-f", "totp"]).ok().stdout;
+    let before = code();
     let theirs = official.run(&["get", "totp", login_id]);
-    assert_eq!(ours.trim().len(), 8);
-    assert_eq!(
-        ours.trim(),
+    let after = code();
+    assert_eq!(before.trim().len(), 8);
+    assert!(
+        theirs.trim() == before.trim() || theirs.trim() == after.trim(),
+        "the two clients disagree on the code: {} from the official one, {} and then {} from this one",
         theirs.trim(),
-        "the two clients disagree on the code"
+        before.trim(),
+        after.trim()
     );
     let read = profile.nw(&["get", "From bw", "--json"]).ok().json();
     assert_eq!(read["fields"][2]["type"], "boolean");
