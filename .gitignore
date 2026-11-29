@@ -9,3 +9,8 @@
 xcuserdata/
 *.xcuserstate
 /macos/build/
+
+# How one Mac signs the app: which certificate it has, and for which team. These say whose Mac
+# it is, and are never committed. See macos/Signing.xcconfig.
+/macos/Signing.detected.xcconfig
+/macos/Signing.local.xcconfig

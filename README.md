@@ -135,9 +135,24 @@ anything has changed and whether it can be saved; the app puts a control on each
 the app adds is what only a shell can know: the words for things, where the windows are, the
 clipboard.
 
+A build is signed with an Apple Development certificate if the Mac that builds it has one, and
+ad hoc, "to run locally", if it has none. Nothing has to be set up for either: before each
+build `macos/detect-signing.sh` looks in the keychain, and Xcode reads what it found. The team
+is read from the certificate, so the repository names none, and what was found is kept in
+files that git ignores. A Mac with certificates from more than one team has to be told which
+to use, in `macos/Signing.local.xcconfig`, which is ignored as well:
+
+```
+DEVELOPMENT_TEAM = ABCDE12345
+```
+
+A build machine says the same in the environment, as `NW_SIGNING_TEAM`. Run by hand, the script
+says what it decided and why. `macos/Signing.xcconfig` has the details.
+
 Not there yet: editing what a card, an identity or an SSH key is made of, and making anything
 but a login, neither of which the core does yet; attachments; creating folders; choosing how
-a password is generated; Touch ID; an icon; and a signed build to download. An account on
+a password is generated; Touch ID; an icon; and a build to download, signed for distribution
+and notarised. An account on
 Bitwarden's newer encryption is read and not changed, here as in `nw`. The app is not
 sandboxed, because it shares its files and its socket with `nw`.
 

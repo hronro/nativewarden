@@ -1,0 +1,24 @@
+// How the app is signed.
+//
+// As it stands in the repository: ad hoc, "to run locally". That needs no certificate and no
+// account, so anyone can build and run the app, and so can a build machine.
+//
+// A Mac that has an Apple Development certificate signs with that instead. Nothing has to be
+// set up for it: before each build, detect-signing.sh looks in the keychain and writes what it
+// finds into Signing.detected.xcconfig, which is read here if it exists. The team that the
+// certificate belongs to is read from the certificate, so no team is named anywhere in the
+// repository, and neither of the two files below is ever committed.
+//
+// Signing.local.xcconfig is for what a script cannot know. If this Mac has certificates from
+// more than one team, name the one to use there:
+//
+//     DEVELOPMENT_TEAM = ABCDE12345
+//
+// Anything else set there wins over what was detected, a signing identity included.
+
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+#include? "Signing.detected.xcconfig"
+#include? "Signing.local.xcconfig"
