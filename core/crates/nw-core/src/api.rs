@@ -619,34 +619,82 @@ fn parse_token(body: &str) -> Result<Token> {
     })
 }
 
-#[derive(Default, Deserialize)]
+/// What a server said went wrong, out of the body of its answer.
+///
+/// The servers say it in more than one place, and not always in the same letters: a general
+/// message, the same again inside a model of the error, and, where what was sent did not
+/// pass the server's checks, the reason for each part that did not. The general message is
+/// then only "The model state is invalid.", and the reasons are what the user needs. A body
+/// that is not what is expected gives up what it has and nothing else: nothing here fails.
+#[derive(Default)]
 struct ErrorBody {
     error: Option<String>,
     error_description: Option<String>,
     message: Option<String>,
-    #[serde(rename = "TwoFactorProviders2", alias = "twoFactorProviders2")]
+    /// The message inside the model of the error, which answers to a login carry.
+    model_message: Option<String>,
+    /// Why each part that the server would not take was not taken, each reason once.
+    validation: Vec<String>,
     two_factor_providers: Option<HashMap<String, Value>>,
-    #[serde(rename = "ErrorModel", alias = "errorModel")]
-    error_model: Option<ErrorModel>,
-}
-
-#[derive(Deserialize)]
-struct ErrorModel {
-    #[serde(rename = "Message", alias = "message")]
-    message: Option<String>,
 }
 
 impl ErrorBody {
     fn parse(body: &str) -> Self {
-        serde_json::from_str(body).unwrap_or_default()
+        let body: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        // Under either spelling, whichever is there.
+        fn named<'a>(holder: &'a Value, names: &[&str]) -> Option<&'a Value> {
+            names.iter().find_map(|name| holder.get(name))
+        }
+        let text = |holder: &Value, names: &[&str]| {
+            named(holder, names)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let model = named(&body, &["ErrorModel", "errorModel"]);
+
+        let mut validation: Vec<String> = Vec::new();
+        let mut note = |reason: &Value| {
+            if let Some(reason) = reason.as_str().map(str::trim)
+                && !reason.is_empty()
+                && !validation.iter().any(|known| known == reason)
+            {
+                validation.push(reason.to_owned());
+            }
+        };
+        for holder in [Some(&body), model].into_iter().flatten() {
+            let Some(Value::Object(parts)) =
+                named(holder, &["validationErrors", "ValidationErrors"])
+            else {
+                continue;
+            };
+            for reasons in parts.values() {
+                match reasons {
+                    Value::Array(reasons) => reasons.iter().for_each(&mut note),
+                    reason => note(reason),
+                }
+            }
+        }
+
+        Self {
+            error: text(&body, &["error"]),
+            error_description: text(&body, &["error_description"]),
+            message: text(&body, &["message", "Message"]),
+            model_message: model.and_then(|model| text(model, &["Message", "message"])),
+            validation,
+            two_factor_providers: named(&body, &["TwoFactorProviders2", "twoFactorProviders2"])
+                .and_then(Value::as_object)
+                .map(|providers| providers.clone().into_iter().collect()),
+        }
     }
 
-    /// The most specific human-readable text the server gave.
-    fn text(&self) -> Option<&str> {
+    /// The most specific human-readable text the server gave: the reasons it gave for not
+    /// taking what was sent, if it gave any, and otherwise its message.
+    fn text(&self) -> Option<String> {
+        if !self.validation.is_empty() {
+            return Some(self.validation.join(" "));
+        }
         [
-            self.error_model
-                .as_ref()
-                .and_then(|model| model.message.as_deref()),
+            self.model_message.as_deref(),
             self.message.as_deref(),
             self.error_description.as_deref(),
             self.error.as_deref(),
@@ -654,6 +702,7 @@ impl ErrorBody {
         .into_iter()
         .flatten()
         .find(|text| !text.trim().is_empty())
+        .map(str::to_owned)
     }
 }
 
@@ -722,6 +771,11 @@ fn login_refusal(status: StatusCode, body: &str) -> Error {
 fn server_message(status: StatusCode, body: &str) -> String {
     match ErrorBody::parse(body).text() {
         Some(text) => format!("{text} (HTTP {})", status.as_u16()),
+        // What is in front of a server answers for it when there have been too many
+        // requests, and not in the server's words.
+        None if status == StatusCode::TOO_MANY_REQUESTS => {
+            "too many requests in a short time; try again in a while (HTTP 429)".to_owned()
+        }
         None => format!("HTTP {status}"),
     }
 }
@@ -754,6 +808,102 @@ fn unexpected_body(error: serde_json::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_server_would_not_take_is_said_and_not_only_that_something_was_wrong() {
+        let refused = StatusCode::BAD_REQUEST;
+
+        // Bitwarden's own server, when what was sent does not pass its checks: the message
+        // says only that, and the reason is filed under the part it is about.
+        let too_long = r#"{"message":"The model state is invalid.","validationErrors":{"Text.Text":
+            ["The field Text exceeds the maximum encrypted value length of 1000 characters."]},
+            "exceptionMessage":null,"exceptionStackTrace":null,"innerExceptionMessage":null,
+            "object":"error"}"#;
+        assert_eq!(
+            server_message(refused, too_long),
+            "The field Text exceeds the maximum encrypted value length of 1000 characters. (HTTP 400)"
+        );
+
+        // Several parts, several reasons: all of them, each once, and the message that says
+        // nothing is left out.
+        let several = r#"{"message":"The model state is invalid.","validationErrors":{
+            "Name":["The Name field is required."],
+            "DeletionDate":["The deletion date is too far away.","The Name field is required."],
+            "Notes":[]},"object":"error"}"#;
+        assert_eq!(
+            server_message(refused, several),
+            "The deletion date is too far away. The Name field is required. (HTTP 400)"
+        );
+
+        // In the capitals the same server uses elsewhere.
+        let capitals = r#"{"Message":"The model state is invalid.","ValidationErrors":
+            {"":["The folder is not yours."]},"Object":"error"}"#;
+        assert_eq!(
+            server_message(refused, capitals),
+            "The folder is not yours. (HTTP 400)"
+        );
+
+        // Vaultwarden says the one thing in every place there is.
+        let vaultwarden = r#"{"message":"Send size can't be negative","error":"",
+            "error_description":"","validationErrors":{"":["Send size can't be negative"]},
+            "errorModel":{"message":"Send size can't be negative","object":"error"},
+            "exceptionMessage":null,"object":"error"}"#;
+        assert_eq!(
+            server_message(refused, vaultwarden),
+            "Send size can't be negative (HTTP 400)"
+        );
+
+        // With no reasons given, the message is what there is.
+        for plain in [
+            r#"{"message":"Resource not found.","validationErrors":null,"object":"error"}"#,
+            r#"{"message":"Resource not found.","validationErrors":{},"object":"error"}"#,
+            r#"{"message":"Resource not found.","validationErrors":{"Id":[]},"object":"error"}"#,
+            r#"{"message":"Resource not found.","validationErrors":{"Id":["", "  "]}}"#,
+            r#"{"message":"Resource not found.","validationErrors":"not a list","object":"error"}"#,
+            r#"{"message":"Resource not found.","validationErrors":{"Id":7,"Name":[null,3,{}]}}"#,
+            r#"{"message":"Resource not found.","Message":"Something else"}"#,
+        ] {
+            assert_eq!(
+                server_message(StatusCode::NOT_FOUND, plain),
+                "Resource not found. (HTTP 404)",
+                "{plain}"
+            );
+        }
+        // A reason that is given as a text and not as a list of them is still a reason.
+        assert_eq!(
+            server_message(
+                refused,
+                r#"{"message":"No.","validationErrors":{"Id":"It is taken."}}"#
+            ),
+            "It is taken. (HTTP 400)"
+        );
+
+        // A body that is no such thing at all leaves the status to speak, and too many
+        // requests is said in words, since whatever stands in front of the server answers
+        // that for it.
+        for body in [
+            "",
+            "<html>Bad gateway</html>",
+            "[]",
+            "7",
+            "null",
+            r#"{"message":7}"#,
+        ] {
+            assert_eq!(
+                server_message(StatusCode::BAD_GATEWAY, body),
+                "HTTP 502 Bad Gateway",
+                "{body}"
+            );
+        }
+        assert_eq!(
+            server_message(StatusCode::TOO_MANY_REQUESTS, "<html>slow down</html>"),
+            "too many requests in a short time; try again in a while (HTTP 429)"
+        );
+        assert_eq!(
+            server_message(StatusCode::TOO_MANY_REQUESTS, r#"{"message":"Slow down."}"#),
+            "Slow down. (HTTP 429)"
+        );
+    }
 
     #[test]
     fn a_self_hosted_address_serves_everything_under_one_base() {
