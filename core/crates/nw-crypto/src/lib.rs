@@ -84,7 +84,7 @@ mod symmetric;
 pub use asymmetric::{PrivateKey, PublicKey};
 pub use error::Error;
 pub use kdf::{Kdf, MasterKey};
-pub use local::LocalKey;
+pub use local::{DeviceKey, LocalKey};
 pub use send::SendSecret;
 pub use symmetric::{SealedAs, SymmetricKey};
 
