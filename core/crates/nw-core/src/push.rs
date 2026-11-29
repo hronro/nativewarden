@@ -40,6 +40,8 @@ const SILENCE: Duration = Duration::from_secs(75);
 /// is announced in several parts is fetched once.
 const SETTLE: Duration = Duration::from_millis(400);
 /// The shortest and the longest wait before connecting again.
+/// The most the server may send in one message, and so the most that is unpacked.
+const MOST_OF_A_MESSAGE: usize = 256 * 1024;
 const RETRY_FIRST: Duration = Duration::from_secs(5);
 const RETRY_LAST: Duration = Duration::from_secs(5 * 60);
 
@@ -320,7 +322,13 @@ async fn connect(url: &str) -> Result<Socket> {
     } else {
         Box::new(tcp)
     };
-    let (mut socket, _) = tokio_tungstenite::client_async(request, wire)
+    // All that is ever said on this connection is that something changed, in a few hundred
+    // bytes. A server that sends megabytes is not saying that, and what it sends would be
+    // unpacked into many times its size.
+    let limits = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(MOST_OF_A_MESSAGE))
+        .max_frame_size(Some(MOST_OF_A_MESSAGE));
+    let (mut socket, _) = tokio_tungstenite::client_async_with_config(request, wire, Some(limits))
         .await
         .map_err(|error| unreachable(error.to_string()))?;
 

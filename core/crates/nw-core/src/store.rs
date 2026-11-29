@@ -143,7 +143,12 @@ pub(crate) fn unix_seconds(text: &str) -> Option<u64> {
         _ => {
             let sign = if zone.starts_with('-') { -1 } else { 1 };
             let (hours, minutes) = zone[1..].split_once(':')?;
-            sign * (hours.parse::<i64>().ok()? * 3_600 + minutes.parse::<i64>().ok()? * 60)
+            let (hours, minutes) = (hours.parse::<i64>().ok()?, minutes.parse::<i64>().ok()?);
+            // No place is a day from Greenwich, and a number that is more is not an offset.
+            if !(0..24).contains(&hours) || !(0..60).contains(&minutes) {
+                return None;
+            }
+            sign * (hours * 3_600 + minutes * 60)
         }
     };
     let mut time = time.splitn(3, ':');
@@ -153,7 +158,9 @@ pub(crate) fn unix_seconds(text: &str) -> Option<u64> {
         Some(second) => second.split('.').next()?.parse::<i64>().ok()?,
         None => 0,
     };
-    let in_range = (1..=12).contains(&month)
+    // A year of more digits than this is not a date, and would not fit in what follows.
+    let in_range = (1..=9_999).contains(&year)
+        && (1..=12).contains(&month)
         && (1..=31).contains(&day)
         && (0..24).contains(&hour)
         && (0..60).contains(&minute)
@@ -387,6 +394,13 @@ mod tests {
             "2023-11-14T25:00:00Z",
             "1969-12-31T23:59:59Z",
             "2023-11-14T22:13:20+0200",
+            // Numbers that are no part of a date, and would not fit in the sums.
+            "99999999999999999-01-01T00:00:00Z",
+            "10000-01-01T00:00:00Z",
+            "0000-01-01T00:00:00Z",
+            "2023-11-14T22:13:20+99999999999999999:00",
+            "2023-11-14T22:13:20+24:00",
+            "2023-11-14T22:13:20-01:60",
         ] {
             assert_eq!(unix_seconds(nothing), None, "{nothing:?}");
         }

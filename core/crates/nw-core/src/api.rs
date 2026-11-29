@@ -201,12 +201,24 @@ pub(crate) enum Call<'a> {
     DeleteSend(&'a str),
 }
 
-/// How long an upload may take. Every other request is given a minute, which a large file on
-/// a slow line does not fit into.
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// How long a file may take, up or down. Every other request is given a minute, which a
+/// large file on a slow line does not fit into.
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+/// The most of an answer to a request that is read. The largest thing the API sends is a
+/// whole vault, which for tens of thousands of items is some tens of megabytes; a server
+/// that sends more than this is not answering, it is filling the machine's memory.
+const MOST_OF_A_REPLY: u64 = 256 * 1024 * 1024;
 
 pub(crate) struct Api {
+    /// What the server's own API is asked with. It goes where it is told and nowhere else:
+    /// a server that answers a login with "ask over there" would otherwise have the form,
+    /// with the hash of the master password in it, posted to wherever it names.
     http: reqwest::Client,
+    /// What a file is fetched with, from the address the server gave for it. Nothing that
+    /// says who is asking goes along, and a server that keeps its files elsewhere answers
+    /// such a request by naming another address, which is followed.
+    files: reqwest::Client,
     urls: ServerUrls,
     device: Device,
 }
@@ -227,16 +239,24 @@ impl Api {
         header("Bitwarden-Client-Version", CLIENT_VERSION.to_owned());
         header("Device-Type", device.kind.to_string());
 
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("nativewarden/", env!("CARGO_PKG_VERSION")))
-            .default_headers(headers)
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(60))
-            .build()
-            .map_err(|error| {
-                Error::Network(format!("could not set up the HTTP client: {error}"))
-            })?;
-        Ok(Self { http, urls, device })
+        let client = |follows: reqwest::redirect::Policy| {
+            reqwest::Client::builder()
+                .user_agent(concat!("nativewarden/", env!("CARGO_PKG_VERSION")))
+                .default_headers(headers.clone())
+                .connect_timeout(Duration::from_secs(15))
+                .timeout(Duration::from_secs(60))
+                .redirect(follows)
+                .build()
+                .map_err(|error| {
+                    Error::Network(format!("could not set up the HTTP client: {error}"))
+                })
+        };
+        Ok(Self {
+            http: client(reqwest::redirect::Policy::none())?,
+            files: client(reqwest::redirect::Policy::limited(5))?,
+            urls,
+            device,
+        })
     }
 
     /// Asks how the master key for this account is derived.
@@ -397,7 +417,7 @@ impl Api {
                 .http
                 .post(self.item_url(item, &format!("/attachment/{}", id_only(attachment))))
                 .header(reqwest::header::CONTENT_TYPE, &form.content_type)
-                .timeout(UPLOAD_TIMEOUT)
+                .timeout(TRANSFER_TIMEOUT)
                 // Shared, not copied: the same bytes go out again if the token had expired.
                 .body(form.body.clone()),
             Call::DeleteAttachment(item, attachment) => self
@@ -422,7 +442,7 @@ impl Api {
                 .http
                 .post(self.send_url(send, &format!("/file/{}", id_only(file))))
                 .header(reqwest::header::CONTENT_TYPE, &form.content_type)
-                .timeout(UPLOAD_TIMEOUT)
+                .timeout(TRANSFER_TIMEOUT)
                 // Shared, not copied: the same bytes go out again if the token had expired.
                 .body(form.body.clone()),
             Call::UpdateSend(id, send) => self.http.put(self.send_url(id, "")).json(send),
@@ -451,7 +471,7 @@ impl Api {
             .put(parsed.clone())
             .header("x-ms-blob-type", "BlockBlob")
             .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-            .timeout(UPLOAD_TIMEOUT);
+            .timeout(TRANSFER_TIMEOUT);
         if let Some((_, version)) = parsed.query_pairs().find(|(name, _)| name == "sv") {
             request = request.header("x-ms-version", version.into_owned());
         }
@@ -471,9 +491,16 @@ impl Api {
     }
 
     /// Downloads an attachment's encrypted contents from the address the server gave for it.
-    /// The address carries its own short-lived authorisation, so no token is sent.
-    pub(crate) async fn download(&self, url: &str) -> Result<Vec<u8>> {
-        let response = self.http.get(url).send().await.map_err(network_error)?;
+    /// The address carries its own short-lived authorisation, so no token is sent. No more
+    /// than `most` bytes are taken: what is longer is not the file that was attached.
+    pub(crate) async fn download(&self, url: &str, most: u64) -> Result<Vec<u8>> {
+        let response = self
+            .files
+            .get(url)
+            .timeout(TRANSFER_TIMEOUT)
+            .send()
+            .await
+            .map_err(network_error)?;
         let status = response.status();
         if !status.is_success() {
             return Err(Error::Server(format!(
@@ -481,7 +508,7 @@ impl Api {
                 status.as_u16()
             )));
         }
-        Ok(response.bytes().await.map_err(network_error)?.to_vec())
+        body(response, most).await
     }
 
     fn item_url(&self, id: &str, suffix: &str) -> String {
@@ -806,14 +833,46 @@ fn server_message(status: StatusCode, body: &str) -> String {
         None if status == StatusCode::TOO_MANY_REQUESTS => {
             "too many requests in a short time; try again in a while (HTTP 429)".to_owned()
         }
+        // Sent on to another address, which is not followed: see `Api::http`.
+        None if status.is_redirection() => format!(
+            "it answers from another address, which this client does not go on to; \
+             check the server's address (HTTP {})",
+            status.as_u16()
+        ),
         None => format!("HTTP {status}"),
     }
 }
 
 async fn read(response: reqwest::Response) -> Result<(StatusCode, String)> {
     let status = response.status();
-    let body = response.text().await.map_err(network_error)?;
-    Ok((status, body))
+    let body = body(response, MOST_OF_A_REPLY).await?;
+    Ok((status, String::from_utf8_lossy(&body).into_owned()))
+}
+
+/// Reads what a response carries, and gives up on one that is longer than `most`: what it
+/// says its length is settles that before any of it is read, and what arrives is counted
+/// in case it said nothing or something else.
+async fn body(mut response: reqwest::Response, most: u64) -> Result<Vec<u8>> {
+    let too_long = || {
+        Error::Server(format!(
+            "it sent more than this client reads in one answer ({} MB)",
+            most / (1024 * 1024)
+        ))
+    };
+    if response
+        .content_length()
+        .is_some_and(|length| length > most)
+    {
+        return Err(too_long());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(network_error)? {
+        if (body.len() + chunk.len()) as u64 > most {
+            return Err(too_long());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 fn network_error(error: reqwest::Error) -> Error {

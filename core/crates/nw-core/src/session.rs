@@ -1036,7 +1036,10 @@ impl Core {
             .ok_or_else(|| {
                 Error::Server("the server did not say where the attachment is".into())
             })?;
-        let encrypted = api.download(url).await?;
+        // The file as it is kept is a little longer than the file: a key's worth of
+        // padding and what authenticates it.
+        let most = attachments::MAX_ATTACHMENT_BYTES + 1024 * 1024;
+        let encrypted = api.download(url, most).await?;
 
         let (file_name, contents) = self.with_cipher(&item_id, |cipher, unlocked| {
             let keys = &unlocked.keys;
@@ -1336,7 +1339,8 @@ fn normalize_email(email: &str) -> Result<String> {
 
 /// When to stop using an access token: a minute before the server says it expires.
 fn expiry(expires_in: u64) -> u64 {
-    unix_now() + expires_in.saturating_sub(60)
+    // How long it is good for is the server's to say, and it could say anything.
+    unix_now().saturating_add(expires_in.saturating_sub(60))
 }
 
 #[cfg(test)]
