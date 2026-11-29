@@ -157,6 +157,12 @@ pub(crate) enum Call<'a> {
     DeleteItem(&'a str),
     /// Ask where the contents of an item's attachment can be downloaded from.
     Attachment(&'a str, &'a str),
+    /// Make a folder.
+    CreateFolder(&'a Value),
+    /// Rename the folder with this id.
+    UpdateFolder(&'a str, &'a Value),
+    /// Delete the folder with this id. Its items stay.
+    DeleteFolder(&'a str),
 }
 
 pub(crate) struct Api {
@@ -342,6 +348,12 @@ impl Api {
                 self.http
                     .get(self.item_url(item, &format!("/attachment/{attachment}")))
             }
+            Call::CreateFolder(folder) => self
+                .http
+                .post(format!("{}/folders", self.urls.api))
+                .json(folder),
+            Call::UpdateFolder(id, folder) => self.http.put(self.folder_url(id)).json(folder),
+            Call::DeleteFolder(id) => self.http.delete(self.folder_url(id)),
         };
         self.authorized(request, access_token).await
     }
@@ -368,6 +380,14 @@ impl Api {
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
             .collect();
         format!("{}/ciphers/{id}{suffix}", self.urls.api)
+    }
+
+    fn folder_url(&self, id: &str) -> String {
+        let id: String = id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        format!("{}/folders/{id}", self.urls.api)
     }
 
     /// Sends a request with the access token and reads a JSON reply. Some successful replies

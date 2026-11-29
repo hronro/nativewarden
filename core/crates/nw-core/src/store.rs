@@ -60,6 +60,9 @@ pub struct Settings {
     /// Take a secret off the clipboard this many seconds after an app copied it there, if it
     /// is still what is on it. Zero means never.
     pub clear_clipboard_secs: u64,
+    /// Show the icons of the websites that logins are for. They come from the server's icon
+    /// service, which is thereby told which sites those are.
+    pub website_icons: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +71,7 @@ impl Default for Settings {
             lock_timeout_secs: 60 * 60,
             sync_interval_secs: 60 * 60,
             clear_clipboard_secs: 90,
+            website_icons: true,
         }
     }
 }
@@ -77,6 +81,54 @@ pub(crate) fn unix_now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or_default()
+}
+
+/// Reads a moment as the Bitwarden API writes times, and as [`iso_timestamp`] does: a date,
+/// a `T`, a time of day with or without a fraction of a second, and either `Z` or an offset
+/// from UTC. Gives the seconds since the epoch, or nothing for anything else, and for a
+/// moment before the epoch.
+pub(crate) fn unix_seconds(text: &str) -> Option<u64> {
+    let (date, time) = text.trim().split_once(['T', 't', ' '])?;
+    let mut date = date.splitn(3, '-').map(|part| part.parse::<i64>().ok());
+    let (year, month, day) = (date.next()??, date.next()??, date.next()??);
+
+    // The time of day ends where the offset begins.
+    let zone_at = time.find(['Z', 'z', '+', '-']).unwrap_or(time.len());
+    let (time, zone) = time.split_at(zone_at);
+    let offset = match zone {
+        "" | "Z" | "z" => 0,
+        _ => {
+            let sign = if zone.starts_with('-') { -1 } else { 1 };
+            let (hours, minutes) = zone[1..].split_once(':')?;
+            sign * (hours.parse::<i64>().ok()? * 3_600 + minutes.parse::<i64>().ok()? * 60)
+        }
+    };
+    let mut time = time.splitn(3, ':');
+    let hour = time.next()?.parse::<i64>().ok()?;
+    let minute = time.next()?.parse::<i64>().ok()?;
+    let second = match time.next() {
+        Some(second) => second.split('.').next()?.parse::<i64>().ok()?,
+        None => 0,
+    };
+    let in_range = (1..=12).contains(&month)
+        && (1..=31).contains(&day)
+        && (0..24).contains(&hour)
+        && (0..60).contains(&minute)
+        && (0..=60).contains(&second);
+    if !in_range {
+        return None;
+    }
+
+    // A calendar date to days since the epoch, by Howard Hinnant's `days_from_civil`: the
+    // other direction of what `iso_timestamp` does.
+    let year = year - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let month_from_march = (month + 9) % 12;
+    let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    u64::try_from(days * 86_400 + hour * 3_600 + minute * 60 + second - offset).ok()
 }
 
 /// A moment as the Bitwarden API writes times: UTC, to the millisecond, ISO 8601.
@@ -137,7 +189,8 @@ pub(crate) fn remove_account(paths: &Paths) -> Result<()> {
             Err(error) => return Err(storage_error("remove", &file, error)),
         }
     }
-    Ok(())
+    let icons = paths.icons_dir();
+    crate::icons::remove_cache(&icons).map_err(|error| storage_error("remove", &icons, error))
 }
 
 /// Returns this installation's device identifier, creating it on first use.
@@ -207,6 +260,52 @@ fn storage_error(action: &str, file: &Path, error: std::io::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_timestamp_is_read_back_as_the_moment_it_names() {
+        for moment in [
+            0,
+            1,
+            951_782_400,
+            1_700_000_000,
+            1_709_164_800,
+            1_735_689_599,
+            4_102_444_800,
+        ] {
+            assert_eq!(unix_seconds(&iso_timestamp(moment)), Some(moment));
+        }
+        // The forms servers write: with and without a fraction, of whatever length, and with
+        // an offset instead of `Z`.
+        assert_eq!(unix_seconds("2023-11-14T22:13:20Z"), Some(1_700_000_000));
+        assert_eq!(
+            unix_seconds("2023-11-14T22:13:20.1234567Z"),
+            Some(1_700_000_000)
+        );
+        assert_eq!(
+            unix_seconds("2023-11-14T22:13:20.123456"),
+            Some(1_700_000_000)
+        );
+        assert_eq!(
+            unix_seconds("2023-11-15T00:13:20+02:00"),
+            Some(1_700_000_000)
+        );
+        assert_eq!(
+            unix_seconds("2023-11-14T17:43:20.5-04:30"),
+            Some(1_700_000_000)
+        );
+        assert_eq!(unix_seconds(" 2023-11-14 22:13:20Z "), Some(1_700_000_000));
+        for nothing in [
+            "",
+            "yesterday",
+            "2023-11-14",
+            "2023-13-14T00:00:00Z",
+            "2023-11-14T25:00:00Z",
+            "1969-12-31T23:59:59Z",
+            "2023-11-14T22:13:20+0200",
+        ] {
+            assert_eq!(unix_seconds(nothing), None, "{nothing:?}");
+        }
+    }
 
     #[test]
     fn timestamps_are_iso_8601_in_utc() {

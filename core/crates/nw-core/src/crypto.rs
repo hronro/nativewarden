@@ -15,7 +15,10 @@ use nw_crypto::{Kdf, PrivateKey, SealedAs, SymmetricKey, cbor};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::error::{Error, Result};
+use crate::{
+    error::{Error, Result},
+    write::SshKeyInput,
+};
 
 /// How the master key is derived from the master password. The server chooses this per account.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +119,14 @@ impl KeyRing {
             private: RwLock::default(),
             organizations: RwLock::default(),
         })
+    }
+
+    /// A key for something this program keeps on this machine for itself, such as a cache.
+    /// It is derived from the user key, so what is kept under it is as closed as the vault.
+    pub(crate) fn local_key(&self, purpose: &str) -> Result<LocalKey> {
+        nw_crypto::LocalKey::derive(&self.user, purpose)
+            .map(LocalKey)
+            .map_err(|error| Error::Crypto(format!("could not derive a key: {error}")))
     }
 
     /// Refuses, for an account whose vault this client reads and does not change.
@@ -348,6 +359,53 @@ fn json_from(value: &cbor::Value) -> Option<serde_json::Value> {
 pub(crate) fn random_block() -> [u8; 32] {
     // There is nothing to fall back on, and nothing sensible to do without it.
     nw_crypto::random_bytes().expect("the operating system's random number generator")
+}
+
+/// A key for what this program keeps on this machine for itself. See
+/// [`KeyRing::local_key`].
+pub(crate) struct LocalKey(nw_crypto::LocalKey);
+
+impl LocalKey {
+    /// A file name for `what` that does not say what it is.
+    pub(crate) fn name(&self, what: &str) -> String {
+        self.0.name(what)
+    }
+
+    pub(crate) fn seal(&self, contents: &[u8]) -> Result<Vec<u8>> {
+        self.0
+            .seal(contents)
+            .map_err(|error| Error::Crypto(error.to_string()))
+    }
+
+    pub(crate) fn open(&self, kept: &[u8]) -> Result<Vec<u8>> {
+        self.0
+            .open(kept)
+            .map(|contents| contents.to_vec())
+            .map_err(|error| Error::Crypto(error.to_string()))
+    }
+}
+
+/// Makes a new SSH key, as the three texts an item keeps.
+pub(crate) fn generate_ssh_key() -> Result<SshKeyInput> {
+    nw_crypto::ssh::SshKey::generate()
+        .map(ssh_key_input)
+        .map_err(|error| Error::Crypto(error.to_string()))
+}
+
+/// Reads a private SSH key someone already has, and works out the other two texts. The
+/// error says what is wrong with a key that cannot be used.
+pub(crate) fn read_ssh_key(private_key: &str) -> Result<SshKeyInput> {
+    nw_crypto::ssh::SshKey::read(private_key)
+        .map(ssh_key_input)
+        .map_err(|error| Error::InvalidInput(error.to_string()))
+}
+
+fn ssh_key_input(key: nw_crypto::ssh::SshKey) -> SshKeyInput {
+    SshKeyInput {
+        private_key: key.private_key.to_string(),
+        public_key: key.public_key,
+        fingerprint: key.fingerprint,
+    }
 }
 
 #[cfg(test)]

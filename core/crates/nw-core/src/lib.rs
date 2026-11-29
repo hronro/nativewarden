@@ -22,6 +22,7 @@ mod crypto;
 mod error;
 mod generator;
 mod housekeeping;
+mod icons;
 mod model;
 mod paths;
 mod session;
@@ -32,19 +33,20 @@ mod write;
 pub use api::ServerUrls;
 pub use app::{
     AccountView, Activity, App, Challenge, Detail, DetailField, Draft, DraftField, Editing,
-    FieldRole, Problem, Row, Scope, Screen, TotpCode, View,
+    FieldRole, Place, Problem, Row, Scope, Screen, TotpCode, View,
 };
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{PasswordOptions, generate_password};
 pub use housekeeping::keep_house;
+pub use icons::Icon;
 pub use model::{
     AttachmentView, CardView, FieldKind, FieldSelector, FieldView, IdentityView, Item, ItemKind,
-    ItemQuery, ItemSummary, LoginView, SshKeyView, TwoFactorAnswer, TwoFactorProvider,
+    ItemQuery, ItemSummary, LoginView, SshKeyView, TwoFactorAnswer, TwoFactorProvider, UriMatch,
 };
 pub use paths::{DATA_DIR_VARIABLE, Paths, create_private_dir};
 pub use session::{Core, LoginRequest, SavedAttachment, Status, VaultState};
 pub use store::Settings;
-pub use write::{Change, FieldInput, NewLogin};
+pub use write::{Change, FieldInput, NewItem, NewLogin, Property, SshKeyInput, UriInput};
 
 /// Version of the core, shared by every shell.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

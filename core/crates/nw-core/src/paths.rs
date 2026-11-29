@@ -91,6 +91,11 @@ impl Paths {
         self.data_dir.join("settings.json")
     }
 
+    /// Where the icons of websites are kept, encrypted. See the `icons` module.
+    pub(crate) fn icons_dir(&self) -> PathBuf {
+        self.data_dir.join("icons")
+    }
+
     /// The agent's listening socket, on platforms that have Unix sockets.
     pub fn socket_file(&self) -> PathBuf {
         self.runtime_dir.join("agent.sock")

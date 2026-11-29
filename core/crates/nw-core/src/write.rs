@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     crypto::ItemCrypto,
     error::{Error, Result},
+    model::{ItemKind, UriMatch},
 };
 
 /// How many old passwords an item remembers. This is the limit Bitwarden's clients keep to.
@@ -50,6 +51,204 @@ pub struct FieldInput {
     /// Whether the value should be concealed. `None` keeps an existing field as it is and makes
     /// a new one plain text.
     pub hidden: Option<bool>,
+}
+
+/// One of a login's addresses, and how it is matched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UriInput {
+    /// The address.
+    pub uri: String,
+    /// How it is compared with the address of a page.
+    #[serde(default)]
+    pub matching: UriMatch,
+}
+
+impl From<&str> for UriInput {
+    /// The address, matched however the user's default says.
+    fn from(uri: &str) -> Self {
+        Self {
+            uri: uri.to_owned(),
+            matching: UriMatch::Default,
+        }
+    }
+}
+
+/// One of the texts a card or an identity is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[allow(missing_docs)]
+pub enum Property {
+    CardholderName,
+    CardBrand,
+    CardNumber,
+    /// The month as a number from 1 to 12, without a leading zero.
+    CardExpiryMonth,
+    CardExpiryYear,
+    CardSecurityCode,
+    IdentityTitle,
+    IdentityFirstName,
+    IdentityMiddleName,
+    IdentityLastName,
+    IdentityUsername,
+    IdentityCompany,
+    IdentitySsn,
+    IdentityPassportNumber,
+    IdentityLicenseNumber,
+    IdentityEmail,
+    IdentityPhone,
+    IdentityAddress1,
+    IdentityAddress2,
+    IdentityAddress3,
+    IdentityCity,
+    IdentityState,
+    IdentityPostalCode,
+    IdentityCountry,
+}
+
+impl Property {
+    /// Every one of them: a card's, then an identity's.
+    pub const ALL: [Property; 24] = [
+        Property::CardholderName,
+        Property::CardBrand,
+        Property::CardNumber,
+        Property::CardExpiryMonth,
+        Property::CardExpiryYear,
+        Property::CardSecurityCode,
+        Property::IdentityTitle,
+        Property::IdentityFirstName,
+        Property::IdentityMiddleName,
+        Property::IdentityLastName,
+        Property::IdentityUsername,
+        Property::IdentityCompany,
+        Property::IdentitySsn,
+        Property::IdentityPassportNumber,
+        Property::IdentityLicenseNumber,
+        Property::IdentityEmail,
+        Property::IdentityPhone,
+        Property::IdentityAddress1,
+        Property::IdentityAddress2,
+        Property::IdentityAddress3,
+        Property::IdentityCity,
+        Property::IdentityState,
+        Property::IdentityPostalCode,
+        Property::IdentityCountry,
+    ];
+
+    /// The kind of item that has it.
+    pub fn kind(self) -> ItemKind {
+        if (self as usize) < Property::IdentityTitle as usize {
+            ItemKind::Card
+        } else {
+            ItemKind::Identity
+        }
+    }
+
+    /// What the protocol calls it, inside the part of the item that its kind has.
+    fn key(self) -> &'static str {
+        match self {
+            Property::CardholderName => "cardholderName",
+            Property::CardBrand => "brand",
+            Property::CardNumber => "number",
+            Property::CardExpiryMonth => "expMonth",
+            Property::CardExpiryYear => "expYear",
+            Property::CardSecurityCode => "code",
+            Property::IdentityTitle => "title",
+            Property::IdentityFirstName => "firstName",
+            Property::IdentityMiddleName => "middleName",
+            Property::IdentityLastName => "lastName",
+            Property::IdentityUsername => "username",
+            Property::IdentityCompany => "company",
+            Property::IdentitySsn => "ssn",
+            Property::IdentityPassportNumber => "passportNumber",
+            Property::IdentityLicenseNumber => "licenseNumber",
+            Property::IdentityEmail => "email",
+            Property::IdentityPhone => "phone",
+            Property::IdentityAddress1 => "address1",
+            Property::IdentityAddress2 => "address2",
+            Property::IdentityAddress3 => "address3",
+            Property::IdentityCity => "city",
+            Property::IdentityState => "state",
+            Property::IdentityPostalCode => "postalCode",
+            Property::IdentityCountry => "country",
+        }
+    }
+}
+
+/// An SSH key as an item keeps it. The three belong together: see `nw_crypto::ssh`, which is
+/// where they come from.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SshKeyInput {
+    /// The private key, in OpenSSH's format.
+    pub private_key: String,
+    /// The public key.
+    pub public_key: String,
+    /// The public key's fingerprint.
+    pub fingerprint: String,
+}
+
+/// An item to create, of any kind this client makes.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct NewItem {
+    /// What kind of item it is to be.
+    pub kind: ItemKind,
+    /// The item's name.
+    pub name: String,
+    /// The item's notes. For a secure note, this is the note.
+    pub notes: Option<String>,
+    /// The name of the folder to put the item in. The folder must exist.
+    pub folder: Option<String>,
+    /// Whether to mark the item as a favourite.
+    pub favorite: bool,
+    /// Custom fields.
+    pub fields: Vec<FieldInput>,
+    /// A login's username.
+    pub username: Option<String>,
+    /// A login's password.
+    pub password: Option<String>,
+    /// A login's authenticator key: a base32 secret or an `otpauth://` URI.
+    pub totp: Option<String>,
+    /// The addresses a login is for.
+    pub uris: Vec<UriInput>,
+    /// What a card or an identity is made of. Each has to be one the kind has.
+    pub properties: Vec<(Property, String)>,
+    /// The key of an SSH key item, which has to have one.
+    pub ssh_key: Option<SshKeyInput>,
+}
+
+impl NewItem {
+    /// An item of this kind with this name and nothing else.
+    pub fn named(kind: ItemKind, name: &str) -> Self {
+        Self {
+            kind,
+            name: name.to_owned(),
+            notes: None,
+            folder: None,
+            favorite: false,
+            fields: Vec::new(),
+            username: None,
+            password: None,
+            totp: None,
+            uris: Vec::new(),
+            properties: Vec::new(),
+            ssh_key: None,
+        }
+    }
+}
+
+impl From<NewLogin> for NewItem {
+    fn from(login: NewLogin) -> Self {
+        Self {
+            notes: login.notes,
+            folder: login.folder,
+            favorite: login.favorite,
+            fields: login.fields,
+            username: login.username,
+            password: login.password,
+            totp: login.totp,
+            uris: login.uris.iter().map(|uri| uri.as_str().into()).collect(),
+            ..Self::named(ItemKind::Login, &login.name)
+        }
+    }
 }
 
 /// A login to create.
@@ -101,39 +300,41 @@ pub enum Change {
     SetField(FieldInput),
     /// Remove the custom field with this label.
     RemoveField(String),
-    /// Make the login's addresses exactly these, in this order. An address that is already
-    /// there keeps whatever else is stored with it, such as how it is matched.
-    Uris(Vec<String>),
+    /// Make the login's addresses exactly these, in this order, each matched as it says. An
+    /// address that is already there keeps whatever else is stored with it.
+    Uris(Vec<UriInput>),
     /// Make the item's custom fields that hold text, concealed or not, exactly these, in this
     /// order. A field whose label is already there is that field with a new value, and the
     /// rest of what is stored with it is kept. Custom fields of the other kinds, the
     /// checkboxes and the links to an item's own fields, are left as they are and where they
     /// are.
     Fields(Vec<FieldInput>),
+    /// Set or clear one of the texts a card or an identity is made of.
+    Set(Property, Option<String>),
+    /// Replace the key of an SSH key item.
+    SshKey(SshKeyInput),
 }
 
-/// Builds the request that creates a login in the user's own vault.
+/// Builds the request that creates an item in the user's own vault.
 ///
 /// `crypto` must be for the user's key. The item is not given a key of its own: every client
 /// reads items without one, whereas items with one depend on what the server supports.
-pub(crate) fn new_login(
-    new: &NewLogin,
+pub(crate) fn new_item(
+    new: &NewItem,
     crypto: &ItemCrypto<'_>,
     folder_id: Option<&str>,
     user_id: &str,
 ) -> Result<Value> {
-    let name = crypto.encrypt(usable_name(&new.name)?)?;
-    let mut uris = Vec::with_capacity(new.uris.len());
-    for uri in &new.uris {
-        uris.push(uri_entry(uri, crypto)?);
-    }
+    let kind = new.kind.wire().ok_or_else(|| {
+        Error::InvalidInput("an item of a kind this client does not know cannot be made".into())
+    })?;
     let mut fields = Vec::with_capacity(new.fields.len());
     for field in &new.fields {
         fields.push(field_entry(field, crypto)?);
     }
-    Ok(json!({
-        "type": 1,
-        "name": name,
+    let mut item = json!({
+        "type": kind,
+        "name": crypto.encrypt(usable_name(&new.name)?)?,
         "notes": optional(new.notes.as_deref(), crypto)?,
         "favorite": new.favorite,
         "reprompt": 0,
@@ -141,14 +342,66 @@ pub(crate) fn new_login(
         "organizationId": null,
         "key": null,
         "encryptedFor": user_id,
-        "login": {
-            "username": optional(new.username.as_deref(), crypto)?,
-            "password": optional(new.password.as_deref(), crypto)?,
-            "totp": optional(new.totp.as_deref(), crypto)?,
-            "uris": uris,
-        },
         "fields": fields,
-    }))
+    });
+
+    let is_login = new.kind == ItemKind::Login;
+    let has_login_parts = new.username.is_some()
+        || new.password.is_some()
+        || new.totp.is_some()
+        || !new.uris.is_empty();
+    if !is_login && has_login_parts {
+        return Err(only(ItemKind::Login));
+    }
+    if new.ssh_key.is_some() != (new.kind == ItemKind::SshKey) {
+        return Err(match new.kind {
+            ItemKind::SshKey => Error::InvalidInput("an SSH key item needs a key".into()),
+            _ => only(ItemKind::SshKey),
+        });
+    }
+    let part = match new.kind {
+        ItemKind::Login => {
+            let mut uris = Vec::with_capacity(new.uris.len());
+            for uri in &new.uris {
+                // An address is listed once, however often it was given.
+                if !new.uris[..uris.len()]
+                    .iter()
+                    .any(|listed| listed.uri == uri.uri)
+                {
+                    uris.push(uri_entry(uri, crypto)?);
+                }
+            }
+            json!({
+                "username": optional(new.username.as_deref(), crypto)?,
+                "password": optional(new.password.as_deref(), crypto)?,
+                "totp": optional(new.totp.as_deref(), crypto)?,
+                "uris": uris,
+            })
+        }
+        // A note is its notes; the part only says that it is the one kind of note there is.
+        ItemKind::SecureNote => json!({ "type": 0 }),
+        ItemKind::Card | ItemKind::Identity => {
+            let mut part = Map::new();
+            for property in Property::ALL {
+                if property.kind() == new.kind {
+                    part.insert(property.key().into(), Value::Null);
+                }
+            }
+            Value::Object(part)
+        }
+        ItemKind::SshKey => match &new.ssh_key {
+            Some(key) => ssh_key_entry(key, crypto)?,
+            None => return Err(unexpected_shape()),
+        },
+        ItemKind::Other => return Err(unexpected_shape()),
+    };
+    let object = item.as_object_mut().ok_or_else(unexpected_shape)?;
+    object.insert(section(new.kind).into(), part);
+    for (property, value) in &new.properties {
+        let value = optional(Some(value), crypto)?;
+        section_of(object, property.kind())?.insert(property.key().into(), value);
+    }
+    Ok(item)
 }
 
 /// Builds the request that updates an item.
@@ -219,11 +472,23 @@ fn apply(
             let value = optional(totp.as_deref(), crypto)?;
             login(object)?.insert("totp".into(), value);
         }
+        Change::Set(property, value) => {
+            let value = optional(value.as_deref(), crypto)?;
+            section_of(object, property.kind())?.insert(property.key().into(), value);
+        }
+        Change::SshKey(key) => {
+            let entry = ssh_key_entry(key, crypto)?;
+            let stored = section_of(object, ItemKind::SshKey)?;
+            // What else is stored with the key stays; the three that make it are replaced.
+            if let Value::Object(entry) = entry {
+                stored.extend(entry);
+            }
+        }
         Change::Password(password) => change_password(object, password.as_deref(), crypto, now)?,
         Change::AddUri(uri) => {
             let uris = list(login(object)?, "uris")?;
             if position(uris, "uri", uri, crypto)?.is_none() {
-                uris.push(uri_entry(uri, crypto)?);
+                uris.push(uri_entry(&uri.as_str().into(), crypto)?);
             }
         }
         Change::RemoveUri(uri) => {
@@ -263,11 +528,18 @@ fn apply(
             let mut replaced: Vec<Value> = Vec::with_capacity(wanted.len());
             for uri in wanted {
                 // An address is listed once, however often it was asked for.
-                if position(&replaced, "uri", uri, crypto)?.is_some() {
+                if position(&replaced, "uri", &uri.uri, crypto)?.is_some() {
                     continue;
                 }
-                replaced.push(match position(&existing, "uri", uri, crypto)? {
-                    Some(index) => existing.remove(index),
+                replaced.push(match position(&existing, "uri", &uri.uri, crypto)? {
+                    Some(index) => {
+                        let mut entry = existing.remove(index);
+                        entry
+                            .as_object_mut()
+                            .ok_or_else(unexpected_shape)?
+                            .insert("match".into(), json!(uri.matching.wire()));
+                        entry
+                    }
                     None => uri_entry(uri, crypto)?,
                 });
             }
@@ -369,16 +641,52 @@ fn change_password(
 
 /// The login part of an item, created if the item is a login that has none yet.
 fn login(object: &mut Map<String, Value>) -> Result<&mut Map<String, Value>> {
-    if object.get("type").and_then(Value::as_u64) != Some(1) {
-        return Err(Error::InvalidInput(
-            "only a login has a username, a password, an authenticator key and addresses".into(),
-        ));
+    section_of(object, ItemKind::Login)
+}
+
+/// What the protocol calls the part of an item that only its kind has.
+fn section(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Login => "login",
+        ItemKind::SecureNote => "secureNote",
+        ItemKind::Card => "card",
+        ItemKind::Identity => "identity",
+        ItemKind::SshKey => "sshKey",
+        ItemKind::Other => "",
     }
-    let login = object.entry("login").or_insert(Value::Null);
-    if login.is_null() {
-        *login = json!({});
+}
+
+/// Why something that only one kind of item has cannot be given to an item of another.
+fn only(kind: ItemKind) -> Error {
+    Error::InvalidInput(
+        match kind {
+            ItemKind::Login => {
+                "only a login has a username, a password, an authenticator key and addresses"
+            }
+            ItemKind::Card => "only a card has a number, a holder, a date and a security code",
+            ItemKind::Identity => "only an identity has a name, an address and the like",
+            ItemKind::SshKey => "only an SSH key item has a key",
+            ItemKind::SecureNote | ItemKind::Other => "the item has no such part",
+        }
+        .into(),
+    )
+}
+
+/// The part of an item that only its kind has, created if the item is of that kind and has
+/// none yet.
+fn section_of(object: &mut Map<String, Value>, kind: ItemKind) -> Result<&mut Map<String, Value>> {
+    let is_of_kind = object
+        .get("type")
+        .and_then(Value::as_u64)
+        .is_some_and(|wire| kind.wire().map(u64::from) == Some(wire));
+    if !is_of_kind {
+        return Err(only(kind));
     }
-    login.as_object_mut().ok_or_else(unexpected_shape)
+    let part = object.entry(section(kind)).or_insert(Value::Null);
+    if part.is_null() {
+        *part = json!({});
+    }
+    part.as_object_mut().ok_or_else(unexpected_shape)
 }
 
 /// The list under `name`, created if it is missing or null.
@@ -409,15 +717,27 @@ fn position(
 /// An address as it is stored, with the checksum that Bitwarden's clients use to check that the
 /// address was not swapped for another: a client that finds the checksum missing or wrong
 /// discards the address.
-fn uri_entry(uri: &str, crypto: &ItemCrypto<'_>) -> Result<Value> {
+fn uri_entry(uri: &UriInput, crypto: &ItemCrypto<'_>) -> Result<Value> {
+    let UriInput { uri, matching } = uri;
     if uri.trim().is_empty() {
         return Err(Error::InvalidInput("an address cannot be empty".into()));
     }
     let checksum = BASE64.encode(&Sha256::digest(uri.as_bytes()));
     Ok(json!({
         "uri": crypto.encrypt(uri)?,
-        "match": null,
+        "match": matching.wire(),
         "uriChecksum": crypto.encrypt(&checksum)?,
+    }))
+}
+
+fn ssh_key_entry(key: &SshKeyInput, crypto: &ItemCrypto<'_>) -> Result<Value> {
+    if key.private_key.trim().is_empty() || key.public_key.trim().is_empty() {
+        return Err(Error::InvalidInput("an SSH key item needs a key".into()));
+    }
+    Ok(json!({
+        "privateKey": crypto.encrypt(&key.private_key)?,
+        "publicKey": crypto.encrypt(&key.public_key)?,
+        "keyFingerprint": crypto.encrypt(&key.fingerprint)?,
     }))
 }
 

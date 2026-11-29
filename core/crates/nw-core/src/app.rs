@@ -24,16 +24,21 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use tokio::runtime::Handle;
 
+use std::path::Path;
+
 use crate::{
+    crypto::{generate_ssh_key, read_ssh_key},
     error::{Error, ErrorCode, Result},
     generator::{PasswordOptions, generate_password},
+    icons::{Claim, Icon, Icons, icon_host},
     model::{
-        FieldKind, Item, ItemKind, ItemQuery, ItemSummary, TwoFactorAnswer, TwoFactorProvider,
+        AttachmentView, FieldKind, Item, ItemKind, ItemQuery, ItemSummary, TwoFactorAnswer,
+        TwoFactorProvider, UriMatch,
     },
     session::{Core, LoginRequest, VaultState},
     store::unix_now,
     totp,
-    write::{Change, FieldInput, NewLogin},
+    write::{Change, FieldInput, NewItem, Property, SshKeyInput, UriInput},
 };
 
 /// Which of the three screens a shell should be showing.
@@ -60,10 +65,12 @@ pub enum Activity {
     Syncing,
     /// A change is being sent to the server.
     Saving,
+    /// A file is being fetched from the server and written to disk.
+    Downloading,
 }
 
 /// Which of the vault's items the list shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Scope {
     /// Everything that is not in the trash.
     #[default]
@@ -72,6 +79,21 @@ pub enum Scope {
     Favorites,
     /// What is in the trash.
     Trash,
+    /// The items of one kind.
+    Kind(ItemKind),
+    /// The items in the folder with this name.
+    Folder(String),
+    /// The items that are in no folder.
+    NoFolder,
+}
+
+/// One of the places there are to look in, for a shell to list in a sidebar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// What choosing the place shows: what [`App::set_scope`] takes.
+    pub scope: Scope,
+    /// How many items are there, whatever is being searched for.
+    pub count: usize,
 }
 
 /// What the editor is open on.
@@ -79,8 +101,8 @@ pub enum Scope {
 pub enum Editing {
     /// The selected item.
     Item,
-    /// A login that does not exist yet.
-    NewLogin,
+    /// An item that does not exist yet.
+    NewItem,
 }
 
 /// Why the last command failed, for a shell to show next to whatever the user was doing.
@@ -123,6 +145,9 @@ pub struct Row {
     pub kind: ItemKind,
     /// Whether the item is marked as a favourite.
     pub favorite: bool,
+    /// The host whose icon stands for the item, which [`App::icon`] takes: the website a
+    /// login is for. `None` for an item that has to make do with a picture of its kind.
+    pub icon: Option<String>,
 }
 
 /// What a field of an item is. A shell uses this to pick a label in the user's language and to
@@ -165,6 +190,8 @@ pub enum FieldRole {
     SshPrivateKey,
     /// A field the user defined, whose label is its own name.
     Custom,
+    /// A field the user defined that is a checkbox. Its value is `true` or `false`.
+    CustomBoolean,
 }
 
 /// One field of the item being looked at.
@@ -178,6 +205,8 @@ pub struct DetailField {
     pub value: Option<String>,
     /// Whether the value is a secret that should stay hidden until the user asks to see it.
     pub concealed: bool,
+    /// For an address, how it is matched. The default for everything else.
+    pub matching: UriMatch,
 }
 
 /// The item being looked at.
@@ -199,6 +228,14 @@ pub struct Detail {
     pub trashed: bool,
     /// The item's fields that have a value, in the order to show them.
     pub fields: Vec<DetailField>,
+    /// The host whose icon stands for the item. See [`Row::icon`].
+    pub icon: Option<String>,
+    /// The files attached to the item, which [`App::save_attachment`] saves by position.
+    pub attachments: Vec<AttachmentView>,
+    /// When the item was made, in seconds since the epoch, if that is known.
+    pub created: Option<u64>,
+    /// When the item was last changed.
+    pub revised: Option<u64>,
 }
 
 /// One field of an item that is being edited.
@@ -212,6 +249,169 @@ pub struct DraftField {
     pub value: String,
     /// Whether the value is one to conceal while it is typed.
     pub concealed: bool,
+    /// For an address, how it is matched.
+    pub matching: UriMatch,
+    /// What the value can be, for a field that is one of a few things: a card's brand, the
+    /// month it expires in, a person's title. Empty for a field that takes any text. The
+    /// value is one of these or empty.
+    pub choices: Vec<String>,
+    /// Whether the value follows from another field and is only shown: the public key and
+    /// the fingerprint of an SSH key, which follow from the private key.
+    pub fixed: bool,
+}
+
+impl DraftField {
+    fn new(role: FieldRole, value: Option<&str>, concealed: bool) -> Self {
+        let value = value.unwrap_or_default().to_owned();
+        Self {
+            role,
+            label: String::new(),
+            choices: choices(role, &value),
+            value,
+            concealed,
+            matching: UriMatch::Default,
+            fixed: matches!(role, FieldRole::SshPublicKey | FieldRole::SshFingerprint),
+        }
+    }
+}
+
+/// The brands of card Bitwarden's clients know by name.
+const CARD_BRANDS: [&str; 10] = [
+    "Visa",
+    "Mastercard",
+    "Amex",
+    "Discover",
+    "Diners Club",
+    "JCB",
+    "Maestro",
+    "UnionPay",
+    "RuPay",
+    "Other",
+];
+
+/// The titles Bitwarden's clients offer.
+const TITLES: [&str; 5] = ["Mr", "Mrs", "Ms", "Mx", "Dr"];
+
+/// What a field can be, if it is one of a few things. Whatever an item already has stays
+/// one of them, so that opening the editor on an item never changes it.
+fn choices(role: FieldRole, current: &str) -> Vec<String> {
+    let mut choices: Vec<String> = match role {
+        FieldRole::CardBrand => CARD_BRANDS
+            .iter()
+            .map(|brand| (*brand).to_owned())
+            .collect(),
+        FieldRole::CardExpiryMonth => (1..=12).map(|month| month.to_string()).collect(),
+        FieldRole::IdentityTitle => TITLES.iter().map(|title| (*title).to_owned()).collect(),
+        _ => return Vec::new(),
+    };
+    if !current.is_empty() && !choices.iter().any(|choice| choice == current) {
+        choices.push(current.to_owned());
+    }
+    choices
+}
+
+/// The texts a card and an identity are made of, in the order to show them: what each is as
+/// a field, what it is in the item, and whether it is concealed.
+const PROPERTIES: [(FieldRole, Property, bool); 24] = [
+    (FieldRole::CardholderName, Property::CardholderName, false),
+    (FieldRole::CardBrand, Property::CardBrand, false),
+    (FieldRole::CardNumber, Property::CardNumber, true),
+    (FieldRole::CardExpiryMonth, Property::CardExpiryMonth, false),
+    (FieldRole::CardExpiryYear, Property::CardExpiryYear, false),
+    (
+        FieldRole::CardSecurityCode,
+        Property::CardSecurityCode,
+        true,
+    ),
+    (FieldRole::IdentityTitle, Property::IdentityTitle, false),
+    (
+        FieldRole::IdentityFirstName,
+        Property::IdentityFirstName,
+        false,
+    ),
+    (
+        FieldRole::IdentityMiddleName,
+        Property::IdentityMiddleName,
+        false,
+    ),
+    (
+        FieldRole::IdentityLastName,
+        Property::IdentityLastName,
+        false,
+    ),
+    (
+        FieldRole::IdentityUsername,
+        Property::IdentityUsername,
+        false,
+    ),
+    (FieldRole::IdentityCompany, Property::IdentityCompany, false),
+    (FieldRole::IdentitySsn, Property::IdentitySsn, true),
+    (
+        FieldRole::IdentityPassportNumber,
+        Property::IdentityPassportNumber,
+        true,
+    ),
+    (
+        FieldRole::IdentityLicenseNumber,
+        Property::IdentityLicenseNumber,
+        true,
+    ),
+    (FieldRole::IdentityEmail, Property::IdentityEmail, false),
+    (FieldRole::IdentityPhone, Property::IdentityPhone, false),
+    (
+        FieldRole::IdentityAddress1,
+        Property::IdentityAddress1,
+        false,
+    ),
+    (
+        FieldRole::IdentityAddress2,
+        Property::IdentityAddress2,
+        false,
+    ),
+    (
+        FieldRole::IdentityAddress3,
+        Property::IdentityAddress3,
+        false,
+    ),
+    (FieldRole::IdentityCity, Property::IdentityCity, false),
+    (FieldRole::IdentityState, Property::IdentityState, false),
+    (
+        FieldRole::IdentityPostalCode,
+        Property::IdentityPostalCode,
+        false,
+    ),
+    (FieldRole::IdentityCountry, Property::IdentityCountry, false),
+];
+
+/// What an item has for one of the texts a card or an identity is made of.
+fn property_of(item: &Item, property: Property) -> Option<&str> {
+    let (card, identity) = (item.card.as_ref(), item.identity.as_ref());
+    match property {
+        Property::CardholderName => card?.cardholder_name.as_deref(),
+        Property::CardBrand => card?.brand.as_deref(),
+        Property::CardNumber => card?.number.as_deref(),
+        Property::CardExpiryMonth => card?.exp_month.as_deref(),
+        Property::CardExpiryYear => card?.exp_year.as_deref(),
+        Property::CardSecurityCode => card?.code.as_deref(),
+        Property::IdentityTitle => identity?.title.as_deref(),
+        Property::IdentityFirstName => identity?.first_name.as_deref(),
+        Property::IdentityMiddleName => identity?.middle_name.as_deref(),
+        Property::IdentityLastName => identity?.last_name.as_deref(),
+        Property::IdentityUsername => identity?.username.as_deref(),
+        Property::IdentityCompany => identity?.company.as_deref(),
+        Property::IdentitySsn => identity?.ssn.as_deref(),
+        Property::IdentityPassportNumber => identity?.passport_number.as_deref(),
+        Property::IdentityLicenseNumber => identity?.license_number.as_deref(),
+        Property::IdentityEmail => identity?.email.as_deref(),
+        Property::IdentityPhone => identity?.phone.as_deref(),
+        Property::IdentityAddress1 => identity?.address1.as_deref(),
+        Property::IdentityAddress2 => identity?.address2.as_deref(),
+        Property::IdentityAddress3 => identity?.address3.as_deref(),
+        Property::IdentityCity => identity?.city.as_deref(),
+        Property::IdentityState => identity?.state.as_deref(),
+        Property::IdentityPostalCode => identity?.postal_code.as_deref(),
+        Property::IdentityCountry => identity?.country.as_deref(),
+    }
 }
 
 /// An item as it is being edited.
@@ -229,12 +429,14 @@ pub struct Draft {
     pub folder: Option<String>,
     /// Whether the item is a favourite.
     pub favorite: bool,
-    /// The fields that can be edited, in the order to show them: for a login its username,
-    /// password, authenticator key and addresses, then for any item its custom fields and
-    /// its notes. A field with no value is there all the same, to be given one.
+    /// The fields that can be edited, in the order to show them: first what the item's kind
+    /// has, then for any item its custom fields and its notes. A field with no value is
+    /// there all the same, to be given one.
     pub fields: Vec<DraftField>,
     /// The folders there are to choose from.
     pub folders: Vec<String>,
+    /// Why the private key that was typed or pasted into an SSH key item cannot be used.
+    ssh_problem: Option<String>,
 }
 
 impl Draft {
@@ -258,40 +460,67 @@ impl Draft {
 
     /// The draft of an existing item.
     ///
-    /// What a card, an identity or an SSH key is made of is not in it: those are shown and
-    /// cannot be changed here yet. Nor are custom fields that are checkboxes or links to
-    /// another field. All of that is left as it is when the item is saved.
+    /// Custom fields that are checkboxes or links to another field are not in it: those are
+    /// shown and cannot be changed here yet, and are left as they are when the item is
+    /// saved. The same goes for an item of a kind this client does not know.
     fn of(item: &Item, folders: Vec<String>) -> Self {
         let mut fields = Vec::new();
-        let mut add = |role, label: &str, value: Option<&str>, concealed| {
-            fields.push(DraftField {
-                role,
-                label: label.to_owned(),
-                value: value.unwrap_or_default().to_owned(),
-                concealed,
-            });
-        };
-        if item.kind == ItemKind::Login {
-            let login = item.login.as_ref();
-            let part = |part: fn(&crate::model::LoginView) -> &Option<String>| {
-                login.and_then(|login| part(login).as_deref())
-            };
-            add(
-                FieldRole::Username,
-                "",
-                part(|login| &login.username),
-                false,
-            );
-            add(FieldRole::Password, "", part(|login| &login.password), true);
-            add(FieldRole::Totp, "", part(|login| &login.totp), true);
-            let uris = login.map(|login| login.uris.as_slice()).unwrap_or_default();
-            for uri in uris {
-                add(FieldRole::Uri, "", Some(uri), false);
+        match item.kind {
+            ItemKind::Login => {
+                let login = item.login.as_ref();
+                let part = |part: fn(&crate::model::LoginView) -> &Option<String>| {
+                    login.and_then(|login| part(login).as_deref())
+                };
+                fields.extend([
+                    DraftField::new(FieldRole::Username, part(|login| &login.username), false),
+                    DraftField::new(FieldRole::Password, part(|login| &login.password), true),
+                    DraftField::new(FieldRole::Totp, part(|login| &login.totp), true),
+                ]);
+                let uris = login.map(|login| login.uris.as_slice()).unwrap_or_default();
+                for (index, uri) in uris.iter().enumerate() {
+                    let matching = login.and_then(|login| login.uri_matches.get(index));
+                    fields.push(DraftField {
+                        matching: matching.copied().unwrap_or_default(),
+                        ..DraftField::new(FieldRole::Uri, Some(uri), false)
+                    });
+                }
+                if uris.is_empty() {
+                    // A place to type the first one.
+                    fields.push(DraftField::new(FieldRole::Uri, None, false));
+                }
             }
-            if uris.is_empty() {
-                // A place to type the first one.
-                add(FieldRole::Uri, "", None, false);
+            ItemKind::Card | ItemKind::Identity => {
+                for (role, property, concealed) in PROPERTIES {
+                    if property.kind() == item.kind {
+                        fields.push(DraftField::new(
+                            role,
+                            property_of(item, property),
+                            concealed,
+                        ));
+                    }
+                }
             }
+            ItemKind::SshKey => {
+                let key = item.ssh_key.as_ref();
+                fields.extend([
+                    DraftField::new(
+                        FieldRole::SshPrivateKey,
+                        key.and_then(|key| key.private_key.as_deref()),
+                        true,
+                    ),
+                    DraftField::new(
+                        FieldRole::SshPublicKey,
+                        key.and_then(|key| key.public_key.as_deref()),
+                        false,
+                    ),
+                    DraftField::new(
+                        FieldRole::SshFingerprint,
+                        key.and_then(|key| key.fingerprint.as_deref()),
+                        false,
+                    ),
+                ]);
+            }
+            ItemKind::SecureNote | ItemKind::Other => {}
         }
         for field in &item.fields {
             let concealed = match field.kind {
@@ -299,14 +528,16 @@ impl Draft {
                 FieldKind::Hidden => true,
                 FieldKind::Boolean | FieldKind::Linked => continue,
             };
-            add(
-                FieldRole::Custom,
-                &field.name,
-                field.value.as_deref(),
-                concealed,
-            );
+            fields.push(DraftField {
+                label: field.name.clone(),
+                ..DraftField::new(FieldRole::Custom, field.value.as_deref(), concealed)
+            });
         }
-        add(FieldRole::Notes, "", item.notes.as_deref(), false);
+        fields.push(DraftField::new(
+            FieldRole::Notes,
+            item.notes.as_deref(),
+            false,
+        ));
         Self {
             kind: item.kind,
             name: item.name.clone(),
@@ -314,32 +545,36 @@ impl Draft {
             favorite: item.favorite,
             fields,
             folders,
+            ssh_problem: None,
         }
     }
 
-    /// The draft of a login that does not exist yet: every field a login has, and nothing
-    /// in any of them.
-    fn new_login(folders: Vec<String>) -> Self {
-        let field = |role, concealed| DraftField {
-            role,
-            label: String::new(),
-            value: String::new(),
-            concealed,
-        };
-        Self {
-            kind: ItemKind::Login,
+    /// The draft of an item that does not exist yet: every field its kind has, and nothing
+    /// in any of them, except that an SSH key item starts with the key it is given.
+    fn new(kind: ItemKind, folders: Vec<String>, ssh_key: Option<SshKeyInput>) -> Self {
+        let blank = Item {
+            id: String::new(),
             name: String::new(),
+            kind,
             folder: None,
+            organization: None,
             favorite: false,
-            fields: vec![
-                field(FieldRole::Username, false),
-                field(FieldRole::Password, true),
-                field(FieldRole::Totp, true),
-                field(FieldRole::Uri, false),
-                field(FieldRole::Notes, false),
-            ],
-            folders,
-        }
+            trashed: false,
+            notes: None,
+            login: None,
+            card: None,
+            identity: None,
+            ssh_key: ssh_key.map(|key| crate::model::SshKeyView {
+                private_key: Some(key.private_key),
+                public_key: Some(key.public_key),
+                fingerprint: Some(key.fingerprint),
+            }),
+            fields: Vec::new(),
+            attachments: Vec::new(),
+            created: None,
+            revised: None,
+        };
+        Self::of(&blank, folders)
     }
 
     /// Adds an empty field after the last one of its kind. Returns whether it did.
@@ -347,36 +582,30 @@ impl Draft {
         if !self.can_add(role) {
             return false;
         }
-        // Addresses follow the login's own fields, and custom fields come before the notes.
-        let before: &[FieldRole] = match role {
-            FieldRole::Uri => &[
-                FieldRole::Username,
-                FieldRole::Password,
-                FieldRole::Totp,
-                FieldRole::Uri,
-            ],
-            _ => &[
-                FieldRole::Username,
-                FieldRole::Password,
-                FieldRole::Totp,
-                FieldRole::Uri,
-                FieldRole::Custom,
-            ],
+        let position = match role {
+            // Addresses follow the login's own fields.
+            FieldRole::Uri => self
+                .fields
+                .iter()
+                .rposition(|field| {
+                    matches!(
+                        field.role,
+                        FieldRole::Username
+                            | FieldRole::Password
+                            | FieldRole::Totp
+                            | FieldRole::Uri
+                    )
+                })
+                .map_or(0, |last| last + 1),
+            // Custom fields come last but for the notes.
+            _ => self
+                .fields
+                .iter()
+                .position(|field| field.role == FieldRole::Notes)
+                .unwrap_or(self.fields.len()),
         };
-        let position = self
-            .fields
-            .iter()
-            .rposition(|field| before.contains(&field.role))
-            .map_or(0, |last| last + 1);
-        self.fields.insert(
-            position,
-            DraftField {
-                role,
-                label: String::new(),
-                value: String::new(),
-                concealed: false,
-            },
-        );
+        self.fields
+            .insert(position, DraftField::new(role, None, false));
         true
     }
 
@@ -389,13 +618,17 @@ impl Draft {
             .filter(|value| !value.is_empty())
     }
 
-    /// The addresses that have been filled in, each once.
-    fn uris(&self) -> Vec<String> {
-        let mut uris: Vec<String> = Vec::new();
+    /// The addresses that have been filled in, each once, with how each is matched.
+    fn uris(&self) -> Vec<UriInput> {
+        let mut uris: Vec<UriInput> = Vec::new();
         for field in &self.fields {
             let uri = field.value.trim();
-            if field.role == FieldRole::Uri && !uri.is_empty() && !uris.iter().any(|u| u == uri) {
-                uris.push(uri.to_owned());
+            if field.role == FieldRole::Uri && !uri.is_empty() && !uris.iter().any(|u| u.uri == uri)
+            {
+                uris.push(UriInput {
+                    uri: uri.to_owned(),
+                    matching: field.matching,
+                });
             }
         }
         uris
@@ -412,18 +645,81 @@ impl Draft {
             .collect()
     }
 
+    /// What a card or an identity is made of, as far as it has been filled in.
+    fn properties(&self) -> Vec<(Property, String)> {
+        PROPERTIES
+            .iter()
+            .filter(|(_, property, _)| property.kind() == self.kind)
+            .filter_map(|(role, property, _)| Some((*property, self.value(*role)?)))
+            .collect()
+    }
+
+    /// The key of an SSH key item, if the private key is one that can be used.
+    fn ssh_key(&self) -> Option<SshKeyInput> {
+        let private_key = self.value(FieldRole::SshPrivateKey)?;
+        Some(SshKeyInput {
+            // As a file holding a key ends, which is how OpenSSH wants to read it back.
+            private_key: format!("{}\n", private_key.trim()),
+            public_key: self.value(FieldRole::SshPublicKey)?,
+            fingerprint: self.value(FieldRole::SshFingerprint)?,
+        })
+    }
+
+    /// Replaces the key of an SSH key item, all three parts of it.
+    fn set_ssh_key(&mut self, key: SshKeyInput) {
+        for (role, value) in [
+            (FieldRole::SshPrivateKey, key.private_key),
+            (FieldRole::SshPublicKey, key.public_key),
+            (FieldRole::SshFingerprint, key.fingerprint),
+        ] {
+            if let Some(field) = self.fields.iter_mut().find(|field| field.role == role) {
+                field.value = value;
+            }
+        }
+        self.ssh_problem = None;
+    }
+
+    /// Works out the public key and the fingerprint again from the private key as it now
+    /// stands, or why there are none. Returns whether what a shell shows of them changed.
+    fn follow_private_key(&mut self) -> bool {
+        let private_key = self.value(FieldRole::SshPrivateKey).unwrap_or_default();
+        let (public_key, fingerprint, problem) = if private_key.trim().is_empty() {
+            let problem = "an SSH key item needs a private key".to_owned();
+            (String::new(), String::new(), Some(problem))
+        } else {
+            match read_ssh_key(&private_key) {
+                Ok(key) => (key.public_key, key.fingerprint, None),
+                Err(error) => (String::new(), String::new(), Some(error.to_string())),
+            }
+        };
+        let mut changed = false;
+        for (role, value) in [
+            (FieldRole::SshPublicKey, public_key),
+            (FieldRole::SshFingerprint, fingerprint),
+        ] {
+            if let Some(field) = self.fields.iter_mut().find(|field| field.role == role)
+                && field.value != value
+            {
+                field.value = value;
+                changed = true;
+            }
+        }
+        self.ssh_problem = problem;
+        changed
+    }
+
     /// What keeps the draft from being saved, if anything does.
-    fn problem(&self) -> Option<&'static str> {
+    fn problem(&self) -> Option<String> {
         if self.name.trim().is_empty() {
-            Some("an item needs a name")
+            Some("an item needs a name".into())
         } else if self
             .custom_fields()
             .iter()
             .any(|(label, ..)| label.trim().is_empty())
         {
-            Some("a field needs a name")
+            Some("a field needs a name".into())
         } else {
-            None
+            self.ssh_problem.clone()
         }
     }
 }
@@ -458,6 +754,14 @@ pub struct View {
     pub search: String,
     /// Which of the vault's items the list shows.
     pub scope: Scope,
+    /// The places there are to look in, in the order to list them: everything and the
+    /// favourites, each kind of item, each folder and what is in none, and the trash.
+    pub places: Arc<Vec<Place>>,
+    /// Goes up whenever `places` changes.
+    pub places_revision: u64,
+    /// Goes up whenever an icon has arrived that [`App::icon`] did not have when it was
+    /// asked: a shell then asks again for the ones it is showing.
+    pub icons_revision: u64,
     /// The items in the scope that match the search, sorted by name.
     pub items: Arc<Vec<Row>>,
     /// Goes up whenever `items` changes, so a shell can leave its list alone otherwise.
@@ -502,6 +806,7 @@ pub struct App {
     core: Arc<Core>,
     runtime: Handle,
     ui: Mutex<Ui>,
+    icons: Icons,
     on_change: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -518,6 +823,11 @@ struct Ui {
     editor: Option<Editor>,
     /// See [`View::draft_revision`]. It never goes back, whichever editor it was for.
     draft_revision: u64,
+    /// See [`View::icons_revision`].
+    icons_revision: u64,
+    /// The folder the list is showing that is being given another name, and that name, so
+    /// that the list goes on showing it whichever name it is found under.
+    renaming: Option<(String, String)>,
     view: Arc<View>,
 }
 
@@ -554,6 +864,19 @@ impl Editor {
         if new.uris() != old.uris() {
             changes.push(Change::Uris(new.uris()));
         }
+        // What a card or an identity is made of. A draft of another kind has none of these.
+        for (role, property, _) in PROPERTIES {
+            if new.value(role) != old.value(role) {
+                changes.push(Change::Set(property, new.value(role)));
+            }
+        }
+        // A private key that cannot be used is no change to make, and keeps the draft from
+        // being saved: see `Draft::problem`.
+        if new.value(FieldRole::SshPrivateKey) != old.value(FieldRole::SshPrivateKey)
+            && let Some(key) = new.ssh_key()
+        {
+            changes.push(Change::SshKey(key));
+        }
         if new.custom_fields() != old.custom_fields() {
             changes.push(Change::Fields(field_inputs(new)));
         }
@@ -577,19 +900,21 @@ impl Editor {
         self.draft.problem().is_none() && self.is_changed()
     }
 
-    /// The draft as a login to create.
-    fn new_login(&self) -> NewLogin {
+    /// The draft as an item to create.
+    fn new_item(&self) -> NewItem {
         let draft = &self.draft;
-        NewLogin {
-            name: draft.name.clone(),
-            username: draft.value(FieldRole::Username),
-            password: draft.value(FieldRole::Password),
-            totp: draft.value(FieldRole::Totp),
-            uris: draft.uris(),
+        NewItem {
             notes: draft.value(FieldRole::Notes),
             folder: draft.folder.clone(),
             favorite: draft.favorite,
             fields: field_inputs(draft),
+            username: draft.value(FieldRole::Username),
+            password: draft.value(FieldRole::Password),
+            totp: draft.value(FieldRole::Totp),
+            uris: draft.uris(),
+            properties: draft.properties(),
+            ssh_key: draft.ssh_key(),
+            ..NewItem::named(draft.kind, &draft.name)
         }
     }
 }
@@ -640,6 +965,8 @@ impl App {
                 selected: None,
                 editor: None,
                 draft_revision: 0,
+                icons_revision: 0,
+                renaming: None,
                 view: Arc::new(View {
                     revision: 0,
                     screen: Screen::LoggedOut,
@@ -650,6 +977,9 @@ impl App {
                     last_sync: None,
                     search: String::new(),
                     scope: Scope::All,
+                    places: Arc::new(Vec::new()),
+                    places_revision: 0,
+                    icons_revision: 0,
                     items: Arc::new(Vec::new()),
                     items_revision: 0,
                     detail: None,
@@ -661,6 +991,7 @@ impl App {
                     draft_can_save: false,
                 }),
             }),
+            icons: Icons::new(),
             on_change: Box::new(on_change),
         });
         app.refresh();
@@ -797,6 +1128,93 @@ impl App {
         self.refresh();
     }
 
+    /// The icon of a website, by the host a [`Row`] or a [`Detail`] names, as the image the
+    /// server's icon service sent: a PNG, an ICO or another format a toolkit reads.
+    ///
+    /// This never waits. `None` means there is none, or none yet: what is not known is found
+    /// out in the background, and if an icon turns up, [`View::icons_revision`] goes up and
+    /// the shell asks again. It is `None` for everything when the user has switched icons
+    /// off, and nothing is fetched then.
+    pub fn icon(self: &Arc<Self>, host: &str) -> Option<Icon> {
+        if !self.core.settings().website_icons || !crate::icons::is_public_name(host) {
+            return None;
+        }
+        match self.icons.claim(host) {
+            Claim::Known(icon) => icon,
+            Claim::Loading => None,
+            Claim::Mine => {
+                let (app, host) = (self.clone(), host.to_owned());
+                self.runtime.spawn(async move {
+                    if app.icons.load(&app.core, &host).await {
+                        app.ui().icons_revision += 1;
+                        app.refresh();
+                    }
+                });
+                None
+            }
+        }
+    }
+
+    /// Makes a folder with this name.
+    pub fn create_folder(self: &Arc<Self>, name: &str) {
+        let name = name.to_owned();
+        self.run(Activity::Saving, move |app: Arc<App>| async move {
+            app.core.create_folder(&name).await
+        });
+    }
+
+    /// Gives the folder called `name` another name. A list that was showing the folder
+    /// goes on showing it.
+    pub fn rename_folder(self: &Arc<Self>, name: &str, new_name: &str) {
+        let (name, new_name) = (name.to_owned(), new_name.trim().to_owned());
+        {
+            // The view follows the vault from a task of its own, which may see the folder
+            // under its new name before this command has come back to say so.
+            let mut ui = self.ui();
+            if ui.scope == Scope::Folder(name.clone()) {
+                ui.renaming = Some((name.clone(), new_name.clone()));
+            }
+        }
+        self.run(Activity::Saving, move |app: Arc<App>| async move {
+            let result = app.core.rename_folder(&name, &new_name).await;
+            let mut ui = app.ui();
+            let was_showing = ui.renaming.take().is_some();
+            if result.is_ok() && was_showing && ui.scope == Scope::Folder(name) {
+                ui.scope = Scope::Folder(new_name);
+            }
+            result
+        });
+    }
+
+    /// Deletes the folder called `name`. Its items stay in the vault, in no folder.
+    pub fn delete_folder(self: &Arc<Self>, name: &str) {
+        let name = name.to_owned();
+        self.run(Activity::Saving, move |app: Arc<App>| async move {
+            app.core.delete_folder(&name).await
+        });
+    }
+
+    /// Fetches one of the selected item's attached files, by its position in
+    /// [`Detail::attachments`], decrypts it and writes it to `destination`, replacing a file
+    /// that is there: a shell has asked where to put it, and about replacing.
+    pub fn save_attachment(self: &Arc<Self>, attachment: usize, destination: &Path) {
+        let detail = self.ui().view.detail.clone();
+        let chosen = detail.as_ref().and_then(|detail| {
+            let attachment = detail.attachments.get(attachment)?;
+            Some((detail.id.clone(), detail.trashed, attachment.id.clone()))
+        });
+        let Some((item, trashed, attachment)) = chosen else {
+            return self.fail(&Error::NoSuchField("that attachment".into()));
+        };
+        let destination = destination.to_owned();
+        self.run(Activity::Downloading, move |app: Arc<App>| async move {
+            app.core
+                .save_attachment(&by_id(&item, trashed), &attachment, &destination, true)
+                .await
+                .map(|_| ())
+        });
+    }
+
     /// Chooses which of the vault's items the list shows. Nothing stays selected that is
     /// not among them. Ignored while the editor is open.
     pub fn set_scope(&self, scope: Scope) {
@@ -829,21 +1247,37 @@ impl App {
     // Changing the vault
     // -----------------------------------------------------------------------------------------
 
-    /// Opens the editor on a login that does not exist yet. The list goes back to showing
-    /// everything, which is where the login will be.
-    pub fn new_login(&self) {
-        let editor = self
-            .core
-            .check_writable()
-            .and_then(|()| self.core.peek_folders())
-            .map(|folders| {
-                let draft = Draft::new_login(folders);
-                Editor {
-                    item_id: None,
-                    original: draft.clone(),
-                    draft,
+    /// Opens the editor on an item of this kind that does not exist yet.
+    ///
+    /// The item starts out where the list is looking, so that it is there when it has been
+    /// saved: in the folder being shown, or as a favourite among the favourites. From the
+    /// trash, or from among items of another kind, the list goes back to showing
+    /// everything. An SSH key item starts with a newly made key, which can be replaced
+    /// with one the user already has.
+    pub fn new_item(&self, kind: ItemKind) {
+        let scope = self.ui().scope.clone();
+        let editor = self.core.check_writable().and_then(|()| {
+            let ssh_key = match kind {
+                ItemKind::SshKey => Some(generate_ssh_key()?),
+                ItemKind::Other => {
+                    return Err(Error::InvalidInput(
+                        "an item of a kind this client does not know cannot be made".into(),
+                    ));
                 }
-            });
+                _ => None,
+            };
+            let mut draft = Draft::new(kind, self.core.peek_folders()?, ssh_key);
+            match scope {
+                Scope::Folder(name) if draft.folders.contains(&name) => draft.folder = Some(name),
+                Scope::Favorites => draft.favorite = true,
+                _ => {}
+            }
+            Ok(Editor {
+                item_id: None,
+                original: draft.clone(),
+                draft,
+            })
+        });
         self.open_editor(editor);
     }
 
@@ -877,7 +1311,16 @@ impl App {
                 Ok(_) if ui.editor.is_some() => {}
                 Ok(editor) => {
                     if editor.item_id.is_none() {
-                        ui.scope = Scope::All;
+                        let stays = match &ui.scope {
+                            Scope::All | Scope::Favorites | Scope::Folder(_) | Scope::NoFolder => {
+                                true
+                            }
+                            Scope::Kind(kind) => *kind == editor.draft.kind,
+                            Scope::Trash => false,
+                        };
+                        if !stays {
+                            ui.scope = Scope::All;
+                        }
                         ui.selected = None;
                     }
                     ui.editor = Some(editor);
@@ -906,13 +1349,50 @@ impl App {
 
     /// Sets the value of a field of the item being edited, by the field's position in
     /// [`Draft::fields`].
+    ///
+    /// A field that is one of a few things takes one of [`DraftField::choices`] or nothing,
+    /// and a field that follows from another takes nothing at all. Setting the private key
+    /// of an SSH key item works out its public key and fingerprint again.
     pub fn set_draft_value(&self, field: usize, value: &str) {
         self.edit_draft(|draft| {
-            if let Some(field) = draft.fields.get_mut(field) {
-                field.value = value.to_owned();
+            let Some(field) = draft.fields.get_mut(field) else {
+                return false;
+            };
+            let is_a_choice = field.choices.is_empty()
+                || value.is_empty()
+                || field.choices.iter().any(|choice| choice == value);
+            if field.fixed || !is_a_choice {
+                return false;
+            }
+            field.value = value.to_owned();
+            field.role == FieldRole::SshPrivateKey && draft.follow_private_key()
+        });
+    }
+
+    /// Says how an address of the login being edited is matched.
+    pub fn set_draft_matching(&self, field: usize, matching: UriMatch) {
+        self.edit_draft(|draft| {
+            if let Some(field) = draft.fields.get_mut(field)
+                && field.role == FieldRole::Uri
+            {
+                field.matching = matching;
             }
             false
         });
+    }
+
+    /// Replaces the key of the SSH key item being edited with a newly made one.
+    pub fn generate_draft_ssh_key(&self) {
+        match generate_ssh_key() {
+            Ok(key) => self.edit_draft(|draft| {
+                let is_ssh_key = draft.kind == ItemKind::SshKey;
+                if is_ssh_key {
+                    draft.set_ssh_key(key);
+                }
+                is_ssh_key
+            }),
+            Err(error) => self.fail(&error),
+        }
     }
 
     /// Sets the name of a custom field of the item being edited.
@@ -1027,12 +1507,12 @@ impl App {
             return self.fail(&Error::InvalidInput("nothing is being edited".into()));
         };
         if let Some(problem) = editor.draft.problem() {
-            return self.fail(&Error::InvalidInput(problem.into()));
+            return self.fail(&Error::InvalidInput(problem));
         }
         self.run(Activity::Saving, move |app: Arc<App>| async move {
             let saved = match &editor.item_id {
                 Some(id) => app.core.edit(&by_id(id, false), editor.changes()).await?,
-                None => app.core.create_login(editor.new_login()).await?,
+                None => app.core.create_item(editor.new_item()).await?,
             };
             let mut ui = app.ui();
             ui.editor = None;
@@ -1250,16 +1730,29 @@ impl App {
                 // everything.
                 ui.editor = None;
                 ui.scope = Scope::All;
+                self.icons.clear();
             }
 
-            let scope = ui.scope;
+            let everything = self.core.peek_list().unwrap_or_default();
+            let folders = self.core.peek_folders().unwrap_or_default();
+            if let Scope::Folder(name) = &ui.scope
+                && !folders.contains(name)
+            {
+                ui.scope = match &ui.renaming {
+                    Some((old, new)) if old == name && folders.contains(new) => {
+                        Scope::Folder(new.clone())
+                    }
+                    // The folder was deleted, here or somewhere else.
+                    _ => Scope::All,
+                };
+            }
+            let scope = ui.scope.clone();
+            let places = places_of(&everything, &folders, screen == Screen::Unlocked);
+            let shows_icons = self.core.settings().website_icons;
             let needle = ui.search.trim().to_lowercase();
-            let rows: Vec<Row> = self
-                .core
-                .peek_list()
-                .unwrap_or_default()
+            let rows: Vec<Row> = everything
                 .iter()
-                .filter(|item| in_scope(scope, item.trashed, item.favorite))
+                .filter(|item| in_scope(&scope, item))
                 .filter(|item| matches(item, &needle))
                 .map(|item| Row {
                     id: item.id.clone(),
@@ -1267,6 +1760,7 @@ impl App {
                     subtitle: item.username.clone().unwrap_or_default(),
                     kind: item.kind,
                     favorite: item.favorite,
+                    icon: icon_host(&item.uris).filter(|_| shows_icons),
                 })
                 .collect();
             let detail = ui
@@ -1276,7 +1770,7 @@ impl App {
                 // An item that has gone into the trash, or come out of it, is no longer
                 // among what is being looked at.
                 .filter(|item| item.trashed == (scope == Scope::Trash))
-                .map(|item| detail_of(&item));
+                .map(|item| detail_of(&item, shows_icons));
             if detail.is_none() {
                 // The item is gone, or the vault is locked: there is nothing selected any more.
                 ui.selected = None;
@@ -1297,6 +1791,7 @@ impl App {
 
             let old = &ui.view;
             let items_changed = *old.items != rows;
+            let places_changed = *old.places != places;
             let detail_changed = old.detail.as_deref() != detail.as_ref();
             let mut view = View {
                 revision: old.revision,
@@ -1311,6 +1806,13 @@ impl App {
                 last_sync: status.last_sync,
                 search: ui.search.clone(),
                 scope,
+                places: if places_changed {
+                    Arc::new(places)
+                } else {
+                    old.places.clone()
+                },
+                places_revision: old.places_revision + u64::from(places_changed),
+                icons_revision: ui.icons_revision,
                 items: if items_changed {
                     Arc::new(rows)
                 } else {
@@ -1368,7 +1870,7 @@ fn show_editor(view: &mut View, ui: &Ui) {
     let editor = ui.editor.as_ref();
     view.editing = editor.map(|editor| match editor.item_id {
         Some(_) => Editing::Item,
-        None => Editing::NewLogin,
+        None => Editing::NewItem,
     });
     view.draft_revision = ui.draft_revision;
     view.draft_changed = editor.is_some_and(Editor::is_changed);
@@ -1376,12 +1878,48 @@ fn show_editor(view: &mut View, ui: &Ui) {
 }
 
 /// Whether an item is among what a scope shows.
-fn in_scope(scope: Scope, trashed: bool, favorite: bool) -> bool {
+fn in_scope(scope: &Scope, item: &ItemSummary) -> bool {
     match scope {
-        Scope::All => !trashed,
-        Scope::Favorites => !trashed && favorite,
-        Scope::Trash => trashed,
+        Scope::Trash => item.trashed,
+        _ if item.trashed => false,
+        Scope::All => true,
+        Scope::Favorites => item.favorite,
+        Scope::Kind(kind) => item.kind == *kind,
+        Scope::Folder(name) => item.folder.as_ref() == Some(name),
+        Scope::NoFolder => item.folder.is_none(),
     }
+}
+
+/// The kinds of item that have a place of their own, in the order to list them.
+const KINDS: [ItemKind; 5] = [
+    ItemKind::Login,
+    ItemKind::Card,
+    ItemKind::Identity,
+    ItemKind::SecureNote,
+    ItemKind::SshKey,
+];
+
+/// The places there are to look in, with how many items each has. A vault that is not open
+/// has none.
+fn places_of(items: &[ItemSummary], folders: &[String], is_open: bool) -> Vec<Place> {
+    if !is_open {
+        return Vec::new();
+    }
+    let mut scopes = vec![Scope::All, Scope::Favorites];
+    scopes.extend(KINDS.map(Scope::Kind));
+    scopes.extend(folders.iter().cloned().map(Scope::Folder));
+    if !folders.is_empty() {
+        // Without folders, "in no folder" is everything, and says nothing.
+        scopes.push(Scope::NoFolder);
+    }
+    scopes.push(Scope::Trash);
+    scopes
+        .into_iter()
+        .map(|scope| Place {
+            count: items.iter().filter(|item| in_scope(&scope, item)).count(),
+            scope,
+        })
+        .collect()
 }
 
 /// Whether an item belongs in the list for this search text, already lower-cased.
@@ -1404,96 +1942,90 @@ struct FullField {
     label: String,
     secret: String,
     concealed: bool,
+    matching: UriMatch,
 }
 
 /// The fields of an item that have a value, in display order: what the item is for first, then
 /// its custom fields, then its notes.
 fn fields_of(item: &Item) -> Vec<FullField> {
-    let mut fields = Vec::new();
-    let mut add = |role: FieldRole, value: &Option<String>, concealed: bool| {
-        if let Some(value) = value.as_ref().filter(|value| !value.is_empty()) {
+    /// Adds a field that has a value, and none for one that has not.
+    fn add(fields: &mut Vec<FullField>, role: FieldRole, value: Option<&str>, concealed: bool) {
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
             fields.push(FullField {
                 role,
                 label: String::new(),
-                secret: value.clone(),
+                secret: value.to_owned(),
                 concealed,
+                matching: UriMatch::Default,
             });
         }
-    };
+    }
+    let mut fields = Vec::new();
 
     if let Some(login) = &item.login {
-        add(FieldRole::Username, &login.username, false);
-        add(FieldRole::Password, &login.password, true);
-        add(FieldRole::Totp, &login.totp, true);
-        for uri in &login.uris {
-            add(FieldRole::Uri, &Some(uri.clone()), false);
+        add(
+            &mut fields,
+            FieldRole::Username,
+            login.username.as_deref(),
+            false,
+        );
+        add(
+            &mut fields,
+            FieldRole::Password,
+            login.password.as_deref(),
+            true,
+        );
+        add(&mut fields, FieldRole::Totp, login.totp.as_deref(), true);
+        for (index, uri) in login.uris.iter().enumerate() {
+            let before = fields.len();
+            add(&mut fields, FieldRole::Uri, Some(uri), false);
+            if let Some(field) = fields.get_mut(before) {
+                field.matching = login.uri_matches.get(index).copied().unwrap_or_default();
+            }
         }
     }
-    if let Some(card) = &item.card {
-        add(FieldRole::CardholderName, &card.cardholder_name, false);
-        add(FieldRole::CardBrand, &card.brand, false);
-        add(FieldRole::CardNumber, &card.number, true);
-        add(FieldRole::CardExpiryMonth, &card.exp_month, false);
-        add(FieldRole::CardExpiryYear, &card.exp_year, false);
-        add(FieldRole::CardSecurityCode, &card.code, true);
-    }
-    if let Some(identity) = &item.identity {
-        add(FieldRole::IdentityTitle, &identity.title, false);
-        add(FieldRole::IdentityFirstName, &identity.first_name, false);
-        add(FieldRole::IdentityMiddleName, &identity.middle_name, false);
-        add(FieldRole::IdentityLastName, &identity.last_name, false);
-        add(FieldRole::IdentityUsername, &identity.username, false);
-        add(FieldRole::IdentityCompany, &identity.company, false);
-        add(FieldRole::IdentitySsn, &identity.ssn, true);
-        add(
-            FieldRole::IdentityPassportNumber,
-            &identity.passport_number,
-            true,
-        );
-        add(
-            FieldRole::IdentityLicenseNumber,
-            &identity.license_number,
-            true,
-        );
-        add(FieldRole::IdentityEmail, &identity.email, false);
-        add(FieldRole::IdentityPhone, &identity.phone, false);
-        add(FieldRole::IdentityAddress1, &identity.address1, false);
-        add(FieldRole::IdentityAddress2, &identity.address2, false);
-        add(FieldRole::IdentityAddress3, &identity.address3, false);
-        add(FieldRole::IdentityCity, &identity.city, false);
-        add(FieldRole::IdentityState, &identity.state, false);
-        add(FieldRole::IdentityPostalCode, &identity.postal_code, false);
-        add(FieldRole::IdentityCountry, &identity.country, false);
+    for (role, property, concealed) in PROPERTIES {
+        add(&mut fields, role, property_of(item, property), concealed);
     }
     if let Some(key) = &item.ssh_key {
-        add(FieldRole::SshPublicKey, &key.public_key, false);
-        add(FieldRole::SshFingerprint, &key.fingerprint, false);
-        add(FieldRole::SshPrivateKey, &key.private_key, true);
+        add(
+            &mut fields,
+            FieldRole::SshPublicKey,
+            key.public_key.as_deref(),
+            false,
+        );
+        add(
+            &mut fields,
+            FieldRole::SshFingerprint,
+            key.fingerprint.as_deref(),
+            false,
+        );
+        add(
+            &mut fields,
+            FieldRole::SshPrivateKey,
+            key.private_key.as_deref(),
+            true,
+        );
     }
     for field in &item.fields {
         fields.push(FullField {
-            role: FieldRole::Custom,
+            role: match field.kind {
+                FieldKind::Boolean => FieldRole::CustomBoolean,
+                _ => FieldRole::Custom,
+            },
             label: field.name.clone(),
             secret: field.value.clone().unwrap_or_default(),
             concealed: field.kind == FieldKind::Hidden,
+            matching: UriMatch::Default,
         });
     }
-    let mut add = |role: FieldRole, value: &Option<String>| {
-        if let Some(value) = value.as_ref().filter(|value| !value.is_empty()) {
-            fields.push(FullField {
-                role,
-                label: String::new(),
-                secret: value.clone(),
-                concealed: false,
-            });
-        }
-    };
-    add(FieldRole::Notes, &item.notes);
+    add(&mut fields, FieldRole::Notes, item.notes.as_deref(), false);
     fields
 }
 
 /// The view of an item: its fields, with the concealed values left out.
-fn detail_of(item: &Item) -> Detail {
+fn detail_of(item: &Item, shows_icons: bool) -> Detail {
+    let uris = item.login.as_ref().map(|login| login.uris.as_slice());
     Detail {
         id: item.id.clone(),
         name: item.name.clone(),
@@ -1509,8 +2041,13 @@ fn detail_of(item: &Item) -> Detail {
                 label: field.label,
                 value: (!field.concealed).then_some(field.secret),
                 concealed: field.concealed,
+                matching: field.matching,
             })
             .collect(),
+        icon: icon_host(uris.unwrap_or_default()).filter(|_| shows_icons),
+        attachments: item.attachments.clone(),
+        created: item.created,
+        revised: item.revised,
     }
 }
 
@@ -1562,6 +2099,7 @@ mod tests {
                     "https://github.com".into(),
                     "https://gist.github.com".into(),
                 ],
+                uri_matches: vec![UriMatch::Default, UriMatch::Host],
             }),
             card: None,
             identity: None,
@@ -1579,12 +2117,14 @@ mod tests {
                 },
             ],
             attachments: Vec::new(),
+            created: Some(1_700_000_000),
+            revised: Some(1_700_000_600),
         }
     }
 
     #[test]
     fn a_detail_lists_the_fields_in_order_and_carries_no_secret() {
-        let detail = detail_of(&login_item());
+        let detail = detail_of(&login_item(), true);
         let roles: Vec<FieldRole> = detail.fields.iter().map(|field| field.role).collect();
         assert_eq!(
             roles,
@@ -1665,6 +2205,8 @@ mod tests {
                 Change::RemoveField(_) => "remove field",
                 Change::Uris(_) => "uris",
                 Change::Fields(_) => "fields",
+                Change::Set(..) => "set",
+                Change::SshKey(_) => "ssh key",
             })
             .collect()
     }
@@ -1712,7 +2254,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            rows(&Draft::new_login(Vec::new())),
+            rows(&Draft::new(ItemKind::Login, Vec::new(), None)),
             rows(&Draft::of(&bare, Vec::new()))
         );
 
@@ -1837,9 +2379,16 @@ mod tests {
                 Change::Totp(totp) => assert_eq!(*totp, None),
                 // The addresses as they now are, in order, tidied, without the empty row.
                 Change::Uris(uris) => {
+                    // How each is matched goes with it.
                     assert_eq!(
                         uris,
-                        &["https://github.com/login", "https://gist.github.com"]
+                        &[
+                            UriInput::from("https://github.com/login"),
+                            UriInput {
+                                uri: "https://gist.github.com".into(),
+                                matching: UriMatch::Host,
+                            },
+                        ]
                     );
                 }
                 // The fields as they now are, each said to be concealed or not.
@@ -1870,7 +2419,7 @@ mod tests {
         let [Change::Uris(uris)] = changes.as_slice() else {
             panic!("one change, to the addresses");
         };
-        assert_eq!(uris, &["https://github.com"]);
+        assert_eq!(uris, &[UriInput::from("https://github.com")]);
 
         // A custom field can be renamed, concealed and removed.
         let mut editor = editor_on(&item);
@@ -1901,7 +2450,10 @@ mod tests {
         let mut editor = editor_on(&login_item());
         editor.draft.name = "   ".into();
         assert!(editor.is_changed());
-        assert_eq!(editor.draft.problem(), Some("an item needs a name"));
+        assert_eq!(
+            editor.draft.problem().as_deref(),
+            Some("an item needs a name")
+        );
         assert!(!editor.can_save());
         editor.draft.name = "GitHub".into();
 
@@ -1909,7 +2461,10 @@ mod tests {
         editor.draft.add(FieldRole::Custom);
         let added = editor.draft.fields.len() - 2;
         editor.draft.fields[added].value = "a value".into();
-        assert_eq!(editor.draft.problem(), Some("a field needs a name"));
+        assert_eq!(
+            editor.draft.problem().as_deref(),
+            Some("a field needs a name")
+        );
         assert!(!editor.can_save());
         editor.draft.fields[added].label = "A name".into();
         assert_eq!(editor.draft.problem(), None);
@@ -1918,7 +2473,7 @@ mod tests {
 
     #[test]
     fn a_new_login_is_made_of_what_was_filled_in() {
-        let draft = Draft::new_login(vec!["Work".into()]);
+        let draft = Draft::new(ItemKind::Login, vec!["Work".into()], None);
         let mut editor = Editor {
             item_id: None,
             original: draft.clone(),
@@ -1929,7 +2484,7 @@ mod tests {
 
         editor.draft.name = "Example".into();
         assert!(editor.can_save());
-        let new = editor.new_login();
+        let new = editor.new_item();
         assert_eq!(new.name, "Example");
         assert!(new.username.is_none() && new.password.is_none() && new.totp.is_none());
         assert!(new.uris.is_empty() && new.fields.is_empty() && new.notes.is_none());
@@ -1948,10 +2503,12 @@ mod tests {
         field(draft, FieldRole::Notes).value = "a note".into();
         draft.folder = Some("Work".into());
         draft.favorite = true;
-        let new = editor.new_login();
+        let new = editor.new_item();
         assert_eq!(new.username.as_deref(), Some("someone"));
         assert_eq!(new.password.as_deref(), Some("correct horse"));
-        assert_eq!(new.uris, ["https://example.com"]);
+        assert_eq!(new.kind, ItemKind::Login);
+        assert_eq!(new.uris, [UriInput::from("https://example.com")]);
+        assert!(new.properties.is_empty() && new.ssh_key.is_none());
         assert_eq!(new.fields.len(), 1);
         assert_eq!(new.fields[0].name, "PIN");
         assert_eq!(new.fields[0].hidden, Some(true));
@@ -1960,14 +2517,319 @@ mod tests {
         assert!(new.favorite);
     }
 
+    /// An item outline with nothing in it but what a scope looks at.
+    fn outline(kind: ItemKind, folder: Option<&str>, favorite: bool, trashed: bool) -> ItemSummary {
+        ItemSummary {
+            kind,
+            folder: folder.map(str::to_owned),
+            favorite,
+            trashed,
+            ..summary("Item", None, &[])
+        }
+    }
+
     #[test]
     fn a_scope_shows_what_is_in_it() {
-        // (trashed, favourite) for an ordinary item, a favourite, and each of them in the trash.
-        let items = [(false, false), (false, true), (true, false), (true, true)];
-        let shown = |scope| items.map(|(trashed, favorite)| in_scope(scope, trashed, favorite));
-        assert_eq!(shown(Scope::All), [true, true, false, false]);
-        assert_eq!(shown(Scope::Favorites), [false, true, false, false]);
-        assert_eq!(shown(Scope::Trash), [false, false, true, true]);
+        let items = [
+            outline(ItemKind::Login, None, false, false),
+            outline(ItemKind::Login, Some("Work"), true, false),
+            outline(ItemKind::Card, Some("Home"), false, false),
+            outline(ItemKind::Login, Some("Work"), false, true),
+            outline(ItemKind::Card, None, true, true),
+        ];
+        let shown = |scope: Scope| items.each_ref().map(|item| in_scope(&scope, item));
+        assert_eq!(shown(Scope::All), [true, true, true, false, false]);
+        assert_eq!(shown(Scope::Favorites), [false, true, false, false, false]);
+        assert_eq!(shown(Scope::Trash), [false, false, false, true, true]);
+        assert_eq!(
+            shown(Scope::Kind(ItemKind::Login)),
+            [true, true, false, false, false]
+        );
+        assert_eq!(
+            shown(Scope::Kind(ItemKind::Card)),
+            [false, false, true, false, false]
+        );
+        assert_eq!(shown(Scope::Kind(ItemKind::SshKey)), [false; 5]);
+        assert_eq!(
+            shown(Scope::Folder("Work".into())),
+            [false, true, false, false, false]
+        );
+        assert_eq!(shown(Scope::Folder("work".into())), [false; 5]);
+        assert_eq!(shown(Scope::NoFolder), [true, false, false, false, false]);
+
+        // The places are every scope there is to choose, each with how many it shows.
+        let folders = ["Empty".to_owned(), "Home".to_owned(), "Work".to_owned()];
+        let places: Vec<(Scope, usize)> = places_of(&items, &folders, true)
+            .into_iter()
+            .map(|place| (place.scope, place.count))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                (Scope::All, 3),
+                (Scope::Favorites, 1),
+                (Scope::Kind(ItemKind::Login), 2),
+                (Scope::Kind(ItemKind::Card), 1),
+                (Scope::Kind(ItemKind::Identity), 0),
+                (Scope::Kind(ItemKind::SecureNote), 0),
+                (Scope::Kind(ItemKind::SshKey), 0),
+                (Scope::Folder("Empty".into()), 0),
+                (Scope::Folder("Home".into()), 1),
+                (Scope::Folder("Work".into()), 1),
+                (Scope::NoFolder, 1),
+                (Scope::Trash, 2),
+            ]
+        );
+        // Without folders there is no "in no folder", and a closed vault has no places.
+        let places = places_of(&items, &[], true);
+        assert!(!places.iter().any(|place| place.scope == Scope::NoFolder));
+        assert_eq!(places.len(), 8);
+        assert!(places_of(&items, &folders, false).is_empty());
+    }
+
+    /// An item of a kind with nothing in it, as [`Draft::new`] starts from.
+    fn editor_on_new(kind: ItemKind, ssh_key: Option<SshKeyInput>) -> Editor {
+        let draft = Draft::new(kind, vec!["Work".into()], ssh_key);
+        Editor {
+            item_id: None,
+            original: draft.clone(),
+            draft,
+        }
+    }
+
+    #[test]
+    fn a_card_and_an_identity_are_edited_field_by_field() {
+        let mut editor = editor_on_new(ItemKind::Card, None);
+        let roles: Vec<FieldRole> = editor.draft.fields.iter().map(|field| field.role).collect();
+        assert_eq!(
+            roles,
+            [
+                FieldRole::CardholderName,
+                FieldRole::CardBrand,
+                FieldRole::CardNumber,
+                FieldRole::CardExpiryMonth,
+                FieldRole::CardExpiryYear,
+                FieldRole::CardSecurityCode,
+                FieldRole::Notes,
+            ]
+        );
+        // The number and the security code are typed concealed, as they are shown.
+        let concealed: Vec<bool> = editor
+            .draft
+            .fields
+            .iter()
+            .map(|field| field.concealed)
+            .collect();
+        assert_eq!(concealed, [false, false, true, false, false, true, false]);
+        // A brand and a month are one of a few things.
+        assert_eq!(
+            field(&mut editor.draft, FieldRole::CardBrand).choices.len(),
+            10
+        );
+        assert_eq!(
+            field(&mut editor.draft, FieldRole::CardExpiryMonth).choices,
+            [
+                "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"
+            ]
+        );
+        assert!(
+            field(&mut editor.draft, FieldRole::CardNumber)
+                .choices
+                .is_empty()
+        );
+        assert!(!editor.draft.can_add(FieldRole::Uri) && editor.draft.can_add(FieldRole::Custom));
+
+        editor.draft.name = "Visa".into();
+        field(&mut editor.draft, FieldRole::CardNumber).value = "4111111111111111".into();
+        field(&mut editor.draft, FieldRole::CardBrand).value = "Visa".into();
+        field(&mut editor.draft, FieldRole::CardExpiryMonth).value = "7".into();
+        let new = editor.new_item();
+        assert_eq!(new.kind, ItemKind::Card);
+        assert_eq!(
+            new.properties,
+            [
+                (Property::CardBrand, "Visa".to_owned()),
+                (Property::CardNumber, "4111111111111111".to_owned()),
+                (Property::CardExpiryMonth, "7".to_owned()),
+            ]
+        );
+        assert!(new.username.is_none() && new.uris.is_empty() && new.ssh_key.is_none());
+
+        // An existing card: a change to one of its parts is a change to that part alone, and
+        // what it has stays choosable even if no client offers it.
+        let mut item = login_item();
+        item.kind = ItemKind::Card;
+        item.login = None;
+        item.card = Some(crate::model::CardView {
+            cardholder_name: Some("A. Holder".into()),
+            brand: Some("Some Bank".into()),
+            number: Some("4111111111111111".into()),
+            exp_month: Some("07".into()),
+            exp_year: Some("2030".into()),
+            code: Some("123".into()),
+        });
+        let mut editor = editor_on(&item);
+        assert!(editor.changes().is_empty());
+        let brand = field(&mut editor.draft, FieldRole::CardBrand);
+        assert_eq!(brand.choices.last().map(String::as_str), Some("Some Bank"));
+        assert_eq!(brand.choices.len(), 11);
+        assert_eq!(
+            field(&mut editor.draft, FieldRole::CardExpiryMonth)
+                .choices
+                .last()
+                .map(String::as_str),
+            Some("07")
+        );
+        field(&mut editor.draft, FieldRole::CardExpiryYear).value = "2031".into();
+        field(&mut editor.draft, FieldRole::CardSecurityCode)
+            .value
+            .clear();
+        let changes = editor.changes();
+        assert_eq!(kinds(&changes), ["set", "set"]);
+        assert!(matches!(
+            &changes[0],
+            Change::Set(Property::CardExpiryYear, Some(year)) if year == "2031"
+        ));
+        assert!(matches!(
+            &changes[1],
+            Change::Set(Property::CardSecurityCode, None)
+        ));
+        // The detail shows it in the same order as the editor.
+        let shown: Vec<FieldRole> = detail_of(&item, true)
+            .fields
+            .iter()
+            .map(|f| f.role)
+            .collect();
+        assert_eq!(&shown[..6], &roles[..6]);
+
+        // An identity has eighteen parts, its numbers concealed, and a title to choose.
+        let mut editor = editor_on_new(ItemKind::Identity, None);
+        assert_eq!(editor.draft.fields.len(), 19);
+        assert_eq!(
+            editor
+                .draft
+                .fields
+                .iter()
+                .filter(|field| field.concealed)
+                .count(),
+            3
+        );
+        assert_eq!(
+            field(&mut editor.draft, FieldRole::IdentityTitle).choices,
+            TITLES
+        );
+        editor.draft.name = "Me".into();
+        field(&mut editor.draft, FieldRole::IdentityFirstName).value = "Ada".into();
+        field(&mut editor.draft, FieldRole::IdentityCountry).value = "GB".into();
+        assert_eq!(
+            editor.new_item().properties,
+            [
+                (Property::IdentityFirstName, "Ada".to_owned()),
+                (Property::IdentityCountry, "GB".to_owned()),
+            ]
+        );
+
+        // A note is its name and its notes.
+        let editor = editor_on_new(ItemKind::SecureNote, None);
+        assert_eq!(rows(&editor.draft), [(FieldRole::Notes, "", "", false)]);
+    }
+
+    #[test]
+    fn the_key_of_an_ssh_key_item_is_made_or_pasted_and_the_rest_follows() {
+        let made = generate_ssh_key().unwrap();
+        let mut editor = editor_on_new(ItemKind::SshKey, Some(made.clone()));
+        let roles: Vec<(FieldRole, bool, bool)> = editor
+            .draft
+            .fields
+            .iter()
+            .map(|field| (field.role, field.concealed, field.fixed))
+            .collect();
+        assert_eq!(
+            roles,
+            [
+                (FieldRole::SshPrivateKey, true, false),
+                (FieldRole::SshPublicKey, false, true),
+                (FieldRole::SshFingerprint, false, true),
+                (FieldRole::Notes, false, false),
+            ]
+        );
+        // The key it starts with is not a change, and it needs a name like anything else.
+        assert!(!editor.is_changed() && !editor.can_save());
+        editor.draft.name = "Server".into();
+        assert!(editor.can_save());
+        let new = editor.new_item();
+        let key = new.ssh_key.expect("the key it was given");
+        assert_eq!(key.public_key, made.public_key);
+        assert_eq!(key.fingerprint, made.fingerprint);
+        assert_eq!(key.private_key, made.private_key);
+
+        // Another key pasted over it: the public key and the fingerprint follow.
+        let other = generate_ssh_key().unwrap();
+        field(&mut editor.draft, FieldRole::SshPrivateKey).value =
+            format!("  {}  ", other.private_key);
+        assert!(
+            editor.draft.follow_private_key(),
+            "what is shown has changed"
+        );
+        assert_eq!(
+            field(&mut editor.draft, FieldRole::SshPublicKey).value,
+            other.public_key
+        );
+        assert_eq!(
+            field(&mut editor.draft, FieldRole::SshFingerprint).value,
+            other.fingerprint
+        );
+        assert!(
+            !editor.draft.follow_private_key(),
+            "and does not change again"
+        );
+        let key = editor.new_item().ssh_key.expect("the pasted key");
+        assert_eq!(
+            key.private_key, other.private_key,
+            "tidied to how a key file ends"
+        );
+
+        // Something that is no key: nothing follows, and the draft says why it cannot be
+        // saved.
+        field(&mut editor.draft, FieldRole::SshPrivateKey).value = "hunter2".into();
+        assert!(editor.draft.follow_private_key());
+        assert_eq!(field(&mut editor.draft, FieldRole::SshPublicKey).value, "");
+        assert!(
+            editor
+                .draft
+                .problem()
+                .unwrap()
+                .contains("not a private key")
+        );
+        assert!(!editor.can_save());
+        field(&mut editor.draft, FieldRole::SshPrivateKey)
+            .value
+            .clear();
+        assert!(!editor.draft.follow_private_key());
+        assert!(
+            editor
+                .draft
+                .problem()
+                .unwrap()
+                .contains("needs a private key")
+        );
+
+        // An existing item is left alone until its key is touched, even one whose key this
+        // client could not have read; replacing the key is one change.
+        let mut item = login_item();
+        item.kind = ItemKind::SshKey;
+        item.login = None;
+        item.ssh_key = Some(crate::model::SshKeyView {
+            private_key: Some("in a format from elsewhere".into()),
+            public_key: Some("ssh-ed25519 AAAA".into()),
+            fingerprint: Some("SHA256:abc".into()),
+        });
+        let mut editor = editor_on(&item);
+        assert!(editor.changes().is_empty() && editor.draft.problem().is_none());
+        editor.draft.name = "Renamed".into();
+        assert_eq!(kinds(&editor.changes()), ["name"]);
+        editor.draft.set_ssh_key(made.clone());
+        assert_eq!(kinds(&editor.changes()), ["name", "ssh key"]);
     }
 
     #[test]
@@ -1979,7 +2841,7 @@ mod tests {
         login.password = Some(String::new());
         login.totp = None;
         login.uris.clear();
-        let detail = detail_of(&item);
+        let detail = detail_of(&item, true);
         assert_eq!(detail.fields.len(), 1);
         assert_eq!(detail.fields[0].role, FieldRole::Username);
     }

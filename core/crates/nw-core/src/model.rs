@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::{
     crypto::{ItemCrypto, KeyRing},
     error::{Error, Result},
+    store::unix_seconds,
     totp,
 };
 
@@ -67,6 +68,8 @@ pub(crate) struct Cipher {
     #[serde(default, deserialize_with = "null_as_default")]
     pub favorite: bool,
     pub deleted_date: Option<String>,
+    pub creation_date: Option<String>,
+    pub revision_date: Option<String>,
     /// In the newer format, the whole of the item's contents sealed as one blob: a string
     /// holding JSON. Some servers also use this field for an unrelated copy of the fields, as
     /// an object, which is ignored.
@@ -142,6 +145,9 @@ pub(crate) struct Login {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LoginUri {
     pub uri: Option<String>,
+    /// How the address is matched. Kept as whatever was sent: see [`UriMatch::from_wire`].
+    #[serde(rename = "match", default)]
+    pub matching: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -239,6 +245,80 @@ impl ItemKind {
             _ => ItemKind::Other,
         }
     }
+
+    /// The kind's number in the Bitwarden protocol, for the kinds this client makes.
+    pub(crate) fn wire(self) -> Option<u32> {
+        match self {
+            ItemKind::Login => Some(1),
+            ItemKind::SecureNote => Some(2),
+            ItemKind::Card => Some(3),
+            ItemKind::Identity => Some(4),
+            ItemKind::SshKey => Some(5),
+            ItemKind::Other => None,
+        }
+    }
+}
+
+/// How one of a login's addresses is compared with the address of a page, when something
+/// decides whether the login is for that page. This client fills nothing in, so here it is
+/// only kept: shown, set, and sent back as it came.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UriMatch {
+    /// However the user has said addresses are matched when nothing else is said.
+    #[default]
+    Default,
+    /// The registrable domain is the same: `example.com` for `login.example.com`.
+    Domain,
+    /// The host and the port are the same.
+    Host,
+    /// The page's address begins with this one.
+    StartsWith,
+    /// The addresses are the same.
+    Exact,
+    /// This is a regular expression that the page's address matches.
+    RegularExpression,
+    /// Never: the address is kept for reference only.
+    Never,
+}
+
+impl UriMatch {
+    /// The number in the Bitwarden protocol. The default is the absence of one.
+    pub fn wire(self) -> Option<u32> {
+        match self {
+            UriMatch::Default => None,
+            UriMatch::Domain => Some(0),
+            UriMatch::Host => Some(1),
+            UriMatch::StartsWith => Some(2),
+            UriMatch::Exact => Some(3),
+            UriMatch::RegularExpression => Some(4),
+            UriMatch::Never => Some(5),
+        }
+    }
+
+    /// The way of matching with this number in the Bitwarden protocol.
+    pub fn from_wire_id(id: u32) -> Option<Self> {
+        [
+            UriMatch::Domain,
+            UriMatch::Host,
+            UriMatch::StartsWith,
+            UriMatch::Exact,
+            UriMatch::RegularExpression,
+            UriMatch::Never,
+        ]
+        .into_iter()
+        .find(|matching| matching.wire() == Some(id))
+    }
+
+    /// What an item says about one of its addresses. Anything that is not one of the numbers
+    /// reads as the default, which is what a client that did not know the number would do.
+    pub(crate) fn from_wire(value: Option<&serde_json::Value>) -> Self {
+        value
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|id| u32::try_from(id).ok())
+            .and_then(Self::from_wire_id)
+            .unwrap_or_default()
+    }
 }
 
 /// The non-secret outline of an item: enough to list it and to find it.
@@ -298,6 +378,12 @@ pub struct Item {
     /// The files attached to the item.
     #[serde(default)]
     pub attachments: Vec<AttachmentView>,
+    /// When the item was made, in seconds since the epoch, if the server said.
+    #[serde(default)]
+    pub created: Option<u64>,
+    /// When the item was last changed, in seconds since the epoch, if the server said.
+    #[serde(default)]
+    pub revised: Option<u64>,
 }
 
 /// A file attached to an item.
@@ -322,6 +408,9 @@ pub struct LoginView {
     pub totp: Option<String>,
     /// The addresses the login is for.
     pub uris: Vec<String>,
+    /// How each of the addresses is matched, in the same order.
+    #[serde(default)]
+    pub uri_matches: Vec<UriMatch>,
 }
 
 /// The card part of an item.
@@ -650,12 +739,22 @@ impl Cipher {
         let d = &mut reader;
 
         let login = match &contents.login {
-            Some(login) => Some(LoginView {
-                username: summary.username.clone(),
-                password: d.optional(login.password.as_deref())?,
-                totp: d.optional(login.totp.as_deref())?,
-                uris: summary.uris.clone(),
-            }),
+            Some(login) => {
+                // One for each address the outline lists, which are those that have a value.
+                let mut uri_matches = Vec::with_capacity(summary.uris.len());
+                for uri in &login.uris {
+                    if d.optional(uri.uri.as_deref())?.is_some() {
+                        uri_matches.push(UriMatch::from_wire(uri.matching.as_ref()));
+                    }
+                }
+                Some(LoginView {
+                    username: summary.username.clone(),
+                    password: d.optional(login.password.as_deref())?,
+                    totp: d.optional(login.totp.as_deref())?,
+                    uris: summary.uris.clone(),
+                    uri_matches,
+                })
+            }
             None => None,
         };
         let card = match &contents.card {
@@ -729,6 +828,8 @@ impl Cipher {
             ssh_key,
             fields,
             attachments: self.attachment_views(keys)?,
+            created: self.creation_date.as_deref().and_then(unix_seconds),
+            revised: self.revision_date.as_deref().and_then(unix_seconds),
         })
     }
 
@@ -885,7 +986,7 @@ pub(crate) fn resolve(query: &ItemQuery, summaries: &[ItemSummary]) -> Result<us
 }
 
 /// The lower-cased host of something that looks like a web address, with or without a scheme.
-fn host_of(text: &str) -> Option<String> {
+pub(crate) fn host_of(text: &str) -> Option<String> {
     let text = text.trim();
     if text.is_empty() || text.contains(char::is_whitespace) {
         return None;

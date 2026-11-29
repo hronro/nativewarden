@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::{
     api::{Api, Authorized, Call, Device, ServerUrls},
-    crypto::{KdfParams, KeyRing, MasterKey},
+    crypto::{KdfParams, KeyRing, LocalKey, MasterKey},
     error::{Error, Result},
     model::{
         self, Cipher, Directory, FieldSelector, Item, ItemQuery, ItemSummary, SyncData,
@@ -24,7 +24,7 @@ use crate::{
     },
     paths::Paths,
     store::{self, Account, Settings, VaultCache, iso_timestamp, unix_now},
-    write::{self, Change, NewLogin},
+    write::{self, Change, NewItem, NewLogin},
 };
 
 /// Which of its three states the core is in.
@@ -482,6 +482,12 @@ impl Core {
         Ok(names)
     }
 
+    /// A key for something kept on this machine for the account whose vault is open. See
+    /// [`KeyRing::local_key`].
+    pub(crate) fn local_key(&self, purpose: &str) -> Result<LocalKey> {
+        self.state().unlocked()?.keys.local_key(purpose)
+    }
+
     /// Whether the vault that is open is one this client changes. It is not for an account on
     /// Bitwarden's newer encryption, which is read and not written, and the error says so.
     /// A shell asks in order not to offer what would only be refused.
@@ -516,10 +522,15 @@ impl Core {
     }
 
     /// Creates a login in the user's own vault and returns its outline.
+    pub async fn create_login(&self, new: NewLogin) -> Result<ItemSummary> {
+        self.create_item(new.into()).await
+    }
+
+    /// Creates an item in the user's own vault and returns its outline.
     ///
     /// Like every change, this needs the vault unlocked and the server reachable, and it ends
     /// by downloading the vault again so that the local copy is what the server now has.
-    pub async fn create_login(&self, new: NewLogin) -> Result<ItemSummary> {
+    pub async fn create_item(&self, new: NewItem) -> Result<ItemSummary> {
         let _network = self.network.lock().await;
         let api = self.api(self.account()?.server)?;
         let request = {
@@ -530,7 +541,7 @@ impl Core {
                 None => None,
             };
             let crypto = unlocked.keys.for_item(None, None)?;
-            write::new_login(&new, &crypto, folder_id.as_deref(), user_id)?
+            write::new_item(&new, &crypto, folder_id.as_deref(), user_id)?
         };
         let created = self.authorized(&api, Call::CreateItem(&request)).await?;
         self.sync_with(&api).await?;
@@ -540,6 +551,63 @@ impl Core {
                 .and_then(|id| id.as_str())
                 .unwrap_or_default(),
         )
+    }
+
+    /// Makes a folder. Its name has to be one no other folder has, because folders are
+    /// chosen by name here.
+    pub async fn create_folder(&self, name: &str) -> Result<()> {
+        let _network = self.network.lock().await;
+        let api = self.api(self.account()?.server)?;
+        let request = self.folder_request(name, None)?;
+        self.authorized(&api, Call::CreateFolder(&request)).await?;
+        self.sync_with(&api).await
+    }
+
+    /// Gives the folder called `name` another name.
+    pub async fn rename_folder(&self, name: &str, new_name: &str) -> Result<()> {
+        let _network = self.network.lock().await;
+        let api = self.api(self.account()?.server)?;
+        let id = self.state().unlocked()?.directory.folder_id(name)?;
+        let request = self.folder_request(new_name, Some(name))?;
+        self.authorized(&api, Call::UpdateFolder(&id, &request))
+            .await?;
+        self.sync_with(&api).await
+    }
+
+    /// Deletes the folder called `name`. What was in it stays in the vault, in no folder.
+    pub async fn delete_folder(&self, name: &str) -> Result<()> {
+        let _network = self.network.lock().await;
+        let api = self.api(self.account()?.server)?;
+        let id = {
+            let state = self.state();
+            let (unlocked, _) = state.writable()?;
+            unlocked.directory.folder_id(name)?
+        };
+        self.authorized(&api, Call::DeleteFolder(&id)).await?;
+        self.sync_with(&api).await
+    }
+
+    /// The request that names a folder. `replacing` is the name the folder has now, which is
+    /// the one name that is not in the way.
+    fn folder_request(&self, name: &str, replacing: Option<&str>) -> Result<serde_json::Value> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::InvalidInput("a folder needs a name".into()));
+        }
+        let state = self.state();
+        let (unlocked, _) = state.writable()?;
+        let taken = unlocked
+            .directory
+            .folders
+            .values()
+            .any(|existing| existing == name && Some(existing.as_str()) != replacing);
+        if taken {
+            return Err(Error::InvalidInput(format!(
+                "there is already a folder named \"{name}\""
+            )));
+        }
+        let crypto = unlocked.keys.for_item(None, None)?;
+        Ok(serde_json::json!({ "name": crypto.encrypt(name)? }))
     }
 
     /// Changes an item and returns its outline afterwards.
@@ -931,7 +999,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{FieldInput, FieldKind};
+    use crate::{FieldInput, FieldKind, UriInput, UriMatch};
 
     const ORGANIZATION: &str =
         include_str!("../tests/vectors/bitwarden/organizations/example-org.json");
@@ -1397,12 +1465,19 @@ mod tests {
         let request = change(
             &item,
             &[
-                // The second address first, a new one, the second again, then the first.
+                // The second address first, a new one, the second again, then the first,
+                // each matched as it was or, for the new one, as it is said to be.
                 Change::Uris(vec![
                     "https://b.example".into(),
-                    "https://c.example".into(),
+                    UriInput {
+                        uri: "https://c.example".into(),
+                        matching: UriMatch::Never,
+                    },
                     "https://b.example".into(),
-                    "https://a.example".into(),
+                    UriInput {
+                        uri: "https://a.example".into(),
+                        matching: UriMatch::Exact,
+                    },
                 ]),
                 // The concealed field with a new value, a new field, and the first one as
                 // it was.
@@ -1424,12 +1499,38 @@ mod tests {
                 "https://a.example"
             ]
         );
+        assert_eq!(
+            read.login.as_ref().unwrap().uri_matches,
+            [UriMatch::Default, UriMatch::Never, UriMatch::Exact]
+        );
         // The addresses that were there are the same entries, moved: nothing about them
-        // was encrypted again, and the first still knows how it is matched.
+        // was encrypted again.
         let uris = &request["login"]["uris"];
         assert_eq!(uris[0], before["login"]["uris"][1]);
         assert_eq!(uris[2], before["login"]["uris"][0]);
         assert_eq!(uris[2]["match"], 3);
+        assert_eq!(uris[1]["match"], 5);
+
+        // An address matched another way is the same entry but for that.
+        let rematched = change(
+            &item,
+            &[Change::Uris(vec![
+                UriInput {
+                    uri: "https://a.example".into(),
+                    matching: UriMatch::Host,
+                },
+                "https://b.example".into(),
+            ])],
+        )
+        .unwrap();
+        let (old, new) = (&before["login"]["uris"], &rematched["login"]["uris"]);
+        assert_eq!(new[0]["match"], 1);
+        assert_eq!(new[0]["uri"], old[0]["uri"]);
+        assert_eq!(new[0]["uriChecksum"], old[0]["uriChecksum"]);
+        assert_eq!(new[1], old[1]);
+        // And one that goes back to the default says nothing about matching again.
+        let defaulted = change(&item, &[Change::Uris(vec!["https://a.example".into()])]).unwrap();
+        assert!(defaulted["login"]["uris"][0]["match"].is_null());
 
         let fields: Vec<(&str, Option<&str>, FieldKind)> = read
             .fields
@@ -1540,6 +1641,186 @@ mod tests {
     }
 
     /// The keys of the account a vector describes.
+    /// An item of each kind is made, read back as what it was made of, and then changed.
+    #[test]
+    fn an_item_of_every_kind_is_made_and_changed() {
+        use crate::{ItemKind, NewItem, Property, SshKeyInput};
+
+        let keys = keys_of(include_str!(
+            "../tests/vectors/bitwarden/users/v1-pbkdf2-password.json"
+        ));
+        let crypto = keys.for_item(None, None).unwrap();
+        let make = |new: &NewItem| write::new_item(new, &crypto, Some("folder-id"), "user");
+        let edit = |request: &Value, changes: &[Change]| {
+            // What the server would send back for the item: what was sent, and an id.
+            let mut stored = request.clone();
+            stored["id"] = json!("an-id");
+            stored["revisionDate"] = json!("2026-01-02T03:04:05.000Z");
+            let folder = |name: &str| Ok(format!("id-of-{name}"));
+            write::edited(
+                stored,
+                changes,
+                &crypto,
+                &folder,
+                "user",
+                "2026-01-02T03:04:05.000Z",
+            )
+        };
+
+        // A card.
+        let mut card = NewItem::named(ItemKind::Card, "Visa");
+        card.properties = vec![
+            (Property::CardholderName, "A. Holder".into()),
+            (Property::CardNumber, "4111111111111111".into()),
+            (Property::CardExpiryMonth, "7".into()),
+        ];
+        card.notes = Some("the blue one".into());
+        card.favorite = true;
+        let request = make(&card).unwrap();
+        assert_eq!(request["type"], 3);
+        assert_eq!(request["folderId"], "folder-id");
+        assert_eq!(request["favorite"], true);
+        assert!(request["key"].is_null() && request["organizationId"].is_null());
+        // Every part a card has is named, set or not, and no other kind's part is there.
+        let part = request["card"].as_object().unwrap();
+        assert_eq!(part.len(), 6);
+        assert!(part["brand"].is_null() && part["code"].is_null() && part["expYear"].is_null());
+        assert!(part["number"].as_str().unwrap().starts_with("2."));
+        for absent in ["login", "identity", "sshKey", "secureNote"] {
+            assert!(request.get(absent).is_none(), "{absent}");
+        }
+        let read = read_back(&keys, &request);
+        assert_eq!((read.kind, read.name.as_str()), (ItemKind::Card, "Visa"));
+        assert_eq!(read.notes.as_deref(), Some("the blue one"));
+        let made = read.card.unwrap();
+        assert_eq!(made.cardholder_name.as_deref(), Some("A. Holder"));
+        assert_eq!(made.number.as_deref(), Some("4111111111111111"));
+        assert_eq!(made.exp_month.as_deref(), Some("7"));
+        assert!(made.brand.is_none() && made.exp_year.is_none() && made.code.is_none());
+
+        let changed = edit(
+            &request,
+            &[
+                Change::Set(Property::CardBrand, Some("Visa".into())),
+                Change::Set(Property::CardExpiryMonth, None),
+            ],
+        )
+        .unwrap();
+        let read = read_back(&keys, &changed).card.unwrap();
+        assert_eq!(read.brand.as_deref(), Some("Visa"));
+        assert_eq!(read.exp_month, None);
+        assert_eq!(read.number.as_deref(), Some("4111111111111111"));
+        assert_eq!(
+            changed["card"]["number"], request["card"]["number"],
+            "left as it was"
+        );
+
+        // An identity.
+        let mut identity = NewItem::named(ItemKind::Identity, "Me");
+        identity.properties = vec![
+            (Property::IdentityFirstName, "Ada".into()),
+            (Property::IdentityPostalCode, "N1 9GU".into()),
+        ];
+        let request = make(&identity).unwrap();
+        assert_eq!(request["type"], 4);
+        assert_eq!(request["identity"].as_object().unwrap().len(), 18);
+        let made = read_back(&keys, &request).identity.unwrap();
+        assert_eq!(made.first_name.as_deref(), Some("Ada"));
+        assert_eq!(made.postal_code.as_deref(), Some("N1 9GU"));
+        assert!(made.last_name.is_none() && made.ssn.is_none());
+        let changed = edit(
+            &request,
+            &[Change::Set(
+                Property::IdentitySsn,
+                Some("078-05-1120".into()),
+            )],
+        );
+        let read = read_back(&keys, &changed.unwrap()).identity.unwrap();
+        assert_eq!(read.ssn.as_deref(), Some("078-05-1120"));
+        assert_eq!(read.first_name.as_deref(), Some("Ada"));
+
+        // A note is its notes.
+        let mut note = NewItem::named(ItemKind::SecureNote, "Wifi");
+        note.notes = Some("the password is on the fridge".into());
+        let request = make(&note).unwrap();
+        assert_eq!(request["type"], 2);
+        assert_eq!(request["secureNote"], json!({ "type": 0 }));
+        let read = read_back(&keys, &request);
+        assert_eq!(read.kind, ItemKind::SecureNote);
+        assert_eq!(read.notes.as_deref(), Some("the password is on the fridge"));
+
+        // An SSH key.
+        let key = crate::crypto::generate_ssh_key().unwrap();
+        let mut ssh = NewItem::named(ItemKind::SshKey, "Server");
+        ssh.ssh_key = Some(key.clone());
+        let request = make(&ssh).unwrap();
+        assert_eq!(request["type"], 5);
+        let made = read_back(&keys, &request).ssh_key.unwrap();
+        assert_eq!(made.private_key.as_deref(), Some(key.private_key.as_str()));
+        assert_eq!(made.public_key.as_deref(), Some(key.public_key.as_str()));
+        assert_eq!(made.fingerprint.as_deref(), Some(key.fingerprint.as_str()));
+        let other = crate::crypto::generate_ssh_key().unwrap();
+        let mut stored = request.clone();
+        stored["sshKey"]["somethingNew"] = json!("kept");
+        let changed = edit(&stored, &[Change::SshKey(other.clone())]).unwrap();
+        assert_eq!(changed["sshKey"]["somethingNew"], "kept");
+        let read = read_back(&keys, &changed).ssh_key.unwrap();
+        assert_eq!(read.public_key.as_deref(), Some(other.public_key.as_str()));
+        assert_eq!(
+            read.fingerprint.as_deref(),
+            Some(other.fingerprint.as_str())
+        );
+
+        // A login says how its addresses are matched, and lists each once.
+        let mut login = NewItem::named(ItemKind::Login, "Site");
+        login.uris = vec![
+            "https://a.example".into(),
+            UriInput {
+                uri: "https://b.example".into(),
+                matching: UriMatch::RegularExpression,
+            },
+            "https://a.example".into(),
+        ];
+        let request = make(&login).unwrap();
+        let made = read_back(&keys, &request).login.unwrap();
+        assert_eq!(made.uris, ["https://a.example", "https://b.example"]);
+        assert_eq!(
+            made.uri_matches,
+            [UriMatch::Default, UriMatch::RegularExpression]
+        );
+        assert!(request["login"]["uris"][0]["match"].is_null());
+        assert_eq!(request["login"]["uris"][1]["match"], 4);
+
+        // What only one kind has is not given to another, when making or when changing.
+        let refused = |result: Result<Value>, what: &str| match result {
+            Err(Error::InvalidInput(why)) => assert!(why.contains(what), "{why}"),
+            Err(other) => panic!("refused for another reason: {other}"),
+            Ok(_) => panic!("accepted"),
+        };
+        let mut wrong = NewItem::named(ItemKind::Card, "X");
+        wrong.username = Some("someone".into());
+        refused(make(&wrong), "only a login");
+        let mut wrong = NewItem::named(ItemKind::Card, "X");
+        wrong.properties = vec![(Property::IdentityCity, "Paris".into())];
+        refused(make(&wrong), "only an identity");
+        let mut wrong = NewItem::named(ItemKind::Login, "X");
+        wrong.ssh_key = Some(SshKeyInput { ..key.clone() });
+        refused(make(&wrong), "only an SSH key item");
+        refused(make(&NewItem::named(ItemKind::SshKey, "X")), "needs a key");
+        refused(make(&NewItem::named(ItemKind::Other, "X")), "does not know");
+        refused(make(&NewItem::named(ItemKind::Card, "  ")), "needs a name");
+        let card = make(&NewItem::named(ItemKind::Card, "X")).unwrap();
+        refused(
+            edit(&card, &[Change::Username(Some("x".into()))]),
+            "only a login",
+        );
+        refused(
+            edit(&card, &[Change::Set(Property::IdentityCity, None)]),
+            "only an identity",
+        );
+        refused(edit(&card, &[Change::SshKey(key)]), "only an SSH key item");
+    }
+
     fn keys_of(vector: &str) -> KeyRing {
         let vector: Value = serde_json::from_str(vector).unwrap();
         let account = &vector["account"];
@@ -1590,7 +1871,7 @@ mod tests {
                 name: "New".into(),
                 ..NewLogin::default()
             };
-            refused(write::new_login(&new, &crypto, None, "user").map(drop));
+            refused(write::new_item(&new.into(), &crypto, None, "user").map(drop));
         }
     }
 }
