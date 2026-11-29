@@ -1,0 +1,184 @@
+//! Who is at the other end of a connection to the SSH agent: the name of the program, and of
+//! the one that started it.
+//!
+//! This is for showing to the user, who is asked whether a key may be used and is helped by
+//! knowing that it is `ssh`, started by `git`, that wants it. It is the operating system's
+//! account of a process that runs as the same user, and so no more than a hint: such a
+//! process can call itself what it likes. Where the system cannot be asked, nothing is said.
+
+use nw_core::SshPeer;
+
+/// What is known about the process with this id.
+pub(crate) fn peer(process_id: u32) -> SshPeer {
+    let parent = platform::parent_of(process_id);
+    SshPeer {
+        process: platform::name_of(process_id),
+        parent: parent.and_then(platform::name_of),
+        forwarded: false,
+    }
+}
+
+/// The name of a program, out of the path of its file.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn file_name(path: &std::path::Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::{fs, path::Path};
+
+    pub(super) fn name_of(process_id: u32) -> Option<String> {
+        // The file the process runs, or failing that the name it goes by, which the system
+        // cuts short.
+        fs::read_link(format!("/proc/{process_id}/exe"))
+            .ok()
+            .and_then(|path| {
+                // A program that was replaced while it ran is marked as such.
+                let path = path.to_string_lossy();
+                super::file_name(Path::new(path.trim_end_matches(" (deleted)")))
+            })
+            .or_else(|| {
+                let name = fs::read_to_string(format!("/proc/{process_id}/comm")).ok()?;
+                let name = name.trim();
+                (!name.is_empty()).then(|| name.to_owned())
+            })
+    }
+
+    pub(super) fn parent_of(process_id: u32) -> Option<u32> {
+        // The name is in brackets and may itself hold brackets and spaces; what follows the
+        // last closing bracket is the state and then the parent.
+        let stat = fs::read_to_string(format!("/proc/{process_id}/stat")).ok()?;
+        let (_, after_name) = stat.rsplit_once(')')?;
+        let parent = after_name.split_whitespace().nth(1)?.parse().ok()?;
+        (parent > 0).then_some(parent)
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::{ffi::OsStr, mem, os::unix::ffi::OsStrExt, path::Path};
+
+    pub(super) fn name_of(process_id: u32) -> Option<String> {
+        let mut path = [0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: the buffer is as long as it is said to be, and the call writes no more
+        // than that. A process that does not exist, or may not be asked about, gives zero.
+        let length = unsafe {
+            libc::proc_pidpath(
+                process_id as libc::c_int,
+                path.as_mut_ptr().cast(),
+                path.len() as u32,
+            )
+        };
+        let length = usize::try_from(length).ok().filter(|length| *length > 0)?;
+        super::file_name(Path::new(OsStr::from_bytes(path.get(..length)?)))
+    }
+
+    pub(super) fn parent_of(process_id: u32) -> Option<u32> {
+        // SAFETY: the structure is plain numbers and bytes, for which all zeros is a value.
+        let mut info: libc::proc_bsdinfo = unsafe { mem::zeroed() };
+        let size = mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: the buffer is a `proc_bsdinfo` of the size given, which is what this
+        // flavour of the call fills in. It returns how much it wrote.
+        let written = unsafe {
+            libc::proc_pidinfo(
+                process_id as libc::c_int,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&raw mut info).cast(),
+                size,
+            )
+        };
+        (written == size && info.pbi_ppid > 0).then_some(info.pbi_ppid)
+    }
+}
+
+#[cfg(windows)]
+mod platform {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::Path};
+
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        },
+    };
+
+    pub(super) fn name_of(process_id: u32) -> Option<String> {
+        // SAFETY: plain call; a null result is checked below.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) };
+        if process.is_null() {
+            return None;
+        }
+        let mut path = [0_u16; 1024];
+        let mut length = path.len() as u32;
+        // SAFETY: the handle was opened above, the buffer is as long as `length` says, and
+        // the call sets `length` to how much of it was written.
+        let found =
+            unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) };
+        // SAFETY: the handle was opened above and is not used again.
+        unsafe { CloseHandle(process) };
+        if found == 0 {
+            return None;
+        }
+        let path = OsString::from_wide(path.get(..length as usize)?);
+        super::file_name(Path::new(&path))
+    }
+
+    /// Windows does not say who started a process without a walk through all of them, which
+    /// a hint is not worth.
+    pub(super) fn parent_of(_process_id: u32) -> Option<u32> {
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+mod platform {
+    pub(super) fn name_of(_process_id: u32) -> Option<String> {
+        None
+    }
+
+    pub(super) fn parent_of(_process_id: u32) -> Option<u32> {
+        None
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_is_named_after_the_program_it_runs() {
+        // This test is a program, and knows what it is called.
+        let own = std::env::current_exe().unwrap();
+        let expected = file_name(&own).unwrap();
+        let named = peer(std::process::id());
+        assert_eq!(named.process.as_deref(), Some(expected.as_str()));
+        assert!(!named.forwarded);
+        // Whatever ran the test started it, where the system says who did.
+        if cfg!(not(windows)) {
+            assert!(named.parent.is_some(), "{named:?}");
+        }
+
+        // A process that is not there has no name, and nothing goes wrong asking.
+        let nobody = peer(u32::MAX - 7);
+        assert_eq!(nobody, SshPeer::default());
+    }
+
+    #[test]
+    fn a_program_is_called_by_its_file_without_where_it_is() {
+        use std::path::Path;
+        assert_eq!(file_name(Path::new("/usr/bin/ssh")).as_deref(), Some("ssh"));
+        assert_eq!(file_name(Path::new("ssh.exe")).as_deref(), Some("ssh"));
+        assert_eq!(
+            file_name(Path::new(
+                "/Applications/Some App.app/Contents/MacOS/Some App"
+            ))
+            .as_deref(),
+            Some("Some App")
+        );
+        assert_eq!(file_name(Path::new("/")), None);
+    }
+}

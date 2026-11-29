@@ -18,7 +18,7 @@ use tokio::{
     sync::Notify,
 };
 
-use crate::server::connection;
+use crate::{process, server::connection, ssh};
 
 /// The agent answers most requests at once, but a login or a sync waits on the server.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(180);
@@ -95,4 +95,44 @@ pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Listens on the SSH agent's socket, which `SSH_AUTH_SOCK` names, until the future is
+/// dropped. The socket is as private as the agent's own: in a directory only the user can
+/// enter, for the user alone, and each peer's user is checked.
+pub(crate) async fn serve_ssh(core: Arc<Core>) -> io::Result<()> {
+    // Whoever serves holds the agent lock, so a socket file left here is nobody's.
+    let socket = core.paths().ssh_socket_file();
+    let _ = fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket)?;
+    let _socket = SocketFile(socket.clone());
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+    let own_user = rustix::process::getuid().as_raw();
+
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let Ok(credentials) = stream.peer_cred() else {
+                    continue;
+                };
+                if credentials.uid() != own_user {
+                    continue;
+                }
+                let peer = credentials
+                    .pid()
+                    .and_then(|process_id| u32::try_from(process_id).ok())
+                    .map(process::peer)
+                    .unwrap_or_default();
+                let core = core.clone();
+                tokio::spawn(async move {
+                    // A client that goes away mid-request is not worth reporting.
+                    let _ = ssh::connection(stream, core, peer).await;
+                });
+            }
+            Err(error) => {
+                eprintln!("could not accept a connection: {error}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
 }

@@ -1151,10 +1151,12 @@ dependencies = [
 name = "nw-agent"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "nw-core",
  "rustix",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "windows-sys 0.61.2",
 ]

@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nw_core::{Core, Paths};
+use nw_core::{Core, OPENSSH_PIPE, Paths, SshPeer};
 use tokio::{
     net::windows::named_pipe::{NamedPipeServer, ServerOptions},
     sync::Notify,
@@ -34,14 +34,14 @@ use windows_sys::Win32::{
         TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
     System::{
-        Pipes::GetNamedPipeServerProcessId,
+        Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId},
         Threading::{
             GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
         },
     },
 };
 
-use crate::server::connection;
+use crate::{process, server::connection, ssh};
 
 /// How long a client waits when every instance of the pipe is busy with another client.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -142,6 +142,69 @@ pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Listens for `ssh` until the future is dropped, on two pipes at once.
+///
+/// One is the profile's own, which nothing else lays claim to, and which `ssh` finds when
+/// `SSH_AUTH_SOCK` or its configuration says so. The other is the one `ssh` looks under when
+/// it is told nothing, which is taken only if nobody has it: the system's own agent service
+/// does when it is running, and so does any other program of this kind. So the system's
+/// service does not have to be turned off for this agent to work, and where it is off, as
+/// it is unless someone turned it on, `ssh` needs to be told nothing.
+pub(crate) async fn serve_ssh(core: Arc<Core>) -> io::Result<()> {
+    let own = core.paths().ssh_pipe_name();
+    let mut security = PipeSecurity::for_current_user()?;
+    let listener = create_instance(&own, &mut security, true)?;
+    let on_own = serve_ssh_on(own, listener, security, core.clone());
+
+    let mut security = PipeSecurity::for_current_user()?;
+    let on_everyones = async {
+        match create_instance(OPENSSH_PIPE, &mut security, true) {
+            Ok(listener) => {
+                serve_ssh_on(OPENSSH_PIPE.to_owned(), listener, security, core.clone()).await
+            }
+            // Somebody else has it, and keeps it.
+            Err(_) => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        served = on_own => served,
+        served = on_everyones => served,
+    }
+}
+
+async fn serve_ssh_on(
+    name: String,
+    mut listener: NamedPipeServer,
+    mut security: PipeSecurity,
+    core: Arc<Core>,
+) -> io::Result<()> {
+    loop {
+        if let Err(error) = listener.connect().await {
+            eprintln!("could not accept a connection: {error}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // Each connection uses up one instance of the pipe, so put a fresh one in place for
+        // the next client before serving this one.
+        let stream =
+            std::mem::replace(&mut listener, create_instance(&name, &mut security, false)?);
+        let mut process_id = 0_u32;
+        // SAFETY: the handle is a pipe we own and the out-pointer is a valid `u32`.
+        let found = unsafe {
+            GetNamedPipeClientProcessId(stream.as_raw_handle() as HANDLE, &mut process_id)
+        };
+        let peer = if found != 0 {
+            process::peer(process_id)
+        } else {
+            SshPeer::default()
+        };
+        let core = core.clone();
+        tokio::spawn(async move {
+            // A client that goes away mid-request is not worth reporting.
+            let _ = ssh::connection(stream, core, peer).await;
+        });
+    }
 }
 
 fn create_instance(

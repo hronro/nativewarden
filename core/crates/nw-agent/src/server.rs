@@ -75,11 +75,53 @@ async fn serve_until(
     let _lock = lock(&paths)?;
     // Whoever hosts a core keeps its house: locking it when unused, refreshing it when stale.
     let _housekeeping = AbortOnDrop(tokio::spawn(nw_core::keep_house(core.clone())));
+    // And is its SSH agent, while the settings say so.
+    let _ssh_agent = AbortOnDrop(tokio::spawn(serve_ssh_while_wanted(core.clone())));
     tokio::select! {
         served = platform::serve(core) => served?,
         () = ended => {}
     }
     Ok(())
+}
+
+/// Is the SSH agent for as long as the settings say to be one: it starts listening when the
+/// agent is turned on and stops when it is turned off, without the process being started
+/// again. Runs until the future is dropped.
+async fn serve_ssh_while_wanted(core: Arc<Core>) {
+    let mut changes = core.subscribe();
+    loop {
+        if core.settings().ssh_agent {
+            let turned_off = async {
+                loop {
+                    if changes.changed().await.is_err() {
+                        return false;
+                    }
+                    if !core.settings().ssh_agent {
+                        return true;
+                    }
+                }
+            };
+            tokio::select! {
+                served = platform::serve_ssh(core.clone()) => {
+                    if let Err(error) = served {
+                        eprintln!("the SSH agent could not listen: {error}");
+                    }
+                    // Not tried again until something has changed: a setting, or the
+                    // state of the vault. Trying at once would only fail the same way.
+                    if changes.changed().await.is_err() {
+                        return;
+                    }
+                }
+                turned_off = turned_off => {
+                    if !turned_off {
+                        return;
+                    }
+                }
+            }
+        } else if changes.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 /// Stops a background task when what it belongs to ends, however that comes about.
