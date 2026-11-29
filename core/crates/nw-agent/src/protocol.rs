@@ -9,12 +9,12 @@
 
 use nw_core::{
     Change, Error, ErrorCode, FieldSelector, Item, ItemQuery, ItemSummary, LoginRequest, NewLogin,
-    SavedAttachment, Status, TwoFactorProvider,
+    NewSend, SavedAttachment, SendChange, SendView, Status, TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,6 +100,26 @@ pub enum Request {
         /// Replace a file that is already there.
         overwrite: bool,
     },
+    /// List the account's Sends.
+    Sends,
+    /// Fetch one Send, by its id or its name.
+    GetSend(String),
+    /// Fetch the link a Send is shared by.
+    SendLink(String),
+    /// Create a Send. A file is read by the agent, from the path in the request, so its
+    /// contents never travel over this connection.
+    CreateSend(NewSend),
+    /// Change a Send.
+    EditSend {
+        /// Which Send, by its id or its name.
+        send: String,
+        /// What to change, in order.
+        changes: Vec<SendChange>,
+    },
+    /// Take the password off a Send.
+    RemoveSendPassword(String),
+    /// Delete a Send.
+    DeleteSend(String),
     /// Log out and remove the account's local data.
     Logout,
     /// Shut the agent down.
@@ -124,6 +144,10 @@ pub enum Reply {
     Summary(ItemSummary),
     /// Where an attachment was saved.
     Saved(SavedAttachment),
+    /// The account's Sends.
+    Sends(Vec<SendView>),
+    /// One Send: the one asked for, or the one a change was made to.
+    Send(Box<SendView>),
     /// The request failed.
     Failure(Failure),
 }

@@ -1,11 +1,11 @@
 //! Talking to the person at the terminal: prompts in, readable text out.
 
 use std::{
-    io::{self, BufRead, Write},
+    io::{self, BufRead, Read, Write},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use nw_core::{ErrorCode, ItemSummary, Status, VaultState};
+use nw_core::{ErrorCode, ItemSummary, SendKind, SendView, Status, VaultState};
 
 use crate::Problem;
 
@@ -14,10 +14,16 @@ use crate::Problem;
 /// The prompt and the answer go through the terminal itself, not through standard input and
 /// output, so this works inside `$(...)` and with either stream redirected.
 pub(crate) fn password(prompt: &str) -> Result<String, Problem> {
+    secret(prompt, "the master password")
+}
+
+/// Reads something that is not to be echoed, the same way. `what` says what it is, for when
+/// it cannot be asked for.
+pub(crate) fn secret(prompt: &str, what: &str) -> Result<String, Problem> {
     rpassword::prompt_password(prompt).map_err(|error| Problem {
         code: ErrorCode::InvalidInput,
         message: format!(
-            "cannot ask for the master password because there is no terminal ({error}); \
+            "cannot ask for {what} because there is no terminal ({error}); \
              pass it on standard input with --password-stdin"
         ),
         candidates: Vec::new(),
@@ -26,6 +32,30 @@ pub(crate) fn password(prompt: &str) -> Result<String, Problem> {
 
 /// Reads one line from standard input, for `--password-stdin`.
 pub(crate) fn line_from_stdin() -> Result<String, Problem> {
+    line_from_stdin_as("the master password")
+}
+
+/// Reads all of standard input as text, for a command that is given its text that way.
+pub(crate) fn all_of_stdin() -> Result<String, Problem> {
+    all_of(io::stdin().lock())
+        .map_err(|error| crate::internal(format!("cannot read standard input: {error}")))
+}
+
+fn all_of(mut input: impl Read) -> io::Result<String> {
+    let mut text = String::new();
+    input.read_to_string(&mut text)?;
+    // What a command or an `echo` wrote ends in a line break that is not part of the text.
+    if text.ends_with('\n') {
+        text.pop();
+        if text.ends_with('\r') {
+            text.pop();
+        }
+    }
+    Ok(text)
+}
+
+/// Reads one line from standard input that is to be `what`.
+pub(crate) fn line_from_stdin_as(what: &str) -> Result<String, Problem> {
     let mut line = String::new();
     io::stdin()
         .lock()
@@ -35,8 +65,7 @@ pub(crate) fn line_from_stdin() -> Result<String, Problem> {
     if line.is_empty() {
         return Err(Problem {
             code: ErrorCode::InvalidInput,
-            message: "standard input was empty; expected the master password on its first line"
-                .into(),
+            message: format!("standard input was empty; expected {what} on its first line"),
             candidates: Vec::new(),
         });
     }
@@ -132,6 +161,77 @@ pub(crate) fn describe(item: &ItemSummary) -> String {
     line
 }
 
+/// One line that identifies a Send to a person.
+pub(crate) fn describe_send(send: &SendView) -> String {
+    format!("{}  [{}]", send.name, send.id)
+}
+
+/// Prints a Send for a person to read.
+pub(crate) fn print_send(send: &SendView, now: u64) {
+    println!("Name:      {}", send.name);
+    println!("Id:        {}", send.id);
+    match send.kind {
+        SendKind::Text => {
+            println!("Carries:   text");
+            if let Some(text) = &send.text {
+                println!("Text:      {text}");
+            }
+        }
+        SendKind::File => {
+            let name = send.file_name.as_deref().unwrap_or("without a name");
+            match send.file_size {
+                Some(size) => println!("Carries:   a file, {name} ({size} bytes encrypted)"),
+                None => println!("Carries:   a file, {name}"),
+            }
+        }
+        SendKind::Other => println!("Carries:   something this version does not know"),
+    }
+    if let Some(notes) = &send.notes {
+        println!("Notes:     {notes}");
+    }
+    let times = |count: u64| format!("{count} time{}", if count == 1 { "" } else { "s" });
+    match send.max_access_count {
+        Some(most) => println!("Opened:    {} of {}", send.access_count, times(most)),
+        None => println!("Opened:    {}", times(send.access_count)),
+    }
+    if send.has_password {
+        println!("Password:  asked for");
+    }
+    if !send.emails.is_empty() {
+        println!("Only for:  {}", send.emails.join(", "));
+    }
+    if send.hide_email {
+        println!("Email:     yours is not shown");
+    }
+    if let Some(expiration) = send.expiration_date {
+        println!("Expires:   {}", relative(expiration, now));
+    }
+    println!("Deleted:   {}", relative(send.deletion_date, now));
+    if send.disabled {
+        println!("Switched:  off");
+    }
+}
+
+/// A moment as it stands to now, to the nearest of whatever it is counted in: "in 7 days",
+/// or "2 hours ago". A Send made a moment ago to last a week is deleted in seven days, not
+/// in six and most of a seventh.
+fn relative(unix_time: u64, now: u64) -> String {
+    let nearest = |seconds: u64| {
+        let unit = match seconds {
+            0..=59 => 1,
+            60..=3599 => 60,
+            3600..=86_399 => 3600,
+            _ => 86_400,
+        };
+        duration((seconds + unit / 2) / unit * unit)
+    };
+    if unix_time > now {
+        format!("in {}", nearest(unix_time - now))
+    } else {
+        format!("{} ago", nearest(now - unix_time))
+    }
+}
+
 fn ago(unix_time: u64) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -167,5 +267,30 @@ mod tests {
         assert_eq!(duration(7200), "2 hours");
         assert_eq!(duration(86_400), "1 day");
         assert_eq!(duration(200_000), "2 days");
+    }
+
+    #[test]
+    fn text_on_standard_input_loses_the_line_break_that_ends_it_and_no_other() {
+        let read = |input: &str| all_of(input.as_bytes()).unwrap();
+        assert_eq!(read("hello\n"), "hello");
+        assert_eq!(read("hello\r\n"), "hello");
+        assert_eq!(read("hello"), "hello");
+        assert_eq!(read("two\nlines\n\n"), "two\nlines\n");
+        assert_eq!(read(" spaced \n"), " spaced ");
+        assert_eq!(read(""), "");
+        assert_eq!(read("\n"), "");
+    }
+
+    #[test]
+    fn a_moment_is_told_as_it_stands_to_now() {
+        assert_eq!(relative(1_000 + 7 * 86_400 - 3, 1_000), "in 7 days");
+        assert_eq!(relative(1_000 + 6 * 86_400 + 5, 1_000), "in 6 days");
+        assert_eq!(relative(1_000 + 36 * 3_600, 1_000), "in 2 days");
+        assert_eq!(relative(1_000 + 86_399, 1_000), "in 1 day");
+        assert_eq!(relative(1_000 + 3_599, 1_000), "in 1 hour");
+        assert_eq!(relative(1_000 + 80, 1_000), "in 1 minute");
+        assert_eq!(relative(1_000 + 59, 1_000), "in 59 seconds");
+        assert_eq!(relative(1_000, 1_000 + 7_200), "2 hours ago");
+        assert_eq!(relative(1_000, 1_000), "0 seconds ago");
     }
 }

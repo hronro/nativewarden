@@ -5,6 +5,7 @@
 //! answer. All vault logic stays in the core; this crate parses arguments, prompts, and formats.
 
 mod agent;
+mod send;
 mod terminal;
 
 use std::process::ExitCode;
@@ -262,6 +263,15 @@ enum Command {
         #[command(flatten)]
         generator: GeneratorOptions,
     },
+    /// Share a text or a file by a link, and manage what you have shared
+    ///
+    /// A Send is opened by whoever has its link, without an account. It is encrypted on this
+    /// machine with a key that is in the link and nowhere on the server, and the server
+    /// deletes it on the day you say, a week from now unless you say otherwise.
+    Send {
+        #[command(subcommand)]
+        action: send::Action,
+    },
     /// Run the agent in the foreground, or stop the running one
     ///
     /// The agent holds the unlocked vault between commands. It is started in the background
@@ -402,7 +412,8 @@ fn main() -> ExitCode {
                 eprintln!("  {}", terminal::describe(candidate));
             }
             match problem.code {
-                ErrorCode::Ambiguous => {
+                // Items that share a name are listed, and can be told apart in these ways.
+                ErrorCode::Ambiguous if !problem.candidates.is_empty() => {
                     eprintln!("Use an id, or narrow it down with --username or --folder.")
                 }
                 ErrorCode::NotLoggedIn => eprintln!("Log in with `{NAME} login`."),
@@ -562,6 +573,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             println!("{}", generator.generate()?);
             Ok(ExitCode::SUCCESS)
         }
+        Command::Send { action } => send::run(action, prompting),
         Command::Add {
             name,
             username,

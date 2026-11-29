@@ -187,6 +187,13 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
             )
             .await
             .map(Reply::Saved),
+        Request::Sends => core.sends().map(Reply::Sends),
+        Request::GetSend(which) => core.get_send(&which).map(one_send),
+        Request::SendLink(which) => core.send_link(&which).map(Reply::Value),
+        Request::CreateSend(new) => core.create_send(new).await.map(one_send),
+        Request::EditSend { send, changes } => core.edit_send(&send, changes).await.map(one_send),
+        Request::RemoveSendPassword(which) => core.remove_send_password(&which).await.map(one_send),
+        Request::DeleteSend(which) => core.delete_send(&which).await.map(one_send),
         Request::Logout => core.logout().map(|()| Reply::Done),
         Request::Stop => {
             stop.notify_one();
@@ -194,6 +201,10 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
         }
     };
     result.unwrap_or_else(|error| Failure::from(error).into())
+}
+
+fn one_send(send: nw_core::SendView) -> Reply {
+    Reply::Send(Box::new(send))
 }
 
 async fn send<T: serde::Serialize>(

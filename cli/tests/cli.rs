@@ -1892,3 +1892,1133 @@ async fn this_client_reads_and_changes_what_the_official_client_writes() {
         "changed@example.com\n"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// Sends
+// ---------------------------------------------------------------------------------------------
+
+/// The one line a command printed, which for the commands that make a Send is its link.
+#[track_caller]
+fn one_line(run: &Run) -> &str {
+    let line = run.stdout.strip_suffix('\n').expect("a line");
+    assert!(!line.contains('\n'), "more than one line: {}", run.stdout);
+    line
+}
+
+fn seconds_since_the_epoch() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// One of Bitwarden's test accounts the way it would be found on this machine after logging
+/// in and syncing, written into a profile by hand, with a server that is not there. The
+/// Sends in it are given an id to go by in a link, which the vectors leave out.
+fn profile_of(vector: &Value) -> Profile {
+    let account = &vector["account"];
+    let user_key = vector["unlockMethods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|method| method.get("masterPasswordUnlock"))
+        .map(|method| &method["master_password_unlock"]["masterKeyWrappedUserKey"])
+        .expect("a user key wrapped with the master key");
+    let state = &account["accountCryptographicState"];
+    let private_key = state["V1"]["private_key"]
+        .as_str()
+        .or_else(|| state["V2"]["private_key"].as_str())
+        .expect("a private key");
+    let kdf = match account["kdf"].get("pBKDF2") {
+        Some(pbkdf2) => serde_json::json!({
+            "kind": "pbkdf2", "iterations": pbkdf2["iterations"],
+        }),
+        None => {
+            let argon2id = &account["kdf"]["argon2id"];
+            serde_json::json!({
+                "kind": "argon2id", "iterations": argon2id["iterations"],
+                "memory_mib": argon2id["memory"], "parallelism": argon2id["parallelism"],
+            })
+        }
+    };
+    let encrypted = |things: &Value| -> Vec<Value> {
+        things
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|thing| thing["encrypted"].clone())
+            .collect()
+    };
+    let mut sends = encrypted(&vector["vault"]["sends"]);
+    for send in &mut sends {
+        send["accessId"] = serde_json::json!("the-access-id");
+    }
+
+    let now = seconds_since_the_epoch();
+    let stored_account = serde_json::json!({
+        "server": {
+            "base": "http://127.0.0.1:9",
+            "api": "http://127.0.0.1:9/api",
+            "identity": "http://127.0.0.1:9/identity",
+        },
+        "email": account["email"],
+        "kdf": kdf,
+        "protected_user_key": user_key,
+        "protected_private_key": private_key,
+        "refresh_token": null,
+        "access_token": "not a token",
+        "access_token_expires_at": now + 86_400,
+    });
+    let stored_vault = serde_json::json!({
+        "synced_at": now,
+        "data": {
+            "profile": {
+                "id": account["userId"],
+                "email": account["email"],
+                "key": user_key,
+                "privateKey": private_key,
+                "organizations": [],
+            },
+            "folders": encrypted(&vector["vault"]["folders"]),
+            "ciphers": [],
+            "sends": sends,
+        },
+    });
+    let profile = Profile::new();
+    for (name, contents) in [
+        ("account.json", stored_account),
+        ("vault.json", stored_vault),
+    ] {
+        std::fs::write(profile.dir.path().join(name), contents.to_string()).unwrap();
+    }
+    profile
+        .nw_with_input(
+            &["unlock", "--password-stdin"],
+            &format!("{}\n", account["password"].as_str().unwrap()),
+        )
+        .ok();
+    profile
+}
+
+/// The Sends in Bitwarden's own test accounts, read by the real program from what a sync
+/// leaves on disk. Nothing here needs a server: the account on the classic encryption and
+/// the one on the newer are both read, and what would change a Send is either refused at
+/// once or gets as far as the server that is not there.
+#[test]
+fn the_sends_of_bitwardens_test_accounts_are_read_without_a_server() {
+    for (vector, newer) in [
+        (
+            include_str!(
+                "../../core/crates/nw-core/tests/vectors/bitwarden/users/v1-pbkdf2-password.json"
+            ),
+            false,
+        ),
+        (
+            include_str!(
+                "../../core/crates/nw-core/tests/vectors/bitwarden/users/v2-argon2id-blob.json"
+            ),
+            true,
+        ),
+    ] {
+        let vector: Value = serde_json::from_str(vector).unwrap();
+        let expected = &vector["vault"]["sends"][0]["decrypted"];
+        let id = expected["id"].as_str().unwrap();
+        let profile = profile_of(&vector);
+
+        assert_eq!(
+            profile.nw(&["send", "list"]).ok().stdout,
+            format!("Test Send\ttext\t{id}\n")
+        );
+        let listed = profile.nw(&["send", "list", "--json"]).ok().json();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["id"], *id);
+
+        // By name, by name in another case, and by id.
+        for which in ["Test Send", "test send", id] {
+            let shown = profile.nw(&["send", "show", which, "--json"]).ok().json();
+            assert_eq!(shown["id"], expected["id"], "{which}");
+            assert_eq!(shown["name"], expected["name"], "{which}");
+            assert_eq!(shown["notes"], expected["notes"], "{which}");
+            assert_eq!(shown["type"], "text", "{which}");
+            assert_eq!(shown["text"], expected["text"]["text"], "{which}");
+            assert_eq!(shown["text_hidden"], false, "{which}");
+            assert_eq!(shown["has_password"], false, "{which}");
+            assert_eq!(shown["access_count"], 0, "{which}");
+            // 2034-06-15T12:30:00Z.
+            assert_eq!(shown["deletion_date"], 2_033_987_400_u64, "{which}");
+        }
+        let shown = profile.nw(&["send", "show", "Test Send"]).ok().stdout;
+        for line in [
+            "Name:      Test Send\n",
+            "Carries:   text\n",
+            "Text:      This is a test send\n",
+            "Notes:     Send notes\n",
+            "Opened:    0 times\n",
+            "Deleted:   in ",
+        ] {
+            assert!(shown.contains(line), "{line:?} is not in:\n{shown}");
+        }
+
+        // The link ends in the secret Bitwarden's code says this Send has, and it is all
+        // that is printed.
+        assert_eq!(
+            profile.nw(&["send", "link", "Test Send"]).ok().stdout,
+            format!(
+                "http://127.0.0.1:9/#/send/the-access-id/{}\n",
+                expected["key"].as_str().unwrap()
+            )
+        );
+
+        profile.nw(&["send", "show", "Test"]).failed_with(3);
+        profile.nw(&["send", "link", "No such Send"]).failed_with(3);
+        let nothing = profile.nw(&["send", "edit", "Test Send"]).failed_with(2);
+        assert!(
+            nothing.stderr.contains("nothing to change"),
+            "{}",
+            nothing.stderr
+        );
+
+        // An account on the newer encryption is read and not written, and that is said
+        // before any server is asked. For the other, the server is the first to be missed.
+        for change in [
+            &["send", "text", "New", "some text"][..],
+            &["send", "edit", "Test Send", "--name", "Renamed"],
+        ] {
+            let refused = profile.nw(change);
+            if newer {
+                let refused = refused.failed_with(1);
+                assert!(
+                    refused.stderr.contains("newer encryption"),
+                    "{change:?}: {}",
+                    refused.stderr
+                );
+            } else {
+                refused.failed_with(8);
+            }
+        }
+        // Deleting a Send, or taking its password off, writes nothing in any encryption.
+        profile.nw(&["send", "rm", "Test Send"]).failed_with(8);
+        profile
+            .nw(&["send", "password", "Test Send", "--remove"])
+            .failed_with(8);
+    }
+}
+
+#[test]
+fn a_send_that_cannot_be_made_is_a_usage_error() {
+    let profile = Profile::new();
+    // More days than a server keeps a Send, and none.
+    for days in ["0", "32", "soon"] {
+        let run = profile.nw(&["send", "text", "Name", "text", "--days", days]);
+        assert_eq!(run.code, 2, "{days}: {}", run.stderr);
+        assert_eq!(run.stdout, "");
+    }
+    let run = profile.nw(&["send", "text", "Name", "text", "--max-opens", "0"]);
+    assert_eq!(run.code, 2, "{}", run.stderr);
+    // To expire after it has been deleted.
+    let refused = profile
+        .nw(&[
+            "send",
+            "text",
+            "Name",
+            "text",
+            "--days",
+            "2",
+            "--expire-days",
+            "3",
+        ])
+        .failed_with(2);
+    assert!(
+        refused.stderr.contains("cannot expire after"),
+        "{}",
+        refused.stderr
+    );
+    // Standard input cannot be both the text and the password, and with nobody to ask, a
+    // password has to come from there.
+    let refused = profile
+        .nw_with_input(
+            &["--no-prompt", "send", "text", "Name", "--password-stdin"],
+            "secret\n",
+        )
+        .failed_with(2);
+    assert!(
+        refused.stderr.contains("carries the password"),
+        "{}",
+        refused.stderr
+    );
+    let refused = profile
+        .nw(&["send", "text", "Name", "text", "--password"])
+        .failed_with(2);
+    assert!(
+        refused.stderr.contains("--password-stdin"),
+        "{}",
+        refused.stderr
+    );
+    // None of that started an agent, let alone asked a server anything.
+    assert!(!profile.dir.path().join("account.json").exists());
+}
+
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn sends_from_the_command_line() {
+    let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
+    let profile = Profile::new();
+    profile.login(&account).ok();
+    assert_eq!(profile.nw(&["send", "list"]).ok().stdout, "");
+    assert_eq!(
+        profile.nw(&["send", "list", "--json"]).ok().json(),
+        serde_json::json!([])
+    );
+
+    // Text given as an argument. What comes back is the link, and only the link.
+    let made = profile
+        .nw(&[
+            "send",
+            "text",
+            "Wifi",
+            "the password is hunter2",
+            "--notes",
+            "for the guests",
+            "--max-opens",
+            "3",
+        ])
+        .ok();
+    let link = one_line(&made).to_owned();
+    let (address, secret) = link.rsplit_once('/').expect("a link");
+    assert!(
+        address.starts_with(&format!("{}/#/send/", account.server)),
+        "{link}"
+    );
+    // Sixteen bytes, written in the alphabet that is safe in an address.
+    assert_eq!(secret.len(), 22, "{link}");
+    assert!(
+        secret
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+        "{link}"
+    );
+
+    let listing = profile.nw(&["send", "list"]).ok().stdout;
+    let fields: Vec<&str> = listing.trim_end().split('\t').collect();
+    assert_eq!(fields[..2], ["Wifi", "text"], "{listing}");
+    let id = fields[2].to_owned();
+
+    let before = seconds_since_the_epoch();
+    let shown = profile.nw(&["send", "show", "Wifi", "--json"]).ok().json();
+    assert_eq!(shown["id"], *id);
+    assert_eq!(shown["name"], "Wifi");
+    assert_eq!(shown["type"], "text");
+    assert_eq!(shown["text"], "the password is hunter2");
+    assert_eq!(shown["text_hidden"], false);
+    assert_eq!(shown["notes"], "for the guests");
+    assert_eq!(shown["access_count"], 0);
+    assert_eq!(shown["max_access_count"], 3);
+    assert_eq!(shown["has_password"], false);
+    assert_eq!(shown["disabled"], false);
+    assert_eq!(shown["hide_email"], false);
+    assert_eq!(shown["expiration_date"], Value::Null);
+    // A week from when it was made, give or take the time this test took.
+    let deletion = shown["deletion_date"].as_u64().unwrap();
+    assert!(
+        deletion.abs_diff(before + 7 * 86_400) < 300,
+        "deleted at {deletion}, now is {before}"
+    );
+    assert!(link.contains(shown["access_id"].as_str().unwrap()));
+
+    let shown = profile.nw(&["send", "show", &id]).ok().stdout;
+    for line in [
+        "Name:      Wifi\n",
+        "Carries:   text\n",
+        "Text:      the password is hunter2\n",
+        "Notes:     for the guests\n",
+        "Opened:    0 of 3 times\n",
+        "Deleted:   in 7 days\n",
+    ] {
+        assert!(shown.contains(line), "{line:?} is not in:\n{shown}");
+    }
+    // The link is the same whenever it is asked for, by name or by id.
+    for which in ["Wifi", "wifi", id.as_str()] {
+        assert_eq!(
+            profile.nw(&["send", "link", which]).ok().stdout,
+            format!("{link}\n")
+        );
+    }
+
+    // Text on standard input, to the last line break but not including it.
+    let piped = profile
+        .nw_with_input(
+            &[
+                "--no-prompt",
+                "send",
+                "text",
+                "From a pipe",
+                "--hidden",
+                "--days",
+                "1",
+                "--expire-days",
+                "1",
+                "--hide-email",
+                "--disabled",
+            ],
+            "line one\nline two\n",
+        )
+        .ok();
+    let other_link = one_line(&piped).to_owned();
+    assert_ne!(
+        other_link.rsplit_once('/').unwrap().1,
+        secret,
+        "every Send has a secret of its own"
+    );
+    let shown = profile
+        .nw(&["send", "show", "From a pipe", "--json"])
+        .ok()
+        .json();
+    assert_eq!(shown["text"], "line one\nline two");
+    assert_eq!(shown["text_hidden"], true);
+    assert_eq!(shown["hide_email"], true);
+    assert_eq!(shown["disabled"], true);
+    let (deletion, expiration) = (
+        shown["deletion_date"].as_u64().unwrap(),
+        shown["expiration_date"].as_u64().unwrap(),
+    );
+    assert!(deletion.abs_diff(before + 86_400) < 300);
+    assert!(expiration <= deletion && expiration.abs_diff(deletion) < 300);
+    // With nothing on standard input there is nothing to send.
+    profile.nw(&["send", "text", "Nothing"]).failed_with(2);
+
+    // A change changes what it names.
+    let changed = profile
+        .nw(&[
+            "send",
+            "edit",
+            "Wifi",
+            "--name",
+            "Guest wifi",
+            "--text",
+            "the password is now hunter3",
+            "--hidden",
+            "--no-notes",
+            "--no-max-opens",
+            "--days",
+            "3",
+            "--expire-days",
+            "2",
+            "--hide-email",
+            "--disable",
+        ])
+        .ok();
+    assert_eq!(changed.stdout, format!("Changed Guest wifi  [{id}]\n"));
+    let shown = profile.nw(&["send", "show", &id, "--json"]).ok().json();
+    assert_eq!(shown["name"], "Guest wifi");
+    assert_eq!(shown["text"], "the password is now hunter3");
+    assert_eq!(shown["text_hidden"], true);
+    assert_eq!(shown["notes"], Value::Null);
+    assert_eq!(shown["max_access_count"], Value::Null);
+    assert_eq!(shown["hide_email"], true);
+    assert_eq!(shown["disabled"], true);
+    assert!(
+        shown["deletion_date"]
+            .as_u64()
+            .unwrap()
+            .abs_diff(before + 3 * 86_400)
+            < 300
+    );
+    assert!(
+        shown["expiration_date"]
+            .as_u64()
+            .unwrap()
+            .abs_diff(before + 2 * 86_400)
+            < 300
+    );
+    // The Send is the same Send: its link has not changed.
+    assert_eq!(
+        profile.nw(&["send", "link", &id]).ok().stdout,
+        format!("{link}\n")
+    );
+    profile
+        .nw(&[
+            "send",
+            "edit",
+            &id,
+            "--enable",
+            "--show-email",
+            "--no-expiry",
+            "--no-hidden",
+        ])
+        .ok();
+    profile
+        .nw_with_input(
+            &["--no-prompt", "send", "edit", &id, "--text-stdin"],
+            "from a pipe\n",
+        )
+        .ok();
+    let shown = profile.nw(&["send", "show", &id, "--json"]).ok().json();
+    assert_eq!(shown["text"], "from a pipe");
+    assert_eq!(shown["text_hidden"], false);
+    assert_eq!(shown["disabled"], false);
+    assert_eq!(shown["hide_email"], false);
+    assert_eq!(shown["expiration_date"], Value::Null);
+    // To expire after it is deleted is refused, whichever of the two is moved.
+    profile
+        .nw(&["send", "edit", &id, "--expire-days", "5"])
+        .failed_with(2);
+    profile.nw(&["send", "edit", &id]).failed_with(2);
+
+    // A password, which is never an argument. A Send that has one is not given another.
+    let set = profile
+        .nw_with_input(
+            &["--no-prompt", "send", "password", &id, "--password-stdin"],
+            "open sesame\n",
+        )
+        .ok();
+    assert_eq!(set.stdout, format!("Password set on Guest wifi  [{id}]\n"));
+    let shown = profile.nw(&["send", "show", &id, "--json"]).ok().json();
+    assert_eq!(shown["has_password"], true);
+    assert!(
+        profile
+            .nw(&["send", "show", &id])
+            .ok()
+            .stdout
+            .contains("Password:  asked for\n")
+    );
+    let refused = profile
+        .nw_with_input(
+            &["--no-prompt", "send", "password", &id, "--password-stdin"],
+            "another\n",
+        )
+        .failed_with(2);
+    assert!(
+        refused.stderr.contains("already has a password"),
+        "{}",
+        refused.stderr
+    );
+    // It keeps the one it has through a change to something else.
+    profile
+        .nw(&["send", "edit", &id, "--notes", "still protected"])
+        .ok();
+    let shown = profile.nw(&["send", "show", &id, "--json"]).ok().json();
+    assert_eq!(shown["has_password"], true);
+    assert_eq!(shown["notes"], "still protected");
+    let removed = profile.nw(&["send", "password", &id, "--remove"]).ok();
+    assert_eq!(
+        removed.stdout,
+        format!("Password taken off Guest wifi  [{id}]\n")
+    );
+    let shown = profile.nw(&["send", "show", &id, "--json"]).ok().json();
+    assert_eq!(shown["has_password"], false);
+    // With nobody to ask, a password can only come from standard input.
+    let unasked = profile.nw(&["send", "password", &id]).failed_with(2);
+    assert!(
+        unasked.stderr.contains("--password-stdin"),
+        "{}",
+        unasked.stderr
+    );
+    // A Send can be made with one from the start.
+    let protected = profile
+        .nw_with_input(
+            &[
+                "--no-prompt",
+                "send",
+                "text",
+                "Protected",
+                "some text",
+                "--password-stdin",
+            ],
+            "open sesame\n",
+        )
+        .ok();
+    one_line(&protected);
+    assert_eq!(
+        profile
+            .nw(&["send", "show", "Protected", "--json"])
+            .ok()
+            .json()["has_password"],
+        true
+    );
+
+    // Lookups that do not come to exactly one Send print nothing and say why.
+    profile.nw(&["send", "show", "Guest"]).failed_with(3);
+    profile
+        .nw(&["send", "text", "From a pipe", "a second one"])
+        .ok();
+    let twice = profile.nw(&["send", "link", "From a pipe"]).failed_with(4);
+    assert!(
+        twice.stderr.contains("2 Sends are named \"From a pipe\""),
+        "{}",
+        twice.stderr
+    );
+    assert!(!twice.stderr.contains("--username"), "{}", twice.stderr);
+    profile.nw(&["send", "rm", "From a pipe"]).failed_with(4);
+
+    // Deleting one takes it away, and nothing else.
+    let deleted = profile.nw(&["send", "rm", "Guest wifi"]).ok();
+    assert_eq!(deleted.stdout, format!("Deleted Guest wifi  [{id}]\n"));
+    profile.nw(&["send", "show", &id]).failed_with(3);
+    profile.nw(&["send", "link", &id]).failed_with(3);
+    let left = profile.nw(&["send", "list"]).ok().stdout;
+    assert_eq!(left.lines().count(), 3, "{left}");
+    assert!(!left.contains("Guest wifi"));
+
+    // Sends are read from the vault as it was downloaded, like the items: another
+    // installation sees them after a sync, and a locked one shows none.
+    let elsewhere = Profile::new();
+    elsewhere.login(&account).ok();
+    assert_eq!(elsewhere.nw(&["send", "list"]).ok().stdout, left);
+    assert_eq!(
+        elsewhere.nw(&["send", "link", "Protected"]).ok().stdout,
+        protected.stdout
+    );
+    elsewhere.nw(&["send", "rm", "Protected"]).ok();
+    assert!(
+        profile
+            .nw(&["send", "list"])
+            .ok()
+            .stdout
+            .contains("Protected")
+    );
+    profile.nw(&["sync"]).ok();
+    assert!(
+        !profile
+            .nw(&["send", "list"])
+            .ok()
+            .stdout
+            .contains("Protected")
+    );
+    profile.nw(&["lock"]).ok();
+    profile.nw(&["send", "list"]).failed_with(5);
+    profile.nw(&["send", "link", "From a pipe"]).failed_with(5);
+}
+
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn a_file_is_sent_from_the_command_line() {
+    let account = TestAccount::register(&server(), TestKdf::Argon2id).await;
+    let profile = Profile::new();
+    profile.login(&account).ok();
+
+    // A file of every byte there is, some of them more than once, named with a space.
+    let directory = tempfile::tempdir().unwrap();
+    let contents: Vec<u8> = (0..100_000_u32).map(|n| (n * 7 + n / 251) as u8).collect();
+    std::fs::write(directory.path().join("holiday photo.bin"), &contents).unwrap();
+
+    // Named the way a shell would name it, relative to where the command runs.
+    let made = Run::from(
+        profile
+            .command(&["--no-prompt", "send", "file", "holiday photo.bin"])
+            .current_dir(directory.path())
+            .output()
+            .expect("run nw"),
+    )
+    .ok();
+    let link = one_line(&made).to_owned();
+    assert!(link.starts_with(&format!("{}/#/send/", account.server)));
+
+    let shown = profile
+        .nw(&["send", "show", "holiday photo.bin", "--json"])
+        .ok()
+        .json();
+    assert_eq!(shown["type"], "file");
+    assert_eq!(shown["file_name"], "holiday photo.bin");
+    assert_eq!(shown["text"], Value::Null);
+    // What the server holds is the file encrypted: padded to whole blocks, with the type,
+    // the IV and the authentication code in front.
+    let encrypted_size = (contents.len() as u64 / 16 + 1) * 16 + 1 + 16 + 32;
+    assert_eq!(shown["file_size"], encrypted_size);
+    let shown = profile
+        .nw(&["send", "show", "holiday photo.bin"])
+        .ok()
+        .stdout;
+    assert!(
+        shown.contains(&format!(
+            "Carries:   a file, holiday photo.bin ({encrypted_size} bytes encrypted)\n"
+        )),
+        "{shown}"
+    );
+    assert_eq!(
+        profile.nw(&["send", "list"]).ok().stdout.split('\t').nth(1),
+        Some("file")
+    );
+
+    // Under a name of its own, with everything else a Send can have.
+    let path = directory.path().join("holiday photo.bin");
+    let path = path.to_str().unwrap();
+    let named = profile
+        .nw_with_input(
+            &[
+                "--no-prompt",
+                "send",
+                "file",
+                path,
+                "--name",
+                "Photos",
+                "--notes",
+                "from the trip",
+                "--max-opens",
+                "2",
+                "--days",
+                "31",
+                "--password-stdin",
+            ],
+            "open sesame\n",
+        )
+        .ok();
+    assert_ne!(one_line(&named), link);
+    let shown = profile
+        .nw(&["send", "show", "Photos", "--json"])
+        .ok()
+        .json();
+    assert_eq!(shown["file_name"], "holiday photo.bin");
+    assert_eq!(shown["notes"], "from the trip");
+    assert_eq!(shown["max_access_count"], 2);
+    assert_eq!(shown["has_password"], true);
+
+    // A file's name and notes can be changed, and the file cannot be made into text.
+    profile
+        .nw(&["send", "edit", "Photos", "--name", "Pictures", "--no-notes"])
+        .ok();
+    let shown = profile
+        .nw(&["send", "show", "Pictures", "--json"])
+        .ok()
+        .json();
+    assert_eq!(shown["file_name"], "holiday photo.bin");
+    assert_eq!(shown["file_size"], encrypted_size);
+    assert_eq!(shown["notes"], Value::Null);
+    assert_eq!(shown["has_password"], true);
+    profile
+        .nw(&["send", "edit", "Pictures", "--text", "words"])
+        .failed_with(2);
+
+    // What is not one file is not sent, and nothing is left behind for it.
+    let missing = directory.path().join("missing.bin");
+    for (not_a_file, why) in [
+        (missing.to_str().unwrap(), "no such file"),
+        (directory.path().to_str().unwrap(), "only a single file"),
+    ] {
+        let refused = profile.nw(&["send", "file", not_a_file]).failed_with(2);
+        assert!(refused.stderr.contains(why), "{}", refused.stderr);
+    }
+    // An empty file is a file.
+    std::fs::write(directory.path().join("empty"), b"").unwrap();
+    let empty = directory.path().join("empty");
+    profile.nw(&["send", "file", empty.to_str().unwrap()]).ok();
+    assert_eq!(
+        profile.nw(&["send", "show", "empty", "--json"]).ok().json()["file_size"],
+        16 + 1 + 16 + 32
+    );
+    assert_eq!(profile.nw(&["send", "list"]).ok().stdout.lines().count(), 3);
+
+    profile.nw(&["send", "rm", "Pictures"]).ok();
+    profile.nw(&["send", "rm", "empty"]).ok();
+    assert_eq!(profile.nw(&["send", "list"]).ok().stdout.lines().count(), 1);
+}
+
+impl Official {
+    /// A link to a Send on the test server, as the official client has to be given it: by
+    /// way of the front it reaches the server through.
+    fn reachable(&self, link: &str, account: &TestAccount) -> String {
+        link.replacen(&account.server, self.front.url().trim_end_matches('/'), 1)
+    }
+
+    /// Opens a Send the way someone who was given its link would, and returns what the
+    /// command printed or why it failed.
+    ///
+    /// Whoever opens a Send is nobody in particular, so this is the official client with no
+    /// account and a state of its own each time. That matters: once it has opened a Send it
+    /// keeps what the server gave it for doing so, and for a while it would open the same
+    /// Send again without being asked for a password at all.
+    fn receive(&self, link: &str, more: &[&str]) -> Result<String, String> {
+        let state = tempfile::tempdir().expect("temporary directory");
+        let run = |args: &[&str]| {
+            let mut command = self.command(args);
+            command
+                .env("BITWARDENCLI_APPDATA_DIR", state.path())
+                .env_remove("BW_SESSION");
+            let output = command.output().expect("run bw");
+            if output.status.success() {
+                Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).into_owned())
+            }
+        };
+        // It only opens Sends on the server it was told is its own.
+        run(&["config", "server", self.front.url()]).expect("point bw at the test server");
+        let mut args = vec!["send", "receive", link];
+        args.extend_from_slice(more);
+        run(&args)
+    }
+
+    /// What the official client says a Send that carries a file has in it, short of the
+    /// file: it will not fetch a file from an address that is not HTTPS, and the test
+    /// server names its own plain one. The file itself is fetched by the test kit instead.
+    fn receive_description(&self, link: &str, password: &str) -> Result<Value, String> {
+        self.receive(link, &["--password", password, "--obj"])
+            .map(|described| serde_json::from_str(&described).expect("JSON from bw"))
+    }
+
+    /// The owner's view of the Send with exactly this name, after a sync.
+    #[track_caller]
+    fn send(&self, name: &str) -> Value {
+        self.run(&["sync"]);
+        let sends = self.json(&["send", "list"]);
+        let mut matching = sends
+            .as_array()
+            .expect("a list of Sends")
+            .iter()
+            .filter(|send| send["name"] == name);
+        match (matching.next(), matching.next()) {
+            (Some(send), None) => send.clone(),
+            (None, _) => panic!("the official client sees no Send named {name:?}"),
+            _ => panic!("the official client sees more than one Send named {name:?}"),
+        }
+    }
+}
+
+/// What comes after the last but one `/` of a link: the id a Send goes by, and its secret.
+fn end_of(link: &str) -> &str {
+    let (address, secret) = link.trim_end().rsplit_once('/').expect("a link");
+    let (_, access_id) = address.rsplit_once('/').expect("a link");
+    &link.trim_end()[link.trim_end().len() - access_id.len() - 1 - secret.len()..]
+}
+
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn the_official_client_opens_what_this_one_sends() {
+    let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
+    let Some(official) = Official::log_in(&account) else {
+        return;
+    };
+    let profile = Profile::new();
+    profile.login(&account).ok();
+
+    // Text, opened by its link alone.
+    let text = "pässwörd ☕ and a second line\nfor good measure";
+    let link = profile
+        .nw(&[
+            "send",
+            "text",
+            "Words",
+            text,
+            "--notes",
+            "mine",
+            "--max-opens",
+            "5",
+        ])
+        .ok()
+        .stdout;
+    let theirs = official.reachable(link.trim_end(), &account);
+    assert_eq!(
+        official.receive(&theirs, &[]).expect("receive").trim_end(),
+        text
+    );
+    // The secret is the whole of it: with another, the Send does not open as text.
+    let (address, secret) = theirs.rsplit_once('/').unwrap();
+    let mut other: Vec<char> = secret.chars().collect();
+    other[3] = if other[3] == 'A' { 'B' } else { 'A' };
+    let wrong = format!("{address}/{}", other.into_iter().collect::<String>());
+    assert_ne!(
+        official.receive(&wrong, &[]).unwrap_or_default().trim_end(),
+        text
+    );
+
+    // The owner's view in the official client: the same name, notes and text, and the
+    // same link, which it makes from the same secret.
+    let seen = official.send("Words");
+    assert_eq!(seen["text"]["text"], text);
+    assert_eq!(seen["notes"], "mine");
+    assert_eq!(seen["maxAccessCount"], 5);
+    assert_eq!(seen["passwordSet"], false);
+    assert_eq!(
+        end_of(seen["accessUrl"].as_str().unwrap()),
+        end_of(&link),
+        "the official client's link to the same Send"
+    );
+    // And it has counted the times it was opened, which this client shows after a sync.
+    profile.nw(&["sync"]).ok();
+    let opened = profile.nw(&["send", "show", "Words", "--json"]).ok().json()["access_count"]
+        .as_u64()
+        .unwrap();
+    assert!(opened >= 1, "opened {opened} times");
+
+    // With a password: the right one opens it, a wrong one and none do not.
+    let link = profile
+        .nw_with_input(
+            &[
+                "--no-prompt",
+                "send",
+                "text",
+                "Locked",
+                "behind a password",
+                "--password-stdin",
+            ],
+            "open sesame ✓\n",
+        )
+        .ok()
+        .stdout;
+    let theirs = official.reachable(link.trim_end(), &account);
+    assert_eq!(
+        official
+            .receive(&theirs, &["--password", "open sesame ✓"])
+            .expect("receive with the password")
+            .trim_end(),
+        "behind a password"
+    );
+    assert!(
+        official
+            .receive(&theirs, &["--password", "open sesame"])
+            .is_err()
+    );
+    assert!(official.receive(&theirs, &[]).is_err());
+    assert_eq!(official.send("Locked")["passwordSet"], true);
+    // Taken off, the link alone opens it. Given again later, it is asked for again.
+    profile.nw(&["send", "password", "Locked", "--remove"]).ok();
+    assert_eq!(
+        official.receive(&theirs, &[]).expect("receive").trim_end(),
+        "behind a password"
+    );
+    profile
+        .nw_with_input(
+            &[
+                "--no-prompt",
+                "send",
+                "password",
+                "Locked",
+                "--password-stdin",
+            ],
+            "another\n",
+        )
+        .ok();
+    assert!(official.receive(&theirs, &[]).is_err());
+    assert_eq!(
+        official
+            .receive(&theirs, &["--password", "another"])
+            .expect("receive with the new password")
+            .trim_end(),
+        "behind a password"
+    );
+
+    // A change made here is what is opened afterwards, and a Send that is switched off,
+    // or deleted, is not opened at all.
+    profile
+        .nw(&["send", "edit", "Words", "--text", "changed"])
+        .ok();
+    let theirs = official.reachable(
+        profile
+            .nw(&["send", "link", "Words"])
+            .ok()
+            .stdout
+            .trim_end(),
+        &account,
+    );
+    assert_eq!(
+        official.receive(&theirs, &[]).expect("receive").trim_end(),
+        "changed"
+    );
+    profile.nw(&["send", "edit", "Words", "--disable"]).ok();
+    assert!(official.receive(&theirs, &[]).is_err());
+    profile.nw(&["send", "edit", "Words", "--enable"]).ok();
+    assert!(official.receive(&theirs, &[]).is_ok());
+    profile.nw(&["send", "rm", "Words"]).ok();
+    assert!(official.receive(&theirs, &[]).is_err());
+
+    // A file, byte for byte, under the name it was sent with.
+    let directory = tempfile::tempdir().unwrap();
+    let contents: Vec<u8> = (0..70_001_u32).map(|n| (n * 13 + n / 97) as u8).collect();
+    let path = directory.path().join("report 2026.pdf");
+    std::fs::write(&path, &contents).unwrap();
+    let link = profile
+        .nw_with_input(
+            &[
+                "--no-prompt",
+                "send",
+                "file",
+                path.to_str().unwrap(),
+                "--password-stdin",
+            ],
+            "for the file\n",
+        )
+        .ok()
+        .stdout;
+    let theirs = official.reachable(link.trim_end(), &account);
+    let seen = official.send("report 2026.pdf");
+    assert_eq!(seen["file"]["fileName"], "report 2026.pdf");
+    assert_eq!(end_of(seen["accessUrl"].as_str().unwrap()), end_of(&link));
+    // The official client is let in by the password and reads the file's name with the
+    // secret in the link.
+    let described = official
+        .receive_description(&theirs, "for the file")
+        .expect("open the Send");
+    assert_eq!(described["file"]["fileName"], "report 2026.pdf");
+    assert!(
+        official
+            .receive_description(&theirs, "not for the file")
+            .is_err()
+    );
+    // And what is fetched with that link is the file.
+    let received = nw_testkit::receive_send(&account.server, &link, Some("for the file"))
+        .await
+        .expect("receive the file");
+    let (name, bytes) = received.file.expect("a file");
+    assert_eq!(name, "report 2026.pdf");
+    assert!(bytes == contents, "the file arrived changed");
+}
+
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn this_client_reads_and_changes_what_the_official_client_sends() {
+    let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
+    let Some(official) = Official::log_in(&account) else {
+        return;
+    };
+    let profile = Profile::new();
+    profile.login(&account).ok();
+
+    // A text Send and a file Send made by the official client, one with a password.
+    let text = "sent by the official client ☕";
+    let their_text = official.json(&[
+        "send",
+        "--name",
+        "From bw",
+        "--notes",
+        "their notes",
+        "--maxAccessCount",
+        "4",
+        "--hidden",
+        "--fullObject",
+        text,
+    ]);
+    let directory = tempfile::tempdir().unwrap();
+    let contents: Vec<u8> = (0..33_333_u32).map(|n| (n * 31 + n / 127) as u8).collect();
+    let path = directory.path().join("from-bw.bin");
+    std::fs::write(&path, &contents).unwrap();
+    let their_file = official.json(&[
+        "send",
+        "--file",
+        "--name",
+        "File from bw",
+        "--password",
+        "their password",
+        "--fullObject",
+        path.to_str().unwrap(),
+    ]);
+
+    profile.nw(&["sync"]).ok();
+    let listing = profile.nw(&["send", "list"]).ok().stdout;
+    assert_eq!(
+        listing,
+        format!(
+            "File from bw\tfile\t{}\nFrom bw\ttext\t{}\n",
+            their_file["id"].as_str().unwrap(),
+            their_text["id"].as_str().unwrap()
+        )
+    );
+
+    let ours = profile
+        .nw(&["send", "show", "From bw", "--json"])
+        .ok()
+        .json();
+    assert_eq!(ours["id"], their_text["id"]);
+    assert_eq!(ours["access_id"], their_text["accessId"]);
+    assert_eq!(ours["text"], text);
+    assert_eq!(ours["text_hidden"], true);
+    assert_eq!(ours["notes"], "their notes");
+    assert_eq!(ours["max_access_count"], 4);
+    assert_eq!(ours["has_password"], false);
+    // The link this client makes for it is the one the official client made.
+    let link = profile.nw(&["send", "link", "From bw"]).ok().stdout;
+    assert_eq!(
+        end_of(&link),
+        end_of(their_text["accessUrl"].as_str().unwrap())
+    );
+
+    let ours = profile
+        .nw(&["send", "show", "File from bw", "--json"])
+        .ok()
+        .json();
+    assert_eq!(ours["type"], "file");
+    assert_eq!(ours["file_name"], "from-bw.bin");
+    assert_eq!(ours["has_password"], true);
+    let file_link = profile.nw(&["send", "link", "File from bw"]).ok().stdout;
+    assert_eq!(
+        end_of(&file_link),
+        end_of(their_file["accessUrl"].as_str().unwrap())
+    );
+
+    // A change made here to what the official client made, read back by it: what was
+    // named changes, and the rest stays what it was.
+    profile
+        .nw(&[
+            "send",
+            "edit",
+            "From bw",
+            "--name",
+            "Renamed here",
+            "--text",
+            "changed here",
+            "--no-hidden",
+        ])
+        .ok();
+    let seen = official.send("Renamed here");
+    assert_eq!(seen["id"], their_text["id"]);
+    assert_eq!(seen["text"]["text"], "changed here");
+    assert_eq!(seen["text"]["hidden"], false);
+    assert_eq!(seen["notes"], "their notes");
+    assert_eq!(seen["maxAccessCount"], 4);
+    assert_eq!(seen["accessUrl"], their_text["accessUrl"]);
+    let theirs = official.reachable(link.trim_end(), &account);
+    assert_eq!(
+        official.receive(&theirs, &[]).expect("receive").trim_end(),
+        "changed here"
+    );
+
+    // The file Send keeps its password and its file through a change to its name.
+    profile
+        .nw(&[
+            "send",
+            "edit",
+            "File from bw",
+            "--name",
+            "Their file",
+            "--notes",
+            "ours",
+        ])
+        .ok();
+    let seen = official.send("Their file");
+    assert_eq!(seen["file"]["fileName"], "from-bw.bin");
+    assert_eq!(seen["passwordSet"], true);
+    assert_eq!(seen["notes"], "ours");
+    let theirs = official.reachable(file_link.trim_end(), &account);
+    assert!(official.receive(&theirs, &["--obj"]).is_err());
+    assert!(
+        official
+            .receive_description(&theirs, "not their password")
+            .is_err()
+    );
+    let described = official
+        .receive_description(&theirs, "their password")
+        .expect("open the Send with its old password");
+    assert_eq!(described["name"], "Their file");
+    assert_eq!(described["file"]["fileName"], "from-bw.bin");
+    // The file it was made with is still what the link leads to.
+    let received = nw_testkit::receive_send(&account.server, &file_link, Some("their password"))
+        .await
+        .expect("receive the file");
+    assert!(received.file.expect("a file").1 == contents);
+    // And it opens without a password once that has been taken off here.
+    profile
+        .nw(&["send", "password", "Their file", "--remove"])
+        .ok();
+    let described: Value = serde_json::from_str(
+        &official
+            .receive(&theirs, &["--obj"])
+            .expect("open the Send without a password"),
+    )
+    .expect("JSON from bw");
+    assert_eq!(described["file"]["fileName"], "from-bw.bin");
+    assert_eq!(official.send("Their file")["passwordSet"], false);
+
+    // Deleted here, gone there.
+    profile.nw(&["send", "rm", "Their file"]).ok();
+    profile.nw(&["send", "rm", "Renamed here"]).ok();
+    official.run(&["sync"]);
+    assert_eq!(official.json(&["send", "list"]), serde_json::json!([]));
+}
