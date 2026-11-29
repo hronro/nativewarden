@@ -2599,6 +2599,162 @@ fn a_vault_is_unlocked_with_the_devices_secret_through_the_c_abi() {
     shell.read(|snapshot| unsafe { assert!(!nw_snapshot_device_unlock(snapshot)) });
 }
 
+/// The answers to a quick search, read out and freed: each one's name, second line, id,
+/// and which of username, password and code it has.
+fn quick(shell: &Shell, typed: &str, limit: usize) -> Vec<(String, String, String, [bool; 3])> {
+    let typed = c(typed);
+    unsafe {
+        let list = nw_app_quick_search(shell.app, typed.as_ptr(), limit);
+        assert!(!list.is_null());
+        let rows = (0..nw_quick_list_count(list))
+            .map(|index| {
+                (
+                    string(nw_quick_list_name(list, index)).unwrap(),
+                    string(nw_quick_list_subtitle(list, index)).unwrap(),
+                    string(nw_quick_list_id(list, index)).unwrap(),
+                    [
+                        NwFieldRole::Username,
+                        NwFieldRole::Password,
+                        NwFieldRole::Totp,
+                    ]
+                    .map(|role| nw_quick_list_has(list, index, role as u32)),
+                )
+            })
+            .collect();
+        // Past the end there is nothing, and asking does no harm.
+        let end = nw_quick_list_count(list);
+        assert!(nw_quick_list_name(list, end).is_null());
+        assert!(nw_quick_list_id(list, end).is_null());
+        assert!(!nw_quick_list_has(list, end, NwFieldRole::Password as u32));
+        assert!(!nw_quick_list_needs_password(list, end));
+        assert_eq!(nw_quick_list_kind(list, end), NwItemKind::Other);
+        nw_quick_list_free(list);
+        rows
+    }
+}
+
+#[test]
+fn a_quick_look_finds_nothing_where_there_is_nothing_to_find() {
+    let shell = Shell::new(false);
+    // Nobody is logged in: nothing is found, and nothing goes wrong looking.
+    assert!(quick(&shell, "", 10).is_empty());
+    assert!(quick(&shell, "git", 10).is_empty());
+    let id = c("no such item");
+    unsafe {
+        assert!(nw_app_quick_value(shell.app, id.as_ptr(), NwFieldRole::Password as u32).is_null());
+        assert!(nw_app_quick_value(shell.app, ptr::null(), NwFieldRole::Password as u32).is_null());
+        assert!(nw_app_quick_search(ptr::null(), id.as_ptr(), 10).is_null());
+        assert_eq!(nw_quick_list_count(ptr::null()), 0);
+        assert!(nw_quick_list_name(ptr::null(), 0).is_null());
+        nw_quick_list_free(ptr::null_mut());
+        // A null for what was typed is nothing typed.
+        let list = nw_app_quick_search(shell.app, ptr::null(), 10);
+        assert_eq!(nw_quick_list_count(list), 0);
+        nw_quick_list_free(list);
+    }
+    // The icon in the menu bar is on unless it is turned off, and the first of the keys
+    // the shell offers brings the quick look up.
+    let value = |setting: NwSetting| unsafe { nw_app_setting(shell.app, setting as u32) };
+    assert_eq!(value(NwSetting::StatusIcon), 1);
+    assert_eq!(value(NwSetting::QuickAccessKey), 1);
+    unsafe {
+        nw_app_set_setting(shell.app, NwSetting::StatusIcon as u32, 0);
+        nw_app_set_setting(shell.app, NwSetting::QuickAccessKey as u32, 3);
+    }
+    assert_eq!(value(NwSetting::StatusIcon), 0);
+    assert_eq!(value(NwSetting::QuickAccessKey), 3);
+}
+
+#[test]
+#[ignore = "needs NW_TEST_SERVER"]
+fn a_quick_look_finds_an_item_and_hands_over_what_it_is_asked_for() {
+    let (shell, account) = logged_in_shell();
+    let app = shell.app;
+    // A second login, a favourite, with no code and nothing in its name that the first has.
+    let setup = tokio::runtime::Runtime::new().unwrap();
+    setup.block_on(async {
+        account
+            .create_login(&nw_testkit::LoginSpec {
+                name: "Bank",
+                username: Some("me@github.example"),
+                password: Some("s3cret"),
+                ..nw_testkit::LoginSpec::default()
+            })
+            .await;
+        account
+            .create_login(&nw_testkit::LoginSpec {
+                name: "git server",
+                password: Some("deploy"),
+                ..nw_testkit::LoginSpec::default()
+            })
+            .await;
+    });
+    unsafe { nw_app_sync(app) };
+    shell.until("the three items", |snapshot| unsafe {
+        nw_snapshot_item_count(snapshot) == 3 && nw_snapshot_activity(snapshot) == NwActivity::Idle
+    });
+    // One of them is a favourite.
+    shell.select("Bank");
+    unsafe { nw_app_set_favorite(app, true) };
+    assert_eq!(shell.settled("the favourite marked"), NwProblem::None);
+    // The main window is looking at one item, with a search of its own, and stays so.
+    let main_search = c("bank");
+    unsafe { nw_app_set_search(app, main_search.as_ptr()) };
+    assert_eq!(shell.names(), ["Bank"]);
+
+    // Nothing typed: the favourites, and then the rest by name.
+    let all = quick(&shell, "", 10);
+    let names: Vec<&str> = all.iter().map(|row| row.0.as_str()).collect();
+    assert_eq!(names, ["Bank", "git server", "GitHub"]);
+    assert_eq!(all[0].1, "me@github.example");
+    assert_eq!(all[0].3, [true, true, false]);
+    assert_eq!(all[1].3, [false, true, false]);
+    assert_eq!(all[2].3, [true, true, true]);
+    assert_eq!(quick(&shell, "", 2).len(), 2);
+    assert!(quick(&shell, "", 0).is_empty());
+
+    // Typed: a name that begins with it, then a name that has it, then a username that
+    // has it. Capitals make no difference.
+    let found = quick(&shell, " GIT ", 10);
+    let names: Vec<&str> = found.iter().map(|row| row.0.as_str()).collect();
+    assert_eq!(names, ["git server", "GitHub", "Bank"]);
+    assert_eq!(quick(&shell, "hub", 10).len(), 2);
+    assert!(quick(&shell, "nothing like it", 10).is_empty());
+    // The main window's own search and list are as they were.
+    assert_eq!(shell.names(), ["Bank"]);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(
+            string(nw_snapshot_search(snapshot)).as_deref(),
+            Some("bank")
+        );
+    });
+
+    // What it is asked for, for the item it is asked about.
+    let github = c(&found[1].2);
+    let value =
+        |role: NwFieldRole| owned(unsafe { nw_app_quick_value(app, github.as_ptr(), role as u32) });
+    assert_eq!(value(NwFieldRole::Username).as_deref(), Some("octocat"));
+    assert_eq!(value(NwFieldRole::Password).as_deref(), Some("hunter2"));
+    let code = value(NwFieldRole::Totp).unwrap();
+    assert!(
+        code.len() == 6 && code.bytes().all(|byte| byte.is_ascii_digit()),
+        "{code}"
+    );
+    // Nothing else is handed over this way, and nothing that is not there.
+    assert_eq!(value(NwFieldRole::Notes), None);
+    assert_eq!(value(NwFieldRole::Uri), None);
+    let server = c(&found[0].2);
+    unsafe {
+        assert!(nw_app_quick_value(app, server.as_ptr(), NwFieldRole::Username as u32).is_null());
+        assert!(nw_app_quick_value(app, server.as_ptr(), NwFieldRole::Totp as u32).is_null());
+    }
+
+    // Locked, nothing is found and nothing is handed over.
+    unsafe { nw_app_lock(app) };
+    assert!(quick(&shell, "git", 10).is_empty());
+    assert_eq!(value(NwFieldRole::Password), None);
+}
+
 #[test]
 fn what_a_generated_password_is_made_of_is_set_through_the_c_abi() {
     let shell = Shell::new(false);

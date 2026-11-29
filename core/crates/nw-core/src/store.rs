@@ -80,6 +80,12 @@ pub struct Settings {
     pub ssh_agent_ask: SshAsk,
     /// What a password that an app generates is made of.
     pub generator: crate::generator::PasswordOptions,
+    /// Whether an app keeps an icon in the menu bar, or the tray, to look into the vault
+    /// from.
+    pub status_icon: bool,
+    /// Which key brings up an app's quick look into the vault from anywhere: zero for none,
+    /// otherwise one of the combinations the app offers, counted from one.
+    pub quick_access_key: u8,
 }
 
 impl Default for Settings {
@@ -92,6 +98,8 @@ impl Default for Settings {
             ssh_agent: false,
             ssh_agent_ask: SshAsk::Always,
             generator: crate::generator::PasswordOptions::default(),
+            status_icon: true,
+            quick_access_key: 1,
         }
     }
 }

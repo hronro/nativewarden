@@ -42,9 +42,11 @@ use crate::{
     write::{Change, FieldInput, NewItem, Property, SshKeyInput, UriInput},
 };
 
+mod quick;
 mod sends;
 mod ssh;
 
+pub use quick::QuickRow;
 pub use ssh::{SshHostSetup, SshSetup};
 
 /// Which of the three screens a shell should be showing.
@@ -147,6 +149,13 @@ pub enum Setting {
     /// Whether a generated password leaves out the characters that are taken for one
     /// another, l, I, O, 1 and 0: one or zero.
     GeneratorAvoidAmbiguous,
+    /// Whether the app keeps an icon where the system has such things, the menu bar or the
+    /// tray, from which the vault is looked into quickly: one or zero.
+    StatusIcon,
+    /// Which key brings up the quick look into the vault from anywhere: zero for none, and
+    /// from one up, one of the combinations the shell offers on its platform, in the order
+    /// it offers them.
+    QuickAccessKey,
 }
 
 impl Setting {
@@ -162,7 +171,9 @@ impl Setting {
             | Setting::GeneratorUppercase
             | Setting::GeneratorDigits
             | Setting::GeneratorSymbols
-            | Setting::GeneratorAvoidAmbiguous => &[0, 1],
+            | Setting::GeneratorAvoidAmbiguous
+            | Setting::StatusIcon => &[0, 1],
+            Setting::QuickAccessKey => &[0, 1, 2, 3],
             Setting::SshAgentAsk => &[0, 1, 2],
             Setting::GeneratorLength => &[8, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 96, 128],
         }
@@ -186,6 +197,8 @@ impl Setting {
             Setting::GeneratorDigits => u64::from(settings.generator.digits),
             Setting::GeneratorSymbols => u64::from(settings.generator.symbols),
             Setting::GeneratorAvoidAmbiguous => u64::from(settings.generator.avoid_ambiguous),
+            Setting::StatusIcon => u64::from(settings.status_icon),
+            Setting::QuickAccessKey => u64::from(settings.quick_access_key),
         }
     }
 
@@ -212,6 +225,10 @@ impl Setting {
             Setting::GeneratorDigits => settings.generator.digits = value != 0,
             Setting::GeneratorSymbols => settings.generator.symbols = value != 0,
             Setting::GeneratorAvoidAmbiguous => settings.generator.avoid_ambiguous = value != 0,
+            Setting::StatusIcon => settings.status_icon = value != 0,
+            Setting::QuickAccessKey => {
+                settings.quick_access_key = u8::try_from(value).unwrap_or(0);
+            }
         }
     }
 }
