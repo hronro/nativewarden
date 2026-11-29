@@ -76,6 +76,61 @@ Changes need the server: there is no editing offline.
 | 7 | The master password or a login code was wrong, or a code is still needed |
 | 8 | The server could not be reached |
 
+### Sends
+
+A Send is a text or a file shared by a link, with someone who needs no account to open it.
+
+```sh
+nw send text "Wifi for guests" "the password is hunter2"   # prints the link
+pbpaste | nw send text "From the clipboard" --days 1 --max-opens 1
+nw send file ~/Documents/contract.pdf --password            # asks for a password to set
+nw send list
+nw send show "Wifi for guests"            # what it carries and how often it was opened
+nw send link "Wifi for guests"            # the link again
+nw send edit "Wifi for guests" --disable
+nw send password "Wifi for guests" --remove
+nw send rm "Wifi for guests"
+```
+
+- **The link is the key.** What is shared is encrypted on this machine, with a key made from
+  a secret that is at the end of the link, after the `#`, and that the server is never given.
+  Whoever has the link can open the Send, so the link is as much of a secret as what it leads
+  to. `nw send text` and `nw send file` print the link and nothing else.
+- **A Send does not last.** The server deletes it after a week, or after `--days`, which can
+  be 31 at the most. It can stop being handed out sooner: after `--expire-days`, after it has
+  been opened `--max-opens` times, or when you switch it off with `nw send edit --disable`.
+- **A password is one more lock, and the server keeps it.** With one, the server asks for it
+  before it hands the Send over; the encryption is the same either way. The password is asked
+  for on the terminal, or read from standard input with `--password-stdin`, and is never an
+  argument. The text can be an argument, with the caution that goes for any other value: leave
+  it out and it is read from standard input.
+- **A password is taken off before another is set.** `nw send password` refuses a Send that
+  already has one, because Bitwarden's service would keep the old password and say nothing.
+  `--remove` first, then set the new one, and in between the link alone opens the Send.
+- **An edit changes only what you name**, as with items, and the Send keeps its link. What a
+  Send carries can be reworded if it is text. A file stays the file it is.
+- **A file is read and encrypted in memory**, so it can be 500 MB at the most, which is also
+  what Bitwarden's service takes. That service lets only paying accounts send files, and says
+  so when asked.
+
+What it does not do: open a Send that someone else made, which is what the link and a browser
+are for; and restrict a Send to email addresses, which Bitwarden's service offers to paying
+accounts. A Send restricted that way is listed, and a change to it sends the restriction back
+as it came. On an account that uses Bitwarden's newer encryption, Sends are read, links
+included, and can be deleted, and are not made or changed.
+
+How far this has been checked. Against Vaultwarden, with the tests playing whoever was given
+the link: text and files arrive as they were sent, byte for byte, and passwords, limits,
+expiry and switching off are enforced. With the official client in both directions: `bw`
+opens what `nw` sends, with and without a password, and makes the same link for it, and `nw`
+reads and changes what `bw` sends. One thing `bw` would not do there is fetch a file, because
+the test server hands out a plain-HTTP address for it, so files are fetched by the tests
+themselves. The Sends in Bitwarden's test vectors are read, the one on the newer encryption
+included, and the key and the password proof are compared with Bitwarden's implementation.
+None of it has been tried against Bitwarden's hosted service. Uploading a file there goes to
+a storage service rather than to the server, and that request is written from Bitwarden's
+source and has never run.
+
 ### The agent
 
 The vault stays unlocked in a background process, the agent, which `nw` starts on first use and
@@ -421,7 +476,7 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 - **Accounts without a master password**: single sign-on with trusted devices, and key connector.
 - **Two-step login by passkey, security key or Duo.** Authenticator apps and email codes work
   and are tested. YubiKey one-time passwords are implemented but have not been tried.
-- **Sends, and live updates** pushed by the server.
+- **Live updates** pushed by the server.
 
 How far each part has been checked:
 
