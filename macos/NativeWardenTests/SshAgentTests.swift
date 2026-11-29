@@ -64,17 +64,21 @@ final class SshAgentTests: XCTestCase {
         return (client, client.askInBackground(request))
     }
 
-    /// Waits until a request is waiting for the user, and everything that follows from one
-    /// arriving has happened.
+    /// Waits until a request is waiting for the user.
     private func waitForRequest() -> SshRequest? {
         wait(for: core, toShow: "a request to use the key") { $0.sshRequest != nil }
-        settle(0.1)
         return core.snapshot.sshRequest
     }
 
     private func waitForNoRequest() {
         wait(for: core, toShow: "no request waiting") { $0.sshRequest == nil }
         settle(0.1)
+    }
+
+    /// Waits until this many questions have been put to the user as a sheet.
+    private func waitForQuestions(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
+        waitUntil("\(count) questions asked", file: file, line: line) { asked.count >= count }
+        XCTAssertEqual(asked.count, count, file: file, line: line)
     }
 
     private func lock() {
@@ -161,7 +165,7 @@ final class SshAgentTests: XCTestCase {
         XCTAssertEqual(request.process, "NativeWarden")
         XCTAssertFalse(request.isForwarded)
         XCTAssertTrue(request.needsApproval)
-        XCTAssertEqual(asked.count, 1)
+        waitForQuestions(1)
         XCTAssertEqual(asked.first?.request, request)
         XCTAssertTrue(device.reasons.isEmpty, "Touch ID is not set up, and is not asked")
         XCTAssertNil(first.answer.value, "ssh is still waiting")
@@ -175,7 +179,7 @@ final class SshAgentTests: XCTestCase {
         let second = try askToLogIn()
         let again = try XCTUnwrap(waitForRequest())
         XCTAssertNotEqual(again.id, request.id)
-        XCTAssertEqual(asked.count, 2)
+        waitForQuestions(2)
         asked[1].answer(false)
         XCTAssertEqual(value(of: second.answer), SshAgentClient.failure)
         waitForNoRequest()
@@ -183,10 +187,10 @@ final class SshAgentTests: XCTestCase {
         // A program that gives up takes its question with it.
         let third = try askToLogIn()
         _ = try XCTUnwrap(waitForRequest())
-        XCTAssertEqual(asked.count, 3)
+        waitForQuestions(3)
         third.client.hangUp()
         waitForNoRequest()
-        XCTAssertEqual(takenAway, 1)
+        waitUntil("the question taken away") { takenAway == 1 }
         // An answer that comes too late changes nothing.
         asked[2].answer(true)
         settle(0.1)
@@ -197,6 +201,7 @@ final class SshAgentTests: XCTestCase {
         let signing = client.askInBackground(
             SshAgentClient.sign(with: key.blob, SshAgentClient.sshsig(namespace: "git")))
         XCTAssertEqual(try XCTUnwrap(waitForRequest()).use, .git)
+        waitForQuestions(4)
         asked[3].answer(true)
         XCTAssertTrue(SshAgentClient.isSignature(value(of: signing)))
     }
@@ -226,7 +231,7 @@ final class SshAgentTests: XCTestCase {
         device.nextFailure = .failed("Touch ID could not be used.")
         let third = try askToLogIn()
         let request = try XCTUnwrap(waitForRequest())
-        settle(0.2)
+        waitForQuestions(1)
         XCTAssertEqual(device.reasons.count, 3)
         XCTAssertEqual(asked.map(\.request), [request])
         XCTAssertNil(third.answer.value)
@@ -244,6 +249,9 @@ final class SshAgentTests: XCTestCase {
         let waiting = try askToLogIn()
         let request = try XCTUnwrap(waitForRequest())
         XCTAssertTrue(request.needsApproval)
+        waitUntil("the lock screen saying what is waiting") {
+            stage.find("unlock.sshRequest") != nil
+        }
         let note = try XCTUnwrap(stage.text("unlock.sshRequest"))
         XCTAssertTrue(note.contains("wants to log in to a server as “git”"), note)
         XCTAssertTrue(note.contains("Unlock the vault to let it use the SSH key “Deploy key”"), note)
@@ -257,7 +265,7 @@ final class SshAgentTests: XCTestCase {
         wait(for: core, toShow: "the open vault", timeout: 60) {
             $0.screen == .unlocked && $0.activity == .idle
         }
-        settle(0.2)
+        waitForQuestions(1)
         XCTAssertEqual(asked.map(\.request), [request])
         XCTAssertNil(waiting.answer.value)
         asked[0].answer(true)
@@ -268,7 +276,9 @@ final class SshAgentTests: XCTestCase {
         lock()
         let refused = try askToLogIn()
         let second = try XCTUnwrap(waitForRequest())
-        XCTAssertNotNil(stage.find("unlock.sshRequest"))
+        waitUntil("the lock screen saying what is waiting") {
+            stage.find("unlock.sshRequest") != nil
+        }
         core.answer(sshRequest: second.id, allow: false)
         XCTAssertEqual(value(of: refused.answer), SshAgentClient.failure)
         waitForNoRequest()
@@ -307,8 +317,11 @@ final class SshAgentTests: XCTestCase {
         device.nextFailure = .cancelled
         let second = try askToLogIn()
         let request = try XCTUnwrap(waitForRequest())
-        settle(0.3)
-        XCTAssertEqual(device.reasons.count, 2)
+        waitUntil("the device asked about the request") { device.reasons.count == 2 }
+        let screen = try XCTUnwrap(stage.controller.root.current as? UnlockViewController)
+        waitUntil("the asking called off") { !screen.isAskingDevice }
+        settle(0.2)
+        XCTAssertEqual(device.reasons.count, 2, "once for each request")
         XCTAssertEqual(core.snapshot.screen, .locked)
         XCTAssertEqual(core.snapshot.sshRequest, request)
         XCTAssertNil(second.answer.value)

@@ -663,6 +663,25 @@ extension XCTestCase {
         }
     }
 
+    /// Waits, with the main thread free to do its work, until something has come to be so.
+    /// What follows from a request to the SSH agent arriving happens in its own time, a
+    /// little later on a busy machine, so a test says what it is waiting for and not how
+    /// long.
+    @MainActor
+    func waitUntil(
+        _ what: String, timeout: TimeInterval = 30, file: StaticString = #filePath,
+        line: UInt = #line, _ isSo: () -> Bool
+    ) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !isSo() {
+            if Date() > deadline {
+                XCTFail("never came to be so: \(what)", file: file, line: line)
+                return
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
     /// Waits, with the main thread free to do its work, for an answer from the SSH agent.
     @MainActor
     func value(
