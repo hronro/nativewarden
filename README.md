@@ -444,15 +444,20 @@ that was not among them.
   one, so there the code is put on the clipboard when the login is filled in, to be pasted
   where the site asks for it next. It is marked as something clipboard managers are asked not
   to keep.
-- **A locked vault** is unlocked right where the login is asked for, with the master
-  password. That unlocks the app and `nw` too: there is one vault. A login that asks for the
-  master password again asks there as well.
+- **A locked vault** is unlocked right where the login is asked for: with the master
+  password, or with Touch ID or Apple Watch where the vault is set up for them. It is the app
+  that asks the device, on the extension's word, and that holds what comes of it, so the
+  system's prompt is NativeWarden's. That unlocks the app and `nw` too: there is one vault,
+  and a vault that is unlocked somewhere else meanwhile, in the app's window for one, is
+  noticed there and not asked about any longer. A login that asks for the master password
+  again asks for that, and the device will not do.
 - **NativeWarden has to be running**, since it is the app that holds the vault: what the
   system talks to is a small extension inside the app, which the system keeps in a sandbox,
   with no vault and no keys of its own. It asks the app, over a socket in the one directory
   the two share, and that socket answers nothing but what filling in takes. If the app is not
-  running the extension says so and offers to start it, without a window. Opening the app at
-  login keeps it there.
+  running the extension says so and offers to start it. It then starts without a window, so
+  that the one place that asks for the vault to be unlocked is where the login was asked for.
+  Opening the app at login keeps it there.
 - **What the system is told** so that it can suggest logins by itself: for each login with a
   username and a password, the site it belongs to and the username, and nothing else. The
   list is kept up while the vault is open, left as it is while it is locked, and emptied when
@@ -535,9 +540,9 @@ Either way, turn NativeWarden on in System Settings, under General, AutoFill & P
 that begins with the team's identifier, and so should the extension inside it, at
 `Contents/PlugIns/NativeWardenAutoFill.appex`, together with the sandbox.
 
-None of this has been run with such a signature yet: the extension's screens, what it gives
-and what the app tells the system are tested with a test in the system's place, and the
-system itself has not been at the other end.
+A copy signed this way on the build machine has been tried on a Mac with macOS 27: it is
+listed under AutoFill & Passwords, its logins are offered under the field in Safari, and the
+extension reaches the app. What the tests cover they cover with a test in the system's place.
 
 ### Touch ID and Apple Watch
 
@@ -869,8 +874,7 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 
 ## What is missing
 
-- **Of AutoFill:** passkeys; unlocking with Touch ID or the watch from the extension, which
-  asks for the master password; and browsers that do not use the system's AutoFill. A copy of
+- **Of AutoFill:** passkeys, and browsers that do not use the system's AutoFill. A copy of
   the app has it only if it was signed with the provisioning profiles for it. See
   [AutoFill](#autofill).
 - **Of the SSH agent:** ECDSA keys and keys with a passphrase, which a vault does not take
