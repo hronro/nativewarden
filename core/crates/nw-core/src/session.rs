@@ -14,7 +14,7 @@ pub use ssh::{SshAgentStatus, SshIdentity, SshPeer, SshRequest};
 use std::{
     fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime},
 };
@@ -1051,17 +1051,12 @@ impl Core {
         })?;
 
         let path = if destination.is_dir() {
-            let safe_name = file_name
-                .rsplit(['/', '\\'])
-                .next()
-                .filter(|name| !name.is_empty() && *name != "." && *name != "..")
-                .ok_or_else(|| {
-                    Error::InvalidInput(format!(
-                        "the attachment's name, \"{file_name}\", cannot be used as a file name; \
-                         name the file to save it to"
-                    ))
-                })?;
-            destination.join(safe_name)
+            file_in(destination, &file_name, cfg!(windows)).ok_or_else(|| {
+                Error::InvalidInput(format!(
+                    "the attachment's name, \"{file_name}\", cannot be used as a file name; \
+                     name the file to save it to"
+                ))
+            })?
         } else {
             destination.to_owned()
         };
@@ -1335,6 +1330,45 @@ fn normalize_email(email: &str) -> Result<String> {
         return Err(Error::InvalidInput("the email address is empty".into()));
     }
     Ok(email)
+}
+
+/// Where a file called `name` goes in `directory`, if `name` can be a file's name there.
+///
+/// The name is whatever the file was attached as, by this account or by anyone who shares
+/// the item, so it is data. Only what follows its last slash is used, of either kind, and
+/// not if that is nothing or a way of saying "here" or "up". On Windows more is refused,
+/// where a name can say more than a name: with a colon it names a drive, which takes it
+/// out of the folder that was chosen, or a second stream of a file; some names are devices
+/// and not files, whatever follows their dot; and a dot or a space at the end is dropped by
+/// the system, so the file would not be the one that was named.
+fn file_in(directory: &Path, name: &str, on_windows: bool) -> Option<PathBuf> {
+    let name = name.rsplit(['/', '\\']).next()?;
+    if name.is_empty() || name == "." || name == ".." {
+        return None;
+    }
+    if on_windows {
+        let stem = name
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .trim_end()
+            .to_ascii_uppercase();
+        let numbered = |prefix: &str| {
+            stem.strip_prefix(prefix)
+                .is_some_and(|rest| rest.len() == 1 && rest.bytes().all(|it| it.is_ascii_digit()))
+        };
+        let is_device = matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || numbered("COM")
+            || numbered("LPT");
+        if is_device || name.contains(':') || name.ends_with(['.', ' ']) {
+            return None;
+        }
+    }
+    let path = directory.join(name);
+    // Whatever a name turned out to mean, the file is in the folder or it is not written.
+    (path.parent() == Some(directory)).then_some(path)
 }
 
 /// When to stop using an access token: a minute before the server says it expires.
@@ -2582,5 +2616,53 @@ mod tests {
         .unwrap();
         assert!(!core.note_away());
         assert_eq!(core.status().state, VaultState::Unlocked);
+    }
+
+    #[test]
+    fn an_attached_file_is_saved_in_the_folder_that_was_chosen_under_a_name_that_is_one() {
+        let folder = Path::new("/home/me/Downloads");
+        let saved = |name: &str, on_windows: bool| file_in(folder, name, on_windows);
+        for on_windows in [false, true] {
+            assert_eq!(
+                saved("report.pdf", on_windows),
+                Some(folder.join("report.pdf"))
+            );
+            // Only what follows the last slash, of either kind.
+            assert_eq!(
+                saved("../../etc/passwd", on_windows),
+                Some(folder.join("passwd"))
+            );
+            assert_eq!(
+                saved("C:\\Users\\me\\x.txt", on_windows),
+                Some(folder.join("x.txt"))
+            );
+            for nothing in ["", ".", "..", "dir/", "a/.."] {
+                assert_eq!(saved(nothing, on_windows), None, "{nothing:?}");
+            }
+        }
+        // On Windows a name can say more than a name: a drive, which is somewhere else
+        // altogether, a second stream of a file, a device, or a name the system changes.
+        for name in [
+            "C:evil.cmd",
+            "report.pdf:hidden",
+            "NUL",
+            "nul.txt",
+            "CON",
+            "com1",
+            "LPT9.log",
+            "aux .txt",
+            "report.",
+            "report ",
+        ] {
+            assert_eq!(saved(name, true), None, "{name:?}");
+            assert!(
+                saved(name, false).is_some(),
+                "{name:?} is a name anywhere else"
+            );
+        }
+        // What only looks like one of those is a name.
+        for name in ["COM10", "console.txt", "null", "LPT", "nul2.txt"] {
+            assert_eq!(saved(name, true), Some(folder.join(name)), "{name:?}");
+        }
     }
 }
