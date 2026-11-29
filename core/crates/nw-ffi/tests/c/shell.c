@@ -288,7 +288,7 @@ int main(int argc, char **argv) {
   wait_for(&shell, app, "that no login is waiting for an email", invalid_input);
 
   /* Nor is there anything to change, or to open an editor on. */
-  nw_app_new_login(app);
+  nw_app_new_item(app, NW_ITEM_KIND_LOGIN);
   wait_for(&shell, app, "that nobody is logged in, to make a login", not_logged_in);
   nw_app_save(app);
   wait_for(&shell, app, "that nothing is being edited", invalid_input);

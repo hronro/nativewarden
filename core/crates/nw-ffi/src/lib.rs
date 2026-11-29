@@ -23,7 +23,7 @@
 //! - **Snapshots hold no secrets.** A concealed field has no value in a snapshot.
 //!   `nw_app_reveal` returns one when the user asks, as a string the shell frees with
 //!   `nw_string_free`.
-//! - **An item is edited in the core.** `nw_app_edit_selected` and `nw_app_new_login` open an
+//! - **An item is edited in the core.** `nw_app_edit_selected` and `nw_app_new_item` open an
 //!   editor, and the snapshot says that it is open. What is in it, the draft, holds the item's
 //!   secrets and so is not in the snapshot: `nw_app_draft` returns a copy, to build the
 //!   editor's controls from, and to build them again whenever `nw_snapshot_draft_revision`
@@ -45,7 +45,7 @@ use std::{
 use nw_agent::{Client, ServeError, protocol::Request};
 use nw_core::{
     Activity, App, Challenge, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind, Paths, Scope,
-    Screen, ServerUrls, TwoFactorProvider, View, keep_house,
+    Screen, ServerUrls, TwoFactorProvider, UriMatch, View, keep_house,
 };
 
 #[cfg(test)]
@@ -70,6 +70,10 @@ pub struct NwSnapshot {
     server: Option<CString>,
     problem: Option<CString>,
     search: CString,
+    /// The folder the list shows, when it shows one.
+    scope_folder: Option<CString>,
+    /// For each place, the folder it is, if it is one.
+    places: Vec<Option<CString>>,
     items: Vec<RowText>,
     detail: Option<DetailText>,
 }
@@ -78,6 +82,7 @@ struct RowText {
     id: CString,
     name: CString,
     subtitle: CString,
+    icon: Option<CString>,
 }
 
 struct DetailText {
@@ -85,8 +90,11 @@ struct DetailText {
     name: CString,
     folder: Option<CString>,
     organization: Option<CString>,
+    icon: Option<CString>,
     /// For each field, its label and its value.
     fields: Vec<(CString, Option<CString>)>,
+    /// The names of the attached files.
+    attachments: Vec<CString>,
 }
 
 /// A copy of the item being edited, secrets included. See the accessors named `nw_draft_*`.
@@ -96,6 +104,8 @@ pub struct NwDraft {
     folder: Option<CString>,
     /// For each field, its label and its value.
     fields: Vec<(CString, CString)>,
+    /// For each field, what it can be, if it is one of a few things.
+    choices: Vec<Vec<CString>>,
     folders: Vec<CString>,
 }
 
@@ -152,9 +162,11 @@ pub enum NwActivity {
     Syncing = 3,
     /// A change is being sent to the server.
     Saving = 4,
+    /// A file is being fetched from the server and written to disk.
+    Downloading = 5,
 }
 
-/// Which of the vault's items the list shows. These are what `nw_app_set_scope` takes.
+/// Which of the vault's items the list shows.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NwScope {
@@ -164,6 +176,12 @@ pub enum NwScope {
     Favorites = 1,
     /// What is in the trash.
     Trash = 2,
+    /// The items of one kind. Which kind is said next to it.
+    Kind = 3,
+    /// The items in one folder. Which folder is said next to it.
+    Folder = 4,
+    /// The items that are in no folder.
+    NoFolder = 5,
 }
 
 /// What the editor is open on.
@@ -174,8 +192,8 @@ pub enum NwEditing {
     None = 0,
     /// The selected item.
     Item = 1,
-    /// A login that does not exist yet.
-    NewLogin = 2,
+    /// An item that does not exist yet.
+    NewItem = 2,
 }
 
 /// Why the last command failed.
@@ -310,6 +328,29 @@ pub enum NwFieldRole {
     SshPrivateKey = 31,
     /// A field the user defined.
     Custom = 32,
+    /// A field the user defined that is a checkbox. Its value is `true` or `false`.
+    CustomBoolean = 33,
+}
+
+/// How one of a login's addresses is compared with the address of a page. Nothing here fills
+/// anything in, so this is only kept: shown, set, and sent back as it came.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwUriMatch {
+    /// However the user has said addresses are matched when nothing else is said.
+    Default = 0,
+    /// The registrable domain is the same.
+    Domain = 1,
+    /// The host and the port are the same.
+    Host = 2,
+    /// The page's address begins with this one.
+    StartsWith = 3,
+    /// The addresses are the same.
+    Exact = 4,
+    /// This is a regular expression that the page's address matches.
+    RegularExpression = 5,
+    /// Never.
+    Never = 6,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -635,9 +676,10 @@ pub unsafe extern "C" fn nw_app_select(app: *const NwApp, item_id: *const c_char
     });
 }
 
-/// Chooses which of the vault's items the list shows. `scope` is an `NwScope` value; anything
-/// else is ignored, and so is the call while the editor is open. Nothing stays selected that
-/// is not in the scope.
+/// Chooses which of the vault's items the list shows. `scope` is one of the `NwScope`
+/// values that need nothing said next to them: everything, the favourites, the trash, or
+/// what is in no folder. Anything else is ignored, and so is the call while the editor is
+/// open. Nothing stays selected that is not in the scope.
 ///
 /// # Safety
 ///
@@ -647,6 +689,165 @@ pub unsafe extern "C" fn nw_app_set_scope(app: *const NwApp, scope: u32) {
     with_app(app, |app| {
         if let Some(scope) = scope_of(scope) {
             app.set_scope(scope);
+        }
+    });
+}
+
+/// Makes the list show the items of one kind. `kind` is an `NwItemKind` value other than
+/// `NW_ITEM_KIND_OTHER`; anything else is ignored.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_scope_kind(app: *const NwApp, kind: u32) {
+    with_app(app, |app| {
+        if let Some(kind) = kind_of(kind) {
+            app.set_scope(Scope::Kind(kind));
+        }
+    });
+}
+
+/// Makes the list show the items in the folder with this name. If there is no such folder
+/// the list goes back to showing everything.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `folder` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_scope_folder(app: *const NwApp, folder: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `folder` is null or NUL-terminated.
+        if let Some(folder) = unsafe { str_from(folder) } {
+            app.set_scope(Scope::Folder(folder.to_owned()));
+        }
+    });
+}
+
+/// Makes a folder with this name. A name that another folder has is refused, with a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `name` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_create_folder(app: *const NwApp, name: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `name` is null or NUL-terminated.
+        if let Some(name) = unsafe { str_from(name) } {
+            app.create_folder(name);
+        }
+    });
+}
+
+/// Gives the folder called `name` another name. A list that was showing the folder goes on
+/// showing it.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `name` and `new_name` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_rename_folder(
+    app: *const NwApp,
+    name: *const c_char,
+    new_name: *const c_char,
+) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises both are null or NUL-terminated.
+        if let (Some(name), Some(new_name)) =
+            (unsafe { str_from(name) }, unsafe { str_from(new_name) })
+        {
+            app.rename_folder(name, new_name);
+        }
+    });
+}
+
+/// Deletes the folder called `name`. What was in it stays in the vault, in no folder.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `name` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_delete_folder(app: *const NwApp, name: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `name` is null or NUL-terminated.
+        if let Some(name) = unsafe { str_from(name) } {
+            app.delete_folder(name);
+        }
+    });
+}
+
+/// Fetches one of the selected item's attached files, by its position among them, decrypts
+/// it and writes it to the file at `path`, replacing what is there: the shell has asked the
+/// user where to put it. While it is being fetched the activity is
+/// `NW_ACTIVITY_DOWNLOADING`; a failure is a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `path` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_save_attachment(
+    app: *const NwApp,
+    attachment: usize,
+    path: *const c_char,
+) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `path` is null or NUL-terminated.
+        if let Some(path) = unsafe { str_from(path) } {
+            app.save_attachment(attachment, std::path::Path::new(path));
+        }
+    });
+}
+
+/// Returns the icon of a website, by the host that `nw_snapshot_item_icon` or
+/// `nw_snapshot_detail_icon` named, as the bytes of an image file: a PNG, an ICO, or another
+/// format a toolkit reads. Stores how many bytes there are in `length`.
+///
+/// This never waits. Null means there is no icon, or none yet: what is not known is found
+/// out in the background, and if an icon turns up, `nw_snapshot_icons_revision` goes up and
+/// the shell asks again for the ones it is showing. The caller frees the result with
+/// `nw_bytes_free`, passing the same length.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `host` must be null or NUL-terminated; `length` must be null
+/// or point to writable storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_icon(
+    app: *const NwApp,
+    host: *const c_char,
+    length: *mut usize,
+) -> *mut u8 {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller's promises, as stated above.
+        let (Some(app), Some(host)) = (unsafe { app_of(app) }, unsafe { str_from(host) }) else {
+            return ptr::null_mut();
+        };
+        if length.is_null() {
+            return ptr::null_mut();
+        }
+        let Some(icon) = app.icon(host).filter(|icon| !icon.is_empty()) else {
+            return ptr::null_mut();
+        };
+        let bytes: Box<[u8]> = icon.as_slice().into();
+        // SAFETY: the caller promises `length` is writable, and it is not null.
+        unsafe { *length = bytes.len() };
+        Box::into_raw(bytes).cast()
+    })
+}
+
+/// Frees bytes that this library returned, such as an icon. `length` is the length that was
+/// returned with them. Null is ignored.
+///
+/// # Safety
+///
+/// `bytes` must be null or a pointer from this library that has not been freed, and `length`
+/// the length it came with.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_bytes_free(bytes: *mut u8, length: usize) {
+    guard((), || {
+        if !bytes.is_null() {
+            // SAFETY: the caller promises the pointer and the length came from here.
+            drop(unsafe { Box::from_raw(ptr::slice_from_raw_parts_mut(bytes, length)) });
         }
     });
 }
@@ -696,15 +897,23 @@ pub unsafe extern "C" fn nw_app_delete_selected(app: *const NwApp) {
     with_app(app, |app| app.delete_selected());
 }
 
-/// Opens the editor on a login that does not exist yet. The list goes back to showing
-/// everything, with nothing selected.
+/// Opens the editor on an item that does not exist yet. `kind` is an `NwItemKind` value
+/// other than `NW_ITEM_KIND_OTHER`; anything else is ignored.
+///
+/// The item starts out where the list is looking: in the folder it shows, or as a favourite
+/// among the favourites. From the trash, or from among the items of another kind, the list
+/// goes back to showing everything. An SSH key item starts with a newly made key.
 ///
 /// # Safety
 ///
 /// `app` must be null or valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_app_new_login(app: *const NwApp) {
-    with_app(app, |app| app.new_login());
+pub unsafe extern "C" fn nw_app_new_item(app: *const NwApp, kind: u32) {
+    with_app(app, |app| {
+        if let Some(kind) = kind_of(kind) {
+            app.new_item(kind);
+        }
+    });
 }
 
 /// Opens the editor on the selected item.
@@ -810,6 +1019,32 @@ pub unsafe extern "C" fn nw_app_draft_set_concealed(
     concealed: bool,
 ) {
     with_app(app, |app| app.set_draft_concealed(field, concealed));
+}
+
+/// Says how an address of the login being edited is matched. `matching` is an `NwUriMatch`
+/// value; anything else is ignored, and so is a field that is not an address.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_set_matching(app: *const NwApp, field: usize, matching: u32) {
+    with_app(app, |app| {
+        if let Some(matching) = matching_of(matching) {
+            app.set_draft_matching(field, matching);
+        }
+    });
+}
+
+/// Replaces the key of the SSH key item being edited with a newly made one. The draft has to
+/// be fetched again afterwards, which `nw_snapshot_draft_revision` says.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_generate_ssh_key(app: *const NwApp) {
+    with_app(app, |app| app.generate_draft_ssh_key());
 }
 
 /// Adds an empty field to the item being edited, after the last one of its kind. `role` is an
@@ -919,6 +1154,11 @@ pub unsafe extern "C" fn nw_app_draft(app: *const NwApp) -> *mut NwDraft {
                 .fields
                 .iter()
                 .map(|field| (text(&field.label), text(&field.value)))
+                .collect(),
+            choices: draft
+                .fields
+                .iter()
+                .map(|field| field.choices.iter().map(|choice| text(choice)).collect())
                 .collect(),
             folders: draft.folders.iter().map(|folder| text(folder)).collect(),
             draft,
@@ -1142,6 +1382,90 @@ pub unsafe extern "C" fn nw_draft_field_can_remove(draft: *const NwDraft, index:
     unsafe { read_draft(draft, false, |draft| draft.draft.can_remove(index)) }
 }
 
+/// How an address of the item being edited is matched: for a field whose role is
+/// `NW_FIELD_ROLE_URI`.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_matching(
+    draft: *const NwDraft,
+    index: usize,
+) -> NwUriMatch {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, NwUriMatch::Default, |draft| {
+            draft
+                .draft
+                .fields
+                .get(index)
+                .map_or(NwUriMatch::Default, |field| matching_number(field.matching))
+        })
+    }
+}
+
+/// How many things a field of the item being edited can be, for a field that is one of a
+/// few: a card's brand, the month it expires in, a person's title. Zero for a field that
+/// takes any text. A shell offers these and nothing, and passes the one chosen to
+/// `nw_app_draft_set_value`, which ignores anything else.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_choice_count(draft: *const NwDraft, index: usize) -> usize {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, 0, |draft| {
+            draft.choices.get(index).map_or(0, Vec::len)
+        })
+    }
+}
+
+/// One of the things a field of the item being edited can be. Null if out of range.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_choice(
+    draft: *const NwDraft,
+    index: usize,
+    choice: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, ptr::null(), |draft| {
+            draft
+                .choices
+                .get(index)
+                .and_then(|choices| choices.get(choice))
+                .map_or(ptr::null(), |choice| choice.as_ptr())
+        })
+    }
+}
+
+/// Whether a field of the item being edited follows from another and is only shown: the
+/// public key and the fingerprint of an SSH key, which follow from the private key.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_fixed(draft: *const NwDraft, index: usize) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, false, |draft| {
+            draft
+                .draft
+                .fields
+                .get(index)
+                .is_some_and(|field| field.fixed)
+        })
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Secrets, on request
 // ---------------------------------------------------------------------------------------------
@@ -1235,6 +1559,12 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
             server: view.account.as_ref().map(|account| text(&account.server)),
             problem: view.problem.as_ref().map(|problem| text(&problem.message)),
             search: text(&view.search),
+            scope_folder: folder_of(&view.scope),
+            places: view
+                .places
+                .iter()
+                .map(|place| folder_of(&place.scope))
+                .collect(),
             items: view
                 .items
                 .iter()
@@ -1242,6 +1572,7 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                     id: text(&row.id),
                     name: text(&row.name),
                     subtitle: text(&row.subtitle),
+                    icon: row.icon.as_deref().map(text),
                 })
                 .collect(),
             detail: view.detail.as_ref().map(|detail| DetailText {
@@ -1249,10 +1580,16 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                 name: text(&detail.name),
                 folder: detail.folder.as_deref().map(text),
                 organization: detail.organization.as_deref().map(text),
+                icon: detail.icon.as_deref().map(text),
                 fields: detail
                     .fields
                     .iter()
                     .map(|field| (text(&field.label), field.value.as_deref().map(text)))
+                    .collect(),
+                attachments: detail
+                    .attachments
+                    .iter()
+                    .map(|attachment| text(&attachment.file_name))
                     .collect(),
             }),
             view,
@@ -1322,6 +1659,7 @@ pub unsafe extern "C" fn nw_snapshot_activity(snapshot: *const NwSnapshot) -> Nw
                 Activity::Unlocking => NwActivity::Unlocking,
                 Activity::Syncing => NwActivity::Syncing,
                 Activity::Saving => NwActivity::Saving,
+                Activity::Downloading => NwActivity::Downloading,
             }
         })
     }
@@ -1471,7 +1809,9 @@ pub unsafe extern "C" fn nw_snapshot_search(snapshot: *const NwSnapshot) -> *con
     unsafe { read(snapshot, ptr::null(), |snapshot| snapshot.search.as_ptr()) }
 }
 
-/// Which of the vault's items the list shows.
+/// Which of the vault's items the list shows. For `NW_SCOPE_KIND` the kind is
+/// `nw_snapshot_scope_kind`, and for `NW_SCOPE_FOLDER` the folder is
+/// `nw_snapshot_scope_folder`.
 ///
 /// # Safety
 ///
@@ -1481,13 +1821,162 @@ pub unsafe extern "C" fn nw_snapshot_scope(snapshot: *const NwSnapshot) -> NwSco
     // SAFETY: the caller promises `snapshot` is null or valid.
     unsafe {
         read(snapshot, NwScope::All, |snapshot| {
-            match snapshot.view.scope {
-                Scope::All => NwScope::All,
-                Scope::Favorites => NwScope::Favorites,
-                Scope::Trash => NwScope::Trash,
-            }
+            scope_number(&snapshot.view.scope)
         })
     }
+}
+
+/// The kind of item the list shows, when the scope is `NW_SCOPE_KIND`.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_scope_kind(snapshot: *const NwSnapshot) -> NwItemKind {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwItemKind::Other, |snapshot| {
+            scope_kind(&snapshot.view.scope)
+        })
+    }
+}
+
+/// The name of the folder the list shows, when the scope is `NW_SCOPE_FOLDER`. Null
+/// otherwise.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_scope_folder(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            optional(&snapshot.scope_folder)
+        })
+    }
+}
+
+/// A number that goes up whenever the places change: which there are, or how many items one
+/// has. A shell can leave its sidebar alone while this stays the same.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_places_revision(snapshot: *const NwSnapshot) -> u64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| snapshot.view.places_revision) }
+}
+
+/// How many places there are to look in, for a sidebar: everything and the favourites, each
+/// kind of item, each folder and what is in none, and the trash, in that order. None while
+/// the vault is not open.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_place_count(snapshot: *const NwSnapshot) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| snapshot.view.places.len()) }
+}
+
+/// What choosing a place shows. A place is the one being shown if this, and the kind or the
+/// folder that goes with it, are what the snapshot says the scope is.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_place_scope(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> NwScope {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwScope::All, |snapshot| {
+            snapshot
+                .view
+                .places
+                .get(index)
+                .map_or(NwScope::All, |place| scope_number(&place.scope))
+        })
+    }
+}
+
+/// The kind of item a place shows, if its scope is `NW_SCOPE_KIND`.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_place_kind(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> NwItemKind {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwItemKind::Other, |snapshot| {
+            snapshot
+                .view
+                .places
+                .get(index)
+                .map_or(NwItemKind::Other, |place| scope_kind(&place.scope))
+        })
+    }
+}
+
+/// The name of the folder a place is, if its scope is `NW_SCOPE_FOLDER`. Null otherwise.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_place_folder(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot.places.get(index).map_or(ptr::null(), optional)
+        })
+    }
+}
+
+/// How many items a place has, whatever is being searched for.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_place_items(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, 0, |snapshot| {
+            snapshot
+                .view
+                .places
+                .get(index)
+                .map_or(0, |place| place.count)
+        })
+    }
+}
+
+/// A number that goes up whenever an icon has arrived that `nw_app_icon` did not have when
+/// it was asked. A shell then asks again for the icons it is showing.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_icons_revision(snapshot: *const NwSnapshot) -> u64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| snapshot.view.icons_revision) }
 }
 
 /// Whether the vault that is open is one this client changes. It is not for an account on
@@ -1518,7 +2007,7 @@ pub unsafe extern "C" fn nw_snapshot_editing(snapshot: *const NwSnapshot) -> NwE
             match snapshot.view.editing {
                 None => NwEditing::None,
                 Some(Editing::Item) => NwEditing::Item,
-                Some(Editing::NewLogin) => NwEditing::NewLogin,
+                Some(Editing::NewItem) => NwEditing::NewItem,
             }
         })
     }
@@ -1644,6 +2133,29 @@ pub unsafe extern "C" fn nw_snapshot_item_subtitle(
                 .items
                 .get(index)
                 .map_or(ptr::null(), |row| row.subtitle.as_ptr())
+        })
+    }
+}
+
+/// The host whose icon stands for an item in the list, which is what `nw_app_icon` takes:
+/// the website a login is for. Null for an item that has none, which a shell shows with a
+/// picture of its kind, and for every item when the user has switched icons off.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_item_icon(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .items
+                .get(index)
+                .map_or(ptr::null(), |row| optional(&row.icon))
         })
     }
 }
@@ -1955,6 +2467,160 @@ pub unsafe extern "C" fn nw_snapshot_detail_field_concealed(
     }
 }
 
+/// How an address is matched: for a field whose role is `NW_FIELD_ROLE_URI`. The default
+/// for every other field.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_matching(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> NwUriMatch {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwUriMatch::Default, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.fields.get(index))
+                .map_or(NwUriMatch::Default, |field| matching_number(field.matching))
+        })
+    }
+}
+
+/// The host whose icon stands for the selected item, as `nw_snapshot_item_icon` gives for
+/// an item in the list. Null if it has none.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_icon(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .map_or(ptr::null(), |detail| optional(&detail.icon))
+        })
+    }
+}
+
+/// When the selected item was made, in seconds since 1970, or -1 if that is not known.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_created(snapshot: *const NwSnapshot) -> i64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, -1, |snapshot| {
+            moment(
+                snapshot
+                    .view
+                    .detail
+                    .as_ref()
+                    .and_then(|detail| detail.created),
+            )
+        })
+    }
+}
+
+/// When the selected item was last changed, in seconds since 1970, or -1 if that is not
+/// known.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_revised(snapshot: *const NwSnapshot) -> i64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, -1, |snapshot| {
+            moment(
+                snapshot
+                    .view
+                    .detail
+                    .as_ref()
+                    .and_then(|detail| detail.revised),
+            )
+        })
+    }
+}
+
+/// How many files are attached to the selected item.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_attachment_count(snapshot: *const NwSnapshot) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, 0, |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .map_or(0, |detail| detail.attachments.len())
+        })
+    }
+}
+
+/// The name of a file attached to the selected item. Null if out of range. The name was
+/// chosen by whoever attached the file: a shell that suggests it as a name to save under
+/// uses its last component only.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_attachment_name(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.attachments.get(index))
+                .map_or(ptr::null(), |name| name.as_ptr())
+        })
+    }
+}
+
+/// The size in bytes of a file attached to the selected item, as it is stored, which is a
+/// little more than the file itself. -1 if the server did not say, or out of range.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_attachment_size(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> i64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, -1, |snapshot| {
+            moment(
+                snapshot
+                    .view
+                    .detail
+                    .as_ref()
+                    .and_then(|detail| detail.attachments.get(index))
+                    .and_then(|attachment| attachment.size),
+            )
+        })
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Plumbing
 // ---------------------------------------------------------------------------------------------
@@ -2097,15 +2763,87 @@ unsafe fn read_draft<T: Copy>(
     })
 }
 
-/// The scope a shell named by its number, if there is one with that number.
+/// The scope a shell named by its number, if it is one that needs nothing said next to it.
 fn scope_of(scope: u32) -> Option<Scope> {
     [
         (NwScope::All, Scope::All),
         (NwScope::Favorites, Scope::Favorites),
         (NwScope::Trash, Scope::Trash),
+        (NwScope::NoFolder, Scope::NoFolder),
     ]
     .into_iter()
     .find_map(|(number, scope_named)| (number as u32 == scope).then_some(scope_named))
+}
+
+fn scope_number(scope: &Scope) -> NwScope {
+    match scope {
+        Scope::All => NwScope::All,
+        Scope::Favorites => NwScope::Favorites,
+        Scope::Trash => NwScope::Trash,
+        Scope::Kind(_) => NwScope::Kind,
+        Scope::Folder(_) => NwScope::Folder,
+        Scope::NoFolder => NwScope::NoFolder,
+    }
+}
+
+/// The kind of item a scope shows, if it shows one kind.
+fn scope_kind(scope: &Scope) -> NwItemKind {
+    match scope {
+        Scope::Kind(kind) => item_kind(*kind),
+        _ => NwItemKind::Other,
+    }
+}
+
+/// The folder a scope shows, if it shows one.
+fn folder_of(scope: &Scope) -> Option<CString> {
+    match scope {
+        Scope::Folder(name) => Some(text(name)),
+        _ => None,
+    }
+}
+
+/// The kind of item a shell named by its number, if it is one this client makes.
+fn kind_of(kind: u32) -> Option<ItemKind> {
+    [
+        ItemKind::Login,
+        ItemKind::SecureNote,
+        ItemKind::Card,
+        ItemKind::Identity,
+        ItemKind::SshKey,
+    ]
+    .into_iter()
+    .find(|named| item_kind(*named) as u32 == kind)
+}
+
+const MATCHINGS: [(NwUriMatch, UriMatch); 7] = [
+    (NwUriMatch::Default, UriMatch::Default),
+    (NwUriMatch::Domain, UriMatch::Domain),
+    (NwUriMatch::Host, UriMatch::Host),
+    (NwUriMatch::StartsWith, UriMatch::StartsWith),
+    (NwUriMatch::Exact, UriMatch::Exact),
+    (NwUriMatch::RegularExpression, UriMatch::RegularExpression),
+    (NwUriMatch::Never, UriMatch::Never),
+];
+
+/// The way of matching a shell named by its number, if there is one with that number.
+fn matching_of(matching: u32) -> Option<UriMatch> {
+    MATCHINGS
+        .into_iter()
+        .find_map(|(number, named)| (number as u32 == matching).then_some(named))
+}
+
+fn matching_number(matching: UriMatch) -> NwUriMatch {
+    MATCHINGS
+        .into_iter()
+        .find_map(|(number, named)| (named == matching).then_some(number))
+        .unwrap_or(NwUriMatch::Default)
+}
+
+/// A count or a moment as C is given one: the number, or -1 for none.
+fn moment(value: Option<u64>) -> i64 {
+    value
+        .and_then(|value| i64::try_from(value).ok())
+        .unwrap_or(-1)
 }
 
 /// The kind of field a shell named by its number, if it is a kind there can be more of.
@@ -2235,5 +2973,6 @@ fn field_role(role: FieldRole) -> NwFieldRole {
         FieldRole::SshFingerprint => NwFieldRole::SshFingerprint,
         FieldRole::SshPrivateKey => NwFieldRole::SshPrivateKey,
         FieldRole::Custom => NwFieldRole::Custom,
+        FieldRole::CustomBoolean => NwFieldRole::CustomBoolean,
     }
 }

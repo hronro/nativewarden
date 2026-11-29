@@ -215,6 +215,23 @@ impl TestAccount {
         }
     }
 
+    /// Asks the server's icon service for a site's icon and waits for whatever it answers.
+    ///
+    /// A server looks for an icon the first time it is asked, and one that is cut off from
+    /// the internet takes most of a minute to give up and answer with a placeholder. After
+    /// this it knows its answer, and gives it at once to a test that asks next.
+    pub async fn warm_icon(&self, host: &str) {
+        let asked = self
+            .http
+            .get(format!("{}/icons/{host}/icon.png", self.server))
+            .timeout(std::time::Duration::from_secs(120))
+            .send()
+            .await;
+        if let Ok(answer) = asked {
+            let _ = answer.bytes().await;
+        }
+    }
+
     /// Creates a folder and returns its id.
     pub async fn create_folder(&self, name: &str) -> String {
         let body = json!({ "name": encrypt(name, &self.user_key) });

@@ -86,7 +86,46 @@ typedef enum NwFieldRole {
    * A field the user defined.
    */
   NW_FIELD_ROLE_CUSTOM = 32,
+  /**
+   * A field the user defined that is a checkbox. Its value is `true` or `false`.
+   */
+  NW_FIELD_ROLE_CUSTOM_BOOLEAN = 33,
 } NwFieldRole;
+
+/**
+ * How one of a login's addresses is compared with the address of a page. Nothing here fills
+ * anything in, so this is only kept: shown, set, and sent back as it came.
+ */
+typedef enum NwUriMatch {
+  /**
+   * However the user has said addresses are matched when nothing else is said.
+   */
+  NW_URI_MATCH_DEFAULT = 0,
+  /**
+   * The registrable domain is the same.
+   */
+  NW_URI_MATCH_DOMAIN = 1,
+  /**
+   * The host and the port are the same.
+   */
+  NW_URI_MATCH_HOST = 2,
+  /**
+   * The page's address begins with this one.
+   */
+  NW_URI_MATCH_STARTS_WITH = 3,
+  /**
+   * The addresses are the same.
+   */
+  NW_URI_MATCH_EXACT = 4,
+  /**
+   * This is a regular expression that the page's address matches.
+   */
+  NW_URI_MATCH_REGULAR_EXPRESSION = 5,
+  /**
+   * Never.
+   */
+  NW_URI_MATCH_NEVER = 6,
+} NwUriMatch;
 
 /**
  * Which screen a shell should be showing.
@@ -130,6 +169,10 @@ typedef enum NwActivity {
    * A change is being sent to the server.
    */
   NW_ACTIVITY_SAVING = 4,
+  /**
+   * A file is being fetched from the server and written to disk.
+   */
+  NW_ACTIVITY_DOWNLOADING = 5,
 } NwActivity;
 
 /**
@@ -260,7 +303,7 @@ typedef enum NwTwoFactorProvider {
 } NwTwoFactorProvider;
 
 /**
- * Which of the vault's items the list shows. These are what `nw_app_set_scope` takes.
+ * Which of the vault's items the list shows.
  */
 typedef enum NwScope {
   /**
@@ -275,6 +318,18 @@ typedef enum NwScope {
    * What is in the trash.
    */
   NW_SCOPE_TRASH = 2,
+  /**
+   * The items of one kind. Which kind is said next to it.
+   */
+  NW_SCOPE_KIND = 3,
+  /**
+   * The items in one folder. Which folder is said next to it.
+   */
+  NW_SCOPE_FOLDER = 4,
+  /**
+   * The items that are in no folder.
+   */
+  NW_SCOPE_NO_FOLDER = 5,
 } NwScope;
 
 /**
@@ -290,9 +345,9 @@ typedef enum NwEditing {
    */
   NW_EDITING_ITEM = 1,
   /**
-   * A login that does not exist yet.
+   * An item that does not exist yet.
    */
-  NW_EDITING_NEW_LOGIN = 2,
+  NW_EDITING_NEW_ITEM = 2,
 } NwEditing;
 
 /**
@@ -517,15 +572,104 @@ void nw_app_set_search(const struct NwApp *app, const char *text);
 void nw_app_select(const struct NwApp *app, const char *item_id);
 
 /**
- * Chooses which of the vault's items the list shows. `scope` is an `NwScope` value; anything
- * else is ignored, and so is the call while the editor is open. Nothing stays selected that
- * is not in the scope.
+ * Chooses which of the vault's items the list shows. `scope` is one of the `NwScope`
+ * values that need nothing said next to them: everything, the favourites, the trash, or
+ * what is in no folder. Anything else is ignored, and so is the call while the editor is
+ * open. Nothing stays selected that is not in the scope.
  *
  * # Safety
  *
  * `app` must be null or valid.
  */
 void nw_app_set_scope(const struct NwApp *app, uint32_t scope);
+
+/**
+ * Makes the list show the items of one kind. `kind` is an `NwItemKind` value other than
+ * `NW_ITEM_KIND_OTHER`; anything else is ignored.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_set_scope_kind(const struct NwApp *app, uint32_t kind);
+
+/**
+ * Makes the list show the items in the folder with this name. If there is no such folder
+ * the list goes back to showing everything.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `folder` must be null or NUL-terminated.
+ */
+void nw_app_set_scope_folder(const struct NwApp *app, const char *folder);
+
+/**
+ * Makes a folder with this name. A name that another folder has is refused, with a problem.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `name` must be null or NUL-terminated.
+ */
+void nw_app_create_folder(const struct NwApp *app, const char *name);
+
+/**
+ * Gives the folder called `name` another name. A list that was showing the folder goes on
+ * showing it.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `name` and `new_name` must be null or NUL-terminated.
+ */
+void nw_app_rename_folder(const struct NwApp *app, const char *name, const char *new_name);
+
+/**
+ * Deletes the folder called `name`. What was in it stays in the vault, in no folder.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `name` must be null or NUL-terminated.
+ */
+void nw_app_delete_folder(const struct NwApp *app, const char *name);
+
+/**
+ * Fetches one of the selected item's attached files, by its position among them, decrypts
+ * it and writes it to the file at `path`, replacing what is there: the shell has asked the
+ * user where to put it. While it is being fetched the activity is
+ * `NW_ACTIVITY_DOWNLOADING`; a failure is a problem.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `path` must be null or NUL-terminated.
+ */
+void nw_app_save_attachment(const struct NwApp *app, size_t attachment, const char *path);
+
+/**
+ * Returns the icon of a website, by the host that `nw_snapshot_item_icon` or
+ * `nw_snapshot_detail_icon` named, as the bytes of an image file: a PNG, an ICO, or another
+ * format a toolkit reads. Stores how many bytes there are in `length`.
+ *
+ * This never waits. Null means there is no icon, or none yet: what is not known is found
+ * out in the background, and if an icon turns up, `nw_snapshot_icons_revision` goes up and
+ * the shell asks again for the ones it is showing. The caller frees the result with
+ * `nw_bytes_free`, passing the same length.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `host` must be null or NUL-terminated; `length` must be null
+ * or point to writable storage.
+ */
+uint8_t *nw_app_icon(const struct NwApp *app, const char *host, size_t *length);
+
+/**
+ * Frees bytes that this library returned, such as an icon. `length` is the length that was
+ * returned with them. Null is ignored.
+ *
+ * # Safety
+ *
+ * `bytes` must be null or a pointer from this library that has not been freed, and `length`
+ * the length it came with.
+ */
+void nw_bytes_free(uint8_t *bytes, size_t length);
 
 /**
  * Marks the selected item as a favourite, or as no longer one.
@@ -565,14 +709,18 @@ void nw_app_restore_selected(const struct NwApp *app);
 void nw_app_delete_selected(const struct NwApp *app);
 
 /**
- * Opens the editor on a login that does not exist yet. The list goes back to showing
- * everything, with nothing selected.
+ * Opens the editor on an item that does not exist yet. `kind` is an `NwItemKind` value
+ * other than `NW_ITEM_KIND_OTHER`; anything else is ignored.
+ *
+ * The item starts out where the list is looking: in the folder it shows, or as a favourite
+ * among the favourites. From the trash, or from among the items of another kind, the list
+ * goes back to showing everything. An SSH key item starts with a newly made key.
  *
  * # Safety
  *
  * `app` must be null or valid.
  */
-void nw_app_new_login(const struct NwApp *app);
+void nw_app_new_item(const struct NwApp *app, uint32_t kind);
 
 /**
  * Opens the editor on the selected item.
@@ -641,6 +789,26 @@ void nw_app_draft_set_label(const struct NwApp *app, size_t field, const char *l
  * `app` must be null or valid.
  */
 void nw_app_draft_set_concealed(const struct NwApp *app, size_t field, bool concealed);
+
+/**
+ * Says how an address of the login being edited is matched. `matching` is an `NwUriMatch`
+ * value; anything else is ignored, and so is a field that is not an address.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_draft_set_matching(const struct NwApp *app, size_t field, uint32_t matching);
+
+/**
+ * Replaces the key of the SSH key item being edited with a newly made one. The draft has to
+ * be fetched again afterwards, which `nw_snapshot_draft_revision` says.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_draft_generate_ssh_key(const struct NwApp *app);
 
 /**
  * Adds an empty field to the item being edited, after the last one of its kind. `role` is an
@@ -845,6 +1013,47 @@ bool nw_draft_field_concealed(const struct NwDraft *draft, size_t index);
 bool nw_draft_field_can_remove(const struct NwDraft *draft, size_t index);
 
 /**
+ * How an address of the item being edited is matched: for a field whose role is
+ * `NW_FIELD_ROLE_URI`.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+enum NwUriMatch nw_draft_field_matching(const struct NwDraft *draft, size_t index);
+
+/**
+ * How many things a field of the item being edited can be, for a field that is one of a
+ * few: a card's brand, the month it expires in, a person's title. Zero for a field that
+ * takes any text. A shell offers these and nothing, and passes the one chosen to
+ * `nw_app_draft_set_value`, which ignores anything else.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+size_t nw_draft_field_choice_count(const struct NwDraft *draft, size_t index);
+
+/**
+ * One of the things a field of the item being edited can be. Null if out of range.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+const char *nw_draft_field_choice(const struct NwDraft *draft, size_t index, size_t choice);
+
+/**
+ * Whether a field of the item being edited follows from another and is only shown: the
+ * public key and the fingerprint of an SSH key, which follow from the private key.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_field_fixed(const struct NwDraft *draft, size_t index);
+
+/**
  * Returns the value of one field of an item, by the field's position in the item's detail.
  * This is how a concealed value is shown or copied. For an authenticator field the result is
  * the current code.
@@ -1003,13 +1212,102 @@ int64_t nw_snapshot_last_sync(const struct NwSnapshot *snapshot);
 const char *nw_snapshot_search(const struct NwSnapshot *snapshot);
 
 /**
- * Which of the vault's items the list shows.
+ * Which of the vault's items the list shows. For `NW_SCOPE_KIND` the kind is
+ * `nw_snapshot_scope_kind`, and for `NW_SCOPE_FOLDER` the folder is
+ * `nw_snapshot_scope_folder`.
  *
  * # Safety
  *
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 enum NwScope nw_snapshot_scope(const struct NwSnapshot *snapshot);
+
+/**
+ * The kind of item the list shows, when the scope is `NW_SCOPE_KIND`.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwItemKind nw_snapshot_scope_kind(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the folder the list shows, when the scope is `NW_SCOPE_FOLDER`. Null
+ * otherwise.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_scope_folder(const struct NwSnapshot *snapshot);
+
+/**
+ * A number that goes up whenever the places change: which there are, or how many items one
+ * has. A shell can leave its sidebar alone while this stays the same.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_places_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * How many places there are to look in, for a sidebar: everything and the favourites, each
+ * kind of item, each folder and what is in none, and the trash, in that order. None while
+ * the vault is not open.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_place_count(const struct NwSnapshot *snapshot);
+
+/**
+ * What choosing a place shows. A place is the one being shown if this, and the kind or the
+ * folder that goes with it, are what the snapshot says the scope is.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwScope nw_snapshot_place_scope(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The kind of item a place shows, if its scope is `NW_SCOPE_KIND`.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwItemKind nw_snapshot_place_kind(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The name of the folder a place is, if its scope is `NW_SCOPE_FOLDER`. Null otherwise.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_place_folder(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * How many items a place has, whatever is being searched for.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_place_items(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * A number that goes up whenever an icon has arrived that `nw_app_icon` did not have when
+ * it was asked. A shell then asks again for the icons it is showing.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_icons_revision(const struct NwSnapshot *snapshot);
 
 /**
  * Whether the vault that is open is one this client changes. It is not for an account on
@@ -1110,6 +1408,17 @@ const char *nw_snapshot_item_name(const struct NwSnapshot *snapshot, size_t inde
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 const char *nw_snapshot_item_subtitle(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The host whose icon stands for an item in the list, which is what `nw_app_icon` takes:
+ * the website a login is for. Null for an item that has none, which a shell shows with a
+ * picture of its kind, and for every item when the user has switched icons off.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_item_icon(const struct NwSnapshot *snapshot, size_t index);
 
 /**
  * What kind of item this is, for an icon.
@@ -1256,6 +1565,75 @@ const char *nw_snapshot_detail_field_value(const struct NwSnapshot *snapshot, si
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 bool nw_snapshot_detail_field_concealed(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * How an address is matched: for a field whose role is `NW_FIELD_ROLE_URI`. The default
+ * for every other field.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwUriMatch nw_snapshot_detail_field_matching(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The host whose icon stands for the selected item, as `nw_snapshot_item_icon` gives for
+ * an item in the list. Null if it has none.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_icon(const struct NwSnapshot *snapshot);
+
+/**
+ * When the selected item was made, in seconds since 1970, or -1 if that is not known.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+int64_t nw_snapshot_detail_created(const struct NwSnapshot *snapshot);
+
+/**
+ * When the selected item was last changed, in seconds since 1970, or -1 if that is not
+ * known.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+int64_t nw_snapshot_detail_revised(const struct NwSnapshot *snapshot);
+
+/**
+ * How many files are attached to the selected item.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_detail_attachment_count(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of a file attached to the selected item. Null if out of range. The name was
+ * chosen by whoever attached the file: a shell that suggests it as a name to save under
+ * uses its last component only.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_attachment_name(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The size in bytes of a file attached to the selected item, as it is stored, which is a
+ * little more than the file itself. -1 if the server did not say, or out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+int64_t nw_snapshot_detail_attachment_size(const struct NwSnapshot *snapshot, size_t index);
 
 #ifdef __cplusplus
 }  // extern "C"

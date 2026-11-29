@@ -263,6 +263,12 @@ fn a_new_app_is_logged_out_and_its_snapshot_can_be_read_in_full() {
     }
 }
 
+/// Opens the editor on a new login, as a command that takes only the app.
+unsafe extern "C" fn new_login(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    unsafe { nw_app_new_item(app, NwItemKind::Login as u32) };
+}
+
 #[test]
 fn with_no_vault_open_there_is_nothing_to_edit_and_asking_says_so() {
     let shell = Shell::new(false);
@@ -275,7 +281,7 @@ fn with_no_vault_open_there_is_nothing_to_edit_and_asking_says_so() {
             nw_snapshot_problem(snapshot)
         })
     };
-    assert_eq!(problem(nw_app_new_login), NwProblem::NotLoggedIn);
+    assert_eq!(problem(new_login), NwProblem::NotLoggedIn);
     assert_eq!(problem(nw_app_edit_selected), NwProblem::NotLoggedIn);
     assert_eq!(problem(nw_app_save), NwProblem::InvalidInput);
     assert_eq!(problem(nw_app_trash_selected), NwProblem::InvalidInput);
@@ -335,7 +341,7 @@ fn null_arguments_are_answered_with_nulls_and_zeros() {
         nw_app_trash_selected(nothing);
         nw_app_restore_selected(nothing);
         nw_app_delete_selected(nothing);
-        nw_app_new_login(nothing);
+        nw_app_new_item(nothing, NwItemKind::Login as u32);
         nw_app_edit_selected(nothing);
         nw_app_save(nothing);
         nw_app_cancel_edit(nothing);
@@ -915,9 +921,9 @@ fn an_item_is_made_and_changed_through_the_c_abi() {
 
     // MARK: a new login
 
-    unsafe { nw_app_new_login(app) };
+    unsafe { nw_app_new_item(app, NwItemKind::Login as u32) };
     let opened_at = shell.read(|snapshot| unsafe {
-        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewLogin);
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewItem);
         assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
         assert!(!nw_snapshot_draft_changed(snapshot));
         assert!(!nw_snapshot_draft_can_save(snapshot), "it has no name yet");
@@ -963,7 +969,7 @@ fn an_item_is_made_and_changed_through_the_c_abi() {
     unsafe { nw_app_save(app) };
     shell.read(|snapshot| unsafe {
         assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
-        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewLogin);
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewItem);
     });
 
     // What is typed goes in without the draft having to be read again.
@@ -1056,7 +1062,7 @@ fn an_item_is_made_and_changed_through_the_c_abi() {
     }
     shell.read(|snapshot| unsafe {
         assert_eq!(nw_snapshot_scope(snapshot), NwScope::All);
-        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewLogin);
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewItem);
         assert_eq!(nw_snapshot_item_count(snapshot), 1);
     });
 
@@ -1326,4 +1332,514 @@ fn an_item_is_made_and_changed_through_the_c_abi() {
     });
     // Nothing of the abandoned edit was saved.
     assert_eq!(shell.names(), ["GitHub (work)"]);
+}
+
+/// The places in the snapshot, each as its scope, the kind or the folder that goes with it,
+/// and how many items it has.
+fn places(shell: &Shell) -> Vec<(NwScope, NwItemKind, Option<String>, usize)> {
+    shell.read(|snapshot| unsafe {
+        (0..nw_snapshot_place_count(snapshot))
+            .map(|index| {
+                (
+                    nw_snapshot_place_scope(snapshot, index),
+                    nw_snapshot_place_kind(snapshot, index),
+                    string(nw_snapshot_place_folder(snapshot, index)),
+                    nw_snapshot_place_items(snapshot, index),
+                )
+            })
+            .collect()
+    })
+}
+
+#[test]
+#[ignore = "needs NW_TEST_SERVER"]
+fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
+    let (shell, account) = logged_in_shell();
+    let app = shell.app;
+    let other = NwItemKind::Other;
+    // So that the server has its answer ready when the app asks for this icon below.
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(account.warm_icon("github.com"));
+
+    // MARK: the places
+
+    let at_first = places(&shell);
+    assert_eq!(
+        at_first,
+        [
+            (NwScope::All, other, None, 1),
+            (NwScope::Favorites, other, None, 0),
+            (NwScope::Kind, NwItemKind::Login, None, 1),
+            (NwScope::Kind, NwItemKind::Card, None, 0),
+            (NwScope::Kind, NwItemKind::Identity, None, 0),
+            (NwScope::Kind, NwItemKind::SecureNote, None, 0),
+            (NwScope::Kind, NwItemKind::SshKey, None, 0),
+            (NwScope::Folder, other, Some("Personal".to_owned()), 0),
+            (NwScope::Folder, other, Some("Work".to_owned()), 0),
+            (NwScope::NoFolder, other, None, 1),
+            (NwScope::Trash, other, None, 0),
+        ]
+    );
+    let places_at = shell.read(|snapshot| unsafe {
+        // Past the end.
+        assert_eq!(nw_snapshot_place_scope(snapshot, 99), NwScope::All);
+        assert!(nw_snapshot_place_folder(snapshot, 99).is_null());
+        assert_eq!(nw_snapshot_place_items(snapshot, 99), 0);
+        nw_snapshot_places_revision(snapshot)
+    });
+
+    // MARK: the selected login, and how its addresses are matched
+
+    shell.select("GitHub");
+    shell.read(|snapshot| unsafe {
+        // The website it is for, by the first of its addresses.
+        assert_eq!(
+            string(nw_snapshot_detail_icon(snapshot)).as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(
+            string(nw_snapshot_item_icon(snapshot, 0)).as_deref(),
+            Some("github.com")
+        );
+        assert!(nw_snapshot_item_icon(snapshot, 99).is_null());
+        let made = nw_snapshot_detail_created(snapshot);
+        assert!(made > 1_700_000_000, "{made}");
+        assert!(nw_snapshot_detail_revised(snapshot) >= made);
+        assert_eq!(nw_snapshot_detail_attachment_count(snapshot), 0);
+        assert!(nw_snapshot_detail_attachment_name(snapshot, 0).is_null());
+        assert_eq!(nw_snapshot_detail_attachment_size(snapshot, 0), -1);
+        assert_eq!(
+            nw_snapshot_detail_field_matching(snapshot, 3),
+            NwUriMatch::Default
+        );
+    });
+    // An icon is never waited for: there is none the first time it is asked for, and asking
+    // for the icon of something that is no website on the internet asks nobody.
+    let mut length = 0_usize;
+    let (host, local) = (c("github.com"), c("192.168.1.1"));
+    unsafe {
+        assert!(nw_app_icon(app, host.as_ptr(), &mut length).is_null());
+        assert!(nw_app_icon(app, local.as_ptr(), &mut length).is_null());
+        assert!(nw_app_icon(app, host.as_ptr(), ptr::null_mut()).is_null());
+        nw_bytes_free(ptr::null_mut(), 0);
+    }
+    // The icon arrives, the snapshot says so, and asking again gives it: an image, as the
+    // server's icon service sent it.
+    shell.until("the icon", |snapshot| unsafe {
+        nw_snapshot_icons_revision(snapshot) > 0
+    });
+    let icon = unsafe {
+        let bytes = nw_app_icon(app, host.as_ptr(), &mut length);
+        assert!(!bytes.is_null());
+        let icon = std::slice::from_raw_parts(bytes, length).to_vec();
+        nw_bytes_free(bytes, length);
+        icon
+    };
+    assert!(icon.len() > 16, "{length} bytes are no image");
+    // It is kept, so that it is not fetched again the next time, in a file that says neither
+    // which site it is for nor what it shows.
+    let cache = shell.dir.path().join("icons");
+    let kept: Vec<std::path::PathBuf> = std::fs::read_dir(&cache)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(kept.len(), 1);
+    let name = kept[0].file_name().unwrap().to_str().unwrap();
+    assert!(
+        name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "{name}"
+    );
+    let contents = std::fs::read(&kept[0]).unwrap();
+    assert!(contents.len() > icon.len());
+    assert!(!contents.windows(16).any(|window| window == &icon[..16]));
+    assert!(!contents.windows(6).any(|window| window == b"github"));
+
+    unsafe { nw_app_edit_selected(app) };
+    let first_address = shell
+        .draft_roles()
+        .iter()
+        .position(|&role| role == NwFieldRole::Uri)
+        .unwrap();
+    unsafe {
+        nw_app_draft_set_matching(app, first_address, NwUriMatch::Host as u32);
+        // Neither a way of matching that there is not, nor a field that is no address.
+        nw_app_draft_set_matching(app, first_address + 1, 99);
+        nw_app_draft_set_matching(app, 0, NwUriMatch::Never as u32);
+    }
+    shell.draft(|draft| unsafe {
+        assert_eq!(
+            nw_draft_field_matching(draft, first_address),
+            NwUriMatch::Host
+        );
+        assert_eq!(
+            nw_draft_field_matching(draft, first_address + 1),
+            NwUriMatch::Default
+        );
+        assert_eq!(nw_draft_field_matching(draft, 0), NwUriMatch::Default);
+        assert_eq!(nw_draft_field_choice_count(draft, 0), 0);
+        assert!(!nw_draft_field_fixed(draft, 0));
+    });
+    shell.read(|snapshot| unsafe { assert!(nw_snapshot_draft_can_save(snapshot)) });
+    unsafe { nw_app_save(app) };
+    assert_eq!(shell.settled("the matching saved"), NwProblem::None);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(
+            nw_snapshot_detail_field_matching(snapshot, 3),
+            NwUriMatch::Host
+        );
+        assert_eq!(
+            nw_snapshot_detail_field_matching(snapshot, 4),
+            NwUriMatch::Default
+        );
+        assert_eq!(
+            nw_snapshot_detail_field_matching(snapshot, 0),
+            NwUriMatch::Default
+        );
+    });
+
+    // MARK: a card, made while looking at a folder
+
+    let work = c("Work");
+    unsafe { nw_app_set_scope_folder(app, work.as_ptr()) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::Folder);
+        assert_eq!(
+            string(nw_snapshot_scope_folder(snapshot)).as_deref(),
+            Some("Work")
+        );
+        assert_eq!(nw_snapshot_item_count(snapshot), 0);
+    });
+    unsafe {
+        // A kind that nothing can be made of opens no editor.
+        nw_app_new_item(app, NwItemKind::Other as u32);
+        nw_app_new_item(app, 99);
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+    });
+    unsafe { nw_app_new_item(app, NwItemKind::Card as u32) };
+    assert_eq!(
+        shell.draft_roles(),
+        [
+            NwFieldRole::CardholderName,
+            NwFieldRole::CardBrand,
+            NwFieldRole::CardNumber,
+            NwFieldRole::CardExpiryMonth,
+            NwFieldRole::CardExpiryYear,
+            NwFieldRole::CardSecurityCode,
+            NwFieldRole::Notes,
+        ]
+    );
+    shell.draft(|draft| unsafe {
+        assert_eq!(nw_draft_kind(draft), NwItemKind::Card);
+        // It starts out in the folder being looked at.
+        assert_eq!(string(nw_draft_folder(draft)).as_deref(), Some("Work"));
+        assert!(!nw_draft_can_add(draft, NwFieldRole::Uri as u32));
+        assert_eq!(nw_draft_field_choice_count(draft, 1), 10);
+        assert_eq!(
+            string(nw_draft_field_choice(draft, 1, 0)).as_deref(),
+            Some("Visa")
+        );
+        assert!(nw_draft_field_choice(draft, 1, 10).is_null());
+        assert_eq!(nw_draft_field_choice_count(draft, 3), 12);
+        assert_eq!(
+            string(nw_draft_field_choice(draft, 3, 11)).as_deref(),
+            Some("12")
+        );
+        assert_eq!(nw_draft_field_choice_count(draft, 2), 0);
+        assert!(nw_draft_field_choice(draft, 99, 0).is_null());
+        assert!(nw_draft_field_concealed(draft, 2) && nw_draft_field_concealed(draft, 5));
+    });
+    let (name, brand, no_brand, number, month) = (
+        c("Visa"),
+        c("Visa"),
+        c("Monopoly"),
+        c("4111111111111111"),
+        c("7"),
+    );
+    unsafe {
+        nw_app_draft_set_name(app, name.as_ptr());
+        nw_app_draft_set_value(app, 1, brand.as_ptr());
+        // What is not one of the brands is not taken.
+        nw_app_draft_set_value(app, 1, no_brand.as_ptr());
+        nw_app_draft_set_value(app, 2, number.as_ptr());
+        nw_app_draft_set_value(app, 3, month.as_ptr());
+    }
+    shell.draft(|draft| unsafe {
+        assert_eq!(
+            string(nw_draft_field_value(draft, 1)).as_deref(),
+            Some("Visa")
+        );
+    });
+    unsafe { nw_app_save(app) };
+    assert_eq!(shell.settled("the card saved"), NwProblem::None);
+    shell.read(|snapshot| unsafe {
+        // It is the selected item, in the folder that is still being looked at.
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::Folder);
+        assert_eq!(nw_snapshot_item_count(snapshot), 1);
+        assert_eq!(nw_snapshot_detail_kind(snapshot), NwItemKind::Card);
+        assert_eq!(
+            string(nw_snapshot_detail_folder(snapshot)).as_deref(),
+            Some("Work")
+        );
+        assert!(nw_snapshot_detail_icon(snapshot).is_null());
+        assert!(nw_snapshot_item_icon(snapshot, 0).is_null());
+        let roles: Vec<NwFieldRole> = (0..nw_snapshot_detail_field_count(snapshot))
+            .map(|index| nw_snapshot_detail_field_role(snapshot, index))
+            .collect();
+        assert_eq!(
+            roles,
+            [
+                NwFieldRole::CardBrand,
+                NwFieldRole::CardNumber,
+                NwFieldRole::CardExpiryMonth
+            ]
+        );
+        assert!(nw_snapshot_places_revision(snapshot) > places_at);
+    });
+
+    // MARK: an SSH key, made among the cards
+
+    unsafe { nw_app_set_scope_kind(app, NwItemKind::Card as u32) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::Kind);
+        assert_eq!(nw_snapshot_scope_kind(snapshot), NwItemKind::Card);
+        assert!(nw_snapshot_scope_folder(snapshot).is_null());
+        assert_eq!(nw_snapshot_item_count(snapshot), 1);
+    });
+    unsafe {
+        // No such kind to look at.
+        nw_app_set_scope_kind(app, NwItemKind::Other as u32);
+        nw_app_set_scope(app, NwScope::Kind as u32);
+        nw_app_set_scope(app, NwScope::Folder as u32);
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope_kind(snapshot), NwItemKind::Card);
+    });
+    unsafe { nw_app_new_item(app, NwItemKind::SshKey as u32) };
+    shell.read(|snapshot| unsafe {
+        // An SSH key is not a card: the list shows everything again.
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::All);
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewItem);
+    });
+    assert_eq!(
+        shell.draft_roles(),
+        [
+            NwFieldRole::SshPrivateKey,
+            NwFieldRole::SshPublicKey,
+            NwFieldRole::SshFingerprint,
+            NwFieldRole::Notes,
+        ]
+    );
+    let key = |shell: &Shell| {
+        shell.draft(|draft| unsafe {
+            assert!(!nw_draft_field_fixed(draft, 0));
+            assert!(nw_draft_field_fixed(draft, 1) && nw_draft_field_fixed(draft, 2));
+            assert!(nw_draft_field_concealed(draft, 0));
+            [0, 1, 2].map(|index| string(nw_draft_field_value(draft, index)).unwrap())
+        })
+    };
+    let [private, public, fingerprint] = key(&shell);
+    assert!(private.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----\n"));
+    assert!(public.starts_with("ssh-ed25519 "));
+    assert!(fingerprint.starts_with("SHA256:"));
+    let revision = shell.read(|snapshot| unsafe { nw_snapshot_draft_revision(snapshot) });
+
+    // Another key is made on request, and the draft is to be read again.
+    unsafe { nw_app_draft_generate_ssh_key(app) };
+    let [_, second_public, _] = key(&shell);
+    assert_ne!(second_public, public);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_draft_revision(snapshot), revision + 1);
+    });
+    // The first one pasted back: what follows from it follows, and is to be read again.
+    // What follows cannot be typed over.
+    let (pasted, nonsense, name) = (c(&private), c("ssh-ed25519 mine"), c("Server"));
+    unsafe {
+        nw_app_draft_set_value(app, 0, pasted.as_ptr());
+        nw_app_draft_set_value(app, 1, nonsense.as_ptr());
+        nw_app_draft_set_name(app, name.as_ptr());
+    }
+    assert_eq!(
+        key(&shell),
+        [private.clone(), public.clone(), fingerprint.clone()]
+    );
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_draft_revision(snapshot), revision + 2);
+        assert!(nw_snapshot_draft_can_save(snapshot));
+    });
+    // Something that is no key cannot be saved, and saving says what is wrong with it.
+    let no_key = c("hunter2");
+    unsafe {
+        nw_app_draft_set_value(app, 0, no_key.as_ptr());
+        nw_app_save(app);
+    }
+    shell.read(|snapshot| unsafe {
+        assert!(!nw_snapshot_draft_can_save(snapshot));
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
+        let why = string(nw_snapshot_problem_message(snapshot)).unwrap();
+        assert!(why.contains("not a private key"), "{why}");
+    });
+    unsafe {
+        nw_app_draft_set_value(app, 0, pasted.as_ptr());
+        nw_app_save(app);
+    }
+    assert_eq!(shell.settled("the SSH key saved"), NwProblem::None);
+    let item = shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_detail_kind(snapshot), NwItemKind::SshKey);
+        assert_eq!(
+            nw_snapshot_detail_field_role(snapshot, 0),
+            NwFieldRole::SshPublicKey
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_field_value(snapshot, 0)),
+            Some(public.clone())
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_field_value(snapshot, 1)),
+            Some(fingerprint.clone())
+        );
+        // The private key is there and is not in the snapshot.
+        assert!(nw_snapshot_detail_field_concealed(snapshot, 2));
+        assert!(nw_snapshot_detail_field_value(snapshot, 2).is_null());
+        c(&string(nw_snapshot_detail_id(snapshot)).unwrap())
+    });
+    let revealed = unsafe { nw_app_reveal(app, item.as_ptr(), 2) };
+    assert_eq!(string(revealed), Some(private));
+    unsafe { nw_string_free(revealed) };
+
+    // MARK: a note and an identity
+
+    for (kind, fields) in [(NwItemKind::SecureNote, 1), (NwItemKind::Identity, 19)] {
+        unsafe { nw_app_new_item(app, kind as u32) };
+        assert_eq!(shell.draft_roles().len(), fields);
+        let name = c(if kind == NwItemKind::Identity {
+            "Me"
+        } else {
+            "A note"
+        });
+        let (text, title) = (c("some text"), c("Dr"));
+        unsafe {
+            nw_app_draft_set_name(app, name.as_ptr());
+            nw_app_draft_set_value(app, fields - 1, text.as_ptr());
+            if kind == NwItemKind::Identity {
+                nw_app_draft_set_value(app, 0, title.as_ptr());
+                nw_app_draft_set_value(app, 1, text.as_ptr());
+            }
+            nw_app_save(app);
+        }
+        assert_eq!(shell.settled("the item saved"), NwProblem::None);
+        shell.read(|snapshot| unsafe {
+            assert_eq!(nw_snapshot_detail_kind(snapshot), kind);
+        });
+    }
+    assert_eq!(shell.names(), ["A note", "GitHub", "Me", "Server", "Visa"]);
+    let now: Vec<usize> = places(&shell).iter().map(|place| place.3).collect();
+    assert_eq!(now, [5, 0, 1, 1, 1, 1, 1, 0, 1, 4, 0]);
+
+    // MARK: folders
+
+    let (new, renamed, taken, missing) = (c("Travel"), c("Trips"), c("Work"), c("No such"));
+    unsafe { nw_app_create_folder(app, new.as_ptr()) };
+    assert_eq!(shell.settled("the folder made"), NwProblem::None);
+    let folders = |shell: &Shell| -> Vec<String> {
+        places(shell)
+            .into_iter()
+            .filter_map(|place| place.2)
+            .collect()
+    };
+    assert_eq!(folders(&shell), ["Personal", "Travel", "Work"]);
+    // A name that is taken, and a folder that is not there.
+    unsafe { nw_app_create_folder(app, taken.as_ptr()) };
+    assert_eq!(shell.settled("the folder refused"), NwProblem::InvalidInput);
+    unsafe { nw_app_rename_folder(app, new.as_ptr(), taken.as_ptr()) };
+    assert_eq!(shell.settled("the name refused"), NwProblem::InvalidInput);
+    unsafe { nw_app_rename_folder(app, missing.as_ptr(), renamed.as_ptr()) };
+    assert_eq!(shell.settled("no such folder"), NwProblem::NotFound);
+    unsafe { nw_app_delete_folder(app, missing.as_ptr()) };
+    assert_eq!(shell.settled("no such folder"), NwProblem::NotFound);
+
+    // A folder that is being looked at goes on being looked at under its new name.
+    unsafe {
+        nw_app_set_scope_folder(app, new.as_ptr());
+        nw_app_rename_folder(app, new.as_ptr(), renamed.as_ptr());
+    }
+    assert_eq!(shell.settled("the folder renamed"), NwProblem::None);
+    assert_eq!(folders(&shell), ["Personal", "Trips", "Work"]);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::Folder);
+        assert_eq!(
+            string(nw_snapshot_scope_folder(snapshot)).as_deref(),
+            Some("Trips")
+        );
+    });
+    // And one that is deleted while it is looked at gives way to everything. What was in
+    // a folder stays in the vault.
+    unsafe {
+        nw_app_set_scope_folder(app, taken.as_ptr());
+        nw_app_delete_folder(app, taken.as_ptr());
+    }
+    assert_eq!(shell.settled("the folder deleted"), NwProblem::None);
+    assert_eq!(folders(&shell), ["Personal", "Trips"]);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::All);
+    });
+    assert_eq!(shell.names(), ["A note", "GitHub", "Me", "Server", "Visa"]);
+    // Looking at a folder that is not there is looking at everything.
+    unsafe { nw_app_set_scope_folder(app, missing.as_ptr()) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::All);
+    });
+    unsafe { nw_app_set_scope(app, NwScope::NoFolder as u32) };
+    assert_eq!(shell.names(), ["A note", "GitHub", "Me", "Server", "Visa"]);
+
+    // MARK: logging out takes the kept icons along
+
+    unsafe { nw_app_logout(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::LoggedOut);
+        assert_eq!(nw_snapshot_place_count(snapshot), 0);
+    });
+    assert!(!cache.exists());
+    // And with the vault closed no icon is given out, known a moment ago or not.
+    unsafe { assert!(nw_app_icon(app, host.as_ptr(), &mut length).is_null()) };
+
+    // MARK: nothing of this without an app
+
+    let nothing: *const NwApp = ptr::null();
+    unsafe {
+        nw_app_set_scope_kind(nothing, 0);
+        nw_app_set_scope_folder(nothing, taken.as_ptr());
+        nw_app_set_scope_folder(app, ptr::null());
+        nw_app_create_folder(nothing, taken.as_ptr());
+        nw_app_create_folder(app, ptr::null());
+        nw_app_rename_folder(app, ptr::null(), ptr::null());
+        nw_app_delete_folder(app, ptr::null());
+        nw_app_save_attachment(nothing, 0, taken.as_ptr());
+        nw_app_save_attachment(app, 0, ptr::null());
+        nw_app_draft_set_matching(nothing, 0, 0);
+        nw_app_draft_generate_ssh_key(nothing);
+        assert!(nw_app_icon(nothing, host.as_ptr(), &mut length).is_null());
+        assert!(nw_app_icon(app, ptr::null(), &mut length).is_null());
+        let none: *const NwSnapshot = ptr::null();
+        assert_eq!(nw_snapshot_place_count(none), 0);
+        assert_eq!(nw_snapshot_places_revision(none), 0);
+        assert_eq!(nw_snapshot_icons_revision(none), 0);
+        assert_eq!(nw_snapshot_scope_kind(none), NwItemKind::Other);
+        assert!(nw_snapshot_scope_folder(none).is_null());
+        assert!(nw_snapshot_detail_icon(none).is_null());
+        assert_eq!(nw_snapshot_detail_created(none), -1);
+        assert_eq!(nw_snapshot_detail_revised(none), -1);
+        assert_eq!(nw_snapshot_detail_attachment_count(none), 0);
+        assert_eq!(
+            nw_snapshot_detail_field_matching(none, 0),
+            NwUriMatch::Default
+        );
+        let no_draft: *const NwDraft = ptr::null();
+        assert_eq!(nw_draft_field_matching(no_draft, 0), NwUriMatch::Default);
+        assert_eq!(nw_draft_field_choice_count(no_draft, 0), 0);
+        assert!(nw_draft_field_choice(no_draft, 0, 0).is_null());
+        assert!(!nw_draft_field_fixed(no_draft, 0));
+    }
 }
