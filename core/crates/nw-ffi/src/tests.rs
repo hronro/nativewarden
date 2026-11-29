@@ -323,7 +323,7 @@ fn null_arguments_are_answered_with_nulls_and_zeros() {
         nw_snapshot_free(ptr::null_mut());
         nw_string_free(ptr::null_mut());
         assert!(nw_app_snapshot(nothing).is_null());
-        nw_app_login(nothing, ptr::null(), ptr::null(), ptr::null());
+        nw_app_login(nothing, ptr::null(), ptr::null(), ptr::null(), false);
         nw_app_answer_two_factor(nothing, 0, ptr::null());
         nw_app_request_email_code(nothing);
         nw_app_answer_device_verification(nothing, ptr::null());
@@ -420,6 +420,7 @@ fn a_command_returns_at_once_and_its_failure_arrives_as_an_announced_change() {
             server.as_ptr(),
             email.as_ptr(),
             password.as_ptr(),
+            true,
         )
     };
     assert!(
@@ -449,6 +450,7 @@ fn a_command_returns_at_once_and_its_failure_arrives_as_an_announced_change() {
             server.as_ptr(),
             empty.as_ptr(),
             password.as_ptr(),
+            true,
         )
     };
     shell.until("the bad-input problem", |snapshot| unsafe {
@@ -619,7 +621,15 @@ fn an_app_can_be_freed_from_inside_a_callback_on_one_of_the_cores_threads() {
     // The login is announced as under way on this thread, which the callback lets pass. Its
     // failure is announced from one of the core's own threads, and there the app is freed.
     let (server, email, password) = (c("http://127.0.0.1:9"), c("nobody@example.com"), c("x"));
-    unsafe { nw_app_login(app, server.as_ptr(), email.as_ptr(), password.as_ptr()) };
+    unsafe {
+        nw_app_login(
+            app,
+            server.as_ptr(),
+            email.as_ptr(),
+            password.as_ptr(),
+            true,
+        )
+    };
 
     let deadline = Instant::now() + Duration::from_secs(30);
     while !impatient.app.load(Ordering::SeqCst).is_null() {
@@ -731,6 +741,7 @@ fn the_whole_first_slice_through_the_c_abi() {
             address.as_ptr(),
             email.as_ptr(),
             password.as_ptr(),
+            true,
         )
     };
     shell.until("the unlocked vault", |snapshot| unsafe {
@@ -903,6 +914,7 @@ fn logged_in(shell: Shell) -> (Shell, nw_testkit::TestAccount) {
             address.as_ptr(),
             email.as_ptr(),
             password.as_ptr(),
+            true,
         )
     };
     shell.until("the unlocked vault", |snapshot| unsafe {

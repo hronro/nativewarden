@@ -677,6 +677,11 @@ pub unsafe extern "C" fn nw_string_free(string: *mut c_char) {
 
 /// Starts logging in. The outcome is `NW_SCREEN_UNLOCKED`, a challenge, or a problem.
 ///
+/// A server whose address is plain HTTP and is not this machine, which is what
+/// `nw_server_is_unencrypted` says of an address, is logged in to only if
+/// `allow_unencrypted` is true: the user has been told that the login would cross the
+/// network unencrypted and has said that this is meant. Otherwise the outcome is a problem.
+///
 /// # Safety
 ///
 /// `app` must be null or valid; the strings must be null or NUL-terminated.
@@ -686,6 +691,7 @@ pub unsafe extern "C" fn nw_app_login(
     server: *const c_char,
     email: *const c_char,
     password: *const c_char,
+    allow_unencrypted: bool,
 ) {
     guard((), || {
         // SAFETY: the caller's promises, as stated above.
@@ -701,6 +707,7 @@ pub unsafe extern "C" fn nw_app_login(
             server.unwrap_or_default(),
             email.unwrap_or_default(),
             password.unwrap_or_default(),
+            allow_unencrypted,
         );
     });
 }

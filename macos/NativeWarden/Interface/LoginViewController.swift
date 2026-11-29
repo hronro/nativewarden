@@ -13,6 +13,9 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
         String(
             localized:
                 "This address is plain HTTP. Your login would cross the network unencrypted."))
+    /// Ticked by someone who means to log in over plain HTTP all the same. Without it the
+    /// core refuses such a login, and says why.
+    private let unencryptedBox = NSButton()
     private let emailField = NSTextField()
     private let passwordField = NSSecureTextField()
 
@@ -64,6 +67,9 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
         serverWarning.textColor = .systemOrange
         serverWarning.font = .preferredFont(forTextStyle: .subheadline)
         serverWarning.named("login.serverWarning")
+        unencryptedBox.setButtonType(.switch)
+        unencryptedBox.title = String(localized: "Log in over plain HTTP all the same")
+        unencryptedBox.named("login.allowUnencrypted")
 
         emailField.placeholderString = String(localized: "you@example.com")
         emailField.contentType = .username
@@ -100,7 +106,7 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
         let serverRow = captioned(String(localized: "Server"), serverField)
         let emailRow = captioned(String(localized: "Email"), emailField)
         let passwordRow = captioned(String(localized: "Master Password"), passwordField)
-        credentialRows = [serverRow, serverWarning, emailRow, passwordRow]
+        credentialRows = [serverRow, serverWarning, unencryptedBox, emailRow, passwordRow]
 
         providerRow = captioned(String(localized: "Method"), providerPopUp)
         let codeRow = captioned(String(localized: "Code"), codeField)
@@ -157,9 +163,13 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     @objc private func submit() {
         switch core.snapshot.challenge {
         case nil:
+            // Whether the box is ticked is all that is passed on. The box is only there to
+            // be ticked for an address the core says is plain HTTP, and the core is what
+            // refuses the login without it.
             core.login(
                 server: serverField.stringValue, email: emailField.stringValue,
-                password: passwordField.stringValue)
+                password: passwordField.stringValue,
+                allowingUnencrypted: !unencryptedBox.isHidden && unencryptedBox.state == .on)
         case .twoFactor:
             guard let provider = selectedProvider else { return }
             core.answerTwoFactor(provider: provider, code: codeField.stringValue)
@@ -251,7 +261,7 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
             spinner.stopAnimation(nil)
         }
         for control: NSControl in [
-            serverField, emailField, passwordField, providerPopUp, sendEmailButton,
+            serverField, unencryptedBox, emailField, passwordField, providerPopUp, sendEmailButton,
         ] {
             control.isEnabled = !isBusy
         }
@@ -260,9 +270,14 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     }
 
     private func updateServerWarning() {
-        serverWarning.isHidden =
-            core.snapshot.challenge != nil
-            || !Core.isUnencrypted(server: serverField.stringValue)
+        let isPlain =
+            core.snapshot.challenge == nil && Core.isUnencrypted(server: serverField.stringValue)
+        serverWarning.isHidden = !isPlain
+        unencryptedBox.isHidden = !isPlain
+        if !isPlain {
+            // A yes to one address is not a yes to the next one that is typed.
+            unencryptedBox.state = .off
+        }
     }
 
     private func focusFirstField() {

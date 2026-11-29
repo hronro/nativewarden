@@ -33,16 +33,38 @@ final class ScreenTests: XCTestCase {
         stage.render(as: "login")
     }
 
-    func testAServerThatWouldTakeTheLoginUnencryptedIsWarnedAbout() {
-        stage.type("http://vault.example.com", into: "login.server")
+    func testAServerThatWouldTakeTheLoginUnencryptedIsWarnedAboutAndTakesSayingSo() throws {
+        // 192.0.2.0/24 is set aside for examples: nothing is there, and nothing is asked.
+        stage.type("http://192.0.2.10", into: "login.server")
         XCTAssertNotNil(stage.find("login.serverWarning"))
+        let box = try XCTUnwrap(stage.find("login.allowUnencrypted", as: NSButton.self))
+        XCTAssertEqual(box.state, .off)
         stage.render(as: "login-plain-http")
 
-        // The same address over TLS is fine, and so is plain HTTP to this Mac.
+        // Without the box ticked the core refuses, at once and before anything is sent.
+        stage.type("nobody@example.com", into: "login.email")
+        stage.type("not a real password", into: "login.password")
+        stage.click("login.submit")
+        wait(for: stage.core, toShow: "that plain HTTP takes saying so") { snapshot in
+            snapshot.activity == .idle && snapshot.problem != nil
+        }
+        XCTAssertEqual(stage.core.snapshot.problem?.kind, .invalidInput)
+        XCTAssertTrue(
+            stage.core.snapshot.problem?.message.contains("plain HTTP") == true,
+            stage.core.snapshot.problem?.message ?? "")
+        XCTAssertEqual(stage.core.snapshot.screen, .loggedOut)
+
+        // The same address over TLS is fine, and so is plain HTTP to this Mac: no warning,
+        // and no box to tick.
+        box.state = .on
         stage.type("https://vault.example.com", into: "login.server")
         XCTAssertNil(stage.find("login.serverWarning"))
+        XCTAssertNil(stage.find("login.allowUnencrypted"))
         stage.type("http://localhost:8080", into: "login.server")
         XCTAssertNil(stage.find("login.serverWarning"))
+        // A yes to one address is not a yes to the next.
+        stage.type("http://192.0.2.11", into: "login.server")
+        XCTAssertEqual(stage.find("login.allowUnencrypted", as: NSButton.self)?.state, .off)
     }
 
     func testALoginThatFailsSaysWhyAndLeavesTheFormAsItWas() {

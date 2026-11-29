@@ -92,6 +92,10 @@ pub struct LoginRequest {
     pub email: String,
     /// The master password.
     pub password: String,
+    /// Whether the user has said that logging in over plain HTTP is meant. Without it, a
+    /// login to a server whose address is plain HTTP, and is not this machine, is refused.
+    #[serde(default)]
+    pub allow_unencrypted: bool,
     /// The answer to a two-step login challenge, on the second attempt.
     pub two_factor: Option<TwoFactorAnswer>,
     /// The code the server emailed to verify a new device, on the second attempt.
@@ -565,6 +569,16 @@ impl Core {
     pub async fn login(&self, request: LoginRequest) -> Result<Status> {
         let _network = self.network.lock().await;
         let urls = ServerUrls::from_base(&request.server)?;
+        // Over plain HTTP the hash of the master password, and then the tokens that stand
+        // for the account, cross the network for anyone on the way to read. That is not
+        // done because an address was typed without its `s`: it takes saying so.
+        if urls.is_unencrypted() && !request.allow_unencrypted {
+            return Err(Error::InvalidInput(
+                "this server's address is plain HTTP, so the login would cross the network \
+                 unencrypted; use an https address, or say that plain HTTP is meant"
+                    .into(),
+            ));
+        }
         let email = normalize_email(&request.email)?;
         let api = self.api(urls.clone())?;
 
@@ -2710,5 +2724,40 @@ mod tests {
             core.verify_password("the server's choice").await,
             Err(Error::WrongPassword)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_login_over_plain_http_takes_saying_that_it_is_meant() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = Core::open(Paths::in_dir(directory.path())).unwrap();
+        let request = |server: &str, allow_unencrypted| LoginRequest {
+            server: server.to_owned(),
+            email: "someone@example.com".into(),
+            password: "a password".into(),
+            allow_unencrypted,
+            two_factor: None,
+            device_verification_code: None,
+        };
+
+        // 192.0.2.0/24 is set aside for examples. Nothing is there, and nothing is asked:
+        // the answer comes at once, where a request would take its time to fail.
+        let asked = Instant::now();
+        match core.login(request("http://192.0.2.10", false)).await {
+            Err(Error::InvalidInput(why)) => assert!(why.contains("plain HTTP"), "{why}"),
+            other => panic!("it went ahead: {:?}", other.map(|_| ())),
+        }
+        assert!(asked.elapsed() < Duration::from_secs(1));
+
+        // Plain HTTP to this machine crosses no network, and is as it was: here it gets as
+        // far as finding nothing listening.
+        for local in ["http://127.0.0.1:9", "http://localhost:9"] {
+            let outcome = core.login(request(local, false)).await;
+            assert!(matches!(outcome, Err(Error::Network(_))), "{local}");
+        }
+        assert!(
+            !ServerUrls::from_base("http://[::1]:9")
+                .unwrap()
+                .is_unencrypted()
+        );
     }
 }

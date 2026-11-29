@@ -74,6 +74,10 @@ enum Command {
         /// Which two-step login method to use, when the account offers more than one
         #[arg(long, value_enum)]
         method: Option<Method>,
+        /// Log in to a server over plain HTTP, which sends the login across the network
+        /// unencrypted. Not needed for a server on this machine
+        #[arg(long)]
+        allow_unencrypted: bool,
     },
     /// Log out and remove the account's data from this machine
     Logout,
@@ -548,7 +552,16 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             password_stdin,
             code,
             method,
-        } => login(server, email, password_stdin, code, method, prompting),
+            allow_unencrypted,
+        } => login(
+            server,
+            email,
+            password_stdin,
+            code,
+            method,
+            allow_unencrypted,
+            prompting,
+        ),
         Command::Logout => {
             let mut client = agent::connect(&Paths::from_env()?)?;
             done(call(&mut client, Request::Logout)?)?;
@@ -969,6 +982,7 @@ fn login(
     password_stdin: bool,
     code: Option<String>,
     method: Option<Method>,
+    allow_unencrypted: bool,
     prompting: bool,
 ) -> Result<ExitCode, Problem> {
     // Standard input carries the password in this mode, so nothing else may be read from it,
@@ -988,8 +1002,16 @@ fn login(
         }
         None => ServerUrls::DEFAULT.to_owned(),
     };
-    // Reject a bad address before asking for a password.
+    // Reject a bad address before asking for a password, and one that would send the login
+    // across the network unencrypted unless that was asked for. The core refuses it too;
+    // here it is said in the command line's own terms, and before anything is typed.
     if ServerUrls::from_base(&server)?.is_unencrypted() {
+        if !allow_unencrypted {
+            return Err(invalid(format!(
+                "{server} is plain HTTP, so the login would cross the network unencrypted; \
+                 use an https address, or pass --allow-unencrypted if this is meant"
+            )));
+        }
         eprintln!(
             "{NAME}: warning: {server} is plain HTTP, so the login will cross the network \
              unencrypted"
@@ -1013,6 +1035,7 @@ fn login(
         server: server.clone(),
         email: email.clone(),
         password: password.clone(),
+        allow_unencrypted,
         two_factor: None,
         device_verification_code: None,
     };

@@ -250,7 +250,7 @@ int main(int argc, char **argv) {
 
   /* A command returns at once. What comes of it is announced, through the queue, and the
    * shell looks again. Nothing listens on that port. */
-  nw_app_login(app, "http://127.0.0.1:9", "nobody@example.com", "x");
+  nw_app_login(app, "http://127.0.0.1:9", "nobody@example.com", "x", false);
   wait_for(&shell, app, "that the server cannot be reached", network_problem);
   CHECK(shell.announced > 0);
   CHECK(dispatched(&shell) > 0);
@@ -323,8 +323,8 @@ int main(int argc, char **argv) {
   nw_app_logout(app);
 
   /* Null for an app, a snapshot or a string is answered, not punished. */
-  nw_app_login(NULL, NULL, NULL, NULL);
-  nw_app_login(app, NULL, NULL, NULL);
+  nw_app_login(NULL, NULL, NULL, NULL, false);
+  nw_app_login(app, NULL, NULL, NULL, false);
   CHECK(nw_app_snapshot(NULL) == NULL);
   CHECK(nw_snapshot_screen(NULL) == NW_SCREEN_LOGGED_OUT);
   CHECK(nw_snapshot_search(NULL) == NULL);
@@ -353,7 +353,7 @@ int main(int argc, char **argv) {
   /* The app is freed with a login under way. Once that returns the core calls nothing more;
    * what is still in the queue is the shell's own to drop, and a snapshot taken earlier can
    * still be read. */
-  nw_app_login(app, "http://127.0.0.1:9", "nobody@example.com", "x");
+  nw_app_login(app, "http://127.0.0.1:9", "nobody@example.com", "x", false);
   nw_app_free(app);
   calls = dispatched(&shell);
   pause_for(200);

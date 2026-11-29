@@ -737,6 +737,11 @@ void nw_string_free(char *string);
 /**
  * Starts logging in. The outcome is `NW_SCREEN_UNLOCKED`, a challenge, or a problem.
  *
+ * A server whose address is plain HTTP and is not this machine, which is what
+ * `nw_server_is_unencrypted` says of an address, is logged in to only if
+ * `allow_unencrypted` is true: the user has been told that the login would cross the
+ * network unencrypted and has said that this is meant. Otherwise the outcome is a problem.
+ *
  * # Safety
  *
  * `app` must be null or valid; the strings must be null or NUL-terminated.
@@ -744,7 +749,8 @@ void nw_string_free(char *string);
 void nw_app_login(const struct NwApp *app,
                   const char *server,
                   const char *email,
-                  const char *password);
+                  const char *password,
+                  bool allow_unencrypted);
 
 /**
  * Answers a two-step login challenge. `provider` is an `NwTwoFactorProvider` value.

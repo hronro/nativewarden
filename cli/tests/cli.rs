@@ -78,6 +78,8 @@ impl Profile {
                 "--email",
                 &account.email,
                 "--password-stdin",
+                // The test server is wherever the tests were told it is, over plain HTTP.
+                "--allow-unencrypted",
             ],
             &format!("{}\n", account.password),
         )
@@ -459,6 +461,24 @@ fn input_that_cannot_be_asked_for_is_a_usage_error() {
         ])
         .failed_with(2);
     assert!(run.stderr.contains("--password-stdin"), "{}", run.stderr);
+    // An address that would take the login across the network unencrypted is refused before
+    // a password is read, and the refusal says how to say that it is meant. 192.0.2.0/24 is
+    // set aside for examples: nothing is there, and nothing is asked of it.
+    let run = profile
+        .nw_with_input(
+            &[
+                "login",
+                "--server",
+                "http://192.0.2.10",
+                "--email",
+                "a@example.com",
+                "--password-stdin",
+            ],
+            "pw\n",
+        )
+        .failed_with(2);
+    assert!(run.stderr.contains("plain HTTP"), "{}", run.stderr);
+    assert!(run.stderr.contains("--allow-unencrypted"), "{}", run.stderr);
     // A nonsense address is rejected before anything else happens.
     profile
         .nw_with_input(
@@ -957,6 +977,7 @@ async fn wrong_passwords_and_two_step_login() {
         "--email",
         &account.email,
         "--password-stdin",
+        "--allow-unencrypted",
     ];
     profile
         .nw_with_input(&args, "not the password\n")
@@ -1237,6 +1258,7 @@ async fn two_step_login_by_email_and_choosing_between_methods() {
         "--email",
         &account.email,
         "--password-stdin",
+        "--allow-unencrypted",
     ];
     let with = |extra: &[&str]| {
         let mut args = base.to_vec();

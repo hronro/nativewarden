@@ -27,6 +27,8 @@ fn request(account: &TestAccount) -> LoginRequest {
         server: account.server.clone(),
         email: account.email.clone(),
         password: account.password.clone(),
+        // The test server is wherever the tests were told it is, over plain HTTP.
+        allow_unencrypted: true,
         two_factor: None,
         device_verification_code: None,
     }
@@ -572,6 +574,7 @@ async fn an_unreachable_server_is_a_network_error() {
             server: "http://127.0.0.1:9".into(),
             email: "nobody@example.com".into(),
             password: "x".into(),
+            allow_unencrypted: false,
             two_factor: None,
             device_verification_code: None,
         })
@@ -1167,7 +1170,7 @@ async fn a_shell_logs_in_searches_and_looks_at_an_item() {
     // A command returns at once; its progress and outcome arrive as views.
     shell
         .app
-        .login(&account.server, &account.email, &account.password);
+        .login(&account.server, &account.email, &account.password, true);
     assert_eq!(shell.app.view().activity, Activity::LoggingIn);
     let view = shell
         .until("the unlocked vault", |view| settled(view, Screen::Unlocked))
@@ -1266,7 +1269,7 @@ async fn a_shell_shows_a_wrong_password_and_follows_changes_made_elsewhere() {
     let mut shell = Shell::new(core.clone());
     shell
         .app
-        .login(&account.server, &account.email, &account.password);
+        .login(&account.server, &account.email, &account.password, true);
     let view = shell
         .until("the unlocked vault", |view| settled(view, Screen::Unlocked))
         .await;
@@ -1348,7 +1351,7 @@ async fn a_shell_is_asked_for_a_two_step_code_and_can_try_again() {
 
     shell
         .app
-        .login(&account.server, &account.email, &account.password);
+        .login(&account.server, &account.email, &account.password, true);
     let view = shell
         .until("the two-step challenge", |view| {
             view.challenge.is_some() && view.activity == Activity::Idle
@@ -1396,7 +1399,7 @@ async fn a_shell_is_asked_for_a_two_step_code_and_can_try_again() {
     shell.app.logout();
     shell
         .app
-        .login(&account.server, &account.email, &account.password);
+        .login(&account.server, &account.email, &account.password, true);
     shell
         .until("the challenge again", |view| view.challenge.is_some())
         .await;

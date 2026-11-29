@@ -73,8 +73,12 @@ final class Core {
         nw_server_is_unencrypted(server)
     }
 
-    func login(server: String, email: String, password: String) {
-        nw_app_login(handle.app, server, email, password)
+    /// Starts logging in. To a server whose address is plain HTTP, and is not this Mac,
+    /// only if the user has said that this is meant; the core refuses it otherwise.
+    func login(
+        server: String, email: String, password: String, allowingUnencrypted: Bool = false
+    ) {
+        nw_app_login(handle.app, server, email, password, allowingUnencrypted)
         refresh()
     }
 

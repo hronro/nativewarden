@@ -1368,11 +1368,23 @@ impl App {
     }
 
     /// Starts logging in. The outcome is a change of screen, a [`Challenge`], or a [`Problem`].
-    pub fn login(self: &Arc<Self>, server: &str, email: &str, password: &str) {
+    ///
+    /// A server whose address is plain HTTP, and is not this machine, is logged in to only
+    /// with `allow_unencrypted`, which is the user having said that this is meant; without
+    /// it the outcome is a problem that says so. [`ServerUrls::is_unencrypted`] tells a
+    /// shell beforehand whether an address is such a one.
+    pub fn login(
+        self: &Arc<Self>,
+        server: &str,
+        email: &str,
+        password: &str,
+        allow_unencrypted: bool,
+    ) {
         let request = LoginRequest {
             server: server.to_owned(),
             email: email.to_owned(),
             password: password.to_owned(),
+            allow_unencrypted,
             two_factor: None,
             device_verification_code: None,
         };
