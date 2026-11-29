@@ -3,8 +3,6 @@
 //! The keys under `tests/vectors/ssh` were made with `ssh-keygen` for these tests and are used
 //! for nothing else.
 
-use std::{io::Write, process::Command};
-
 use nw_crypto::{Error, ssh::SshKey};
 
 const ED25519: &str = include_str!("vectors/ssh/ed25519");
@@ -69,9 +67,13 @@ fn a_new_key_reads_back_as_itself() {
 }
 
 /// OpenSSH is asked what the public key and the fingerprint of a key made here are. Where
-/// there is no `ssh-keygen` to ask, there is nothing to compare with.
+/// there is no `ssh-keygen` to ask, there is nothing to compare with. Not on Windows, where
+/// OpenSSH refuses a key file by the permissions a temporary directory hands down to it.
+#[cfg(unix)]
 #[test]
 fn openssh_agrees_about_a_new_key() {
+    use std::{io::Write, process::Command};
+
     if Command::new("ssh-keygen").arg("-?").output().is_err() {
         eprintln!("no ssh-keygen here: skipped");
         return;
