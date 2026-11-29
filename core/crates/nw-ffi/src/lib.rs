@@ -682,6 +682,106 @@ pub unsafe extern "C" fn nw_app_unlock(app: *const NwApp, password: *const c_cha
     });
 }
 
+/// Sets the vault up to be unlocked with this device instead of the master password, as
+/// with Touch ID on a Mac.
+///
+/// `secret` is `secret_length` bytes, at least thirty-two, that only the device can
+/// produce and only once its owner has proved to be there. The user key is kept on disk,
+/// wrapped under a key made from them; the secret itself is kept nowhere, and the shell
+/// forgets it once this returns. `handle` is `handle_length` bytes of whatever the shell
+/// needs in order to have the same secret made again, kept as they are and handed back by
+/// `nw_app_device_unlock_handle`. The vault has to be open. Afterwards
+/// `nw_snapshot_device_unlock` says that it is set up, or there is a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `secret` and `handle` must each be null or point to as many
+/// readable bytes as the length next to it says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_enable_device_unlock(
+    app: *const NwApp,
+    secret: *const u8,
+    secret_length: usize,
+    handle: *const u8,
+    handle_length: usize,
+) {
+    with_app(app, |app| {
+        // SAFETY: the caller's promises, as stated above.
+        let (secret, handle) = unsafe {
+            (
+                bytes_from(secret, secret_length),
+                bytes_from(handle, handle_length),
+            )
+        };
+        if let (Some(secret), Some(handle)) = (secret, handle) {
+            app.enable_device_unlock(secret, handle);
+        }
+    });
+}
+
+/// Stops the vault from being unlocked with this device, and removes what was kept for it.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_disable_device_unlock(app: *const NwApp) {
+    with_app(app, |app| app.disable_device_unlock());
+}
+
+/// Returns what the shell gave to be kept when unlocking with this device was set up, and
+/// stores how many bytes that is in `length`. Null if it is not set up. The caller frees the
+/// result with `nw_bytes_free`, passing the same length.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `length` must be null or point to writable storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_device_unlock_handle(
+    app: *const NwApp,
+    length: *mut usize,
+) -> *mut u8 {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let Some(app) = (unsafe { app_of(app) }) else {
+            return ptr::null_mut();
+        };
+        if length.is_null() {
+            return ptr::null_mut();
+        }
+        let Some(handle) = app.device_unlock_handle() else {
+            return ptr::null_mut();
+        };
+        let bytes: Box<[u8]> = handle.into_boxed_slice();
+        // SAFETY: the caller promises `length` is writable, and it is not null.
+        unsafe { *length = bytes.len() };
+        Box::into_raw(bytes).cast()
+    })
+}
+
+/// Unlocks the vault with the secret the device has produced again: the same bytes that
+/// were given to `nw_app_enable_device_unlock`. Unlike `nw_app_unlock` there is no key to
+/// derive, so this is done when it returns: the screen is the open vault, or there is a
+/// problem. A secret that is not the right one opens nothing.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `secret` must be null or point to `secret_length` readable
+/// bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_unlock_with_device(
+    app: *const NwApp,
+    secret: *const u8,
+    secret_length: usize,
+) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `secret` is null or points to that many bytes.
+        if let Some(secret) = unsafe { bytes_from(secret, secret_length) } {
+            app.unlock_with_device(secret);
+        }
+    });
+}
+
 /// Locks the vault.
 ///
 /// # Safety
@@ -2280,6 +2380,19 @@ pub unsafe extern "C" fn nw_snapshot_scope_collection(
     }
 }
 
+/// Whether the account's vault can be unlocked with this device instead of the master
+/// password. A shell that finds this set offers it where it asks for the master password,
+/// if the device is able to just now: the shell knows that, and this library does not.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_device_unlock(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, false, |snapshot| snapshot.view.device_unlock) }
+}
+
 /// A number that goes up whenever a setting has been changed with `nw_app_set_setting`. A
 /// shell that keeps a setting to act on, such as how long a secret stays on the clipboard,
 /// reads it again.
@@ -3340,6 +3453,20 @@ fn addable_role(role: u32) -> Option<FieldRole> {
     ]
     .into_iter()
     .find_map(|(number, role_named)| (number as u32 == role).then_some(role_named))
+}
+
+/// Bytes a shell handed over, as a slice. Null is no bytes at all, which is not the same as
+/// none: a length of zero with a pointer is an empty slice.
+///
+/// # Safety
+///
+/// `bytes` must be null or point to `length` readable bytes that stay valid for `'a`.
+unsafe fn bytes_from<'a>(bytes: *const u8, length: usize) -> Option<&'a [u8]> {
+    if bytes.is_null() {
+        return None;
+    }
+    // SAFETY: the caller promises `bytes` points to `length` readable bytes.
+    Some(unsafe { std::slice::from_raw_parts(bytes, length) })
 }
 
 /// Runs a command that takes only the app.

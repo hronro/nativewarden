@@ -121,6 +121,34 @@ impl KeyRing {
         })
     }
 
+    /// The user key, wrapped under a key made from a secret that only this device can
+    /// produce, for keeping until it next does. `account` says whose key it is.
+    pub(crate) fn wrap_for_device(&self, secret: &[u8], account: &str) -> Result<String> {
+        let device = nw_crypto::DeviceKey::derive(secret, account).map_err(device_error)?;
+        device
+            .wrap(&self.user)
+            .map_err(|error| Error::Crypto(format!("could not keep the user key: {error}")))
+    }
+
+    /// Opens the keys with what [`KeyRing::wrap_for_device`] kept and the secret the device
+    /// has produced again. A secret that is not the one it was kept under opens nothing.
+    pub(crate) fn unlock_with_device(secret: &[u8], account: &str, wrapped: &str) -> Result<Self> {
+        let device = nw_crypto::DeviceKey::derive(secret, account).map_err(device_error)?;
+        let user = device.unwrap(wrapped).map_err(|error| match error {
+            nw_crypto::Error::NotAuthentic => Error::InvalidInput(
+                "what this device kept no longer opens the vault; unlock with the master \
+                 password and set it up again"
+                    .into(),
+            ),
+            other => Error::Crypto(format!("could not read the user key: {other}")),
+        })?;
+        Ok(Self {
+            user: Arc::new(user),
+            private: RwLock::default(),
+            organizations: RwLock::default(),
+        })
+    }
+
     /// A key for something this program keeps on this machine for itself, such as a cache.
     /// It is derived from the user key, so what is kept under it is as closed as the vault.
     pub(crate) fn local_key(&self, purpose: &str) -> Result<LocalKey> {
@@ -446,6 +474,18 @@ fn json_from(value: &cbor::Value) -> Option<serde_json::Value> {
 pub(crate) fn random_block() -> [u8; 32] {
     // There is nothing to fall back on, and nothing sensible to do without it.
     nw_crypto::random_bytes().expect("the operating system's random number generator")
+}
+
+fn device_error(error: nw_crypto::Error) -> Error {
+    match error {
+        nw_crypto::Error::KeyLength(length) => Error::InvalidInput(format!(
+            "a device's secret has to be at least {} bytes, and this one is {length}",
+            nw_crypto::DeviceKey::SHORTEST_SECRET
+        )),
+        other => Error::Crypto(format!(
+            "could not make a key from the device's secret: {other}"
+        )),
+    }
 }
 
 /// A key for what this program keeps on this machine for itself. See

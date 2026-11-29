@@ -25,7 +25,7 @@ use crate::{
         SyncData, TwoFactorAnswer,
     },
     paths::Paths,
-    store::{self, Account, Settings, VaultCache, iso_timestamp, unix_now},
+    store::{self, Account, DeviceUnlock, Settings, VaultCache, iso_timestamp, unix_now},
     write::{self, Change, NewItem, NewLogin},
 };
 
@@ -59,6 +59,10 @@ pub struct Status {
     /// How long until the vault locks itself if it is not used. Absent when it is not unlocked
     /// or never locks.
     pub locks_in_secs: Option<u64>,
+    /// Whether the vault can be unlocked with this device instead of the master password:
+    /// with Touch ID, for one. That is set up from an app.
+    #[serde(default)]
+    pub device_unlock: bool,
 }
 
 /// Where an attachment was saved.
@@ -105,6 +109,8 @@ struct State {
     vault: Option<Vault>,
     unlocked: Option<Unlocked>,
     last_used: Instant,
+    /// What was kept for unlocking the account's vault with this device, if that is set up.
+    device_unlock: Option<DeviceUnlock>,
 }
 
 /// The downloaded vault, parsed but still encrypted.
@@ -205,11 +211,16 @@ impl Core {
                 .and_then(|cache| Vault::parse(&cache).ok()),
             None => None,
         };
+        // Kept for the account that is logged in, and for no other.
+        let device_unlock = account
+            .as_ref()
+            .and_then(|_| store::load_device_unlock(&paths));
         Ok(Self {
             paths,
             settings: Mutex::new(settings),
             device_id,
             state: Mutex::new(State {
+                device_unlock,
                 account,
                 vault,
                 unlocked: None,
@@ -321,7 +332,105 @@ impl Core {
                     .as_ref()
                     .map_or(0, |unlocked| unlocked.undecryptable),
             locks_in_secs: self.locks_in_with(&state).map(|left| left.as_secs()),
+            device_unlock: state.account.is_some() && state.device_unlock.is_some(),
         }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Unlocking with the device
+    // -----------------------------------------------------------------------------------------
+
+    /// Sets the vault up to be unlocked with this device instead of the master password.
+    ///
+    /// `secret` is something only the device can produce, and only once its owner has
+    /// proved to be there: on a Mac, what a key in the Secure Enclave agrees on after Touch
+    /// ID. The user key is wrapped under a key made from it and kept on disk; the secret
+    /// itself is not kept anywhere. `handle` is whatever the platform needs in order to
+    /// have the same secret made again, which is kept as it is and handed back by
+    /// [`Core::device_unlock_handle`]. The vault has to be unlocked, since it is the user
+    /// key that is being put away.
+    ///
+    /// What is kept is useless without the device and its owner. It is removed when the
+    /// account is logged out, and when it turns out no longer to open the vault.
+    pub fn enable_device_unlock(&self, secret: &[u8], handle: &[u8]) -> Result<()> {
+        let mut state = self.state();
+        let account = state.account.as_ref().ok_or(Error::NotLoggedIn)?;
+        let wrapped_user_key = state
+            .unlocked()?
+            .keys
+            .wrap_for_device(secret, &device_binding(account))?;
+        let device_unlock = DeviceUnlock {
+            handle: data_encoding::BASE64.encode(handle),
+            wrapped_user_key,
+        };
+        store::save_device_unlock(&self.paths, &device_unlock)?;
+        state.device_unlock = Some(device_unlock);
+        drop(state);
+        self.announce_change();
+        Ok(())
+    }
+
+    /// Stops the vault from being unlocked with this device, and removes what was kept
+    /// for it.
+    pub fn disable_device_unlock(&self) -> Result<()> {
+        self.state().device_unlock = None;
+        self.announce_change();
+        store::remove_device_unlock(&self.paths)
+    }
+
+    /// What the platform gave to be kept when unlocking with this device was set up, or
+    /// `None` if it is not set up.
+    pub fn device_unlock_handle(&self) -> Option<Vec<u8>> {
+        let state = self.state();
+        state.account.as_ref()?;
+        let handle = &state.device_unlock.as_ref()?.handle;
+        data_encoding::BASE64.decode(handle.as_bytes()).ok()
+    }
+
+    /// Unlocks the vault with the secret the device has produced again.
+    ///
+    /// A secret that is not the one the user key was kept under opens nothing. If the key
+    /// that comes out is no longer the account's, because the account's keys were changed
+    /// from somewhere else, what was kept is removed and the master password is the way in.
+    pub fn unlock_with_device(&self, secret: &[u8]) -> Result<Status> {
+        let stale = {
+            let mut state = self.state();
+            let account = state.account.clone().ok_or(Error::NotLoggedIn)?;
+            let kept = state.device_unlock.clone().ok_or_else(|| {
+                Error::InvalidInput("unlocking with this device has not been set up".into())
+            })?;
+            let keys = KeyRing::unlock_with_device(
+                secret,
+                &device_binding(&account),
+                &kept.wrapped_user_key,
+            )?;
+            // The key that was kept is the account's key only if it still opens what the
+            // account's key opens.
+            let still_fits = account
+                .protected_private_key
+                .as_deref()
+                .is_none_or(|private_key| keys.add_private_key(private_key).is_ok());
+            if still_fits {
+                let unlocked = Unlocked::build(
+                    keys,
+                    state.vault.as_ref(),
+                    account.protected_private_key.as_deref(),
+                );
+                state.unlocked = Some(unlocked);
+                state.last_used = Instant::now();
+            }
+            !still_fits
+        };
+        if stale {
+            self.disable_device_unlock()?;
+            return Err(Error::InvalidInput(
+                "the account's keys have changed since this device was set up to unlock it; \
+                 unlock with the master password and set it up again"
+                    .into(),
+            ));
+        }
+        self.announce_change();
+        Ok(self.status())
     }
 
     /// Logs in, downloads the vault and leaves it unlocked.
@@ -382,6 +491,8 @@ impl Core {
             state.vault = None;
             state.account = Some(account);
             state.last_used = Instant::now();
+            // Whatever was kept for unlocking with this device was for the account before.
+            state.device_unlock = None;
         }
         self.announce_change();
         self.sync_with(&api).await?;
@@ -442,6 +553,7 @@ impl Core {
         state.unlocked = None;
         state.vault = None;
         state.account = None;
+        state.device_unlock = None;
         drop(state);
         self.announce_change();
         store::remove_account(&self.paths)
@@ -1020,6 +1132,13 @@ impl State {
             (Some(_), Some(unlocked)) => Ok(unlocked),
         }
     }
+}
+
+/// Whose user key a device's secret is for: the account, on its server. A secret is made
+/// into a different key for each, so that what was kept for one account cannot be opened
+/// as another's.
+fn device_binding(account: &Account) -> String {
+    format!("{}\n{}", account.server.base, account.email)
 }
 
 /// Runs the KDF on a thread where blocking is allowed; it is meant to take a noticeable time.
@@ -1935,6 +2054,197 @@ mod tests {
             "only an identity",
         );
         refused(edit(&card, &[Change::SshKey(key)]), "only an SSH key item");
+    }
+
+    /// The account of one of Bitwarden's vectors, on disk the way a login and a sync would
+    /// have left it, with nothing listening where its server is said to be.
+    fn account_on_disk(vector: &str, paths: &Paths) -> String {
+        let vector: Value = serde_json::from_str(vector).unwrap();
+        let account = &vector["account"];
+        let unlock = vector["unlockMethods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|method| method.get("masterPasswordUnlock"))
+            .map(|method| &method["master_password_unlock"])
+            .unwrap();
+        let wrapped_user_key = unlock["masterKeyWrappedUserKey"].as_str().unwrap();
+        let state = &account["accountCryptographicState"];
+        let private_key = state["V1"]["private_key"]
+            .as_str()
+            .or_else(|| state["V2"]["private_key"].as_str())
+            .unwrap();
+        let stored = Account {
+            server: ServerUrls::from_base("http://127.0.0.1:9").unwrap(),
+            email: account["email"].as_str().unwrap().to_owned(),
+            kdf: kdf(&account["kdf"]),
+            protected_user_key: wrapped_user_key.to_owned(),
+            protected_private_key: Some(private_key.to_owned()),
+            refresh_token: None,
+            access_token: "not a token".into(),
+            access_token_expires_at: unix_now() + 86_400,
+        };
+        store::save_account(paths, &stored).unwrap();
+        let ciphers: Vec<Value> = vector["vault"]["ciphers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|cipher| cipher["encrypted"].clone())
+            .collect();
+        let cache = VaultCache {
+            synced_at: unix_now(),
+            data: json!({
+                "profile": { "key": wrapped_user_key, "privateKey": private_key, "organizations": [] },
+                "folders": [],
+                "ciphers": ciphers,
+            }),
+        };
+        store::save_vault(paths, &cache).unwrap();
+        account["password"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn a_vault_is_unlocked_with_what_only_the_device_can_produce() {
+        const CLASSIC: &str =
+            include_str!("../tests/vectors/bitwarden/users/v1-pbkdf2-password.json");
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+        let password = account_on_disk(CLASSIC, &paths);
+        let (secret, handle) = ([7_u8; 32], b"what the platform needs".as_slice());
+        let invalid = |result: Result<Status>, what: &str| match result {
+            Err(Error::InvalidInput(why)) => assert!(why.contains(what), "{why}"),
+            Err(other) => panic!("refused for another reason: {other}"),
+            Ok(_) => panic!("it opened"),
+        };
+
+        // It is set up with the vault open, since it is the user key that is put away.
+        let core = Core::open(paths.clone()).unwrap();
+        assert!(!core.status().device_unlock);
+        assert_eq!(core.device_unlock_handle(), None);
+        assert!(matches!(
+            core.enable_device_unlock(&secret, handle),
+            Err(Error::Locked)
+        ));
+        invalid(core.unlock_with_device(&secret), "has not been set up");
+        core.unlock(&password).await.unwrap();
+        let items = core.list().unwrap().len();
+        assert!(items > 0);
+        // A secret shorter than the key it stands in for is no secret.
+        assert!(matches!(
+            core.enable_device_unlock(&secret[..31], handle),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(!core.status().device_unlock);
+
+        core.enable_device_unlock(&secret, handle).unwrap();
+        assert!(core.status().device_unlock);
+        assert_eq!(core.device_unlock_handle().as_deref(), Some(handle));
+        // What is kept holds neither the secret nor the user key as it is.
+        let kept = std::fs::read(paths.device_unlock_file()).unwrap();
+        assert!(!kept.windows(8).any(|window| window == &secret[..8]));
+        let kept: Value = serde_json::from_slice(&kept).unwrap();
+        assert!(kept["wrapped_user_key"].as_str().unwrap().starts_with("2."));
+        assert_eq!(kept.as_object().unwrap().len(), 2);
+
+        // Locked, it stays set up. Another secret opens nothing; the right one, the vault.
+        core.lock();
+        assert_eq!(core.status().state, VaultState::Locked);
+        assert!(core.status().device_unlock);
+        invalid(
+            core.unlock_with_device(&[8_u8; 32]),
+            "no longer opens the vault",
+        );
+        invalid(core.unlock_with_device(&secret[..31]), "at least 32 bytes");
+        assert_eq!(core.status().state, VaultState::Locked);
+        assert!(core.status().device_unlock, "a wrong secret costs nothing");
+        let status = core.unlock_with_device(&secret).unwrap();
+        assert_eq!(status.state, VaultState::Unlocked);
+        assert_eq!(core.list().unwrap().len(), items);
+        // The master password works as before.
+        core.lock();
+        core.unlock(&password).await.unwrap();
+
+        // The program started again: it is still set up, and the device still opens it.
+        drop(core);
+        let core = Core::open(paths.clone()).unwrap();
+        assert_eq!(core.status().state, VaultState::Locked);
+        assert!(core.status().device_unlock);
+        assert_eq!(core.device_unlock_handle().as_deref(), Some(handle));
+        core.unlock_with_device(&secret).unwrap();
+        assert_eq!(core.list().unwrap().len(), items);
+
+        // Switched off, what was kept is gone, and the secret opens nothing.
+        core.disable_device_unlock().unwrap();
+        assert!(!core.status().device_unlock);
+        assert!(!paths.device_unlock_file().exists());
+        core.lock();
+        invalid(core.unlock_with_device(&secret), "has not been set up");
+
+        // Logging out takes it along.
+        core.unlock(&password).await.unwrap();
+        core.enable_device_unlock(&secret, handle).unwrap();
+        core.logout().unwrap();
+        assert!(!core.status().device_unlock);
+        assert!(!paths.device_unlock_file().exists());
+        assert_eq!(core.device_unlock_handle(), None);
+        assert!(matches!(
+            core.unlock_with_device(&secret),
+            Err(Error::NotLoggedIn)
+        ));
+    }
+
+    #[tokio::test]
+    async fn what_a_device_kept_is_dropped_once_it_is_no_longer_the_accounts_key() {
+        const CLASSIC: &str =
+            include_str!("../tests/vectors/bitwarden/users/v1-pbkdf2-password.json");
+        const OTHER: &str =
+            include_str!("../tests/vectors/bitwarden/users/v1-argon2id-password.json");
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+        let password = account_on_disk(CLASSIC, &paths);
+        let secret = [7_u8; 32];
+        let core = Core::open(paths.clone()).unwrap();
+        core.unlock(&password).await.unwrap();
+        core.enable_device_unlock(&secret, b"handle").unwrap();
+        drop(core);
+
+        // The account's keys were changed from somewhere else: what the server now has is
+        // under another user key. Here, another account's private key stands for that.
+        let other: Value = serde_json::from_str(OTHER).unwrap();
+        let other_private_key = other["account"]["accountCryptographicState"]["V1"]["private_key"]
+            .as_str()
+            .unwrap();
+        let mut account = store::load_account(&paths).unwrap().unwrap();
+        account.protected_private_key = Some(other_private_key.to_owned());
+        store::save_account(&paths, &account).unwrap();
+
+        let core = Core::open(paths.clone()).unwrap();
+        assert!(core.status().device_unlock);
+        match core.unlock_with_device(&secret) {
+            Err(Error::InvalidInput(why)) => assert!(why.contains("keys have changed"), "{why}"),
+            _ => panic!("a key that is no longer the account's opened the vault"),
+        }
+        assert_eq!(core.status().state, VaultState::Locked);
+        assert!(!core.status().device_unlock, "and it is not tried again");
+        assert!(!paths.device_unlock_file().exists());
+
+        // What was kept for one account does not open another's, even with its secret:
+        // logging in as someone else starts from nothing.
+        let _ = account_on_disk(CLASSIC, &paths);
+        let core = Core::open(paths.clone()).unwrap();
+        core.unlock(&password).await.unwrap();
+        core.enable_device_unlock(&secret, b"handle").unwrap();
+        let kept = std::fs::read(paths.device_unlock_file()).unwrap();
+        drop(core);
+        let mut account = store::load_account(&paths).unwrap().unwrap();
+        account.email = "someone-else@example.com".into();
+        store::save_account(&paths, &account).unwrap();
+        std::fs::write(paths.device_unlock_file(), kept).unwrap();
+        let core = Core::open(paths).unwrap();
+        match core.unlock_with_device(&secret) {
+            Err(Error::InvalidInput(why)) => assert!(why.contains("no longer opens"), "{why}"),
+            _ => panic!("what was kept for one account opened as another"),
+        }
     }
 
     fn keys_of(vector: &str) -> KeyRing {

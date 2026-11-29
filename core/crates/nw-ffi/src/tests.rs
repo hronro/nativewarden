@@ -2489,3 +2489,108 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
         assert!(!nw_draft_reprompt(ptr::null()));
     }
 }
+
+#[test]
+#[ignore = "needs NW_TEST_SERVER"]
+fn a_vault_is_unlocked_with_the_devices_secret_through_the_c_abi() {
+    let (shell, account) = logged_in_shell();
+    let app = shell.app;
+    let (secret, wrong) = ([7_u8; 32], [8_u8; 32]);
+    let given = b"what the shell needs to have the secret made again";
+    let handle = |app: *const NwApp| -> Option<Vec<u8>> {
+        let mut length = 0_usize;
+        unsafe {
+            let bytes = nw_app_device_unlock_handle(app, &mut length);
+            if bytes.is_null() {
+                return None;
+            }
+            let copy = std::slice::from_raw_parts(bytes, length).to_vec();
+            nw_bytes_free(bytes, length);
+            Some(copy)
+        }
+    };
+    let is_set_up =
+        |shell: &Shell| shell.read(|snapshot| unsafe { nw_snapshot_device_unlock(snapshot) });
+
+    assert!(!is_set_up(&shell));
+    assert_eq!(handle(app), None);
+    // A secret that is too short is refused, and says so.
+    unsafe { nw_app_enable_device_unlock(app, secret.as_ptr(), 16, given.as_ptr(), given.len()) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
+        assert!(!nw_snapshot_device_unlock(snapshot));
+    });
+
+    unsafe {
+        nw_app_enable_device_unlock(
+            app,
+            secret.as_ptr(),
+            secret.len(),
+            given.as_ptr(),
+            given.len(),
+        )
+    };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
+        assert!(nw_snapshot_device_unlock(snapshot));
+    });
+    assert_eq!(handle(app).as_deref(), Some(given.as_slice()));
+
+    // Locked, the snapshot still says it is set up, which is when a shell offers it.
+    unsafe { nw_app_lock(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Locked);
+        assert!(nw_snapshot_device_unlock(snapshot));
+    });
+    // Another secret opens nothing. The right one opens the vault before the call returns.
+    unsafe { nw_app_unlock_with_device(app, wrong.as_ptr(), wrong.len()) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Locked);
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
+    });
+    unsafe { nw_app_unlock_with_device(app, secret.as_ptr(), secret.len()) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Unlocked);
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
+        assert_eq!(nw_snapshot_activity(snapshot), NwActivity::Idle);
+    });
+    assert_eq!(shell.names(), ["GitHub"]);
+    // The master password opens it as before.
+    let password = c(&account.password);
+    unsafe {
+        nw_app_lock(app);
+        nw_app_unlock(app, password.as_ptr());
+    }
+    shell.until("the vault opened with the password", |snapshot| unsafe {
+        nw_snapshot_screen(snapshot) == NwScreen::Unlocked
+    });
+
+    // Switched off, the secret opens nothing any more.
+    unsafe { nw_app_disable_device_unlock(app) };
+    assert!(!is_set_up(&shell));
+    assert_eq!(handle(app), None);
+    unsafe {
+        nw_app_lock(app);
+        nw_app_unlock_with_device(app, secret.as_ptr(), secret.len());
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Locked);
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
+    });
+
+    // Nothing of this with nothing to do it with.
+    let nothing: *const NwApp = ptr::null();
+    let mut length = 0_usize;
+    unsafe {
+        nw_app_enable_device_unlock(nothing, secret.as_ptr(), 32, given.as_ptr(), given.len());
+        nw_app_enable_device_unlock(app, ptr::null(), 32, given.as_ptr(), given.len());
+        nw_app_enable_device_unlock(app, secret.as_ptr(), 32, ptr::null(), 0);
+        nw_app_unlock_with_device(nothing, secret.as_ptr(), 32);
+        nw_app_unlock_with_device(app, ptr::null(), 32);
+        nw_app_disable_device_unlock(nothing);
+        assert!(nw_app_device_unlock_handle(nothing, &mut length).is_null());
+        assert!(nw_app_device_unlock_handle(app, ptr::null_mut()).is_null());
+        assert!(!nw_snapshot_device_unlock(ptr::null()));
+    }
+    shell.read(|snapshot| unsafe { assert!(!nw_snapshot_device_unlock(snapshot)) });
+}

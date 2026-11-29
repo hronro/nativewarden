@@ -965,6 +965,10 @@ pub struct View {
     pub icons_revision: u64,
     /// Goes up whenever a setting has been changed with [`App::set_setting`].
     pub settings_revision: u64,
+    /// Whether the account's vault can be unlocked with this device instead of the master
+    /// password: with Touch ID, for one. A shell that finds this set offers it where it
+    /// asks for the master password, if the device is able to just now.
+    pub device_unlock: bool,
     /// The items in the scope that match the search, sorted by name.
     pub items: Arc<Vec<Row>>,
     /// Goes up whenever `items` changes, so a shell can leave its list alone otherwise.
@@ -1221,6 +1225,7 @@ impl App {
                     places_revision: 0,
                     icons_revision: 0,
                     settings_revision: 0,
+                    device_unlock: false,
                     items: Arc::new(Vec::new()),
                     items_revision: 0,
                     detail: None,
@@ -1333,6 +1338,38 @@ impl App {
         self.run(Activity::Unlocking, move |app: Arc<App>| async move {
             app.core.unlock(&password).await.map(|_| ())
         });
+    }
+
+    /// Sets the vault up to be unlocked with this device. `secret` is what only the device
+    /// can produce, once its owner has proved to be there, and `handle` what the shell needs
+    /// in order to have the same secret made again: see [`Core::enable_device_unlock`]. The
+    /// vault has to be open.
+    pub fn enable_device_unlock(&self, secret: &[u8], handle: &[u8]) {
+        self.core.note_use();
+        let result = self.core.enable_device_unlock(secret, handle);
+        self.ui().problem = result.as_ref().err().map(Problem::from);
+        self.refresh();
+    }
+
+    /// Stops the vault from being unlocked with this device.
+    pub fn disable_device_unlock(&self) {
+        let result = self.core.disable_device_unlock();
+        self.ui().problem = result.as_ref().err().map(Problem::from);
+        self.refresh();
+    }
+
+    /// What the shell gave to be kept when unlocking with this device was set up.
+    pub fn device_unlock_handle(&self) -> Option<Vec<u8>> {
+        self.core.device_unlock_handle()
+    }
+
+    /// Unlocks the vault with the secret the device has produced again. There is no key to
+    /// derive, so this is done before it returns: the vault is open, or there is a
+    /// [`Problem`].
+    pub fn unlock_with_device(&self, secret: &[u8]) {
+        let result = self.core.unlock_with_device(secret);
+        self.ui().problem = result.as_ref().err().map(Problem::from);
+        self.refresh();
     }
 
     /// Locks the vault.
@@ -2265,6 +2302,7 @@ impl App {
                 places_revision: old.places_revision + u64::from(places_changed),
                 icons_revision: ui.icons_revision,
                 settings_revision: ui.settings_revision,
+                device_unlock: status.device_unlock,
                 items: if items_changed {
                     Arc::new(rows)
                 } else {

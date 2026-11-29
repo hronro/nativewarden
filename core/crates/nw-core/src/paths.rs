@@ -91,6 +91,12 @@ impl Paths {
         self.data_dir.join("settings.json")
     }
 
+    /// Where the user key is kept for unlocking with this device, wrapped under a key that
+    /// only the device can have made. See `Core::enable_device_unlock`.
+    pub(crate) fn device_unlock_file(&self) -> PathBuf {
+        self.data_dir.join("device-unlock.json")
+    }
+
     /// Where the icons of websites are kept, encrypted. See the `icons` module.
     pub(crate) fn icons_dir(&self) -> PathBuf {
         self.data_dir.join("icons")

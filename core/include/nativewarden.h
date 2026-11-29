@@ -628,6 +628,64 @@ void nw_app_cancel_login(const struct NwApp *app);
 void nw_app_unlock(const struct NwApp *app, const char *password);
 
 /**
+ * Sets the vault up to be unlocked with this device instead of the master password, as
+ * with Touch ID on a Mac.
+ *
+ * `secret` is `secret_length` bytes, at least thirty-two, that only the device can
+ * produce and only once its owner has proved to be there. The user key is kept on disk,
+ * wrapped under a key made from them; the secret itself is kept nowhere, and the shell
+ * forgets it once this returns. `handle` is `handle_length` bytes of whatever the shell
+ * needs in order to have the same secret made again, kept as they are and handed back by
+ * `nw_app_device_unlock_handle`. The vault has to be open. Afterwards
+ * `nw_snapshot_device_unlock` says that it is set up, or there is a problem.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `secret` and `handle` must each be null or point to as many
+ * readable bytes as the length next to it says.
+ */
+void nw_app_enable_device_unlock(const struct NwApp *app,
+                                 const uint8_t *secret,
+                                 size_t secret_length,
+                                 const uint8_t *handle,
+                                 size_t handle_length);
+
+/**
+ * Stops the vault from being unlocked with this device, and removes what was kept for it.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_disable_device_unlock(const struct NwApp *app);
+
+/**
+ * Returns what the shell gave to be kept when unlocking with this device was set up, and
+ * stores how many bytes that is in `length`. Null if it is not set up. The caller frees the
+ * result with `nw_bytes_free`, passing the same length.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `length` must be null or point to writable storage.
+ */
+uint8_t *nw_app_device_unlock_handle(const struct NwApp *app, size_t *length);
+
+/**
+ * Unlocks the vault with the secret the device has produced again: the same bytes that
+ * were given to `nw_app_enable_device_unlock`. Unlike `nw_app_unlock` there is no key to
+ * derive, so this is done when it returns: the screen is the open vault, or there is a
+ * problem. A secret that is not the right one opens nothing.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `secret` must be null or point to `secret_length` readable
+ * bytes.
+ */
+void nw_app_unlock_with_device(const struct NwApp *app,
+                               const uint8_t *secret,
+                               size_t secret_length);
+
+/**
  * Locks the vault.
  *
  * # Safety
@@ -1543,6 +1601,17 @@ const char *nw_snapshot_place_name(const struct NwSnapshot *snapshot, size_t ind
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 const char *nw_snapshot_scope_collection(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the account's vault can be unlocked with this device instead of the master
+ * password. A shell that finds this set offers it where it asks for the master password,
+ * if the device is able to just now: the shell knows that, and this library does not.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_device_unlock(const struct NwSnapshot *snapshot);
 
 /**
  * A number that goes up whenever a setting has been changed with `nw_app_set_setting`. A

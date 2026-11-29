@@ -48,6 +48,16 @@ pub(crate) struct VaultCache {
     pub data: serde_json::Value,
 }
 
+/// What unlocking with this device needs: see `Core::enable_device_unlock`.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct DeviceUnlock {
+    /// What the platform needs in order to have its secret made again, in base64. It is
+    /// the platform's own, and means nothing here.
+    pub handle: String,
+    /// The user key, wrapped under the key made from that secret.
+    pub wrapped_user_key: String,
+}
+
 /// Settings a user can change by editing `settings.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -176,6 +186,26 @@ pub(crate) fn save_vault(paths: &Paths, vault: &VaultCache) -> Result<()> {
     write_json(paths, &paths.vault_file(), vault)
 }
 
+/// What was kept for unlocking with this device. A file that cannot be read is as good as
+/// none: the master password still opens the vault, and it can be set up again.
+pub(crate) fn load_device_unlock(paths: &Paths) -> Option<DeviceUnlock> {
+    read_json(&paths.device_unlock_file()).ok().flatten()
+}
+
+pub(crate) fn save_device_unlock(paths: &Paths, device_unlock: &DeviceUnlock) -> Result<()> {
+    write_json(paths, &paths.device_unlock_file(), device_unlock)
+}
+
+pub(crate) fn remove_device_unlock(paths: &Paths) -> Result<()> {
+    let file = paths.device_unlock_file();
+    match fs::remove_file(&file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(storage_error("remove", &file, error))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn load_settings(paths: &Paths) -> Result<Settings> {
     Ok(read_json(&paths.settings_file())?.unwrap_or_default())
 }
@@ -198,7 +228,13 @@ pub(crate) fn save_settings(paths: &Paths, settings: &Settings) -> Result<()> {
 
 /// Removes everything that belongs to the logged-in account.
 pub(crate) fn remove_account(paths: &Paths) -> Result<()> {
-    for file in [paths.account_file(), paths.vault_file()] {
+    // The user key that was kept for this device goes first: without the account it is
+    // for, it is only a risk.
+    for file in [
+        paths.device_unlock_file(),
+        paths.account_file(),
+        paths.vault_file(),
+    ] {
         match fs::remove_file(&file) {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
