@@ -10,8 +10,12 @@ final class SettingsWindowController: NSWindowController {
     private let deviceUnlocker: any DeviceUnlocker
     private var popUps: [Setting: NSPopUpButton] = [:]
     private let iconsBox = NSButton()
-    private let deviceBox = NSButton()
-    private let deviceNote = NSTextField.paragraph()
+    /// A box for each way the device has of knowing its owner is there, and under each
+    /// what it does, or why it cannot be changed.
+    private var proofBoxes: [DeviceProof: NSButton] = [:]
+    private var proofNotes: [DeviceProof: NSTextField] = [:]
+    /// What the boxes were last drawn for.
+    private var shownDevice: DeviceState?
     private let problemView = ProblemView(named: "settings.problem")
     private var shownRevision: UInt64?
 
@@ -40,17 +44,25 @@ final class SettingsWindowController: NSWindowController {
         }
         // Unlocking with the device is not a setting like the others: it is set up for the
         // account whose vault is open, and what it keeps is the core's.
-        deviceBox.setButtonType(.switch)
-        deviceBox.title = String(localized: "Unlock with \(deviceUnlocker.name)")
-        deviceBox.target = self
-        deviceBox.action = #selector(deviceToggled)
-        deviceBox.named("settings.deviceUnlock")
-        deviceNote.font = .systemFont(ofSize: 11)
-        deviceNote.textColor = .secondaryLabelColor
-        deviceNote.named("settings.deviceUnlockNote")
-        let device = Self.padded(column([deviceBox, deviceNote], spacing: 6))
+        var proofs: [NSView] = []
+        for (index, proof) in DeviceProof.allCases.enumerated() {
+            let box = NSButton()
+            box.setButtonType(.switch)
+            box.title = String(localized: "Unlock with \(proof.name)")
+            box.target = self
+            box.action = #selector(proofToggled(_:))
+            box.tag = index
+            box.named("settings.unlock.\(proof.rawValue)")
+            let note = NSTextField.paragraph()
+            note.font = .systemFont(ofSize: 11)
+            note.textColor = .secondaryLabelColor
+            note.named("settings.unlock.\(proof.rawValue).note")
+            proofBoxes[proof] = box
+            proofNotes[proof] = note
+            proofs.append(Self.padded(column([box, note], spacing: 6)))
+        }
 
-        let security = CardView(rows: rows.prefix(2).map(Self.padded) + [device])
+        let security = CardView(rows: rows.prefix(2).map(Self.padded) + proofs)
         let syncing = CardView(rows: [Self.padded(rows[2])])
 
         iconsBox.setButtonType(.switch)
@@ -91,6 +103,9 @@ final class SettingsWindowController: NSWindowController {
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification,
+            object: window)
         update()
     }
 
@@ -122,7 +137,9 @@ final class SettingsWindowController: NSWindowController {
         let snapshot = core.snapshot
         // Why a setting could not be written down, if one could not.
         problemView.show(shownRevision == nil ? nil : snapshot.problem)
-        updateDevice(snapshot)
+        if shownDevice != DeviceState(snapshot) {
+            refreshDevice()
+        }
         guard shownRevision != snapshot.settingsRevision else { return }
         shownRevision = snapshot.settingsRevision
 
@@ -145,54 +162,134 @@ final class SettingsWindowController: NSWindowController {
         core.set(Setting.allCases[sender.tag], to: value)
     }
 
-    /// Whether unlocking with the device is on, whether that can be changed just now, and
-    /// if not, why not.
-    private func updateDevice(_ snapshot: Snapshot) {
-        let unavailability = deviceUnlocker.unavailability
-        let isOpen = snapshot.screen == .unlocked
-        deviceBox.state = snapshot.deviceUnlock ? .on : .off
-        // It can always be switched off. Switching it on takes the open vault and a device
-        // that is able to.
-        deviceBox.isEnabled = snapshot.deviceUnlock || (isOpen && unavailability == nil)
-        deviceNote.stringValue =
-            unavailability
-            ?? (isOpen
-                ? String(
-                    localized:
-                        "Your vault's key is kept on this Mac under a key that stays in the Secure Enclave and answers only to your fingerprint. The master password still unlocks the vault, and is needed again if fingerprints are added or removed."
-                )
-                : String(localized: "Unlock the vault to turn this on."))
+    // MARK: Unlocking with the device
+
+    /// What decides how the boxes for the device are drawn, as far as the core knows it.
+    /// Whether a watch is in reach it does not know, so that is looked at again whenever
+    /// the window comes to the front.
+    private struct DeviceState: Equatable {
+        let isOpen: Bool
+        let isSetUp: Bool
+
+        init(_ snapshot: Snapshot) {
+            isOpen = snapshot.screen == .unlocked
+            isSetUp = snapshot.deviceUnlock
+        }
     }
 
-    @objc private func deviceToggled() {
-        // Why it did not come to be on, if it was to and did not.
-        var failure: String?
-        if deviceBox.state == .on {
+    /// The proofs that unlock this account's vault now.
+    private var enrolledProofs: Set<DeviceProof> {
+        guard core.snapshot.deviceUnlock, let handle = core.deviceUnlockHandle else { return [] }
+        return deviceUnlocker.proofs(for: handle)
+    }
+
+    @objc private func windowBecameKey() {
+        refreshDevice()
+    }
+
+    /// Draws the boxes for the device again: which proofs unlock the vault, whether each
+    /// can be changed just now, and if not, why not.
+    func refreshDevice() {
+        let state = DeviceState(core.snapshot)
+        shownDevice = state
+        let enrolled = enrolledProofs
+        for proof in DeviceProof.allCases {
+            guard let box = proofBoxes[proof], let note = proofNotes[proof] else { continue }
+            let isOn = enrolled.contains(proof)
+            let unavailability = deviceUnlocker.unavailability(of: proof)
+            box.state = isOn ? .on : .off
+            if isOn {
+                // The only one that is on can always be turned off. Turning off one of two
+                // means a new key for the other, and a new key takes the open vault.
+                box.isEnabled = state.isOpen || enrolled.count == 1
+            } else {
+                box.isEnabled = state.isOpen && unavailability == nil
+            }
+            if let unavailability {
+                note.stringValue = unavailability
+            } else if state.isOpen {
+                note.stringValue = proof.explanation
+            } else {
+                note.stringValue =
+                    isOn
+                    ? String(localized: "Unlock the vault to change this.")
+                    : String(localized: "Unlock the vault to turn this on.")
+            }
+        }
+    }
+
+    @objc private func proofToggled(_ sender: NSButton) {
+        guard DeviceProof.allCases.indices.contains(sender.tag) else { return }
+        let proof = DeviceProof.allCases[sender.tag]
+        let turningOn = sender.state == .on
+        var wanted = enrolledProofs
+        if turningOn {
+            wanted.insert(proof)
+        } else {
+            wanted.remove(proof)
+        }
+        // What did not come to be as it was clicked, said under the box it is about.
+        var failures: [DeviceProof: String] = [:]
+        if wanted.isEmpty {
+            core.disableDeviceUnlock()
+        } else {
+            // One key answers to every proof that is on, so any change means a new key.
             do {
-                var (secret, handle) = try deviceUnlocker.enroll()
+                var (secret, handle) = try deviceUnlocker.enroll(for: wanted)
                 core.enableDeviceUnlock(secret: secret, handle: handle)
                 secret.resetBytes(in: 0..<secret.count)
-                if !core.snapshot.deviceUnlock {
-                    failure =
+                if enrolledProofs != wanted {
+                    failures[proof] =
                         core.snapshot.problem?.message
-                        ?? String(localized: "\(deviceUnlocker.name) could not be turned on.")
+                        ?? String(localized: "\(proof.name) could not be changed.")
                 }
-            } catch DeviceUnlockError.failed(let why) {
-                failure = why
             } catch {
-                failure = error.localizedDescription
+                var why = error.localizedDescription
+                if case DeviceUnlockError.failed(let reason) = error {
+                    why = reason
+                }
+                if turningOn {
+                    failures[proof] = why
+                } else {
+                    // Off is off. The key that answers to this proof is not kept because
+                    // the one to take its place could not be made. The others go with it,
+                    // and are turned on again when they can be.
+                    core.disableDeviceUnlock()
+                    for other in wanted {
+                        failures[other] = String(
+                            localized:
+                                "\(other.name) was turned off as well, because a new key could not be made for it: \(why)"
+                        )
+                    }
+                }
             }
-        } else {
-            core.disableDeviceUnlock()
         }
-        // The box says what is so, not what was clicked.
-        updateDevice(core.snapshot)
-        if let failure {
-            deviceNote.stringValue = failure
+        // The boxes say what is so, not what was clicked.
+        refreshDevice()
+        for (proof, failure) in failures {
+            proofNotes[proof]?.stringValue = failure
         }
     }
 
     @objc private func iconsToggled() {
         core.set(.websiteIcons, to: iconsBox.state == .on ? 1 : 0)
+    }
+}
+
+extension DeviceProof {
+    /// What turning it on does, for under its box.
+    fileprivate var explanation: String {
+        switch self {
+        case .fingerprint:
+            return String(
+                localized:
+                    "A fingerprint unlocks the vault. The key for that stays in this Mac's Secure Enclave, and stops working when fingerprints are added or removed. The master password always works."
+            )
+        case .watch:
+            return String(
+                localized:
+                    "Pressing the side button of your Apple Watch twice unlocks the vault, while the watch is unlocked and on your wrist. The key for that stays in this Mac's Secure Enclave. The master password always works."
+            )
+        }
     }
 }

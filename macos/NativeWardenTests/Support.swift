@@ -363,13 +363,13 @@ func render(_ window: NSWindow, as name: String) {
 
 /// A device that proves its owner is there whenever a test says so.
 ///
-/// It produces a secret of the right size and remembers which handle goes with it, as the
-/// Secure Enclave does, without an enclave or a finger.
+/// It produces a secret of the right size and remembers which handle goes with it and which
+/// proofs that was made for, as the Secure Enclave does, without an enclave, a finger or a
+/// wrist.
 @MainActor
 final class FakeDeviceUnlocker: DeviceUnlocker {
-    let name = "Touch ID"
-    /// Why it cannot be used, when a test wants it not to be.
-    var unavailability: String?
+    /// Why a proof cannot be given, when a test wants it not to be.
+    var unavailable: [DeviceProof: String] = [:]
     /// What the next request for a secret meets, instead of the secret.
     var nextFailure: DeviceUnlockError?
     /// Whether the next secret is another than the one that was set up, as it would be if
@@ -379,20 +379,34 @@ final class FakeDeviceUnlocker: DeviceUnlocker {
     var nextEnrolmentFailure: DeviceUnlockError?
     /// How long the secret it makes is. The core wants thirty-two bytes or more.
     var secretLength = 32
-    private(set) var enrolments = 0
+    /// What each key was made for, in the order they were made.
+    private(set) var enrolments: [Set<DeviceProof>] = []
     private(set) var reasons: [String] = []
-    private var secrets: [Data: Data] = [:]
+    private var kept: [Data: (secret: Data, proofs: Set<DeviceProof>)] = [:]
 
-    func enroll() throws -> (secret: Data, handle: Data) {
+    func unavailability(of proof: DeviceProof) -> String? {
+        unavailable[proof]
+    }
+
+    func enroll(for proofs: Set<DeviceProof>) throws -> (secret: Data, handle: Data) {
         if let failure = nextEnrolmentFailure {
             nextEnrolmentFailure = nil
             throw failure
         }
-        enrolments += 1
+        // As with the enclave: a key for the fingerprints there are cannot be made while
+        // there is no telling which those are. A key for a watch needs no watch in reach.
+        if proofs.contains(.fingerprint), let why = unavailable[.fingerprint] {
+            throw DeviceUnlockError.failed(why)
+        }
+        enrolments.append(proofs)
         let secret = Data((0..<secretLength).map { _ in UInt8.random(in: 0...255) })
-        let handle = Data("handle \(enrolments)".utf8)
-        secrets[handle] = secret
+        let handle = Data("handle \(enrolments.count)".utf8)
+        kept[handle] = (secret, proofs)
         return (secret, handle)
+    }
+
+    func proofs(for handle: Data) -> Set<DeviceProof> {
+        kept[handle]?.proofs ?? []
     }
 
     func secret(for handle: Data, reason: String) async throws -> Data {
@@ -404,9 +418,14 @@ final class FakeDeviceUnlocker: DeviceUnlocker {
         if givesAnotherSecret {
             return Data(repeating: 9, count: 32)
         }
-        guard let secret = secrets[handle] else {
+        guard let kept = kept[handle] else {
             throw DeviceUnlockError.failed("no such handle")
         }
-        return secret
+        // As with the enclave: a key none of whose proofs can be given does not answer,
+        // and says so in the system's words.
+        if kept.proofs.allSatisfy({ unavailable[$0] != nil }) {
+            throw DeviceUnlockError.failed("Authentication failure.")
+        }
+        return kept.secret
     }
 }

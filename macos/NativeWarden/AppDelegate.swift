@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     }
 
     /// How the device proves its owner is there: Touch ID, unless a test brings its own.
-    private var deviceUnlocker: any DeviceUnlocker = TouchID()
+    private var deviceUnlocker: any DeviceUnlocker = EnclaveUnlocker()
 
     /// Makes the window for `core`, without showing it.
     func start(

@@ -5,15 +5,14 @@ import AppKit
 final class UnlockViewController: NSViewController {
     private let core: Core
     private let deviceUnlocker: any DeviceUnlocker
-    /// Whether to ask for a fingerprint as soon as the screen is up: when the app has just
-    /// been started, and not when the vault was locked a moment ago on purpose.
+    /// Whether to ask the device as soon as the screen is up: when the app has just been
+    /// started, and not when the vault was locked a moment ago on purpose.
     private let asksAtOnce: Bool
     private let deviceButton = NSButton()
     private let deviceProblem = NSTextField.paragraph()
     /// Whether the device is being asked for its secret right now.
     private(set) var isAskingDevice = false
-    /// Whether a fingerprint is still asked for without the user saying so; see
-    /// `askUnprompted`.
+    /// Whether the device is still asked without the user saying so; see `askUnprompted`.
     private(set) var asksUnprompted = true
 
     private let accountLabel = NSTextField(labelWithString: "")
@@ -73,14 +72,12 @@ final class UnlockViewController: NSViewController {
         for button in [logOutButton, unlockButton] {
             button.controlSize = .large
         }
-        deviceButton.title = deviceUnlocker.name
-        deviceButton.image = Symbol.touchID.image(deviceUnlocker.name)
+        // What it says, and with which picture, depends on what has been set up.
         deviceButton.imagePosition = .imageLeading
         deviceButton.bezelStyle = .rounded
         deviceButton.controlSize = .large
         deviceButton.target = self
         deviceButton.action = #selector(useDevice)
-        deviceButton.toolTip = String(localized: "Unlock with \(deviceUnlocker.name)")
         deviceButton.named("unlock.device")
         deviceProblem.textColor = .secondaryLabelColor
         deviceProblem.font = .preferredFont(forTextStyle: .subheadline)
@@ -131,36 +128,54 @@ final class UnlockViewController: NSViewController {
         }
     }
 
-    /// Whoever comes back to the app and finds the vault locked is asked for a fingerprint
-    /// without having to say so first.
-    @objc private func appBecameActive() {
+    /// Whoever comes back to the app and finds the vault locked is asked for a fingerprint,
+    /// or on their watch, without having to say so first.
+    @objc func appBecameActive() {
+        // A watch comes and goes, and so can a keyboard with a sensor.
+        update()
         if view.window?.isVisible == true {
             askUnprompted()
         }
     }
 
-    /// Asks for a fingerprint without the user having said so, which this screen does once.
+    /// Asks the device without the user having said so, which this screen does once.
     ///
     /// Once, because the prompt is the system's and takes the app's place in front while it
     /// is up. When it goes away the app is handed its place back, which looks just like the
     /// user coming back to the app. Asking every time that happens would bring the prompt
     /// straight back to whoever had just called it off. So whatever the first asking came to,
     /// the next one is the user's to start, with the button.
+    ///
+    /// Nothing is asked while no proof can be given, and that does not use the once up:
+    /// whoever comes back with their watch on is asked then.
     func askUnprompted() {
-        guard asksUnprompted else { return }
+        guard asksUnprompted, !usableProofs.isEmpty else { return }
         useDevice()
     }
 
-    /// Whether unlocking with the device is offered: it has been set up for this account,
-    /// and the device is able to just now.
-    var offersDevice: Bool {
-        core.snapshot.deviceUnlock && deviceUnlocker.unavailability == nil
+    /// The proofs that have been set up to unlock this account's vault, in the order they
+    /// are named in. While there are any, the button is there.
+    var offeredProofs: [DeviceProof] {
+        guard core.snapshot.deviceUnlock, let handle = core.deviceUnlockHandle else { return [] }
+        return deviceUnlocker.proofs(for: handle).inOrder
     }
 
-    /// Asks the device for its secret, which asks the user for a fingerprint, and unlocks
-    /// the vault with it. Calling it off says nothing; anything else that goes wrong does.
+    /// Those of them that can be given just now.
+    var usableProofs: [DeviceProof] {
+        offeredProofs.filter { deviceUnlocker.unavailability(of: $0) == nil }
+    }
+
+    /// Asks the device for its secret, which asks the user for a fingerprint or on their
+    /// watch, and unlocks the vault with it. Calling it off says nothing; anything else that
+    /// goes wrong does.
+    ///
+    /// The device is asked even when it looks as if no proof could be given. Whether one
+    /// can is the enclave's to say, and what the system says beforehand about a watch being
+    /// in reach is a guess that this must not turn into a locked door. If it then fails, the
+    /// guess is the better explanation, and is what is shown.
     @objc func useDevice() {
-        guard offersDevice, !isAskingDevice, core.snapshot.activity == .idle,
+        let offered = offeredProofs
+        guard !offered.isEmpty, !isAskingDevice, core.snapshot.activity == .idle,
             let handle = core.deviceUnlockHandle
         else { return }
         isAskingDevice = true
@@ -186,7 +201,10 @@ final class UnlockViewController: NSViewController {
             guard let self else { return }
             self.isAskingDevice = false
             if let failure {
-                self.deviceProblem.stringValue = failure
+                // Why none of what was set up can be given says more than how it failed.
+                let reasons = offered.compactMap(deviceUnlocker.unavailability)
+                self.deviceProblem.stringValue =
+                    reasons.count == offered.count ? reasons.joined(separator: " ") : failure
                 self.deviceProblem.isHidden = false
             }
             self.update()
@@ -232,8 +250,18 @@ final class UnlockViewController: NSViewController {
         passwordField.isEnabled = !isBusy
         unlockButton.isEnabled = !isBusy
         logOutButton.isEnabled = !isBusy
-        deviceButton.isHidden = !offersDevice
+        // The button is named for what the user can do now: the first proof that can be
+        // given, or failing that the first that was set up. With both a finger and a watch
+        // to hand, the system's prompt offers both, whichever the button says.
+        let offered = offeredProofs
+        let shown = offered.first { deviceUnlocker.unavailability(of: $0) == nil } ?? offered.first
+        deviceButton.isHidden = shown == nil
         deviceButton.isEnabled = !isBusy && !isAskingDevice
+        if let shown, deviceButton.title != shown.name {
+            deviceButton.title = shown.name
+            deviceButton.image = shown.symbol.image(shown.name)
+            deviceButton.toolTip = String(localized: "Unlock with \(shown.name)")
+        }
     }
 }
 

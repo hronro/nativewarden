@@ -6,9 +6,10 @@ import XCTest
 
 @testable import NativeWarden
 
-/// Unlocking with the device, which on a Mac is Touch ID. A test has no finger, so something
-/// stands in for the sensor; what is real here is everything around it: setting it up, what
-/// the core keeps, the unlock screen, and what happens when it goes wrong.
+/// Unlocking with the device, which on a Mac is Touch ID or an Apple Watch. A test has
+/// neither a finger nor a wrist, so something stands in for them; what is real here is
+/// everything around them: setting it up, what the core keeps, the unlock screen, and what
+/// happens when it goes wrong.
 @MainActor
 final class DeviceUnlockTests: XCTestCase {
     private var stage: Stage!
@@ -46,34 +47,55 @@ final class DeviceUnlockTests: XCTestCase {
         return settings.window?.contentView.flatMap(search)
     }
 
+    /// The box in the settings that turns a proof on and off.
+    private func box(_ proof: DeviceProof) throws -> NSButton {
+        try XCTUnwrap(setting("settings.unlock.\(proof.rawValue)", as: NSButton.self))
+    }
+
+    /// What is said under that box.
+    private func note(_ proof: DeviceProof) throws -> String {
+        try XCTUnwrap(setting("settings.unlock.\(proof.rawValue).note", as: NSTextField.self))
+            .stringValue
+    }
+
     private func lock() {
         core.lock()
         settle()
         XCTAssertEqual(core.snapshot.screen, .locked)
     }
 
+    private func lockScreen() throws -> UnlockViewController {
+        try XCTUnwrap(stage.controller.root.current as? UnlockViewController)
+    }
+
+    private func unlockWithThePassword() {
+        stage.type(password, into: "unlock.password")
+        stage.click("unlock.submit")
+        wait(for: core, toShow: "the vault opened by the password", timeout: 60) {
+            $0.screen == .unlocked && $0.activity == .idle
+        }
+    }
+
     func testTouchIDIsTurnedOnWithTheVaultOpenAndThenUnlocksIt() throws {
         try open()
         XCTAssertFalse(core.snapshot.deviceUnlock)
-        let box = try XCTUnwrap(setting("settings.deviceUnlock", as: NSButton.self))
+        let box = try box(.fingerprint)
         XCTAssertEqual(box.title, "Unlock with Touch ID")
         XCTAssertEqual(box.state, .off)
         XCTAssertTrue(box.isEnabled)
-        let note = try XCTUnwrap(setting("settings.deviceUnlockNote", as: NSTextField.self))
-        XCTAssertTrue(note.stringValue.contains("Secure Enclave"), note.stringValue)
+        XCTAssertTrue(try note(.fingerprint).contains("Secure Enclave"))
+        XCTAssertTrue(try note(.fingerprint).contains("The master password always works."))
 
         // Turning it on asks nothing of the user: the device makes a secret, and the core
         // keeps the vault's key under it, and what the device needs to make it again.
         box.performClick(nil)
         XCTAssertTrue(core.snapshot.deviceUnlock)
         XCTAssertNil(core.snapshot.problem)
-        XCTAssertEqual(device.enrolments, 1)
+        XCTAssertEqual(device.enrolments, [[.fingerprint]])
         XCTAssertEqual(core.deviceUnlockHandle, Data("handle 1".utf8))
         XCTAssertEqual(box.state, .on)
+        XCTAssertEqual(try self.box(.watch).state, .off)
         XCTAssertTrue(device.reasons.isEmpty)
-        if let window = settings.window {
-            render(window, as: "settings-touch-id")
-        }
 
         // The locked vault offers it next to the master password.
         lock()
@@ -100,9 +122,160 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertNotNil(stage.find("unlock.password"))
     }
 
+    /// A Mac with no sensor, or with its lid shut: the watch does what the finger cannot.
+    func testAnAppleWatchUnlocksTheVaultOnAMacWithoutASensor() throws {
+        try open()
+        device.unavailable[.fingerprint] = "No Touch ID sensor is available on this Mac just now."
+        settings.refreshDevice()
+        XCTAssertFalse(try box(.fingerprint).isEnabled)
+        XCTAssertEqual(
+            try note(.fingerprint), "No Touch ID sensor is available on this Mac just now.")
+
+        let box = try box(.watch)
+        XCTAssertEqual(box.title, "Unlock with Apple Watch")
+        XCTAssertEqual(box.state, .off)
+        XCTAssertTrue(box.isEnabled)
+        XCTAssertTrue(try note(.watch).contains("side button"))
+        XCTAssertTrue(try note(.watch).contains("The master password always works."))
+
+        box.performClick(nil)
+        XCTAssertTrue(core.snapshot.deviceUnlock)
+        XCTAssertNil(core.snapshot.problem)
+        XCTAssertEqual(device.enrolments, [[.watch]])
+        XCTAssertEqual(box.state, .on)
+        XCTAssertEqual(try self.box(.fingerprint).state, .off)
+        XCTAssertTrue(device.reasons.isEmpty, "turning it on asks nothing of the watch")
+        if let window = settings.window {
+            render(window, as: "settings-apple-watch")
+        }
+
+        lock()
+        let button = try XCTUnwrap(stage.find("unlock.device", as: NSButton.self))
+        XCTAssertEqual(button.title, "Apple Watch")
+        XCTAssertEqual(button.toolTip, "Unlock with Apple Watch")
+        stage.render(as: "unlock-apple-watch")
+
+        stage.click("unlock.device")
+        wait(for: core, toShow: "the vault opened by the watch") { $0.screen == .unlocked }
+        XCTAssertNil(core.snapshot.problem)
+        XCTAssertEqual(device.reasons, ["unlock your vault"])
+
+        // And the master password opens it as ever.
+        lock()
+        unlockWithThePassword()
+    }
+
+    /// With both turned on there is still one key, which answers to either. So every change
+    /// to what is on makes a new key, and what the old one was kept under is good no more.
+    func testOneKeyAnswersToEveryProofThatIsOn() throws {
+        try open()
+        try box(.fingerprint).performClick(nil)
+        let first = try XCTUnwrap(core.deviceUnlockHandle)
+        try box(.watch).performClick(nil)
+        XCTAssertEqual(device.enrolments, [[.fingerprint], [.fingerprint, .watch]])
+        let second = try XCTUnwrap(core.deviceUnlockHandle)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(device.proofs(for: second), [.fingerprint, .watch])
+        XCTAssertEqual(try box(.fingerprint).state, .on)
+        XCTAssertEqual(try box(.watch).state, .on)
+        XCTAssertTrue(device.reasons.isEmpty)
+        if let window = settings.window {
+            render(window, as: "settings-touch-id-and-watch")
+        }
+
+        // The button is named for what can be done now. With both to hand that is the
+        // finger, and the system's own prompt offers the watch as well.
+        lock()
+        let screen = try lockScreen()
+        XCTAssertEqual(screen.offeredProofs, [.fingerprint, .watch])
+        XCTAssertEqual(stage.find("unlock.device", as: NSButton.self)?.title, "Touch ID")
+        // The keyboard with the sensor is put away: it is the watch.
+        device.unavailable[.fingerprint] = "No Touch ID sensor is available on this Mac just now."
+        screen.appBecameActive()
+        XCTAssertEqual(screen.usableProofs, [.watch])
+        XCTAssertEqual(stage.find("unlock.device", as: NSButton.self)?.title, "Apple Watch")
+        device.unavailable[.fingerprint] = nil
+        screen.appBecameActive()
+        XCTAssertEqual(stage.find("unlock.device", as: NSButton.self)?.title, "Touch ID")
+
+        // With the vault locked neither can be turned off by itself, since that takes a new
+        // key for the other, and a new key takes the open vault.
+        settings.refreshDevice()
+        XCTAssertFalse(try box(.fingerprint).isEnabled)
+        XCTAssertFalse(try box(.watch).isEnabled)
+        XCTAssertEqual(try note(.watch), "Unlock the vault to change this.")
+
+        stage.click("unlock.device")
+        wait(for: core, toShow: "the vault opened by the device") { $0.screen == .unlocked }
+        XCTAssertEqual(device.reasons.count, 1)
+        settle()
+
+        // One is turned off: a key for the other alone.
+        XCTAssertTrue(try box(.fingerprint).isEnabled)
+        try box(.fingerprint).performClick(nil)
+        XCTAssertEqual(device.enrolments.last, [.watch])
+        XCTAssertEqual(try box(.fingerprint).state, .off)
+        XCTAssertEqual(try box(.watch).state, .on)
+        XCTAssertTrue(core.snapshot.deviceUnlock)
+        let third = try XCTUnwrap(core.deviceUnlockHandle)
+        XCTAssertNotEqual(second, third)
+        lock()
+        XCTAssertEqual(stage.find("unlock.device", as: NSButton.self)?.title, "Apple Watch")
+        // The only one that is on can be turned off without the vault.
+        settings.refreshDevice()
+        XCTAssertTrue(try box(.watch).isEnabled)
+        try box(.watch).performClick(nil)
+        XCTAssertFalse(core.snapshot.deviceUnlock)
+        XCTAssertNil(core.deviceUnlockHandle)
+        XCTAssertNil(stage.find("unlock.device"))
+        XCTAssertEqual(try note(.watch), "Unlock the vault to turn this on.")
+    }
+
+    /// A key that answers to a fingerprint cannot be made while the sensor is away. That
+    /// must not keep something from being turned off, and must not turn anything on by
+    /// halves.
+    func testANewKeyThatCannotBeMadeLeavesNothingOnThatWasTurnedOff() throws {
+        try open()
+        try box(.fingerprint).performClick(nil)
+        let kept = try XCTUnwrap(core.deviceUnlockHandle)
+        let gone = "No Touch ID sensor is available on this Mac just now."
+
+        // The watch is to be added, and the key for both cannot be made: the watch is not
+        // on, the reason is under its box, and the finger's key is the one it was.
+        device.unavailable[.fingerprint] = gone
+        try box(.watch).performClick(nil)
+        XCTAssertEqual(try box(.watch).state, .off)
+        XCTAssertEqual(try note(.watch), gone)
+        XCTAssertEqual(try box(.fingerprint).state, .on)
+        XCTAssertEqual(core.deviceUnlockHandle, kept)
+        XCTAssertEqual(device.enrolments, [[.fingerprint]])
+
+        // Both on, then, while the sensor is there.
+        device.unavailable[.fingerprint] = nil
+        settings.refreshDevice()
+        try box(.watch).performClick(nil)
+        XCTAssertEqual(device.enrolments.last, [.fingerprint, .watch])
+
+        // The watch is to be turned off while the sensor is away. Off is off: the key that
+        // answers to the watch goes, and since none can be made for the finger alone, that
+        // is turned off with it, which is said.
+        device.unavailable[.fingerprint] = gone
+        settings.refreshDevice()
+        XCTAssertTrue(try box(.watch).isEnabled)
+        try box(.watch).performClick(nil)
+        XCTAssertEqual(try box(.watch).state, .off)
+        XCTAssertEqual(try box(.fingerprint).state, .off)
+        XCTAssertFalse(core.snapshot.deviceUnlock)
+        XCTAssertNil(core.deviceUnlockHandle)
+        XCTAssertTrue(try note(.fingerprint).hasPrefix("Touch ID was turned off as well"))
+        XCTAssertTrue(try note(.fingerprint).hasSuffix(gone))
+        lock()
+        XCTAssertNil(stage.find("unlock.device"))
+    }
+
     func testWhenTouchIDDoesNotWorkTheMasterPasswordStillDoes() throws {
         try open()
-        try XCTUnwrap(setting("settings.deviceUnlock", as: NSButton.self)).performClick(nil)
+        try box(.fingerprint).performClick(nil)
         lock()
 
         // Called off: nothing is said, and the vault stays locked.
@@ -134,11 +307,7 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertTrue(core.snapshot.deviceUnlock, "a wrong secret costs nothing")
 
         // The master password opens it as ever.
-        stage.type(password, into: "unlock.password")
-        stage.click("unlock.submit")
-        wait(for: core, toShow: "the vault opened by the password", timeout: 60) {
-            $0.screen == .unlocked && $0.activity == .idle
-        }
+        unlockWithThePassword()
         // And the device does again, once it produces the right secret.
         device.givesAnotherSecret = false
         lock()
@@ -146,76 +315,105 @@ final class DeviceUnlockTests: XCTestCase {
         wait(for: core, toShow: "the vault opened by the device") { $0.screen == .unlocked }
     }
 
-    func testTouchIDIsOnlyOfferedWhereItCanBeUsed() throws {
+    func testAProofIsOnlyAskedForWhereItCanBeGiven() throws {
         try open()
-        let box = try XCTUnwrap(setting("settings.deviceUnlock", as: NSButton.self))
-        let note = try XCTUnwrap(setting("settings.deviceUnlockNote", as: NSTextField.self))
+        let gone = "No Apple Watch that may approve for this Mac is in reach."
 
         // A Mac that cannot do it just now says why, and offers nothing to turn on.
-        device.unavailability = "No Touch ID sensor is available on this Mac just now."
-        core.set(.lockTimeout, to: 300)  // any change makes the window look again
-        XCTAssertFalse(box.isEnabled)
-        XCTAssertEqual(note.stringValue, "No Touch ID sensor is available on this Mac just now.")
+        device.unavailable[.watch] = gone
+        settings.refreshDevice()
+        XCTAssertFalse(try box(.watch).isEnabled)
+        XCTAssertEqual(try note(.watch), gone)
+        // The other is none the worse for it.
+        XCTAssertTrue(try box(.fingerprint).isEnabled)
 
-        // Set up while it could, and then the sensor goes away: the locked vault does not
-        // offer what would not work, and it can still be turned off.
-        device.unavailability = nil
-        core.set(.lockTimeout, to: 3_600)
-        XCTAssertTrue(box.isEnabled)
-        box.performClick(nil)
+        // Set up while it could, and then the watch is left at home. The locked vault still
+        // has the button, since a button that came and went would leave the user guessing.
+        // Pressing it asks the device all the same, which is the one that knows, and when
+        // that fails says why in words of more use than the system's.
+        device.unavailable[.watch] = nil
+        settings.refreshDevice()
+        XCTAssertTrue(try box(.watch).isEnabled)
+        try box(.watch).performClick(nil)
         XCTAssertTrue(core.snapshot.deviceUnlock)
-        device.unavailability = "No Touch ID sensor is available on this Mac just now."
+        device.unavailable[.watch] = gone
         lock()
-        XCTAssertNil(stage.find("unlock.device"))
-        let screen = try XCTUnwrap(stage.controller.root.current as? UnlockViewController)
-        XCTAssertFalse(screen.offersDevice)
-        screen.useDevice()
+        let screen = try lockScreen()
+        XCTAssertEqual(screen.offeredProofs, [.watch])
+        XCTAssertEqual(screen.usableProofs, [])
+        XCTAssertEqual(stage.find("unlock.device", as: NSButton.self)?.title, "Apple Watch")
+        XCTAssertNil(stage.find("unlock.deviceProblem"))
+        // It is not asked unprompted, and that does not use up the once it is: whoever
+        // comes back with the watch on is asked then.
+        screen.askUnprompted()
         settle(0.1)
-        XCTAssertTrue(device.reasons.isEmpty, "nothing is asked of a device that cannot answer")
-        XCTAssertTrue(box.isEnabled, "it can be turned off")
-        // With the vault locked it cannot be turned on, only off.
-        box.performClick(nil)
+        XCTAssertTrue(device.reasons.isEmpty, "nobody is bothered with what cannot work")
+        XCTAssertTrue(screen.asksUnprompted)
+
+        stage.click("unlock.device")
+        settle(0.2)
+        XCTAssertEqual(device.reasons.count, 1, "the button always asks")
+        XCTAssertEqual(stage.text("unlock.deviceProblem"), gone)
+        XCTAssertEqual(core.snapshot.screen, .locked)
+        XCTAssertEqual(stage.find("unlock.device", as: NSButton.self)?.isEnabled, true)
+
+        // What the system says beforehand is a guess. If the watch answers after all, the
+        // vault opens.
+        device.unavailable[.watch] = nil
+        stage.click("unlock.device")
+        wait(for: core, toShow: "the vault opened by the watch") { $0.screen == .unlocked }
+        XCTAssertEqual(device.reasons.count, 2)
+        device.unavailable[.watch] = gone
+        lock()
+        XCTAssertNil(stage.find("unlock.deviceProblem"), "a new screen starts with nothing said")
+
+        // It can be turned off with the vault locked and the watch away, and not on.
+        device.unavailable[.watch] = gone
+        settings.refreshDevice()
+        XCTAssertTrue(try box(.watch).isEnabled, "it can be turned off")
+        try box(.watch).performClick(nil)
         XCTAssertFalse(core.snapshot.deviceUnlock)
-        device.unavailability = nil
-        core.set(.lockTimeout, to: 300)
-        XCTAssertFalse(box.isEnabled)
-        XCTAssertEqual(note.stringValue, "Unlock the vault to turn this on.")
+        XCTAssertNil(stage.find("unlock.device"))
+        device.unavailable[.watch] = nil
+        settings.refreshDevice()
+        XCTAssertFalse(try box(.watch).isEnabled)
+        XCTAssertEqual(try note(.watch), "Unlock the vault to turn this on.")
+        XCTAssertEqual(try note(.fingerprint), "Unlock the vault to turn this on.")
 
         // Logging out takes what was kept along.
-        stage.type(password, into: "unlock.password")
-        stage.click("unlock.submit")
-        wait(for: core, toShow: "the open vault", timeout: 60) {
-            $0.screen == .unlocked && $0.activity == .idle
-        }
-        box.performClick(nil)
+        unlockWithThePassword()
+        XCTAssertTrue(try box(.watch).isEnabled, "the open vault lets it be turned on")
+        try box(.watch).performClick(nil)
         XCTAssertTrue(core.snapshot.deviceUnlock)
         core.logOut()
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertNil(core.deviceUnlockHandle)
+        XCTAssertEqual(try box(.watch).state, .off)
     }
 
     /// Turning it on can fail, at the device or in the core. Then it is not on, the box
     /// says so, and the reason is left where the user is looking.
-    func testWhenTouchIDCannotBeTurnedOnTheReasonIsShown() throws {
+    func testWhenAProofCannotBeTurnedOnTheReasonIsShown() throws {
         try open()
-        let box = try XCTUnwrap(setting("settings.deviceUnlock", as: NSButton.self))
-        let note = try XCTUnwrap(setting("settings.deviceUnlockNote", as: NSTextField.self))
+        let box = try box(.fingerprint)
 
         // The device made no key.
         device.nextEnrolmentFailure = .failed("Touch ID could not be set up.")
         box.performClick(nil)
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertEqual(box.state, .off)
-        XCTAssertEqual(note.stringValue, "Touch ID could not be set up.")
+        XCTAssertEqual(try note(.fingerprint), "Touch ID could not be set up.")
         XCTAssertNil(core.deviceUnlockHandle)
+        // The other box has nothing to do with it.
+        XCTAssertTrue(try note(.watch).contains("side button"))
 
         // The device made a secret the core will not build on: too short to be one.
         device.secretLength = 8
         box.performClick(nil)
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertEqual(box.state, .off)
-        XCTAssertFalse(note.stringValue.isEmpty)
-        XCTAssertFalse(note.stringValue.contains("Secure Enclave"), note.stringValue)
+        XCTAssertFalse(try note(.fingerprint).isEmpty)
+        XCTAssertFalse(try note(.fingerprint).contains("Secure Enclave"))
         XCTAssertNil(core.deviceUnlockHandle)
 
         // And then it works, and the note is the usual one again.
@@ -223,18 +421,18 @@ final class DeviceUnlockTests: XCTestCase {
         box.performClick(nil)
         XCTAssertTrue(core.snapshot.deviceUnlock)
         XCTAssertEqual(box.state, .on)
-        XCTAssertTrue(note.stringValue.contains("Secure Enclave"), note.stringValue)
+        XCTAssertTrue(try note(.fingerprint).contains("Secure Enclave"))
     }
 
-    /// Coming back to the app with the vault locked asks for a fingerprint without a click,
-    /// and does so once. The system's prompt takes the app's place in front, and gives it
-    /// back when it goes away, so asking on every return would put the prompt back in front
-    /// of whoever had just called it off.
-    func testAFingerprintIsAskedForUnpromptedOnlyOnce() throws {
+    /// Coming back to the app with the vault locked asks the device without a click, and
+    /// does so once. The system's prompt takes the app's place in front, and gives it back
+    /// when it goes away, so asking on every return would put the prompt back in front of
+    /// whoever had just called it off.
+    func testTheDeviceIsAskedUnpromptedOnlyOnce() throws {
         try open()
-        try XCTUnwrap(setting("settings.deviceUnlock", as: NSButton.self)).performClick(nil)
+        try box(.fingerprint).performClick(nil)
         lock()
-        let screen = try XCTUnwrap(stage.controller.root.current as? UnlockViewController)
+        let screen = try lockScreen()
         XCTAssertTrue(screen.asksUnprompted)
 
         device.nextFailure = .cancelled
@@ -258,7 +456,7 @@ final class DeviceUnlockTests: XCTestCase {
         // Locked again, there is a new screen, which asks once again; and one that was
         // first asked by the button does not ask by itself afterwards either.
         lock()
-        let next = try XCTUnwrap(stage.controller.root.current as? UnlockViewController)
+        let next = try lockScreen()
         XCTAssertFalse(next === screen)
         XCTAssertTrue(next.asksUnprompted)
         device.nextFailure = .failed("Touch ID could not be used.")
@@ -281,85 +479,149 @@ final class DeviceUnlockTests: XCTestCase {
                 userInfo: cause.map { [NSUnderlyingErrorKey: $0] } ?? [:])
         }
         let userCancel = error(LAError.errorDomain, LAError.Code.userCancel.rawValue)
-        XCTAssertTrue(TouchID.isCancellation(userCancel))
-        XCTAssertTrue(TouchID.isCancellation(LAError(.userCancel)))
-        XCTAssertTrue(TouchID.isCancellation(LAError(.systemCancel)))
-        XCTAssertTrue(TouchID.isCancellation(LAError(.appCancel)))
-        XCTAssertTrue(TouchID.isCancellation(LAError(.userFallback)))
+        XCTAssertTrue(EnclaveUnlocker.isCancellation(userCancel))
+        XCTAssertTrue(EnclaveUnlocker.isCancellation(LAError(.userCancel)))
+        XCTAssertTrue(EnclaveUnlocker.isCancellation(LAError(.systemCancel)))
+        XCTAssertTrue(EnclaveUnlocker.isCancellation(LAError(.appCancel)))
+        XCTAssertTrue(EnclaveUnlocker.isCancellation(LAError(.userFallback)))
         XCTAssertTrue(
-            TouchID.isCancellation(
+            EnclaveUnlocker.isCancellation(
                 error(TKError.errorDomain, TKError.Code.canceledByUser.rawValue)))
         XCTAssertTrue(
-            TouchID.isCancellation(error(NSOSStatusErrorDomain, Int(errSecUserCanceled))))
+            EnclaveUnlocker.isCancellation(error(NSOSStatusErrorDomain, Int(errSecUserCanceled))))
         // Underneath something else, and underneath that.
-        let wrapped = error(TKError.errorDomain, TKError.Code.authenticationNeeded.rawValue,
-            causedBy: userCancel)
-        XCTAssertTrue(TouchID.isCancellation(wrapped))
-        XCTAssertTrue(TouchID.isCancellation(error("Something", 1, causedBy: wrapped)))
+        let wrapped = error(
+            TKError.errorDomain, TKError.Code.authenticationNeeded.rawValue, causedBy: userCancel)
+        XCTAssertTrue(EnclaveUnlocker.isCancellation(wrapped))
+        XCTAssertTrue(EnclaveUnlocker.isCancellation(error("Something", 1, causedBy: wrapped)))
 
         // What went wrong is not a calling off.
-        XCTAssertFalse(TouchID.isCancellation(LAError(.authenticationFailed)))
-        XCTAssertFalse(TouchID.isCancellation(LAError(.biometryLockout)))
-        XCTAssertFalse(TouchID.isCancellation(LAError(.biometryNotEnrolled)))
+        XCTAssertFalse(EnclaveUnlocker.isCancellation(LAError(.authenticationFailed)))
+        XCTAssertFalse(EnclaveUnlocker.isCancellation(LAError(.biometryLockout)))
+        XCTAssertFalse(EnclaveUnlocker.isCancellation(LAError(.biometryNotEnrolled)))
         XCTAssertFalse(
-            TouchID.isCancellation(
+            EnclaveUnlocker.isCancellation(
                 error(TKError.errorDomain, TKError.Code.authenticationFailed.rawValue)))
-        XCTAssertFalse(TouchID.isCancellation(error(NSOSStatusErrorDomain, Int(errSecAuthFailed))))
-        XCTAssertFalse(TouchID.isCancellation(CryptoKitError.authenticationFailure))
+        XCTAssertFalse(
+            EnclaveUnlocker.isCancellation(error(NSOSStatusErrorDomain, Int(errSecAuthFailed))))
+        XCTAssertFalse(EnclaveUnlocker.isCancellation(CryptoKitError.authenticationFailure))
         // The same number in another domain means something else.
-        XCTAssertFalse(TouchID.isCancellation(error("Something", LAError.Code.userCancel.rawValue)))
+        XCTAssertFalse(
+            EnclaveUnlocker.isCancellation(error("Something", LAError.Code.userCancel.rawValue)))
         // A chain is followed a few layers down and no further, so one that never ends does.
         var deep = userCancel
         for layer in 0..<20 {
             deep = error("Layer", layer, causedBy: deep)
         }
-        XCTAssertFalse(TouchID.isCancellation(deep))
+        XCTAssertFalse(EnclaveUnlocker.isCancellation(deep))
     }
 
-    /// The real thing, as far as it goes without a finger: a key in this Mac's Secure
-    /// Enclave that is like the one Touch ID guards in every way but that, agreeing on the
-    /// same secret from both sides. Where there is no enclave, as on the machines that run
-    /// these tests for GitHub, there is nothing to try.
+    /// The rule each key is made with says which proofs it answers to, and the enclave is
+    /// what keeps to it. The Mac's own password is in none of them.
+    func testAKeyIsMadeForExactlyTheProofsThatAreOn() {
+        let watch = SecAccessControlCreateFlags(rawValue: 1 << 5)
+        XCTAssertEqual(EnclaveUnlocker.rule(requiring: []), [.privateKeyUsage])
+        XCTAssertEqual(
+            EnclaveUnlocker.rule(requiring: [.fingerprint]),
+            [.privateKeyUsage, .biometryCurrentSet])
+        XCTAssertEqual(EnclaveUnlocker.rule(requiring: [.watch]), [.privateKeyUsage, watch])
+        XCTAssertEqual(
+            EnclaveUnlocker.rule(requiring: [.fingerprint, .watch]),
+            [.privateKeyUsage, .biometryCurrentSet, .or, watch])
+        for proofs: Set<DeviceProof> in [[], [.fingerprint], [.watch], [.fingerprint, .watch]] {
+            let rule = EnclaveUnlocker.rule(requiring: proofs)
+            XCTAssertFalse(rule.contains(.devicePasscode), "\(proofs)")
+            XCTAssertFalse(rule.contains(.userPresence), "\(proofs)")
+            XCTAssertFalse(rule.contains(.biometryAny), "\(proofs)")
+            XCTAssertFalse(rule.contains(.and), "\(proofs)")
+        }
+        XCTAssertEqual(DeviceProof.fingerprint.name, "Touch ID")
+        XCTAssertEqual(DeviceProof.watch.name, "Apple Watch")
+        XCTAssertEqual(Set<DeviceProof>([.watch, .fingerprint]).inOrder, [.fingerprint, .watch])
+    }
+
+    /// The real thing, as far as it goes without a finger or a wrist: a key in this Mac's
+    /// Secure Enclave that is like the ones that ask in every way but that, agreeing on the
+    /// same secret from both sides. Where there is no enclave there is nothing to try.
     func testTheSecureEnclaveAgreesOnTheSameSecretEveryTime() throws {
-        let touchID = TouchID()
-        XCTAssertEqual(touchID.name, "Touch ID")
-        // It says whether it can be used, without asking anyone anything.
-        _ = touchID.unavailability
+        let unlocker = EnclaveUnlocker()
+        // It says whether each proof can be given, without asking anyone anything.
+        for proof in DeviceProof.allCases {
+            _ = unlocker.unavailability(of: proof)
+        }
         guard SecureEnclave.isAvailable else {
-            XCTAssertNotNil(touchID.unavailability)
+            XCTAssertNotNil(unlocker.unavailability(of: .fingerprint))
+            XCTAssertNotNil(unlocker.unavailability(of: .watch))
             throw XCTSkip("this machine has no Secure Enclave")
         }
 
         let secret: Data
         let handle: Data
         do {
-            (secret, handle) = try TouchID.enroll(requiringFingerprint: false)
+            (secret, handle) = try EnclaveUnlocker.enroll(requiring: [])
         } catch where Self.isVirtualMachine {
             // A virtual Mac can say it has an enclave and then not make a key in it.
             throw XCTSkip("this virtual machine's Secure Enclave made no key: \(error)")
         }
         XCTAssertEqual(secret.count, 32)
-        XCTAssertEqual(try TouchID.secret(for: handle, reason: "test"), secret)
-        XCTAssertEqual(try TouchID.secret(for: handle, reason: "test"), secret)
+        XCTAssertEqual(try EnclaveUnlocker.secret(for: handle, reason: "test"), secret)
+        XCTAssertEqual(try EnclaveUnlocker.secret(for: handle, reason: "test"), secret)
+        XCTAssertEqual(unlocker.proofs(for: handle), [])
         // The secret is in neither part of what is kept.
         XCTAssertNil(handle.range(of: secret))
         XCTAssertNil(handle.range(of: Data(secret.base64EncodedString().utf8)))
 
         // Another key, another secret.
-        let (other, otherHandle) = try TouchID.enroll(requiringFingerprint: false)
+        let (other, otherHandle) = try EnclaveUnlocker.enroll(requiring: [])
         XCTAssertNotEqual(other, secret)
-        XCTAssertEqual(try TouchID.secret(for: otherHandle, reason: "test"), other)
+        XCTAssertEqual(try EnclaveUnlocker.secret(for: otherHandle, reason: "test"), other)
 
         // What is not a handle is refused, and so is one whose key was meddled with.
-        XCTAssertThrowsError(try TouchID.secret(for: Data("nonsense".utf8), reason: "test"))
+        XCTAssertThrowsError(try EnclaveUnlocker.secret(for: Data("nonsense".utf8), reason: "test"))
+        XCTAssertEqual(unlocker.proofs(for: Data("nonsense".utf8)), [])
         var fields = try XCTUnwrap(
             JSONSerialization.jsonObject(with: handle) as? [String: Any])
         fields["enclaveKey"] = Data(repeating: 1, count: 64).base64EncodedString()
         let meddled = try JSONSerialization.data(withJSONObject: fields)
-        XCTAssertThrowsError(try TouchID.secret(for: meddled, reason: "test")) { error in
+        XCTAssertThrowsError(try EnclaveUnlocker.secret(for: meddled, reason: "test")) { error in
             guard case DeviceUnlockError.failed = error else {
                 return XCTFail("\(error)")
             }
         }
+
+        // A handle from before there was a choice of proofs is one for a fingerprint.
+        fields = try XCTUnwrap(JSONSerialization.jsonObject(with: handle) as? [String: Any])
+        fields["proofs"] = nil
+        let early = try JSONSerialization.data(withJSONObject: fields)
+        XCTAssertEqual(unlocker.proofs(for: early), [.fingerprint])
+        // And one that names a proof this version has not heard of is not read at all.
+        fields["proofs"] = ["fingerprint", "retina"]
+        let later = try JSONSerialization.data(withJSONObject: fields)
+        XCTAssertEqual(unlocker.proofs(for: later), [])
+    }
+
+    /// A key that answers to a watch is made without a watch being asked, or even being
+    /// there: nothing is asked of anyone until the key is used, which no test does.
+    func testAKeyForAWatchIsMadeWithoutAskingTheWatch() throws {
+        guard SecureEnclave.isAvailable else {
+            throw XCTSkip("this machine has no Secure Enclave")
+        }
+        let secret: Data
+        let handle: Data
+        do {
+            (secret, handle) = try EnclaveUnlocker.enroll(requiring: [.watch])
+        } catch where Self.isVirtualMachine {
+            throw XCTSkip("this virtual machine's Secure Enclave made no key: \(error)")
+        }
+        XCTAssertEqual(secret.count, 32)
+        XCTAssertEqual(EnclaveUnlocker().proofs(for: handle), [.watch])
+        XCTAssertNil(handle.range(of: secret))
+        // Through the front door as well, where the app comes in.
+        let (again, anotherHandle) = try EnclaveUnlocker().enroll(for: [.watch])
+        XCTAssertEqual(again.count, 32)
+        XCTAssertNotEqual(again, secret)
+        XCTAssertEqual(EnclaveUnlocker().proofs(for: anotherHandle), [.watch])
+        // Nothing to turn on is not a key that asks for nothing.
+        XCTAssertThrowsError(try EnclaveUnlocker().enroll(for: []))
     }
 }

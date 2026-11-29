@@ -33,6 +33,7 @@ enum Symbol: String, CaseIterable {
     case vault = "lock.shield.fill"
     case locked = "lock.fill"
     case touchID = "touchid"
+    case watch = "applewatch"
     case unlocked = "lock.open"
     case lock = "lock"
     case sync = "arrow.triangle.2.circlepath"
@@ -66,5 +67,15 @@ enum Symbol: String, CaseIterable {
     /// The symbol as an image, described in words for someone who cannot see it.
     func image(_ description: String) -> NSImage? {
         NSImage(systemSymbolName: rawValue, accessibilityDescription: description)
+    }
+}
+
+extension DeviceProof {
+    /// The picture that goes with a way of unlocking.
+    var symbol: Symbol {
+        switch self {
+        case .fingerprint: return .touchID
+        case .watch: return .watch
+        }
     }
 }
