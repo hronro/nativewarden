@@ -410,6 +410,31 @@ typedef enum NwScope {
 } NwScope;
 
 /**
+ * What a signature the SSH agent was asked for is wanted for, as far as the request says.
+ * It is what a well-behaved `ssh` or `git` is doing, read from what it sent, and no proof.
+ */
+typedef enum NwSshUse {
+  /**
+   * Nothing the agent recognises.
+   */
+  NW_SSH_USE_UNKNOWN = 0,
+  /**
+   * Logging in to a server. `nw_snapshot_ssh_request_use_detail` is the account's name
+   * there.
+   */
+  NW_SSH_USE_LOGIN = 1,
+  /**
+   * Signing a commit or a tag, for git.
+   */
+  NW_SSH_USE_GIT = 2,
+  /**
+   * Signing something else. `nw_snapshot_ssh_request_use_detail` is what kind of thing,
+   * as whoever asked named it.
+   */
+  NW_SSH_USE_SIGNATURE = 3,
+} NwSshUse;
+
+/**
  * What the editor is open on.
  */
 typedef enum NwEditing {
@@ -450,7 +475,54 @@ typedef enum NwSetting {
    * Whether the icons of websites are fetched and shown: one or zero.
    */
   NW_SETTING_WEBSITE_ICONS = 3,
+  /**
+   * Whether this is an SSH agent, which lets `ssh` and `git` use the vault's SSH keys:
+   * one or zero. An app that hosts the agent starts and stops listening as this changes.
+   */
+  NW_SETTING_SSH_AGENT = 4,
+  /**
+   * When the SSH agent asks before it uses a key: zero for every time, one for the first
+   * time for each key after the vault is unlocked, two for never.
+   */
+  NW_SETTING_SSH_AGENT_ASK = 5,
 } NwSetting;
+
+/**
+ * A part of what points `ssh` at the SSH agent: see `nw_app_ssh_setup`.
+ */
+typedef enum NwSshSetup {
+  /**
+   * Where the agent listens: the path of a socket, or on Windows the name of a pipe.
+   */
+  NW_SSH_SETUP_ADDRESS = 0,
+  /**
+   * A line for a shell that makes every program started from it use the agent.
+   */
+  NW_SSH_SETUP_SHELL = 1,
+  /**
+   * Lines for `~/.ssh/config` that make `ssh` use the agent for every server.
+   */
+  NW_SSH_SETUP_CONFIG = 2,
+} NwSshSetup;
+
+/**
+ * A part of what makes `ssh` use one key of the vault for one server: see
+ * `nw_app_ssh_host_setup`.
+ */
+typedef enum NwSshHostSetup {
+  /**
+   * A name for the file the public key goes in, in `~/.ssh`.
+   */
+  NW_SSH_HOST_SETUP_FILE_NAME = 0,
+  /**
+   * What goes in that file: the public key, on a line of its own.
+   */
+  NW_SSH_HOST_SETUP_PUBLIC_KEY = 1,
+  /**
+   * Lines for `~/.ssh/config`, in which `example.com` stands for the server.
+   */
+  NW_SSH_HOST_SETUP_CONFIG = 2,
+} NwSshHostSetup;
 
 /**
  * The app: the core, its background threads, and the state a shell draws.
@@ -1612,6 +1684,151 @@ const char *nw_snapshot_scope_collection(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 bool nw_snapshot_device_unlock(const struct NwSnapshot *snapshot);
+
+/**
+ * The request to use one of the vault's SSH keys that is waiting for the user, by the
+ * number it is answered with, or zero if none is waiting. If several are, this is the
+ * oldest, and the next takes its place when it is answered.
+ *
+ * While the vault is locked the request waits for that to change, and a shell says so where
+ * it asks for the master password. Once the vault is open, and if
+ * `nw_snapshot_ssh_request_needs_approval` says so, the shell asks whether the key may be
+ * used and answers with `nw_app_answer_ssh_request`. A request also goes away by itself:
+ * when the program that made it gives up, or when nobody has answered for two minutes.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_ssh_request(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the user is to say yes or no to the waiting request. If not, it waits only for
+ * the vault to be unlocked and goes ahead when it is, and there is nothing to ask.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_ssh_request_needs_approval(const struct NwSnapshot *snapshot);
+
+/**
+ * The id of the item whose key the waiting request is for. Null if none is waiting.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_ssh_request_item_id(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the item whose key the waiting request is for. Null if none is waiting.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_ssh_request_key_name(const struct NwSnapshot *snapshot);
+
+/**
+ * The fingerprint of the key the waiting request is for, as `ssh-keygen -l` prints it. Null
+ * if none is waiting.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_ssh_request_fingerprint(const struct NwSnapshot *snapshot);
+
+/**
+ * What the signature the waiting request asks for is wanted for.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwSshUse nw_snapshot_ssh_request_use(const struct NwSnapshot *snapshot);
+
+/**
+ * What goes with `nw_snapshot_ssh_request_use`: for a login, the name of the account on
+ * the server; for a signature, what kind of thing is signed. Null otherwise. It is text
+ * out of the request, with nothing in it that is not for showing.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_ssh_request_use_detail(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the program that made the waiting request: `ssh`, as a rule. Null if the
+ * system did not say. It is a hint: a program can call itself what it likes.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_ssh_request_process(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the program that started the one that made the waiting request: `git`, a
+ * shell, an editor. Null if the system did not say.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_ssh_request_parent(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the waiting request comes from another machine, over a connection on which this
+ * machine's `ssh` forwards the agent. Whoever is at the far end of such a connection can
+ * ask for signatures, which is worth saying to the user before they allow one.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_ssh_request_forwarded(const struct NwSnapshot *snapshot);
+
+/**
+ * Answers the waiting request that `nw_snapshot_ssh_request` gave this number for: the
+ * key may be used, or may not. Yes is taken only while the vault is open, since before
+ * that there is nothing to sign with. An answer to a request that is gone changes nothing.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_answer_ssh_request(const struct NwApp *app, uint64_t request, bool allow);
+
+/**
+ * One part of what points `ssh` at the SSH agent, for a shell to show and to copy from.
+ * `part` is an `NwSshSetup` value. The lines are written for the platform the library was
+ * built for, with a path that has a space in it quoted as each reader wants it.
+ *
+ * Returns null for anything that is not a part. The caller frees the result with
+ * `nw_string_free`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+char *nw_app_ssh_setup(const struct NwApp *app, uint32_t part);
+
+/**
+ * One part of what makes `ssh` use the key of one SSH key item, and no other, for one
+ * server. `part` is an `NwSshHostSetup` value. `ssh` is told which key by a file that holds
+ * the public half, which is no secret; the agent holds the private half.
+ *
+ * Returns null if there is no such item, it has no public key, the vault is locked, or
+ * `part` is not a part. The caller frees the result with `nw_string_free`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `item_id` must be null or NUL-terminated.
+ */
+char *nw_app_ssh_host_setup(const struct NwApp *app, const char *item_id, uint32_t part);
 
 /**
  * A number that goes up whenever a setting has been changed with `nw_app_set_setting`. A

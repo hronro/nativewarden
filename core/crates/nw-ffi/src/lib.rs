@@ -45,7 +45,7 @@ use std::{
 use nw_agent::{Client, ServeError, protocol::Request};
 use nw_core::{
     Activity, App, Challenge, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind, Paths, Scope,
-    Screen, SendKind, ServerUrls, Setting, TwoFactorProvider, UriMatch, View, keep_house,
+    Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider, UriMatch, View, keep_house,
     linked_role,
 };
 
@@ -78,6 +78,18 @@ pub struct NwSnapshot {
     places: Vec<PlaceText>,
     items: Vec<RowText>,
     detail: Option<DetailText>,
+    ssh_request: Option<SshRequestText>,
+}
+
+/// The texts of a request to use an SSH key.
+struct SshRequestText {
+    item_id: CString,
+    key_name: CString,
+    fingerprint: CString,
+    /// The name of the account to log in to, or of what kind of thing is signed.
+    use_detail: Option<CString>,
+    process: Option<CString>,
+    parent: Option<CString>,
 }
 
 struct PlaceText {
@@ -195,6 +207,54 @@ pub enum NwSetting {
     ClearClipboard = 2,
     /// Whether the icons of websites are fetched and shown: one or zero.
     WebsiteIcons = 3,
+    /// Whether this is an SSH agent, which lets `ssh` and `git` use the vault's SSH keys:
+    /// one or zero. An app that hosts the agent starts and stops listening as this changes.
+    SshAgent = 4,
+    /// When the SSH agent asks before it uses a key: zero for every time, one for the first
+    /// time for each key after the vault is unlocked, two for never.
+    SshAgentAsk = 5,
+}
+
+/// What a signature the SSH agent was asked for is wanted for, as far as the request says.
+/// It is what a well-behaved `ssh` or `git` is doing, read from what it sent, and no proof.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwSshUse {
+    /// Nothing the agent recognises.
+    Unknown = 0,
+    /// Logging in to a server. `nw_snapshot_ssh_request_use_detail` is the account's name
+    /// there.
+    Login = 1,
+    /// Signing a commit or a tag, for git.
+    Git = 2,
+    /// Signing something else. `nw_snapshot_ssh_request_use_detail` is what kind of thing,
+    /// as whoever asked named it.
+    Signature = 3,
+}
+
+/// A part of what points `ssh` at the SSH agent: see `nw_app_ssh_setup`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwSshSetup {
+    /// Where the agent listens: the path of a socket, or on Windows the name of a pipe.
+    Address = 0,
+    /// A line for a shell that makes every program started from it use the agent.
+    Shell = 1,
+    /// Lines for `~/.ssh/config` that make `ssh` use the agent for every server.
+    Config = 2,
+}
+
+/// A part of what makes `ssh` use one key of the vault for one server: see
+/// `nw_app_ssh_host_setup`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwSshHostSetup {
+    /// A name for the file the public key goes in, in `~/.ssh`.
+    FileName = 0,
+    /// What goes in that file: the public key, on a line of its own.
+    PublicKey = 1,
+    /// Lines for `~/.ssh/config`, in which `example.com` stands for the server.
+    Config = 2,
 }
 
 /// Which of the vault's items the list shows.
@@ -1960,6 +2020,18 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                     .collect(),
                 collections: detail.collections.iter().map(|name| text(name)).collect(),
             }),
+            ssh_request: view.ssh_request.as_ref().map(|request| SshRequestText {
+                item_id: text(&request.item_id),
+                key_name: text(&request.key_name),
+                fingerprint: text(&request.fingerprint),
+                use_detail: match &request.purpose {
+                    SshUse::Login { user } => Some(text(user)),
+                    SshUse::Signature { namespace } => Some(text(namespace)),
+                    SshUse::Git | SshUse::Unknown => None,
+                },
+                process: request.peer.process.as_deref().map(text),
+                parent: request.peer.parent.as_deref().map(text),
+            }),
             view,
         };
         Box::into_raw(Box::new(snapshot))
@@ -2391,6 +2463,293 @@ pub unsafe extern "C" fn nw_snapshot_scope_collection(
 pub unsafe extern "C" fn nw_snapshot_device_unlock(snapshot: *const NwSnapshot) -> bool {
     // SAFETY: the caller promises `snapshot` is null or valid.
     unsafe { read(snapshot, false, |snapshot| snapshot.view.device_unlock) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The SSH agent
+// ---------------------------------------------------------------------------------------------
+
+/// The request to use one of the vault's SSH keys that is waiting for the user, by the
+/// number it is answered with, or zero if none is waiting. If several are, this is the
+/// oldest, and the next takes its place when it is answered.
+///
+/// While the vault is locked the request waits for that to change, and a shell says so where
+/// it asks for the master password. Once the vault is open, and if
+/// `nw_snapshot_ssh_request_needs_approval` says so, the shell asks whether the key may be
+/// used and answers with `nw_app_answer_ssh_request`. A request also goes away by itself:
+/// when the program that made it gives up, or when nobody has answered for two minutes.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request(snapshot: *const NwSnapshot) -> u64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, 0, |snapshot| {
+            snapshot
+                .view
+                .ssh_request
+                .as_ref()
+                .map_or(0, |request| request.id)
+        })
+    }
+}
+
+/// Whether the user is to say yes or no to the waiting request. If not, it waits only for
+/// the vault to be unlocked and goes ahead when it is, and there is nothing to ask.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_needs_approval(
+    snapshot: *const NwSnapshot,
+) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .ssh_request
+                .as_ref()
+                .is_some_and(|request| request.needs_approval)
+        })
+    }
+}
+
+/// The id of the item whose key the waiting request is for. Null if none is waiting.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_item_id(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            ssh_text(snapshot, |request| Some(&request.item_id))
+        })
+    }
+}
+
+/// The name of the item whose key the waiting request is for. Null if none is waiting.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_key_name(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            ssh_text(snapshot, |request| Some(&request.key_name))
+        })
+    }
+}
+
+/// The fingerprint of the key the waiting request is for, as `ssh-keygen -l` prints it. Null
+/// if none is waiting.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_fingerprint(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            ssh_text(snapshot, |request| Some(&request.fingerprint))
+        })
+    }
+}
+
+/// What the signature the waiting request asks for is wanted for.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_use(snapshot: *const NwSnapshot) -> NwSshUse {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwSshUse::Unknown, |snapshot| {
+            match snapshot
+                .view
+                .ssh_request
+                .as_ref()
+                .map(|request| &request.purpose)
+            {
+                Some(SshUse::Login { .. }) => NwSshUse::Login,
+                Some(SshUse::Git) => NwSshUse::Git,
+                Some(SshUse::Signature { .. }) => NwSshUse::Signature,
+                Some(SshUse::Unknown) | None => NwSshUse::Unknown,
+            }
+        })
+    }
+}
+
+/// What goes with `nw_snapshot_ssh_request_use`: for a login, the name of the account on
+/// the server; for a signature, what kind of thing is signed. Null otherwise. It is text
+/// out of the request, with nothing in it that is not for showing.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_use_detail(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            ssh_text(snapshot, |request| request.use_detail.as_ref())
+        })
+    }
+}
+
+/// The name of the program that made the waiting request: `ssh`, as a rule. Null if the
+/// system did not say. It is a hint: a program can call itself what it likes.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_process(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            ssh_text(snapshot, |request| request.process.as_ref())
+        })
+    }
+}
+
+/// The name of the program that started the one that made the waiting request: `git`, a
+/// shell, an editor. Null if the system did not say.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_parent(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            ssh_text(snapshot, |request| request.parent.as_ref())
+        })
+    }
+}
+
+/// Whether the waiting request comes from another machine, over a connection on which this
+/// machine's `ssh` forwards the agent. Whoever is at the far end of such a connection can
+/// ask for signatures, which is worth saying to the user before they allow one.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_forwarded(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .ssh_request
+                .as_ref()
+                .is_some_and(|request| request.peer.forwarded)
+        })
+    }
+}
+
+/// Answers the waiting request that `nw_snapshot_ssh_request` gave this number for: the
+/// key may be used, or may not. Yes is taken only while the vault is open, since before
+/// that there is nothing to sign with. An answer to a request that is gone changes nothing.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_answer_ssh_request(app: *const NwApp, request: u64, allow: bool) {
+    with_app(app, |app| app.answer_ssh_request(request, allow));
+}
+
+/// One part of what points `ssh` at the SSH agent, for a shell to show and to copy from.
+/// `part` is an `NwSshSetup` value. The lines are written for the platform the library was
+/// built for, with a path that has a space in it quoted as each reader wants it.
+///
+/// Returns null for anything that is not a part. The caller frees the result with
+/// `nw_string_free`.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_ssh_setup(app: *const NwApp, part: u32) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let Some(app) = (unsafe { app_of(app) }) else {
+            return ptr::null_mut();
+        };
+        let setup = app.ssh_setup();
+        let part = if part == NwSshSetup::Address as u32 {
+            setup.address
+        } else if part == NwSshSetup::Shell as u32 {
+            setup.shell
+        } else if part == NwSshSetup::Config as u32 {
+            setup.config
+        } else {
+            return ptr::null_mut();
+        };
+        text(&part).into_raw()
+    })
+}
+
+/// One part of what makes `ssh` use the key of one SSH key item, and no other, for one
+/// server. `part` is an `NwSshHostSetup` value. `ssh` is told which key by a file that holds
+/// the public half, which is no secret; the agent holds the private half.
+///
+/// Returns null if there is no such item, it has no public key, the vault is locked, or
+/// `part` is not a part. The caller frees the result with `nw_string_free`.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `item_id` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_ssh_host_setup(
+    app: *const NwApp,
+    item_id: *const c_char,
+    part: u32,
+) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller's promises, as stated above.
+        let (Some(app), Some(item_id)) = (unsafe { app_of(app) }, unsafe { str_from(item_id) })
+        else {
+            return ptr::null_mut();
+        };
+        let Ok(setup) = app.ssh_host_setup(item_id) else {
+            return ptr::null_mut();
+        };
+        let part = if part == NwSshHostSetup::FileName as u32 {
+            setup.file_name
+        } else if part == NwSshHostSetup::PublicKey as u32 {
+            setup.public_key
+        } else if part == NwSshHostSetup::Config as u32 {
+            setup.config
+        } else {
+            return ptr::null_mut();
+        };
+        text(&part).into_raw()
+    })
 }
 
 /// A number that goes up whenever a setting has been changed with `nw_app_set_setting`. A
@@ -3394,6 +3753,8 @@ fn setting_of(setting: u32) -> Option<Setting> {
         (NwSetting::SyncInterval, Setting::SyncInterval),
         (NwSetting::ClearClipboard, Setting::ClearClipboard),
         (NwSetting::WebsiteIcons, Setting::WebsiteIcons),
+        (NwSetting::SshAgent, Setting::SshAgent),
+        (NwSetting::SshAgentAsk, Setting::SshAgentAsk),
     ]
     .into_iter()
     .find_map(|(number, named)| (number as u32 == setting).then_some(named))
@@ -3506,6 +3867,19 @@ unsafe fn str_from<'a>(pointer: *const c_char) -> Option<&'a str> {
 /// Text as a C string. A NUL inside it cannot be represented and is dropped.
 fn text(text: &str) -> CString {
     CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
+/// A text of the waiting request to use an SSH key, or null if there is no request or it
+/// has no such text.
+fn ssh_text(
+    snapshot: &NwSnapshot,
+    of: impl FnOnce(&SshRequestText) -> Option<&CString>,
+) -> *const c_char {
+    snapshot
+        .ssh_request
+        .as_ref()
+        .and_then(of)
+        .map_or(ptr::null(), |text| text.as_ptr())
 }
 
 fn optional(text: &Option<CString>) -> *const c_char {

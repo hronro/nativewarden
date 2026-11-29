@@ -868,6 +868,11 @@ fn the_whole_first_slice_through_the_c_abi() {
 
 /// Logs a shell in to a new account that has a folder and one login in it.
 fn logged_in_shell() -> (Shell, nw_testkit::TestAccount) {
+    logged_in(Shell::new(false))
+}
+
+/// Logs this shell in to a new account that has a folder and one login in it.
+fn logged_in(shell: Shell) -> (Shell, nw_testkit::TestAccount) {
     use nw_testkit::{LoginSpec, TestAccount, TestKdf};
 
     let server = nw_testkit::server().expect("set NW_TEST_SERVER to the address of a test server");
@@ -891,7 +896,6 @@ fn logged_in_shell() -> (Shell, nw_testkit::TestAccount) {
         account
     });
 
-    let shell = Shell::new(false);
     let (address, email, password) = (c(&account.server), c(&account.email), c(&account.password));
     unsafe {
         nw_app_login(
@@ -2593,4 +2597,389 @@ fn a_vault_is_unlocked_with_the_devices_secret_through_the_c_abi() {
         assert!(!nw_snapshot_device_unlock(ptr::null()));
     }
     shell.read(|snapshot| unsafe { assert!(!nw_snapshot_device_unlock(snapshot)) });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The SSH agent
+// ---------------------------------------------------------------------------------------------
+
+/// A string a function handed over to be freed. Null becomes `None`.
+fn owned(pointer: *mut c_char) -> Option<String> {
+    let text = string(pointer);
+    // SAFETY: the pointer is null or came from the library, and is not used again.
+    unsafe { nw_string_free(pointer) };
+    text
+}
+
+/// A connection to the SSH agent of an app, as `ssh` makes one, once it listens.
+#[cfg(unix)]
+fn ssh_connection(shell: &Shell) -> std::os::unix::net::UnixStream {
+    let socket = Paths::in_dir(shell.dir.path()).ssh_socket_file();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        match std::os::unix::net::UnixStream::connect(&socket) {
+            Ok(stream) => {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(30)))
+                    .unwrap();
+                return stream;
+            }
+            Err(error) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "the SSH agent never started listening: {error}"
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
+
+/// Sends the SSH agent one message and reads its answer, both without the length in front.
+#[cfg(unix)]
+fn ask_ssh_agent(stream: &mut std::os::unix::net::UnixStream, message: &[u8]) -> Vec<u8> {
+    use std::io::{Read, Write};
+
+    stream
+        .write_all(&(message.len() as u32).to_be_bytes())
+        .unwrap();
+    stream.write_all(message).unwrap();
+    let mut length = [0_u8; 4];
+    stream.read_exact(&mut length).unwrap();
+    let mut answer = vec![0_u8; u32::from_be_bytes(length) as usize];
+    stream.read_exact(&mut answer).unwrap();
+    answer
+}
+
+/// A string as SSH writes one.
+#[cfg(unix)]
+fn ssh_string(bytes: &[u8]) -> Vec<u8> {
+    let mut string = (bytes.len() as u32).to_be_bytes().to_vec();
+    string.extend_from_slice(bytes);
+    string
+}
+
+#[test]
+fn the_ssh_agent_is_set_up_through_the_c_abi() {
+    let shell = Shell::new(true);
+    let app = shell.app;
+    let value = |setting: NwSetting| unsafe { nw_app_setting(app, setting as u32) };
+    let choices = |setting: NwSetting| -> Vec<u64> {
+        unsafe {
+            (0..nw_app_setting_choice_count(app, setting as u32))
+                .map(|index| nw_app_setting_choice(app, setting as u32, index))
+                .collect()
+        }
+    };
+
+    // It is off until it is turned on, and asks every time unless it is told otherwise.
+    assert_eq!(value(NwSetting::SshAgent), 0);
+    assert_eq!(value(NwSetting::SshAgentAsk), 0);
+    assert_eq!(choices(NwSetting::SshAgent), [0, 1]);
+    assert_eq!(choices(NwSetting::SshAgentAsk), [0, 1, 2]);
+    for (asked, kept) in [(1, 1), (2, 2), (0, 0), (7, 0)] {
+        unsafe { nw_app_set_setting(app, NwSetting::SshAgentAsk as u32, asked) };
+        assert_eq!(value(NwSetting::SshAgentAsk), kept, "{asked}");
+    }
+
+    // How to point `ssh` at it, in the words of the platform this was built for.
+    let part = |part: NwSshSetup| owned(unsafe { nw_app_ssh_setup(app, part as u32) }).unwrap();
+    let address = part(NwSshSetup::Address);
+    if cfg!(windows) {
+        assert!(
+            address.starts_with(r"\\.\pipe\nativewarden-ssh-"),
+            "{address}"
+        );
+        assert!(part(NwSshSetup::Shell).contains(&address));
+    } else {
+        let socket = shell.dir.path().join("ssh-agent.sock");
+        assert_eq!(address, socket.to_str().unwrap());
+        assert!(part(NwSshSetup::Shell).starts_with("export SSH_AUTH_SOCK="));
+        assert!(part(NwSshSetup::Shell).contains(&address));
+        assert_eq!(
+            part(NwSshSetup::Config),
+            format!("Host *\n    IdentityAgent \"{address}\"\n")
+        );
+    }
+    assert!(part(NwSshSetup::Config).starts_with("Host *\n    IdentityAgent \""));
+    unsafe {
+        assert!(nw_app_ssh_setup(app, 3).is_null());
+        assert!(nw_app_ssh_setup(ptr::null(), 0).is_null());
+        // There is no item to set a server up for, and nothing goes wrong asking.
+        let nothing = c("no such item");
+        for part in 0..4 {
+            assert!(nw_app_ssh_host_setup(app, nothing.as_ptr(), part).is_null());
+        }
+        assert!(nw_app_ssh_host_setup(app, ptr::null(), 0).is_null());
+        assert!(nw_app_ssh_host_setup(ptr::null(), nothing.as_ptr(), 0).is_null());
+    }
+
+    // Nothing is waiting for the user, and an answer to nothing changes nothing.
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_ssh_request(snapshot), 0);
+        assert!(!nw_snapshot_ssh_request_needs_approval(snapshot));
+        assert!(!nw_snapshot_ssh_request_forwarded(snapshot));
+        assert_eq!(nw_snapshot_ssh_request_use(snapshot), NwSshUse::Unknown);
+        for text in [
+            nw_snapshot_ssh_request_item_id(snapshot),
+            nw_snapshot_ssh_request_key_name(snapshot),
+            nw_snapshot_ssh_request_fingerprint(snapshot),
+            nw_snapshot_ssh_request_use_detail(snapshot),
+            nw_snapshot_ssh_request_process(snapshot),
+            nw_snapshot_ssh_request_parent(snapshot),
+        ] {
+            assert!(text.is_null());
+        }
+        assert_eq!(nw_snapshot_ssh_request(ptr::null()), 0);
+        assert!(nw_snapshot_ssh_request_key_name(ptr::null()).is_null());
+        assert_eq!(nw_snapshot_ssh_request_use(ptr::null()), NwSshUse::Unknown);
+    });
+    unsafe {
+        nw_app_answer_ssh_request(app, 1, true);
+        nw_app_answer_ssh_request(app, 0, false);
+        nw_app_answer_ssh_request(ptr::null(), 1, true);
+    }
+
+    // An app that hosts the agent is the SSH agent while the setting says so: it starts
+    // listening when it is turned on, and stops when it is turned off.
+    #[cfg(unix)]
+    {
+        let socket = Paths::in_dir(shell.dir.path()).ssh_socket_file();
+        // The agent for `nw` listens either way, and the SSH agent would by the time it does.
+        let _ = command_line(&shell);
+        assert!(!socket.exists());
+        unsafe { nw_app_set_setting(app, NwSetting::SshAgent as u32, 1) };
+        assert_eq!(value(NwSetting::SshAgent), 1);
+        let mut stream = ssh_connection(&shell);
+        // Which keys are there: none, with nobody logged in.
+        assert_eq!(ask_ssh_agent(&mut stream, &[11]), [12, 0, 0, 0, 0]);
+        unsafe { nw_app_set_setting(app, NwSetting::SshAgent as u32, 0) };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while socket.exists() {
+            assert!(Instant::now() < deadline, "the SSH agent never stopped");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// `ssh` asks the app for a signature, the app shows the user what is wanted, and the
+/// answer decides. The asking is done as `ssh` does it, over the agent's socket.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs NW_TEST_SERVER"]
+fn a_request_to_use_an_ssh_key_is_shown_and_answered_through_the_c_abi() {
+    let (shell, account) = logged_in(Shell::new(true));
+    let app = shell.app;
+
+    // An SSH key item, with the key the editor made for it.
+    let name = c("Deploy key");
+    unsafe {
+        nw_app_new_item(app, NwItemKind::SshKey as u32);
+        nw_app_draft_set_name(app, name.as_ptr());
+    }
+    let [public, fingerprint] = shell.draft(|draft| unsafe {
+        [1, 2].map(|index| string(nw_draft_field_value(draft, index)).unwrap())
+    });
+    unsafe { nw_app_save(app) };
+    assert_eq!(shell.settled("the saved key"), NwProblem::None);
+    shell.select("Deploy key");
+    let item_id =
+        shell.read(|snapshot| unsafe { string(nw_snapshot_detail_id(snapshot)).unwrap() });
+
+    // How to use this one key for one server.
+    let id = c(&item_id);
+    let host = |part: NwSshHostSetup| {
+        owned(unsafe { nw_app_ssh_host_setup(app, id.as_ptr(), part as u32) }).unwrap()
+    };
+    assert_eq!(host(NwSshHostSetup::FileName), "deploy-key.pub");
+    assert_eq!(
+        host(NwSshHostSetup::PublicKey),
+        format!("{public} Deploy key\n")
+    );
+    let config = host(NwSshHostSetup::Config);
+    assert!(
+        config.starts_with("Host example.com\n    IdentityAgent \""),
+        "{config}"
+    );
+    assert!(
+        config.ends_with("    IdentityFile ~/.ssh/deploy-key.pub\n    IdentitiesOnly yes\n"),
+        "{config}"
+    );
+    unsafe { assert!(nw_app_ssh_host_setup(app, id.as_ptr(), 3).is_null()) };
+    // A login has no key to set up.
+    shell.select("GitHub");
+    let login =
+        c(&shell.read(|snapshot| unsafe { string(nw_snapshot_detail_id(snapshot)).unwrap() }));
+    unsafe { assert!(nw_app_ssh_host_setup(app, login.as_ptr(), 0).is_null()) };
+
+    // Turned on, the agent lists the key under the item's name.
+    unsafe { nw_app_set_setting(app, NwSetting::SshAgent as u32, 1) };
+    let mut stream = ssh_connection(&shell);
+    let blob = data_encoding_blob(&public);
+    let mut listed = vec![12];
+    listed.extend(1_u32.to_be_bytes());
+    listed.extend(ssh_string(&blob));
+    listed.extend(ssh_string(b"Deploy key"));
+    assert_eq!(ask_ssh_agent(&mut stream, &[11]), listed);
+
+    // What `ssh` asks to have signed in order to log in as `git`.
+    let mut to_sign = ssh_string(b"what names the connection");
+    to_sign.push(50);
+    for part in [&b"git"[..], b"ssh-connection", b"publickey"] {
+        to_sign.extend(ssh_string(part));
+    }
+    to_sign.push(1);
+    to_sign.extend(ssh_string(b"ssh-ed25519"));
+    to_sign.extend(ssh_string(&blob));
+    let mut request = vec![13];
+    request.extend(ssh_string(&blob));
+    request.extend(ssh_string(&to_sign));
+    request.extend(0_u32.to_be_bytes());
+    // Asked on a thread of its own, as the answer waits for the user.
+    let ask = |mut stream: std::os::unix::net::UnixStream| {
+        let request = request.clone();
+        thread::spawn(move || ask_ssh_agent(&mut stream, &request))
+    };
+    let waiting = |shell: &Shell| -> u64 {
+        shell.until("a request to use the key", |snapshot| unsafe {
+            nw_snapshot_ssh_request(snapshot) != 0
+        });
+        shell.read(|snapshot| unsafe { nw_snapshot_ssh_request(snapshot) })
+    };
+    let gone = |shell: &Shell| {
+        shell.until("no request waiting", |snapshot| unsafe {
+            nw_snapshot_ssh_request(snapshot) == 0
+        });
+    };
+    let is_signature = |answer: &[u8]| {
+        // A signature, by a key of this kind, of the length such signatures have.
+        let mut expected = vec![14];
+        expected.extend((4 + 11 + 4 + 64_u32).to_be_bytes());
+        expected.extend(ssh_string(b"ssh-ed25519"));
+        expected.extend(64_u32.to_be_bytes());
+        answer.len() == expected.len() + 64 && answer.starts_with(&expected)
+    };
+
+    // It asks every time, unless told otherwise: the request waits, and says what it is.
+    let asked = ask(ssh_connection(&shell));
+    let first = waiting(&shell);
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_ssh_request_needs_approval(snapshot));
+        assert!(!nw_snapshot_ssh_request_forwarded(snapshot));
+        assert_eq!(
+            string(nw_snapshot_ssh_request_item_id(snapshot)).as_deref(),
+            Some(item_id.as_str())
+        );
+        assert_eq!(
+            string(nw_snapshot_ssh_request_key_name(snapshot)).as_deref(),
+            Some("Deploy key")
+        );
+        assert_eq!(
+            string(nw_snapshot_ssh_request_fingerprint(snapshot)).as_deref(),
+            Some(fingerprint.as_str())
+        );
+        assert_eq!(nw_snapshot_ssh_request_use(snapshot), NwSshUse::Login);
+        assert_eq!(
+            string(nw_snapshot_ssh_request_use_detail(snapshot)).as_deref(),
+            Some("git")
+        );
+        // The program at the other end of the socket is this test, and the system says so.
+        let own = std::env::current_exe().unwrap();
+        assert_eq!(
+            string(nw_snapshot_ssh_request_process(snapshot)),
+            own.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        );
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Unlocked);
+    });
+    unsafe { nw_app_answer_ssh_request(app, first, true) };
+    assert!(is_signature(&asked.join().unwrap()));
+    gone(&shell);
+
+    // No is an answer too, and `ssh` is told that it failed.
+    let asked = ask(ssh_connection(&shell));
+    let second = waiting(&shell);
+    assert_ne!(second, first);
+    unsafe { nw_app_answer_ssh_request(app, second, false) };
+    assert_eq!(asked.join().unwrap(), [5]);
+    gone(&shell);
+
+    // A program that gives up takes its request away with it.
+    let abandoned = ssh_connection(&shell);
+    {
+        use std::io::Write;
+        let mut abandoned = &abandoned;
+        abandoned
+            .write_all(&(request.len() as u32).to_be_bytes())
+            .unwrap();
+        abandoned.write_all(&request).unwrap();
+    }
+    waiting(&shell);
+    drop(abandoned);
+    gone(&shell);
+
+    // Locked, the key is still listed, and a request waits for the vault to be unlocked.
+    // Yes means nothing until then.
+    unsafe { nw_app_lock(app) };
+    assert_eq!(ask_ssh_agent(&mut stream, &[11]), listed);
+    let asked = ask(ssh_connection(&shell));
+    let third = waiting(&shell);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Locked);
+        assert!(nw_snapshot_ssh_request_needs_approval(snapshot));
+    });
+    unsafe { nw_app_answer_ssh_request(app, third, true) };
+    shell.read(|snapshot| unsafe { assert_eq!(nw_snapshot_ssh_request(snapshot), third) });
+    let password = c(&account.password);
+    unsafe { nw_app_unlock(app, password.as_ptr()) };
+    shell.until("the vault opened with the password", |snapshot| unsafe {
+        nw_snapshot_screen(snapshot) == NwScreen::Unlocked
+            && nw_snapshot_activity(snapshot) == NwActivity::Idle
+    });
+    // Unlocking is not yet a yes.
+    shell.read(|snapshot| unsafe { assert_eq!(nw_snapshot_ssh_request(snapshot), third) });
+    unsafe { nw_app_answer_ssh_request(app, third, true) };
+    assert!(is_signature(&asked.join().unwrap()));
+    gone(&shell);
+
+    // Set never to ask, a locked vault is all a request waits for, and unlocking lets it go.
+    unsafe {
+        nw_app_set_setting(app, NwSetting::SshAgentAsk as u32, 2);
+        nw_app_lock(app);
+    }
+    let asked = ask(ssh_connection(&shell));
+    waiting(&shell);
+    shell.read(|snapshot| unsafe {
+        assert!(!nw_snapshot_ssh_request_needs_approval(snapshot));
+    });
+    unsafe { nw_app_unlock(app, password.as_ptr()) };
+    assert!(is_signature(&asked.join().unwrap()));
+    gone(&shell);
+    // And with the vault open nothing waits at all.
+    assert!(is_signature(&ask_ssh_agent(&mut stream, &request)));
+    shell.read(|snapshot| unsafe { assert_eq!(nw_snapshot_ssh_request(snapshot), 0) });
+}
+
+/// What follows the type's name in a public key, out of base64, which is how SSH sends a key.
+#[cfg(unix)]
+fn data_encoding_blob(public_key: &str) -> Vec<u8> {
+    // Base64 by hand: this crate has no use for a library that does it but here.
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let encoded = public_key.split_whitespace().nth(1).unwrap();
+    let mut bytes = Vec::new();
+    let (mut bits, mut count) = (0_u32, 0);
+    for character in encoded.bytes().filter(|byte| *byte != b'=') {
+        let value = ALPHABET
+            .iter()
+            .position(|known| *known == character)
+            .unwrap() as u32;
+        bits = (bits << 6) | value;
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            bytes.push((bits >> count) as u8);
+            bits &= (1 << count) - 1;
+        }
+    }
+    bytes
 }
