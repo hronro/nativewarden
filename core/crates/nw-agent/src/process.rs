@@ -10,7 +10,9 @@ use nw_core::SshPeer;
 
 /// What is known about the process with this id.
 pub(crate) fn peer(process_id: u32) -> SshPeer {
-    let parent = platform::parent_of(process_id);
+    // The first process of the system starts whatever nobody else did: every app opened from
+    // the Dock, for one. Naming it says nothing about who is asking.
+    let parent = platform::parent_of(process_id).filter(|parent| *parent > 1);
     SshPeer {
         process: platform::name_of(process_id),
         parent: parent.and_then(platform::name_of),
@@ -161,6 +163,8 @@ mod tests {
         if cfg!(not(windows)) {
             assert!(named.parent.is_some(), "{named:?}");
         }
+        // What the system itself started is not said to have been started by anything.
+        assert_eq!(peer(1).parent, None);
 
         // A process that is not there has no name, and nothing goes wrong asking.
         let nobody = peer(u32::MAX - 7);
