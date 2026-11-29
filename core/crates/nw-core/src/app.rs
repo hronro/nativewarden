@@ -36,13 +36,16 @@ use crate::{
         TwoFactorAnswer, TwoFactorProvider, UriMatch,
     },
     send::SendKind,
-    session::{Core, LoginRequest, VaultState},
-    store::{Settings, unix_now},
+    session::{Core, LoginRequest, SshRequest, VaultState},
+    store::{Settings, SshAsk, unix_now},
     totp,
     write::{Change, FieldInput, NewItem, Property, SshKeyInput, UriInput},
 };
 
 mod sends;
+mod ssh;
+
+pub use ssh::{SshHostSetup, SshSetup};
 
 /// Which of the three screens a shell should be showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +126,12 @@ pub enum Setting {
     ClearClipboard,
     /// Whether the icons of websites are fetched and shown: one or zero.
     WebsiteIcons,
+    /// Whether this is an SSH agent, which lets `ssh` and `git` use the vault's SSH keys:
+    /// one or zero.
+    SshAgent,
+    /// When the SSH agent asks before it uses a key: zero for every time, one for the first
+    /// time for each key after the vault is unlocked, two for never.
+    SshAgentAsk,
 }
 
 impl Setting {
@@ -132,7 +141,8 @@ impl Setting {
             Setting::LockTimeout => &[60, 300, 900, 1_800, 3_600, 14_400, 0],
             Setting::SyncInterval => &[900, 1_800, 3_600, 21_600, 86_400, 0],
             Setting::ClearClipboard => &[10, 30, 60, 90, 120, 300, 0],
-            Setting::WebsiteIcons => &[0, 1],
+            Setting::WebsiteIcons | Setting::SshAgent => &[0, 1],
+            Setting::SshAgentAsk => &[0, 1, 2],
         }
     }
 
@@ -142,6 +152,12 @@ impl Setting {
             Setting::SyncInterval => settings.sync_interval_secs,
             Setting::ClearClipboard => settings.clear_clipboard_secs,
             Setting::WebsiteIcons => u64::from(settings.website_icons),
+            Setting::SshAgent => u64::from(settings.ssh_agent),
+            Setting::SshAgentAsk => match settings.ssh_agent_ask {
+                SshAsk::Always => 0,
+                SshAsk::UntilLocked => 1,
+                SshAsk::Never => 2,
+            },
         }
     }
 
@@ -151,6 +167,15 @@ impl Setting {
             Setting::SyncInterval => settings.sync_interval_secs = value,
             Setting::ClearClipboard => settings.clear_clipboard_secs = value,
             Setting::WebsiteIcons => settings.website_icons = value != 0,
+            Setting::SshAgent => settings.ssh_agent = value != 0,
+            Setting::SshAgentAsk => {
+                settings.ssh_agent_ask = match value {
+                    1 => SshAsk::UntilLocked,
+                    2 => SshAsk::Never,
+                    // Anything that is not one of the three is the careful one.
+                    _ => SshAsk::Always,
+                }
+            }
         }
     }
 }
@@ -993,6 +1018,13 @@ pub struct View {
     pub draft_changed: bool,
     /// Whether the draft can be saved: it has changed, and nothing in it is missing.
     pub draft_can_save: bool,
+    /// A request to use one of the vault's SSH keys that is waiting for the user: the oldest,
+    /// if there are several. While the vault is locked it waits for that to change, and a
+    /// shell says so where it asks for the master password. Once the vault is open, and if
+    /// the request says that it needs approval, the shell asks whether the key may be used
+    /// and passes the answer on with [`App::answer_ssh_request`]. A request can also go
+    /// away by itself: when the program that made it gives up, or nobody answers in time.
+    pub ssh_request: Option<Arc<SshRequest>>,
 }
 
 /// An authenticator code and how long it is good for.
@@ -1015,6 +1047,13 @@ pub struct App {
     ui: Mutex<Ui>,
     icons: Icons,
     on_change: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // With the shell gone, nothing is left to ask the user with.
+        self.core.set_ssh_can_ask(false);
+    }
 }
 
 /// The part of the state that belongs to the shell rather than to the vault.
@@ -1235,11 +1274,14 @@ impl App {
                     draft_revision: 0,
                     draft_changed: false,
                     draft_can_save: false,
+                    ssh_request: None,
                 }),
             }),
             icons: Icons::new(),
             on_change: Box::new(on_change),
         });
+        // A shell is there to ask the user with, which is what lets the SSH agent ask.
+        app.core.set_ssh_can_ask(true);
         app.refresh();
 
         // Follow the core, whoever changes it. The task holds the app weakly so that it ends
@@ -2320,6 +2362,13 @@ impl App {
                 draft_revision: 0,
                 draft_changed: false,
                 draft_can_save: false,
+                ssh_request: match self.core.ssh_requests().into_iter().next() {
+                    // The same request as before is the same value, and no change.
+                    Some(request) if old.ssh_request.as_deref() == Some(&request) => {
+                        old.ssh_request.clone()
+                    }
+                    request => request.map(Arc::new),
+                },
             };
             show_editor(&mut view, &ui);
             let changed = view != **old;

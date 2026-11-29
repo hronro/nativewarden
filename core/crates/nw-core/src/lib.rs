@@ -13,6 +13,8 @@
 //! - `write`: building the requests that change the vault.
 //! - `send`: Sends, which are shared by a link and are not part of the vault.
 //! - `session`: the state machine that ties them together.
+//! - `ssh_agent`: the messages `ssh` and `git` exchange with an agent, which the session
+//!   answers from the vault's SSH keys.
 //! - `app`: the presentation layer a graphical shell draws from.
 
 #![warn(missing_docs)]
@@ -28,6 +30,7 @@ mod model;
 mod paths;
 mod send;
 mod session;
+pub mod ssh_agent;
 mod store;
 mod totp;
 mod write;
@@ -35,7 +38,8 @@ mod write;
 pub use api::ServerUrls;
 pub use app::{
     AccountView, Activity, App, Challenge, Detail, DetailField, Draft, DraftField, Editing,
-    FieldRole, Place, Problem, Row, Scope, Screen, Setting, TotpCode, View, linked_role,
+    FieldRole, Place, Problem, Row, Scope, Screen, Setting, SshHostSetup, SshSetup, TotpCode, View,
+    linked_role,
 };
 pub use crypto::{generate_ssh_key, read_ssh_key};
 pub use error::{Error, ErrorCode, Result};
@@ -47,13 +51,16 @@ pub use model::{
     Item, ItemKind, ItemQuery, ItemSummary, LoginView, PastPasswordView, SshKeyView,
     TwoFactorAnswer, TwoFactorProvider, UriMatch,
 };
-pub use paths::{DATA_DIR_VARIABLE, Paths, create_private_dir};
+pub use paths::{DATA_DIR_VARIABLE, OPENSSH_PIPE, Paths, create_private_dir};
 pub use send::{
     MAX_SEND_FILE_BYTES, MAX_SEND_LIFETIME_SECS, NewSend, SendChange, SendContent, SendKind,
     SendView,
 };
-pub use session::{Core, LoginRequest, SavedAttachment, Status, VaultState};
-pub use store::Settings;
+pub use session::{
+    Core, LoginRequest, SavedAttachment, SshIdentity, SshPeer, SshRequest, Status, VaultState,
+};
+pub use ssh_agent::SshUse;
+pub use store::{Settings, SshAsk};
 pub use write::{Change, FieldInput, NewItem, NewLogin, Property, SshKeyInput, UriInput};
 
 /// Version of the core, shared by every shell.

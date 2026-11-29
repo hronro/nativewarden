@@ -73,6 +73,11 @@ pub struct Settings {
     /// Show the icons of the websites that logins are for. They come from the server's icon
     /// service, which is thereby told which sites those are.
     pub website_icons: bool,
+    /// Be an SSH agent: let `ssh` and `git` use the vault's SSH keys, without the keys
+    /// leaving the vault.
+    pub ssh_agent: bool,
+    /// When the SSH agent asks the user before it signs with a key.
+    pub ssh_agent_ask: SshAsk,
 }
 
 impl Default for Settings {
@@ -82,8 +87,24 @@ impl Default for Settings {
             sync_interval_secs: 60 * 60,
             clear_clipboard_secs: 90,
             website_icons: true,
+            ssh_agent: false,
+            ssh_agent_ask: SshAsk::Always,
         }
     }
+}
+
+/// When the SSH agent asks the user before it signs with a key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SshAsk {
+    /// Every time.
+    #[default]
+    Always,
+    /// The first time a key is used after the vault was unlocked. Locking the vault forgets
+    /// what was allowed.
+    UntilLocked,
+    /// Never: a key is used whenever something asks, as long as the vault is unlocked.
+    Never,
 }
 
 pub(crate) fn unix_now() -> u64 {

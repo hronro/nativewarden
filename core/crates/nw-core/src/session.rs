@@ -4,6 +4,9 @@
 //! unlocked, the keys. Shells never see a key or an encrypted value.
 
 mod sends;
+mod ssh;
+
+pub use ssh::{SshIdentity, SshPeer, SshRequest};
 
 use std::{
     fs,
@@ -111,6 +114,8 @@ struct State {
     last_used: Instant,
     /// What was kept for unlocking the account's vault with this device, if that is set up.
     device_unlock: Option<DeviceUnlock>,
+    /// What the SSH agent goes by: the keys it lists, and what is waiting for the user.
+    ssh: ssh::SshState,
 }
 
 /// The downloaded vault, parsed but still encrypted.
@@ -225,6 +230,7 @@ impl Core {
                 vault,
                 unlocked: None,
                 last_used: Instant::now(),
+                ssh: ssh::SshState::default(),
             }),
             network: tokio::sync::Mutex::new(()),
             changes: tokio::sync::watch::Sender::new(0),
@@ -418,6 +424,7 @@ impl Core {
                 );
                 state.unlocked = Some(unlocked);
                 state.last_used = Instant::now();
+                state.ssh.unlocked();
             }
             !still_fits
         };
@@ -493,6 +500,8 @@ impl Core {
             state.last_used = Instant::now();
             // Whatever was kept for unlocking with this device was for the account before.
             state.device_unlock = None;
+            // And so were the SSH keys the agent listed.
+            state.ssh.logged_out();
         }
         self.announce_change();
         self.sync_with(&api).await?;
@@ -536,6 +545,7 @@ impl Core {
         );
         state.unlocked = Some(unlocked);
         state.last_used = Instant::now();
+        state.ssh.unlocked();
         drop(state);
         self.announce_change();
         Ok(self.status())
@@ -543,8 +553,21 @@ impl Core {
 
     /// Forgets the keys. The account stays logged in.
     pub fn lock(&self) {
-        self.state().unlocked = None;
+        let mut state = self.state();
+        self.forget_keys(&mut state);
+        drop(state);
         self.announce_change();
+    }
+
+    /// Locks the vault that `state` is the state of. The SSH agent goes on listing the keys
+    /// the vault had, so they are looked up a last time; what it was allowed to do without
+    /// asking, it is allowed no longer.
+    fn forget_keys(&self, state: &mut State) {
+        if state.unlocked.is_some() && self.settings().ssh_agent {
+            ssh::refresh_identities(state);
+        }
+        state.ssh.locking();
+        state.unlocked = None;
     }
 
     /// Logs out and removes the account's data from this machine.
@@ -554,6 +577,7 @@ impl Core {
         state.vault = None;
         state.account = None;
         state.device_unlock = None;
+        state.ssh.logged_out();
         drop(state);
         self.announce_change();
         store::remove_account(&self.paths)
@@ -978,7 +1002,7 @@ impl Core {
     pub fn lock_if_idle(&self) -> bool {
         let mut state = self.state();
         if self.locks_in_with(&state) == Some(Duration::ZERO) {
-            state.unlocked = None;
+            self.forget_keys(&mut state);
             drop(state);
             self.announce_change();
             return true;
@@ -2058,7 +2082,7 @@ mod tests {
 
     /// The account of one of Bitwarden's vectors, on disk the way a login and a sync would
     /// have left it, with nothing listening where its server is said to be.
-    fn account_on_disk(vector: &str, paths: &Paths) -> String {
+    pub(super) fn account_on_disk(vector: &str, paths: &Paths) -> String {
         let vector: Value = serde_json::from_str(vector).unwrap();
         let account = &vector["account"];
         let unlock = vector["unlockMethods"]
@@ -2247,7 +2271,7 @@ mod tests {
         }
     }
 
-    fn keys_of(vector: &str) -> KeyRing {
+    pub(super) fn keys_of(vector: &str) -> KeyRing {
         let vector: Value = serde_json::from_str(vector).unwrap();
         let account = &vector["account"];
         let wrapped_user_key = vector["unlockMethods"]

@@ -527,6 +527,32 @@ pub fn read_ssh_key(private_key: &str) -> Result<SshKeyInput> {
         .map_err(|error| Error::InvalidInput(error.to_string()))
 }
 
+/// The public key of a private SSH key, as SSH sends it and as an agent lists it.
+pub(crate) fn ssh_public_blob(private_key: &str) -> Result<Vec<u8>> {
+    nw_crypto::ssh::public_blob_of(private_key)
+        .map_err(|error| Error::InvalidInput(error.to_string()))
+}
+
+/// The fingerprint of a public key, as `ssh-keygen -l` prints it.
+pub(crate) fn ssh_fingerprint(blob: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "SHA256:{}",
+        data_encoding::BASE64_NOPAD.encode(&Sha256::digest(blob))
+    )
+}
+
+/// Signs `data` with a private SSH key, as an agent does, if it is the key that `blob` says.
+/// What comes back is the signature as SSH sends it.
+pub(crate) fn ssh_sign(private_key: &str, blob: &[u8], data: &[u8], flags: u32) -> Result<Vec<u8>> {
+    let refused = |error: nw_crypto::Error| Error::InvalidInput(error.to_string());
+    let signer = nw_crypto::ssh::SshSigner::read(private_key).map_err(refused)?;
+    if signer.public_blob() != blob {
+        return Err(Error::NotFound("the SSH key that was asked for".into()));
+    }
+    signer.sign(data, flags).map_err(refused)
+}
+
 fn ssh_key_input(key: nw_crypto::ssh::SshKey) -> SshKeyInput {
     SshKeyInput {
         private_key: key.private_key.to_string(),

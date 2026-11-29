@@ -11,6 +11,11 @@ use crate::error::{Error, Result};
 /// it to stay away from the real profile.
 pub const DATA_DIR_VARIABLE: &str = "NW_DATA_DIR";
 
+/// The pipe on which Windows' own `ssh` looks for an agent when it is told nothing else. The
+/// system's OpenSSH agent service serves it where that is running, which it is not unless
+/// someone turned it on.
+pub const OPENSSH_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
 /// The directories the core uses.
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -112,15 +117,41 @@ impl Paths {
     /// Pipe names live in one namespace for the whole machine, so the name is derived from the
     /// data directory: each profile, and so each user, gets its own.
     pub fn pipe_name(&self) -> String {
+        format!(r"\\.\pipe\nativewarden-{}", self.pipe_tag())
+    }
+
+    /// What tells this profile's pipes from every other's.
+    fn pipe_tag(&self) -> String {
         use sha2::{Digest, Sha256};
         let directory = self.data_dir.to_string_lossy().to_lowercase();
         let digest = Sha256::digest(directory.as_bytes());
-        let tag: String = digest
+        digest
             .iter()
             .take(8)
             .map(|byte| format!("{byte:02x}"))
-            .collect();
-        format!(r"\\.\pipe\nativewarden-{tag}")
+            .collect()
+    }
+
+    /// Where the SSH agent listens, on platforms that have Unix sockets: what `SSH_AUTH_SOCK`
+    /// is set to.
+    pub fn ssh_socket_file(&self) -> PathBuf {
+        self.runtime_dir.join("ssh-agent.sock")
+    }
+
+    /// The name of the SSH agent's own pipe on Windows, which no other program lays claim
+    /// to. See [`OPENSSH_PIPE`] for the one every program does.
+    pub fn ssh_pipe_name(&self) -> String {
+        format!(r"\\.\pipe\nativewarden-ssh-{}", self.pipe_tag())
+    }
+
+    /// Where `ssh` is to look for the SSH agent on this platform: the socket's path, or on
+    /// Windows the pipe's name.
+    pub fn ssh_agent_address(&self) -> String {
+        if cfg!(windows) {
+            self.ssh_pipe_name()
+        } else {
+            self.ssh_socket_file().to_string_lossy().into_owned()
+        }
     }
 
     /// The file the agent holds a lock on while it runs, so that only one agent serves a profile.
