@@ -13,3 +13,8 @@ header = """
 # `NwScreen::LoggedOut` in Rust is `NW_SCREEN_LOGGED_OUT` in C.
 rename_variants = "ScreamingSnakeCase"
 prefix_with_name = true
+
+[export]
+# Types that no function names in its signature, because a shell passes them as plain
+# numbers, and that a shell needs the names of all the same.
+include = ["NwSetting"]

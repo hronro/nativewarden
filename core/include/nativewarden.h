@@ -428,6 +428,31 @@ typedef enum NwEditing {
 } NwEditing;
 
 /**
+ * Something about how the app behaves that the user decides. Each is a number: of seconds,
+ * where zero means never, or for a yes or a no, one or zero.
+ */
+typedef enum NwSetting {
+  /**
+   * How long the vault stays open without being used, in seconds. Zero: until locked.
+   */
+  NW_SETTING_LOCK_TIMEOUT = 0,
+  /**
+   * How old the copy of the vault may be before it is fetched again, in seconds. Zero:
+   * only when asked.
+   */
+  NW_SETTING_SYNC_INTERVAL = 1,
+  /**
+   * How long a copied secret stays on the clipboard, in seconds. Zero: until something
+   * else is copied.
+   */
+  NW_SETTING_CLEAR_CLIPBOARD = 2,
+  /**
+   * Whether the icons of websites are fetched and shown: one or zero.
+   */
+  NW_SETTING_WEBSITE_ICONS = 3,
+} NwSetting;
+
+/**
  * The app: the core, its background threads, and the state a shell draws.
  */
 typedef struct NwApp NwApp;
