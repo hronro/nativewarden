@@ -375,6 +375,9 @@ struct Snapshot: Equatable, Sendable {
     var iconsRevision: UInt64
     /// Goes up whenever a setting has been changed.
     var settingsRevision: UInt64
+    /// Whether the account's vault can be unlocked with this device, by Touch ID, instead
+    /// of the master password.
+    var deviceUnlock: Bool
     /// Goes up whenever `items` changes.
     var itemsRevision: UInt64
     var items: [ItemRow]

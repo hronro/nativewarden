@@ -34,14 +34,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         }
     }
 
+    /// How the device proves its owner is there: Touch ID, unless a test brings its own.
+    private var deviceUnlocker: any DeviceUnlocker = TouchID()
+
     /// Makes the window for `core`, without showing it.
-    func start(with core: Core, pasteboard: NSPasteboard = .general) {
+    func start(
+        with core: Core, pasteboard: NSPasteboard = .general,
+        deviceUnlocker: (any DeviceUnlocker)? = nil
+    ) {
+        if let deviceUnlocker {
+            self.deviceUnlocker = deviceUnlocker
+        }
         // How long a secret stays is the user's setting, which can change while the app runs.
         let clipboard = Clipboard(
             pasteboard: pasteboard, clearsAfter: { [weak core] in core?.clearsClipboardAfter })
         self.core = core
         self.clipboard = clipboard
-        mainWindow = MainWindowController(core: core, clipboard: clipboard)
+        mainWindow = MainWindowController(
+            core: core, clipboard: clipboard, deviceUnlocker: self.deviceUnlocker)
     }
 
     /// A secret that is still on the clipboard does not outlive the app that was going to
@@ -74,7 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
 
     @objc func showSettings(_ sender: Any?) {
         guard let core else { return }
-        let settings = settingsWindow ?? SettingsWindowController(core: core)
+        let settings =
+            settingsWindow ?? SettingsWindowController(core: core, deviceUnlocker: deviceUnlocker)
         settingsWindow = settings
         settings.showWindow(nil)
     }

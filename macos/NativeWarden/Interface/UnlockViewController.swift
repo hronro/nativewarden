@@ -1,8 +1,20 @@
 import AppKit
 
-/// The screen for a vault that is locked: the master password, or logging out.
+/// The screen for a vault that is locked: the master password, the device where that has
+/// been set up to unlock it, or logging out.
 final class UnlockViewController: NSViewController {
     private let core: Core
+    private let deviceUnlocker: any DeviceUnlocker
+    /// Whether to ask for a fingerprint as soon as the screen is up: when the app has just
+    /// been started, and not when the vault was locked a moment ago on purpose.
+    private let asksAtOnce: Bool
+    private let deviceButton = NSButton()
+    private let deviceProblem = NSTextField.paragraph()
+    /// Whether the device is being asked for its secret right now.
+    private(set) var isAskingDevice = false
+    /// Whether a fingerprint is still asked for without the user saying so; see
+    /// `askUnprompted`.
+    private(set) var asksUnprompted = true
 
     private let accountLabel = NSTextField(labelWithString: "")
     private let serverLabel = NSTextField(labelWithString: "")
@@ -12,8 +24,10 @@ final class UnlockViewController: NSViewController {
     private let logOutButton = NSButton()
     private let unlockButton = NSButton()
 
-    init(core: Core) {
+    init(core: Core, deviceUnlocker: any DeviceUnlocker, asksAtOnce: Bool) {
         self.core = core
+        self.deviceUnlocker = deviceUnlocker
+        self.asksAtOnce = asksAtOnce
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -59,12 +73,26 @@ final class UnlockViewController: NSViewController {
         for button in [logOutButton, unlockButton] {
             button.controlSize = .large
         }
-        let buttons = row([logOutButton, spacer(), spinner, unlockButton])
+        deviceButton.title = deviceUnlocker.name
+        deviceButton.image = Symbol.touchID.image(deviceUnlocker.name)
+        deviceButton.imagePosition = .imageLeading
+        deviceButton.bezelStyle = .rounded
+        deviceButton.controlSize = .large
+        deviceButton.target = self
+        deviceButton.action = #selector(useDevice)
+        deviceButton.toolTip = String(localized: "Unlock with \(deviceUnlocker.name)")
+        deviceButton.named("unlock.device")
+        deviceProblem.textColor = .secondaryLabelColor
+        deviceProblem.font = .preferredFont(forTextStyle: .subheadline)
+        deviceProblem.isHidden = true
+        deviceProblem.named("unlock.deviceProblem")
+
+        let buttons = row([logOutButton, spacer(), spinner, deviceButton, unlockButton])
         let form = column(
             [
                 lock, accountLabel, serverLabel,
                 captioned(String(localized: "Master Password"), passwordField), problemView,
-                buttons,
+                deviceProblem, buttons,
             ], spacing: 12)
         form.setCustomSpacing(18, after: lock)
         form.setCustomSpacing(4, after: accountLabel)
@@ -89,12 +117,80 @@ final class UnlockViewController: NSViewController {
         super.viewDidLoad()
         NotificationCenter.default.addObserver(
             self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appBecameActive),
+            name: NSApplication.didBecomeActiveNotification, object: nil)
         update()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
         view.window?.makeFirstResponder(passwordField)
+        if asksAtOnce, NSApp.isActive {
+            askUnprompted()
+        }
+    }
+
+    /// Whoever comes back to the app and finds the vault locked is asked for a fingerprint
+    /// without having to say so first.
+    @objc private func appBecameActive() {
+        if view.window?.isVisible == true {
+            askUnprompted()
+        }
+    }
+
+    /// Asks for a fingerprint without the user having said so, which this screen does once.
+    ///
+    /// Once, because the prompt is the system's and takes the app's place in front while it
+    /// is up. When it goes away the app is handed its place back, which looks just like the
+    /// user coming back to the app. Asking every time that happens would bring the prompt
+    /// straight back to whoever had just called it off. So whatever the first asking came to,
+    /// the next one is the user's to start, with the button.
+    func askUnprompted() {
+        guard asksUnprompted else { return }
+        useDevice()
+    }
+
+    /// Whether unlocking with the device is offered: it has been set up for this account,
+    /// and the device is able to just now.
+    var offersDevice: Bool {
+        core.snapshot.deviceUnlock && deviceUnlocker.unavailability == nil
+    }
+
+    /// Asks the device for its secret, which asks the user for a fingerprint, and unlocks
+    /// the vault with it. Calling it off says nothing; anything else that goes wrong does.
+    @objc func useDevice() {
+        guard offersDevice, !isAskingDevice, core.snapshot.activity == .idle,
+            let handle = core.deviceUnlockHandle
+        else { return }
+        isAskingDevice = true
+        asksUnprompted = false
+        deviceProblem.isHidden = true
+        update()
+        let reason = String(localized: "unlock your vault")
+        Task { @MainActor [weak self, core, deviceUnlocker] in
+            var failure: String?
+            do {
+                var secret = try await deviceUnlocker.secret(for: handle, reason: reason)
+                // If the vault was unlocked some other way in the meantime, it is unlocked.
+                if core.snapshot.screen == .locked {
+                    core.unlock(withDeviceSecret: secret)
+                }
+                secret.resetBytes(in: 0..<secret.count)
+            } catch DeviceUnlockError.cancelled {
+            } catch DeviceUnlockError.failed(let why) {
+                failure = why
+            } catch {
+                failure = error.localizedDescription
+            }
+            guard let self else { return }
+            self.isAskingDevice = false
+            if let failure {
+                self.deviceProblem.stringValue = failure
+                self.deviceProblem.isHidden = false
+            }
+            self.update()
+        }
     }
 
     @objc private func unlock() {
@@ -136,6 +232,8 @@ final class UnlockViewController: NSViewController {
         passwordField.isEnabled = !isBusy
         unlockButton.isEnabled = !isBusy
         logOutButton.isEnabled = !isBusy
+        deviceButton.isHidden = !offersDevice
+        deviceButton.isEnabled = !isBusy && !isAskingDevice
     }
 }
 

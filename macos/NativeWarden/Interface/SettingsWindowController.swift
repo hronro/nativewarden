@@ -7,13 +7,17 @@ import AppKit
 /// which takes effect at once and is written down for the next time.
 final class SettingsWindowController: NSWindowController {
     private let core: Core
+    private let deviceUnlocker: any DeviceUnlocker
     private var popUps: [Setting: NSPopUpButton] = [:]
     private let iconsBox = NSButton()
+    private let deviceBox = NSButton()
+    private let deviceNote = NSTextField.paragraph()
     private let problemView = ProblemView(named: "settings.problem")
     private var shownRevision: UInt64?
 
-    init(core: Core) {
+    init(core: Core, deviceUnlocker: any DeviceUnlocker) {
         self.core = core
+        self.deviceUnlocker = deviceUnlocker
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -34,7 +38,19 @@ final class SettingsWindowController: NSWindowController {
             let label = NSTextField(labelWithString: setting.label)
             rows.append(row([label, spacer(), popUp]))
         }
-        let security = CardView(rows: rows.prefix(2).map(Self.padded))
+        // Unlocking with the device is not a setting like the others: it is set up for the
+        // account whose vault is open, and what it keeps is the core's.
+        deviceBox.setButtonType(.switch)
+        deviceBox.title = String(localized: "Unlock with \(deviceUnlocker.name)")
+        deviceBox.target = self
+        deviceBox.action = #selector(deviceToggled)
+        deviceBox.named("settings.deviceUnlock")
+        deviceNote.font = .systemFont(ofSize: 11)
+        deviceNote.textColor = .secondaryLabelColor
+        deviceNote.named("settings.deviceUnlockNote")
+        let device = Self.padded(column([deviceBox, deviceNote], spacing: 6))
+
+        let security = CardView(rows: rows.prefix(2).map(Self.padded) + [device])
         let syncing = CardView(rows: [Self.padded(rows[2])])
 
         iconsBox.setButtonType(.switch)
@@ -106,6 +122,7 @@ final class SettingsWindowController: NSWindowController {
         let snapshot = core.snapshot
         // Why a setting could not be written down, if one could not.
         problemView.show(shownRevision == nil ? nil : snapshot.problem)
+        updateDevice(snapshot)
         guard shownRevision != snapshot.settingsRevision else { return }
         shownRevision = snapshot.settingsRevision
 
@@ -126,6 +143,53 @@ final class SettingsWindowController: NSWindowController {
             let value = sender.selectedItem?.representedObject as? UInt64
         else { return }
         core.set(Setting.allCases[sender.tag], to: value)
+    }
+
+    /// Whether unlocking with the device is on, whether that can be changed just now, and
+    /// if not, why not.
+    private func updateDevice(_ snapshot: Snapshot) {
+        let unavailability = deviceUnlocker.unavailability
+        let isOpen = snapshot.screen == .unlocked
+        deviceBox.state = snapshot.deviceUnlock ? .on : .off
+        // It can always be switched off. Switching it on takes the open vault and a device
+        // that is able to.
+        deviceBox.isEnabled = snapshot.deviceUnlock || (isOpen && unavailability == nil)
+        deviceNote.stringValue =
+            unavailability
+            ?? (isOpen
+                ? String(
+                    localized:
+                        "Your vault's key is kept on this Mac under a key that stays in the Secure Enclave and answers only to your fingerprint. The master password still unlocks the vault, and is needed again if fingerprints are added or removed."
+                )
+                : String(localized: "Unlock the vault to turn this on."))
+    }
+
+    @objc private func deviceToggled() {
+        // Why it did not come to be on, if it was to and did not.
+        var failure: String?
+        if deviceBox.state == .on {
+            do {
+                var (secret, handle) = try deviceUnlocker.enroll()
+                core.enableDeviceUnlock(secret: secret, handle: handle)
+                secret.resetBytes(in: 0..<secret.count)
+                if !core.snapshot.deviceUnlock {
+                    failure =
+                        core.snapshot.problem?.message
+                        ?? String(localized: "\(deviceUnlocker.name) could not be turned on.")
+                }
+            } catch DeviceUnlockError.failed(let why) {
+                failure = why
+            } catch {
+                failure = error.localizedDescription
+            }
+        } else {
+            core.disableDeviceUnlock()
+        }
+        // The box says what is so, not what was clicked.
+        updateDevice(core.snapshot)
+        if let failure {
+            deviceNote.stringValue = failure
+        }
     }
 
     @objc private func iconsToggled() {

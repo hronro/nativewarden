@@ -390,7 +390,7 @@ final class KindsTests: XCTestCase {
 
     func testTheSettingsAreChosenInAWindowAndHoldAtOnce() throws {
         try open()
-        let settings = SettingsWindowController(core: core)
+        let settings = SettingsWindowController(core: core, deviceUnlocker: stage.device)
         defer { settings.window?.close() }
         func find<View: NSView>(_ name: String, as type: View.Type) -> View? {
             func search(_ view: NSView) -> View? {

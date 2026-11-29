@@ -110,6 +110,47 @@ final class Core {
         refresh()
     }
 
+    // MARK: Unlocking with the device
+
+    /// Sets the vault up to be unlocked with a secret that only this device can produce.
+    /// The core keeps the user key under a key made from it, and keeps `handle`, which is
+    /// whatever is needed to have the same secret made again. The vault has to be open.
+    func enableDeviceUnlock(secret: Data, handle deviceHandle: Data) {
+        secret.withUnsafeBytes { secretBytes in
+            deviceHandle.withUnsafeBytes { handleBytes in
+                nw_app_enable_device_unlock(
+                    handle.app, secretBytes.bindMemory(to: UInt8.self).baseAddress, secret.count,
+                    handleBytes.bindMemory(to: UInt8.self).baseAddress, deviceHandle.count)
+            }
+        }
+        refresh()
+    }
+
+    /// Stops the vault from being unlocked with this device.
+    func disableDeviceUnlock() {
+        nw_app_disable_device_unlock(handle.app)
+        refresh()
+    }
+
+    /// What was given to be kept when unlocking with this device was set up, or `nil` if
+    /// it is not set up.
+    var deviceUnlockHandle: Data? {
+        var length = 0
+        guard let bytes = nw_app_device_unlock_handle(handle.app, &length) else { return nil }
+        defer { nw_bytes_free(bytes, length) }
+        return Data(bytes: bytes, count: length)
+    }
+
+    /// Unlocks the vault with the secret the device has produced again. It is done when
+    /// this returns: the vault is open, or the snapshot has a problem.
+    func unlock(withDeviceSecret secret: Data) {
+        secret.withUnsafeBytes { bytes in
+            nw_app_unlock_with_device(
+                handle.app, bytes.bindMemory(to: UInt8.self).baseAddress, secret.count)
+        }
+        refresh()
+    }
+
     /// Logs out, which removes the account's data from this Mac.
     func logOut() {
         nw_app_logout(handle.app)
@@ -550,6 +591,7 @@ extension Snapshot {
             folder: string(nw_snapshot_scope_folder(raw)),
             collection: string(nw_snapshot_scope_collection(raw)))
         settingsRevision = nw_snapshot_settings_revision(raw)
+        deviceUnlock = nw_snapshot_device_unlock(raw)
         placesRevision = nw_snapshot_places_revision(raw)
         if let previous, previous.placesRevision == placesRevision {
             places = previous.places

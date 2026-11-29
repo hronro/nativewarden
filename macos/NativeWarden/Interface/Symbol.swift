@@ -32,6 +32,7 @@ enum Symbol: String, CaseIterable {
     // The vault as a whole.
     case vault = "lock.shield.fill"
     case locked = "lock.fill"
+    case touchID = "touchid"
     case unlocked = "lock.open"
     case lock = "lock"
     case sync = "arrow.triangle.2.circlepath"

@@ -170,11 +170,15 @@ final class Stage {
     let controller: MainWindowController
     let window: NSWindow
 
-    init(core: Core) {
+    /// What stands in for Touch ID: a test has no finger, and must not ask the user for one.
+    let device: FakeDeviceUnlocker
+
+    init(core: Core, device: FakeDeviceUnlocker = FakeDeviceUnlocker()) {
         self.core = core
+        self.device = device
         // Never the general pasteboard: that one is the user's.
         pasteboard = NSPasteboard(name: NSPasteboard.Name("nativewarden-tests-\(UUID().uuidString)"))
-        delegate.start(with: core, pasteboard: pasteboard)
+        delegate.start(with: core, pasteboard: pasteboard, deviceUnlocker: device)
         controller = delegate.mainWindow!
         window = controller.window!
         window.setFrame(NSRect(x: 0, y: 0, width: 1040, height: 680), display: false)
@@ -337,5 +341,72 @@ final class Stage {
         let url = folder.appendingPathComponent("\(name).png")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+    }
+}
+
+/// Saves a picture of a window that is not the main one, such as the settings, where
+/// `NW_RENDER_DIR` asks for pictures.
+@MainActor
+func render(_ window: NSWindow, as name: String) {
+    guard let directory = ProcessInfo.processInfo.environment["NW_RENDER_DIR"],
+        !directory.isEmpty, let view = window.contentView?.superview ?? window.contentView
+    else { return }
+    window.layoutIfNeeded()
+    view.layoutSubtreeIfNeeded()
+    guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+    view.cacheDisplay(in: view.bounds, to: bitmap)
+    let folder = URL(fileURLWithPath: directory, isDirectory: true)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try? bitmap.representation(using: .png, properties: [:])?
+        .write(to: folder.appendingPathComponent("\(name).png"))
+}
+
+/// A device that proves its owner is there whenever a test says so.
+///
+/// It produces a secret of the right size and remembers which handle goes with it, as the
+/// Secure Enclave does, without an enclave or a finger.
+@MainActor
+final class FakeDeviceUnlocker: DeviceUnlocker {
+    let name = "Touch ID"
+    /// Why it cannot be used, when a test wants it not to be.
+    var unavailability: String?
+    /// What the next request for a secret meets, instead of the secret.
+    var nextFailure: DeviceUnlockError?
+    /// Whether the next secret is another than the one that was set up, as it would be if
+    /// what was kept belonged to another key.
+    var givesAnotherSecret = false
+    /// What setting it up meets, instead of a secret.
+    var nextEnrolmentFailure: DeviceUnlockError?
+    /// How long the secret it makes is. The core wants thirty-two bytes or more.
+    var secretLength = 32
+    private(set) var enrolments = 0
+    private(set) var reasons: [String] = []
+    private var secrets: [Data: Data] = [:]
+
+    func enroll() throws -> (secret: Data, handle: Data) {
+        if let failure = nextEnrolmentFailure {
+            nextEnrolmentFailure = nil
+            throw failure
+        }
+        enrolments += 1
+        let secret = Data((0..<secretLength).map { _ in UInt8.random(in: 0...255) })
+        let handle = Data("handle \(enrolments)".utf8)
+        secrets[handle] = secret
+        return (secret, handle)
+    }
+
+    func secret(for handle: Data, reason: String) async throws -> Data {
+        reasons.append(reason)
+        if let failure = nextFailure {
+            nextFailure = nil
+            throw failure
+        }
+        if givesAnotherSecret {
+            return Data(repeating: 9, count: 32)
+        }
+        guard let secret = secrets[handle] else {
+            throw DeviceUnlockError.failed("no such handle")
+        }
+        return secret
     }
 }
