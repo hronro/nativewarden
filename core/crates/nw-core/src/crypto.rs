@@ -96,24 +96,26 @@ impl KeyRing {
     /// The user key can be of the classic kind or of one of the kinds Bitwarden's newer
     /// encryption uses. Either way it is kept under the master key in the same way.
     pub(crate) fn unlock(master_key: &MasterKey, protected_user_key: &str) -> Result<Self> {
-        let user = master_key
-            .0
-            .unwrap_user_key(protected_user_key)
-            .map_err(|error| match error {
-                nw_crypto::Error::NotAuthentic => Error::WrongPassword,
-                // Half a key, with nothing to authenticate with, or a value of a kind that
-                // never carried an authentication code.
-                nw_crypto::Error::KeyLength(32) | nw_crypto::Error::UnsupportedType(_) => {
-                    Error::Unsupported(
-                        "this account's key is still in an old format that carries no                          authentication; logging in to the web vault once brings it up to date"
-                            .into(),
-                    )
-                }
-                nw_crypto::Error::UnsupportedAlgorithm(_) => Error::Unsupported(format!(
-                    "this account's key is for a cipher this client does not have yet: {error}"
-                )),
-                other => Error::Crypto(format!("could not decrypt the user key: {other}")),
-            })?;
+        let user =
+            master_key
+                .0
+                .unwrap_user_key(protected_user_key)
+                .map_err(|error| match error {
+                    nw_crypto::Error::NotAuthentic => Error::WrongPassword,
+                    // Half a key, with nothing to authenticate with, or a value of a kind that
+                    // never carried an authentication code.
+                    nw_crypto::Error::KeyLength(32) | nw_crypto::Error::UnsupportedType(_) => {
+                        Error::Unsupported(
+                            "this account's key is still in an old format that carries no \
+                         authentication; logging in to the web vault once brings it up to date"
+                                .into(),
+                        )
+                    }
+                    nw_crypto::Error::UnsupportedAlgorithm(_) => Error::Unsupported(format!(
+                        "this account's key is for a cipher this client does not have yet: {error}"
+                    )),
+                    other => Error::Crypto(format!("could not decrypt the user key: {other}")),
+                })?;
         Ok(Self {
             user: Arc::new(user),
             private: RwLock::default(),
