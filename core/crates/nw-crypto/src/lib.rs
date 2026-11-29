@@ -73,12 +73,14 @@ mod cose;
 mod error;
 mod format;
 mod kdf;
+mod local;
 pub mod ssh;
 mod symmetric;
 
 pub use asymmetric::{PrivateKey, PublicKey};
 pub use error::Error;
 pub use kdf::{Kdf, MasterKey};
+pub use local::LocalKey;
 pub use symmetric::{SealedAs, SymmetricKey};
 
 /// Random bytes from the operating system's generator, which is the only source of
