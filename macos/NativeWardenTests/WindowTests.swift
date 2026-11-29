@@ -39,16 +39,28 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(shown.column.frame.midX, shown.pane.bounds.midX, accuracy: 1)
         stage.render(as: "window-wide")
 
-        // The editor is in the same place, and so are its buttons, under it.
+        // The editor is in the same place, and so are its buttons, under it: with scroll
+        // bars that lie over what they scroll, and with the kind that take room beside it,
+        // which a Mac with a mouse has.
         stage.click("detail.edit")
         settle()
         XCTAssertEqual(resize(to: large), large)
-        let edited = try column(in: stage, scrolledBy: "editor")
-        XCTAssertEqual(edited.column.frame.width, Metrics.contentWidth, accuracy: 0.5)
-        XCTAssertEqual(edited.column.frame.midX, edited.pane.bounds.midX, accuracy: 1)
-        let save = try XCTUnwrap(stage.find("editor.save", as: NSButton.self))
-        let saveEnd = save.convert(save.bounds, to: edited.pane).maxX
-        XCTAssertEqual(saveEnd, edited.column.frame.maxX, accuracy: 1)
+        let scrollView = try XCTUnwrap(stage.find("editor", as: NSScrollView.self))
+        for style in [NSScroller.Style.overlay, .legacy] {
+            scrollView.scrollerStyle = style
+            stage.window.layoutIfNeeded()
+            settle()
+            let edited = try column(in: stage, scrolledBy: "editor")
+            XCTAssertEqual(edited.column.frame.width, Metrics.contentWidth, accuracy: 0.5)
+            XCTAssertEqual(edited.column.frame.midX, edited.pane.bounds.midX, accuracy: 1)
+            // A button is laid out by the edge it is seen to have, which its frame may
+            // reach past.
+            let save = try XCTUnwrap(stage.find("editor.save", as: NSButton.self))
+            let seen = try XCTUnwrap(save.superview).convert(
+                save.alignmentRect(forFrame: save.frame), to: edited.pane)
+            XCTAssertEqual(seen.maxX, edited.column.frame.maxX, accuracy: 1, "\(style.rawValue)")
+        }
+        scrollView.scrollerStyle = .overlay
         stage.render(as: "window-wide-editor")
 
         // Small again, the column is as wide as the pane lets it be, with its margins.

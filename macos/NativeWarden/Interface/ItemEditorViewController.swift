@@ -159,11 +159,14 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
                 form.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
             ]
                 // The form keeps to a column in the middle of the pane, as an item's fields
-                // do, and the buttons under it keep to the same one.
+                // do, and the buttons under it keep to the same one. That is the middle of
+                // what the scroll view shows, which is narrower than the pane where scroll
+                // bars take room of their own.
                 + form.columnConstraints(
                     in: document, margin: Metrics.margin, upTo: Metrics.contentWidth)
                 + buttons.columnConstraints(
-                    in: container, margin: Metrics.margin, upTo: Metrics.contentWidth))
+                    in: scrollView.contentView, margin: Metrics.margin,
+                    upTo: Metrics.contentWidth))
         view = container
     }
 
