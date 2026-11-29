@@ -31,8 +31,14 @@ pub enum Kdf {
 impl Kdf {
     /// The fewest PBKDF2 iterations accepted.
     pub const MIN_PBKDF2_ITERATIONS: u32 = 5_000;
+    /// The most PBKDF2 iterations accepted: fifty times what Bitwarden's own servers hand
+    /// out at most, and a few seconds of work.
+    pub const MAX_PBKDF2_ITERATIONS: u32 = 100_000_000;
     /// The fewest Argon2id passes accepted.
     pub const MIN_ARGON2_ITERATIONS: u32 = 2;
+    /// The most Argon2id passes accepted: ten times what Bitwarden's own servers hand out
+    /// at most.
+    pub const MAX_ARGON2_ITERATIONS: u32 = 100;
     /// The least Argon2id memory accepted, in mebibytes.
     pub const MIN_ARGON2_MEMORY_MIB: u32 = 16;
     /// The most Argon2id memory accepted, in mebibytes.
@@ -46,12 +52,19 @@ impl Kdf {
     /// server that named one iteration would be sent a hash of the master password that is
     /// cheap to guess passwords against, so there is a floor under each setting. The ceilings
     /// on memory and lanes are what servers themselves allow; without them a server could
-    /// ask for more memory than the machine has.
+    /// ask for more memory than the machine has. The ceilings on iterations and passes are
+    /// far above what any server hands out; without them a server could keep the machine
+    /// at it for as long as it liked, and the work cannot be called off once begun.
     fn check(&self) -> Result<(), Error> {
         match *self {
             Kdf::Pbkdf2 { iterations } => {
                 if iterations < Self::MIN_PBKDF2_ITERATIONS {
                     return Err(Error::Kdf("too few PBKDF2 iterations"));
+                }
+                if iterations > Self::MAX_PBKDF2_ITERATIONS {
+                    return Err(Error::Kdf(
+                        "more PBKDF2 iterations than any server asks for",
+                    ));
                 }
             }
             Kdf::Argon2id {
@@ -61,6 +74,9 @@ impl Kdf {
             } => {
                 if iterations < Self::MIN_ARGON2_ITERATIONS {
                     return Err(Error::Kdf("too few Argon2id passes"));
+                }
+                if iterations > Self::MAX_ARGON2_ITERATIONS {
+                    return Err(Error::Kdf("more Argon2id passes than any server asks for"));
                 }
                 if memory_mib < Self::MIN_ARGON2_MEMORY_MIB {
                     return Err(Error::Kdf("too little Argon2id memory"));

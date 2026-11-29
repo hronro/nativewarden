@@ -179,6 +179,14 @@ fn settings_a_server_should_never_name_are_refused() {
     assert!(refused(Kdf::Pbkdf2 { iterations: 0 }));
     assert!(refused(Kdf::Pbkdf2 { iterations: 4_999 }));
     assert!(!refused(Kdf::Pbkdf2 { iterations: 5_000 }));
+    // And more work than any server asks for is a way to keep the machine busy for as long
+    // as a server likes: refused before a single round of it is done.
+    assert!(refused(Kdf::Pbkdf2 {
+        iterations: 100_000_001
+    }));
+    assert!(refused(Kdf::Pbkdf2 {
+        iterations: u32::MAX
+    }));
 
     let argon2 = |iterations, memory_mib, parallelism| Kdf::Argon2id {
         iterations,
@@ -193,6 +201,24 @@ fn settings_a_server_should_never_name_are_refused() {
     assert!(refused(argon2(2, 1025, 1)));
     assert!(refused(argon2(2, u32::MAX, 1)));
     assert!(refused(argon2(2, 16, 17)));
+    assert!(refused(argon2(101, 16, 1)));
+    assert!(refused(argon2(u32::MAX, 16, 1)));
+}
+
+#[test]
+fn a_key_is_told_from_another_and_from_itself() {
+    let one = SymmetricKey::generate().unwrap();
+    let other = SymmetricKey::generate().unwrap();
+    let one_again = SymmetricKey::from_bytes(&one.to_bytes()).unwrap();
+    assert!(one.is_same_as(&one));
+    assert!(one.is_same_as(&one_again));
+    assert!(!one.is_same_as(&other));
+    // One bit apart, at either end.
+    for at in [0, SymmetricKey::CLASSIC_LENGTH - 1] {
+        let mut bytes = one.to_bytes().to_vec();
+        bytes[at] ^= 1;
+        assert!(!one.is_same_as(&SymmetricKey::from_bytes(&bytes).unwrap()));
+    }
 }
 
 /// The bytes 0 to 15 as the secret of a Send, and a second secret, with what HKDF-SHA256

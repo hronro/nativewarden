@@ -106,6 +106,20 @@ impl SymmetricKey {
         }
     }
 
+    /// Whether `other` is this very key. The answer takes as long whether or not it is, and
+    /// wherever the two first differ.
+    pub fn is_same_as(&self, other: &SymmetricKey) -> bool {
+        let (mine, theirs) = (self.to_bytes(), other.to_bytes());
+        if mine.len() != theirs.len() {
+            return false;
+        }
+        let differing = mine
+            .iter()
+            .zip(theirs.iter())
+            .fold(0_u8, |so_far, (one, other)| so_far | (one ^ other));
+        std::hint::black_box(differing) == 0
+    }
+
     /// Whether this key can be encrypted with here. A key of the classic kind can. One of
     /// the newer kinds is read with only, and everything that would encrypt with it answers
     /// [`Error::ReadOnlyKey`].
