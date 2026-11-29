@@ -19,6 +19,7 @@ nw get GitHub --field totp     # or its current authenticator code
 nw get github.com -f username  # an item can also be named by a login address, or by its id
 nw get GitHub --json           # the whole item
 nw list
+nw list --for https://example.com/login  # the logins that would be offered on that page
 nw status
 nw lock
 
@@ -370,6 +371,9 @@ What it does:
   and whether to leave out the characters that are taken for one another. The same choices,
   and only they, come up next to the password field of an item's editor, whose own button
   generates a password by them.
+- **AutoFill**: Safari and Mac apps offer the vault's logins under the field that asks for
+  one, and take the verification code the same way where the system can. It needs a copy of
+  the app that was signed for it. See [AutoFill](#autofill).
 - **In the menu bar when its window is closed.** Closing the window does not quit the app,
   which still holds the vault for `nw` and for `ssh`: it leaves the Dock and stays as an icon
   in the menu bar. A click on the icon brings the window back, and the Dock's icon with it. A
@@ -422,6 +426,78 @@ to the machine the tests run on would be doing it to whoever sits at it. An acco
 Bitwarden's newer encryption
 is read and not changed, here as in `nw`. The app is not sandboxed, because it shares its
 files and its socket with `nw`.
+
+### AutoFill
+
+The system's own AutoFill can take its logins from NativeWarden: in Safari and in Mac apps, a
+field that asks for a username or a password offers the logins the vault has for that site,
+under the field, and choosing one fills it in. From the system's list of passwords, "NativeWarden…"
+brings up all the logins there are for the page, with a search of the whole vault for the one
+that was not among them.
+
+- **Which logins are offered** is each login's own to say, by how its addresses are matched:
+  by domain unless it says otherwise, which is what Bitwarden's clients do, so a login is
+  offered in the same places here as there. `nw list --for ADDRESS` says which they are for
+  an address.
+- **Verification codes.** On macOS 15 and later the system asks for the code itself where a
+  site wants one, and is given it. Older systems have no place for codes from an app like this
+  one, so there the code is put on the clipboard when the login is filled in, to be pasted
+  where the site asks for it next. It is marked as something clipboard managers are asked not
+  to keep.
+- **A locked vault** is unlocked right where the login is asked for, with the master
+  password. That unlocks the app and `nw` too: there is one vault. A login that asks for the
+  master password again asks there as well.
+- **NativeWarden has to be running**, since it is the app that holds the vault: what the
+  system talks to is a small extension inside the app, which the system keeps in a sandbox,
+  with no vault and no keys of its own. It asks the app, over a socket in the one directory
+  the two share, and that socket answers nothing but what filling in takes. If the app is not
+  running the extension says so and offers to start it, without a window. Opening the app at
+  login keeps it there.
+- **What the system is told** so that it can suggest logins by itself: for each login with a
+  username and a password, the site it belongs to and the username, and nothing else. The
+  list is kept up while the vault is open, left as it is while it is locked, and emptied when
+  you log out.
+- **Turning it on** is done in System Settings, under General, AutoFill & Passwords. The
+  app's own Settings say whether it is on and lead there.
+
+Where it does not reach: Firefox does not use the system's AutoFill, and as far as could be
+found neither do Chrome and its relatives, for passwords. Passkeys are not provided yet: the
+vault's are kept as they are and not read.
+
+#### Building with AutoFill
+
+The system only loads the extension from an app that was signed for it. Apple's AutoFill
+capability is one that a provisioning profile has to grant, to the app and to the extension
+each, and a profile names a team, so none can be kept in this repository. As it stands here
+the extension is built, to show that it still builds, and left out of the app, which then
+says in its Settings that it was built without AutoFill. A build from CI is such a one today.
+
+To build a copy that has it, with an Apple Developer account:
+
+1. In the account's Certificates, Identifiers & Profiles, register two App IDs, `app.nativewarden`
+   and `app.nativewarden.autofill`, each with the **AutoFill Credential Provider** capability.
+2. Make a provisioning profile for each: of the kind "macOS App Development" to run on your
+   own Mac, which has to be registered as a device there, or "Developer ID" for a copy to hand
+   out. Download both and open them, which installs them.
+3. In `macos/Signing.local.xcconfig`, which is never committed, say:
+
+   ```
+   NW_AUTOFILL = YES
+   NW_APP_PROFILE = the name of the profile for app.nativewarden
+   NW_AUTOFILL_PROFILE = the name of the profile for app.nativewarden.autofill
+   ```
+
+   together with the team, as `DEVELOPMENT_TEAM`, if it is not found by itself.
+4. Build and run the app from Xcode, and turn it on in System Settings.
+
+`codesign -d --entitlements - NativeWarden.app` should then list
+`com.apple.developer.authentication-services.autofill-credential-provider` and an app group
+that begins with the team's identifier, and so should the extension inside it, at
+`Contents/PlugIns/NativeWardenAutoFill.appex`, together with the sandbox.
+
+None of this has been run with such a signature yet: the extension's screens, what it gives
+and what the app tells the system are tested with a test in the system's place, and the
+system itself has not been at the other end.
 
 ### Touch ID and Apple Watch
 
@@ -753,6 +829,10 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 
 ## What is missing
 
+- **Of AutoFill:** passkeys; a copy of the app from CI that has it, which takes provisioning
+  profiles there; unlocking with Touch ID or the watch from the extension, which asks for the
+  master password; and browsers that do not use the system's AutoFill. See
+  [AutoFill](#autofill).
 - **Of the SSH agent:** ECDSA keys and keys with a passphrase, which a vault does not take
   here either; choosing which keys are offered, short of `IdentityFile`; and listing keys
   before the vault has been unlocked once. Managing keys with `ssh-add` is not missing: see
