@@ -176,7 +176,14 @@ pub(crate) fn print_ssh_agent(agent: &nw_core::SshAgentStatus, setup: &nw_core::
         println!("offers those of its SSH key items.");
     }
     println!();
-    println!("To use it from this shell:");
+    if cfg!(windows) {
+        // Windows' own `ssh` looks under a name of its own when it is told nothing, and this
+        // agent answers there too unless another one already does.
+        println!("Windows' own ssh finds it by itself, unless another agent is running.");
+        println!("To point every program you start from now on at it, in PowerShell:");
+    } else {
+        println!("To use it from this shell:");
+    }
     println!("    {}", setup.shell);
     println!("Or from every program, in ~/.ssh/config:");
     for line in setup.config.lines() {

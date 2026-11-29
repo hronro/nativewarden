@@ -238,8 +238,15 @@ What has been tried, and what has not: on macOS, OpenSSH's own programs against 
 thing. `ssh-add` lists the keys, `ssh-keygen` has the agent sign and verifies the result,
 and `ssh` logs in to an `sshd` on the same machine with an Ed25519 and an RSA key from the
 vault. The automatic checks run the same on Linux, and log in where that machine's `sshd`
-lets its user in with a key at all. On Windows the code is built and its own tests pass, and
-it has never met Windows' `ssh`. A request over
+lets its user in with a key at all. On Windows 11 it was tried by hand with the OpenSSH that
+comes with Windows, in a virtual machine and with everything run as the system account, which
+is how such a machine is driven, and not yet as an ordinary user: `ssh-add` lists the key and
+`ssh` logs in to
+another machine, once told nothing, by the pipe `ssh` looks under by itself, and once with
+the lines `nw ssh-agent` prints, by the agent's own pipe, written with forward slashes as
+they are there; `ssh-keygen` signs through the agent and verifies; and with the vault locked
+the key is listed and the login refused. The automatic checks on Windows speak the protocol
+over the pipe themselves and do not use `ssh`. A request over
 a forwarded connection has not been tried with a real one. The app's question has been
 answered in tests, by Touch ID's stand-in and through the code behind its buttons, and has
 not been seen on a screen.
