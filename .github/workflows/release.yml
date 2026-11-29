@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      sign: true
+    secrets: inherit
+
+  # Nothing is published unless the checks passed and Apple accepted the app.
+  release:
+    name: Publish the release
+    needs: [checks, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: NativeWarden
+
+      # A tag with something after its three numbers, such as v1.2.0-beta.1, is a pre-release.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "NativeWarden ${TAG#v}")
+          case "$TAG" in
+            *-*) flags+=(--prerelease) ;;
+          esac
+          gh release create "$TAG" NativeWarden.dmg "${flags[@]}"

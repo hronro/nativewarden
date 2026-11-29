@@ -1,14 +1,10 @@
-name: CI
+# The checks: the formatter, the linter and the tests on every platform, the tests that need a
+# server, and the macOS app's own tests. Nothing starts this by itself. A pull request, a push
+# to master and a release each call it.
+name: Checks
 
 on:
-  push:
-    branches: [master]
-  pull_request:
-
-# A newer push to the same branch or pull request makes the older run pointless.
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  workflow_call:
 
 permissions:
   contents: read

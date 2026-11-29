@@ -1,0 +1,304 @@
+# Builds the macOS app as it is handed out: for both kinds of Mac, optimised, in a disk image.
+# Nothing starts this by itself. A push to master calls it for a build that is signed ad hoc,
+# and a release calls it with `sign`, which signs the app with the Developer ID certificate
+# and has Apple notarise it. The disk image is left as an artifact named NativeWarden.
+name: Build the macOS app
+
+on:
+  workflow_call:
+    inputs:
+      sign:
+        description: Sign the app with the Developer ID certificate and have Apple notarise it.
+        type: boolean
+        required: true
+    # Only a signed build needs these, and it says which are missing. The team is a secret
+    # too: the repository names none.
+    secrets:
+      APPLE_TEAM_ID:
+        required: false
+      DEVELOPER_ID_CERTIFICATE_P12:
+        required: false
+      DEVELOPER_ID_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_ISSUER_ID:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: macOS app${{ inputs.sign && ', signed and notarised' || '' }}
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+
+      # The version is the core's, which is also what `nw --version` says. A release is
+      # tagged with it, and a tag that says something else is a mistake caught here rather
+      # than after Apple has notarised the wrong number.
+      - name: Work out the version
+        id: version
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[workspace\.dependencies\]/s/^version = "\(.*\)"$/\1/p' core/Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::core/Cargo.toml does not say what the version is."
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, and core/Cargo.toml says the version is $version. A release of it is tagged v$version."
+            exit 1
+          fi
+          # An app's version is three numbers. A pre-release has more after them.
+          echo "numbers=${version%%[-+]*}" >> "$GITHUB_OUTPUT"
+          echo "This is version $version."
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update \
+            --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup default stable
+
+      # A build that is handed out under a signature is made from nothing but the sources.
+      # The others may start from what the last one left.
+      - uses: actions/cache@v6
+        if: ${{ !inputs.sign }}
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target
+          key: cargo-${{ runner.os }}-build-${{ hashFiles('core/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-build-
+
+      - name: Check what is needed to sign
+        if: ${{ inputs.sign }}
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
+          DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          missing=0
+          for name in APPLE_TEAM_ID DEVELOPER_ID_CERTIFICATE_P12 DEVELOPER_ID_CERTIFICATE_PASSWORD \
+            APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The secret $name is not set. A signed build needs it."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      # The certificate goes into a keychain made for this run, with a password nobody
+      # keeps, and its key cannot be taken out again. Nothing from outside the repository is
+      # installed or run after this step.
+      - name: Set up signing
+        if: ${{ inputs.sign }}
+        env:
+          DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
+          DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
+          # A keychain of its own, in front of the others in the search list.
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user | xargs security list-keychains -d user -s "$KEYCHAIN_PATH"
+
+          # The Developer ID Application certificate, for codesign to use and nobody to export.
+          echo "$DEVELOPER_ID_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN_PATH" \
+            -P "$DEVELOPER_ID_CERTIFICATE_PASSWORD" -f pkcs12 -x -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" \
+            "$KEYCHAIN_PATH" > /dev/null
+          rm "$RUNNER_TEMP/certificate.p12"
+
+          # The App Store Connect API key that the notary service is asked with.
+          echo "$APPLE_API_KEY" > "$RUNNER_TEMP/api-key.p8"
+          xcrun notarytool store-credentials notarytool \
+            --key "$RUNNER_TEMP/api-key.p8" \
+            --key-id "$APPLE_API_KEY_ID" \
+            --issuer "$APPLE_API_ISSUER_ID" \
+            --keychain "$KEYCHAIN_PATH"
+          rm "$RUNNER_TEMP/api-key.p8"
+
+      - name: Build
+        if: ${{ !inputs.sign }}
+        working-directory: macos
+        env:
+          VERSION: ${{ steps.version.outputs.numbers }}
+        run: |
+          xcodebuild -version
+          xcodebuild archive \
+            -project NativeWarden.xcodeproj \
+            -scheme NativeWarden \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$RUNNER_TEMP/NativeWarden.xcarchive" \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM=
+          mkdir -p "$RUNNER_TEMP/export"
+          ditto "$RUNNER_TEMP/NativeWarden.xcarchive/Products/Applications/NativeWarden.app" \
+            "$RUNNER_TEMP/export/NativeWarden.app"
+
+      - name: Build and sign
+        if: ${{ inputs.sign }}
+        working-directory: macos
+        env:
+          VERSION: ${{ steps.version.outputs.numbers }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          xcodebuild -version
+          xcodebuild archive \
+            -project NativeWarden.xcodeproj \
+            -scheme NativeWarden \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$RUNNER_TEMP/NativeWarden.xcarchive" \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Developer ID Application" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/NativeWarden.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist ExportOptions.plist
+
+      # What a download has to be: for both kinds of Mac, for every system the app says it
+      # runs on, and with a signature that holds. A signed build also has to be one that
+      # Apple will notarise, which wants the hardened runtime and a time stamp.
+      - name: Check what was built
+        env:
+          SIGNED: ${{ inputs.sign }}
+        run: |
+          app="$RUNNER_TEMP/export/NativeWarden.app"
+          binary="$app/Contents/MacOS/NativeWarden"
+
+          architectures=$(lipo -archs "$binary")
+          echo "Built for: $architectures"
+          for wanted in arm64 x86_64; do
+            case " $architectures " in
+              *" $wanted "*) ;;
+              *) echo "::error::The app was not built for $wanted."; exit 1 ;;
+            esac
+          done
+
+          # The app's own code says which system it was built for. The core is linked in from
+          # a library whose parts each say so for themselves, and none of them may ask for a
+          # newer system than the app does: the linker only warns, and the app would start on
+          # an old Mac and fall over later.
+          oldest=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
+          newest_needed() {
+            awk '$1 == "minos" { print $2 }' | sort -t. -k1,1n -k2,2n | tail -n 1
+          }
+          app_needs=$(otool -l "$binary" | newest_needed)
+          libraries=(core/target/xcode/macos-"$oldest"/*/release/libnativewarden.a)
+          if [ ! -e "${libraries[0]}" ]; then
+            echo "::error::The core's library is not where it was expected, so what it was built for cannot be checked."
+            exit 1
+          fi
+          core_needs=$(for library in "${libraries[@]}"; do otool -l "$library"; done | newest_needed)
+          echo "Says it runs on macOS $oldest and later. The app needs $app_needs, the core $core_needs."
+          for needs in "$app_needs" "$core_needs"; do
+            if [ "$(printf '%s\n%s\n' "$needs" "$oldest" | sort -t. -k1,1n -k2,2n | tail -n 1)" != "$oldest" ]; then
+              echo "::error::Part of the app was built for macOS $needs, which is newer than the $oldest it says it runs on."
+              exit 1
+            fi
+          done
+
+          codesign --verify --deep --strict --verbose=2 "$app"
+          signature=$(codesign --display --verbose=4 "$app" 2>&1)
+          if [ "$SIGNED" = true ]; then
+            for wanted in 'Authority=Developer ID Application' 'flags=0x10000(runtime)' 'Timestamp='; do
+              case "$signature" in
+                *"$wanted"*) ;;
+                *) echo "::error::The signature has no \"$wanted\"."; exit 1 ;;
+              esac
+            done
+            echo "Signed with the Developer ID certificate, with the hardened runtime and a time stamp."
+          else
+            case "$signature" in
+              *'Signature=adhoc'*) echo "Signed ad hoc." ;;
+              *) echo "::error::A build that was not asked to be signed has a signature that is not ad hoc."; exit 1 ;;
+            esac
+          fi
+
+      - name: Make the disk image
+        run: |
+          mkdir "$RUNNER_TEMP/image"
+          ditto "$RUNNER_TEMP/export/NativeWarden.app" "$RUNNER_TEMP/image/NativeWarden.app"
+          ln -s /Applications "$RUNNER_TEMP/image/Applications"
+          # The newer systems have a new command for this and call the old one deprecated.
+          # Which of the two a runner has depends on the system it happens to run.
+          if diskutil image create from --help > /dev/null 2>&1; then
+            diskutil image create from --format UDZO --volumeName NativeWarden \
+              "$RUNNER_TEMP/image" NativeWarden.dmg
+          else
+            hdiutil create -volname NativeWarden -srcfolder "$RUNNER_TEMP/image" -ov -format UDZO \
+              NativeWarden.dmg
+          fi
+
+      - name: Sign the disk image and send it to be notarised
+        if: ${{ inputs.sign }}
+        run: |
+          codesign --sign 'Developer ID Application' --timestamp NativeWarden.dmg
+          xcrun notarytool submit NativeWarden.dmg \
+            --keychain-profile notarytool \
+            --keychain "$KEYCHAIN_PATH" \
+            --output-format json > submission.json
+          cat submission.json
+          echo "NOTARIZATION_ID=$(plutil -extract id raw -o - submission.json)" >> "$GITHUB_ENV"
+
+      # The first few times a team asks, this can take an hour or more. Whatever comes of it,
+      # the notary service's own account of it is printed.
+      - name: Wait to be notarised
+        if: ${{ inputs.sign }}
+        run: |
+          xcrun notarytool wait "$NOTARIZATION_ID" \
+            --keychain-profile notarytool \
+            --keychain "$KEYCHAIN_PATH" || true
+          xcrun notarytool log "$NOTARIZATION_ID" \
+            --keychain-profile notarytool \
+            --keychain "$KEYCHAIN_PATH" || true
+          xcrun notarytool info "$NOTARIZATION_ID" \
+            --keychain-profile notarytool \
+            --keychain "$KEYCHAIN_PATH" \
+            --output-format json > notarization.json
+          cat notarization.json
+          test "$(plutil -extract status raw -o - notarization.json)" = Accepted
+          xcrun stapler staple NativeWarden.dmg
+          spctl --assess --type open --context context:primary-signature --verbose NativeWarden.dmg
+
+      - name: Forget the signing keychain
+        if: ${{ always() && inputs.sign }}
+        run: |
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NativeWarden
+          path: NativeWarden.dmg
+          if-no-files-found: error
