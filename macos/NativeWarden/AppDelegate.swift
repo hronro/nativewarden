@@ -112,6 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     func startAutoFill() {
         guard let core, autoFill.isAvailable else { return }
         if !isHostingTests, let socket = FillPlace.socket {
+            // The system says where the shared directory is, and need not have made it.
+            try? FileManager.default.createDirectory(
+                at: socket.deletingLastPathComponent(), withIntermediateDirectories: true)
             core.serveFills(at: socket)
         }
         fillSuggestions = FillSuggestions(core: core, system: autoFill)
