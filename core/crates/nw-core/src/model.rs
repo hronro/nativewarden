@@ -27,6 +27,9 @@ pub(crate) struct SyncData {
     /// Kept as raw JSON so that one item this client cannot parse does not hide all the others.
     #[serde(default, deserialize_with = "null_as_default")]
     pub ciphers: Vec<serde_json::Value>,
+    /// The account's Sends, as raw JSON for the same reason. See the `send` module.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub sends: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -204,7 +207,7 @@ pub(crate) struct Field {
 }
 
 /// Treats an explicit JSON `null` the same as a missing field.
-fn null_as_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+pub(crate) fn null_as_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Default + Deserialize<'de>,

@@ -1181,6 +1181,7 @@ dependencies = [
 name = "nw-core"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "data-encoding",
  "hmac",
  "nw-crypto",

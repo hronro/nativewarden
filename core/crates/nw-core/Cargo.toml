@@ -6,6 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# What reqwest hands bodies around in. Named here so that a file being uploaded can be sent
+# a second time, after a token is refreshed, without being copied.
+bytes = "1"
 data-encoding = "2"
 hmac = "0.13"
 # Every use of this is in `src/crypto.rs`.

@@ -11,6 +11,7 @@
 //! - `model`: the vault's wire format, the decrypted views, and item lookup.
 //! - `store`: the files on disk.
 //! - `write`: building the requests that change the vault.
+//! - `send`: Sends, which are shared by a link and are not part of the vault.
 //! - `session`: the state machine that ties them together.
 //! - `app`: the presentation layer a graphical shell draws from.
 
@@ -25,6 +26,7 @@ mod housekeeping;
 mod icons;
 mod model;
 mod paths;
+mod send;
 mod session;
 mod store;
 mod totp;
@@ -44,6 +46,10 @@ pub use model::{
     ItemQuery, ItemSummary, LoginView, SshKeyView, TwoFactorAnswer, TwoFactorProvider, UriMatch,
 };
 pub use paths::{DATA_DIR_VARIABLE, Paths, create_private_dir};
+pub use send::{
+    MAX_SEND_FILE_BYTES, MAX_SEND_LIFETIME_SECS, NewSend, SendChange, SendContent, SendKind,
+    SendView,
+};
 pub use session::{Core, LoginRequest, SavedAttachment, Status, VaultState};
 pub use store::Settings;
 pub use write::{Change, FieldInput, NewItem, NewLogin, Property, SshKeyInput, UriInput};

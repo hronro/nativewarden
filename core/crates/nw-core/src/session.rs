@@ -3,6 +3,8 @@
 //! [`Core`] is the whole API a shell needs. It owns the account, the cached vault and, while
 //! unlocked, the keys. Shells never see a key or an encrypted value.
 
+mod sends;
+
 use std::{
     fs,
     io::{self, Write},

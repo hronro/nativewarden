@@ -56,6 +56,19 @@ pub enum Error {
         candidates: Vec<ItemSummary>,
     },
 
+    /// More than one Send goes by the name that was asked for. Their ids tell them apart.
+    #[error(
+        "{} Sends are named \"{query}\"; say which by its id: {}",
+        ids.len(),
+        ids.join(", ")
+    )]
+    AmbiguousSend {
+        /// The name that was asked for.
+        query: String,
+        /// The ids of the Sends that have it.
+        ids: Vec<String>,
+    },
+
     /// The item exists but does not have the requested field.
     #[error("the item has no {0}")]
     NoSuchField(String),
@@ -139,7 +152,7 @@ impl Error {
             Error::InvalidCode(_) => ErrorCode::InvalidCode,
             Error::SessionExpired => ErrorCode::SessionExpired,
             Error::NotFound(_) => ErrorCode::NotFound,
-            Error::Ambiguous { .. } => ErrorCode::Ambiguous,
+            Error::Ambiguous { .. } | Error::AmbiguousSend { .. } => ErrorCode::Ambiguous,
             Error::NoSuchField(_) => ErrorCode::NoSuchField,
             Error::Network(_) => ErrorCode::Network,
             Error::Server(_) => ErrorCode::Server,

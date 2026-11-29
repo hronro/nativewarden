@@ -13,9 +13,11 @@
 //! Everything panics on failure. That is the right behaviour for a test fixture.
 
 mod mail;
+mod recipient;
 mod tls;
 
 pub use mail::{MAIL_PORT_VARIABLE, Mailbox};
+pub use recipient::{ReceivedSend, receive_send};
 pub use tls::TlsFront;
 
 use std::time::{SystemTime, UNIX_EPOCH};

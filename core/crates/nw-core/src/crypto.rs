@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, PoisonError, RwLock},
 };
 
-use nw_crypto::{Kdf, PrivateKey, SealedAs, SymmetricKey, cbor};
+use nw_crypto::{Kdf, PrivateKey, SealedAs, SendSecret, SymmetricKey, cbor};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -290,6 +290,93 @@ impl ItemCrypto<'_> {
             }
             _ => Ok(None),
         }
+    }
+}
+
+impl KeyRing {
+    /// Starts reading or changing one Send, from the owner's copy of its secret, which is
+    /// stored with the Send, encrypted with the user key.
+    pub(crate) fn for_send(&self, wrapped_secret: &str) -> Result<SendCrypto<'_>> {
+        let secret = self
+            .user
+            .unwrap_send_secret(wrapped_secret)
+            .map_err(crypto_error("could not decrypt the Send's key"))?;
+        SendCrypto::new(secret)
+    }
+
+    /// Makes the secret of a new Send. Returns it ready to encrypt with, and the copy of it
+    /// to store with the Send, encrypted with the user key.
+    pub(crate) fn for_new_send(&self) -> Result<(SendCrypto<'_>, String)> {
+        // Asked first, so that an account this client only reads is told so in those words.
+        self.check_writable()?;
+        let secret =
+            SendSecret::generate().map_err(crypto_error("could not make a key for the Send"))?;
+        let wrapped = self
+            .user
+            .wrap_send_secret(&secret)
+            .map_err(crypto_error("could not encrypt the Send's key"))?;
+        Ok((SendCrypto::new(secret)?, wrapped))
+    }
+}
+
+/// The secret of one Send, and the key made from it.
+///
+/// A Send is not encrypted with any of the account's keys, because the people it is shared
+/// with have none of them. It has a secret of its own, which goes into the link they are
+/// given, and its name, notes, text and file are encrypted with a key derived from that.
+pub(crate) struct SendCrypto<'a> {
+    secret: SendSecret,
+    fields: ItemCrypto<'a>,
+}
+
+impl<'a> SendCrypto<'a> {
+    fn new(secret: SendSecret) -> Result<Self> {
+        let key = secret
+            .key()
+            .map_err(crypto_error("could not derive the Send's key"))?;
+        Ok(Self {
+            secret,
+            fields: ItemCrypto {
+                key: Arc::new(key),
+                ring: PhantomData,
+            },
+        })
+    }
+
+    /// Reads and writes the Send's text fields.
+    pub(crate) fn fields(&self) -> &ItemCrypto<'a> {
+        &self.fields
+    }
+
+    /// The secret as it is written at the end of the link the Send is shared by.
+    pub(crate) fn link_secret(&self) -> String {
+        self.secret.to_link_text()
+    }
+
+    /// What the server is given in place of a password that is to be asked for before the
+    /// Send is handed over. This takes a noticeable fraction of a second, on purpose.
+    pub(crate) fn password_proof(&self, password: &str) -> String {
+        self.secret.password_proof(password)
+    }
+
+    /// Something that encrypts a file with this Send's key and can be taken to another
+    /// thread, away from the lock the keys are kept under: encrypting a large file takes
+    /// seconds, and nothing else should have to wait for it. It is to be used at once and
+    /// dropped.
+    pub(crate) fn file_sealer(&self) -> FileSealer {
+        FileSealer(self.fields.key.clone())
+    }
+}
+
+/// Encrypts the file of one Send. See [`SendCrypto::file_sealer`].
+pub(crate) struct FileSealer(Arc<SymmetricKey>);
+
+impl FileSealer {
+    /// Encrypts the contents of the file into the bytes that are uploaded for it.
+    pub(crate) fn seal(&self, contents: &[u8]) -> Result<Vec<u8>> {
+        self.0
+            .encrypt_file(contents)
+            .map_err(crypto_error("could not encrypt the file"))
     }
 }
 

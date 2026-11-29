@@ -163,7 +163,33 @@ pub(crate) enum Call<'a> {
     UpdateFolder(&'a str, &'a Value),
     /// Delete the folder with this id. Its items stay.
     DeleteFolder(&'a str),
+    /// Fetch one Send as the server currently has it.
+    Send(&'a str),
+    /// Create a Send that carries text.
+    CreateSend(&'a Value),
+    /// Announce a Send that carries a file. The file itself is uploaded afterwards, to
+    /// wherever the answer says.
+    CreateFileSend(&'a Value),
+    /// Upload the file of a Send that has just been announced, to the server itself.
+    UploadSendFile {
+        /// The Send's id.
+        send: &'a str,
+        /// The id the server gave the file.
+        file: &'a str,
+        /// The encrypted file, as a form.
+        form: &'a FileForm,
+    },
+    /// Replace the Send with this id.
+    UpdateSend(&'a str, &'a Value),
+    /// Take the password off a Send, so that the link alone opens it.
+    RemoveSendPassword(&'a str),
+    /// Delete a Send.
+    DeleteSend(&'a str),
 }
+
+/// How long an upload may take. Every other request is given a minute, which a large file on
+/// a slow line does not fit into.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 pub(crate) struct Api {
     http: reqwest::Client,
@@ -354,8 +380,64 @@ impl Api {
                 .json(folder),
             Call::UpdateFolder(id, folder) => self.http.put(self.folder_url(id)).json(folder),
             Call::DeleteFolder(id) => self.http.delete(self.folder_url(id)),
+            Call::Send(id) => self.http.get(self.send_url(id, "")),
+            Call::CreateSend(send) => self
+                .http
+                .post(format!("{}/sends", self.urls.api))
+                .json(send),
+            Call::CreateFileSend(send) => self
+                .http
+                .post(format!("{}/sends/file/v2", self.urls.api))
+                .json(send),
+            Call::UploadSendFile { send, file, form } => self
+                .http
+                .post(self.send_url(send, &format!("/file/{}", id_only(file))))
+                .header(reqwest::header::CONTENT_TYPE, &form.content_type)
+                .timeout(UPLOAD_TIMEOUT)
+                // Shared, not copied: the same bytes go out again if the token had expired.
+                .body(form.body.clone()),
+            Call::UpdateSend(id, send) => self.http.put(self.send_url(id, "")).json(send),
+            Call::RemoveSendPassword(id) => self.http.put(self.send_url(id, "/remove-password")),
+            Call::DeleteSend(id) => self.http.delete(self.send_url(id, "")),
         };
         self.authorized(request, access_token).await
+    }
+
+    /// Uploads the file of a Send to the storage service the server named for it, which
+    /// Bitwarden's hosted service does in place of taking the file itself. The address
+    /// carries its own short-lived authorisation, so no token is sent.
+    ///
+    /// The storage is Azure's, and this is the one request of its API that is needed: the
+    /// whole file as one blob, with the version of the API the address was signed for.
+    pub(crate) async fn upload_to_storage(&self, url: &str, contents: Vec<u8>) -> Result<()> {
+        let parsed = Url::parse(url)
+            .ok()
+            .filter(|url| url.scheme() == "https")
+            .ok_or_else(|| {
+                Error::Server("the server named an upload address that cannot be used".into())
+            })?;
+        let mut request = self
+            .http
+            .put(parsed.clone())
+            .header("x-ms-blob-type", "BlockBlob")
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .timeout(UPLOAD_TIMEOUT);
+        if let Some((_, version)) = parsed.query_pairs().find(|(name, _)| name == "sv") {
+            request = request.header("x-ms-version", version.into_owned());
+        }
+        let response = request.body(contents).send().await.map_err(network_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Error::Server(format!(
+                "the file could not be uploaded (HTTP {})",
+                status.as_u16()
+            )));
+        }
+        Ok(())
+    }
+
+    fn send_url(&self, id: &str, suffix: &str) -> String {
+        format!("{}/sends/{}{suffix}", self.urls.api, id_only(id))
     }
 
     /// Downloads an attachment's encrypted contents from the address the server gave for it.
@@ -415,6 +497,61 @@ impl Api {
         serde_json::from_str(&body)
             .map(Authorized::Data)
             .map_err(unexpected_body)
+    }
+}
+
+/// An id as it goes into a path. Ids come from the server, but they end up in an address, so
+/// they are kept to what an id can contain.
+fn id_only(id: &str) -> String {
+    id.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect()
+}
+
+/// One file, as the form that uploads it.
+///
+/// This is `multipart/form-data` with a single part, written out here because that is all
+/// of it this client needs. The line that separates the parts is random, and long enough
+/// that it does not turn up in the file.
+pub(crate) struct FileForm {
+    content_type: String,
+    body: bytes::Bytes,
+}
+
+impl FileForm {
+    /// The form with `contents` in its field `field`, under the name `file_name`.
+    pub(crate) fn new(field: &str, file_name: &str, contents: &[u8]) -> Self {
+        let boundary = format!(
+            "nativewarden-{}",
+            data_encoding::HEXLOWER.encode(&crate::crypto::random_block()[..16])
+        );
+        // The name sits between quotes. What would end them early is escaped, and a line
+        // break has no business there at all.
+        let quoted = |text: &str| -> String {
+            text.chars()
+                .filter(|c| !matches!(c, '\r' | '\n'))
+                .flat_map(|c| match c {
+                    '"' | '\\' => vec!['\\', c],
+                    c => vec![c],
+                })
+                .collect()
+        };
+        let head = format!(
+            "--{boundary}\r\n\
+             Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\n\
+             Content-Type: application/octet-stream\r\n\r\n",
+            quoted(field),
+            quoted(file_name)
+        );
+        let tail = format!("\r\n--{boundary}--\r\n");
+        let mut body = Vec::with_capacity(head.len() + contents.len() + tail.len());
+        body.extend_from_slice(head.as_bytes());
+        body.extend_from_slice(contents);
+        body.extend_from_slice(tail.as_bytes());
+        Self {
+            content_type: format!("multipart/form-data; boundary={boundary}"),
+            body: body.into(),
+        }
     }
 }
 
@@ -762,6 +899,48 @@ mod tests {
             login_error(StatusCode::BAD_GATEWAY, "<html>oops</html>", true, false),
             Error::Server(_)
         ));
+    }
+
+    #[test]
+    fn a_file_is_uploaded_as_a_form_with_one_part() {
+        let name = "2.aXY=|Y2lwaGVy/dGV4dA+=|bWFj";
+        let contents = b"\x02\x00\xff\r\n--not the boundary\r\n";
+        let form = FileForm::new("data", name, contents);
+        let boundary = form
+            .content_type
+            .strip_prefix("multipart/form-data; boundary=")
+            .expect("a boundary");
+        assert_eq!(boundary.len(), "nativewarden-".len() + 32);
+
+        let head = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"data\"; \
+             filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        );
+        let tail = format!("\r\n--{boundary}--\r\n");
+        assert!(form.body.starts_with(head.as_bytes()));
+        assert!(form.body.ends_with(tail.as_bytes()));
+        assert_eq!(
+            &form.body[head.len()..form.body.len() - tail.len()],
+            contents
+        );
+
+        // Each form has a boundary of its own, and a name cannot break out of its quotes.
+        assert_ne!(
+            FileForm::new("data", name, contents).content_type,
+            form.content_type
+        );
+        let form = FileForm::new("data", "a\"b\\c\r\nd", b"");
+        let body = String::from_utf8(form.body.to_vec()).unwrap();
+        assert!(body.contains(r#"filename="a\"b\\cd""#), "{body}");
+    }
+
+    #[test]
+    fn ids_are_kept_to_what_an_id_can_contain() {
+        assert_eq!(
+            id_only("0b7c4d1e-a2f3-4c5d-8e9f-001122334455"),
+            "0b7c4d1e-a2f3-4c5d-8e9f-001122334455"
+        );
+        assert_eq!(id_only("../admin?x=1#y"), "adminx1y");
     }
 
     #[test]
