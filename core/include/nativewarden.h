@@ -1795,6 +1795,19 @@ const char *nw_snapshot_scope_collection(const struct NwSnapshot *snapshot);
 bool nw_snapshot_device_unlock(const struct NwSnapshot *snapshot);
 
 /**
+ * How often something that cannot do it itself has asked for the vault to be unlocked with
+ * the device: what fills logins in, which is a client of this app and holds no keys. A
+ * shell that sees this go up while the vault is locked, and that can have the device prove
+ * its owner is there, does so as it does on its own lock screen, and unlocks the vault
+ * with `nw_app_unlock_with_device`. It need not show a window for it.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or valid.
+ */
+uint64_t nw_snapshot_device_unlock_asked(const struct NwSnapshot *snapshot);
+
+/**
  * Makes a password as the settings say one is made: the `NW_SETTING_GENERATOR_` ones. For a
  * shell to show and to copy. It is kept nowhere, and the next call makes another.
  *
@@ -2508,6 +2521,34 @@ enum NwFillerState nw_filler_state(const struct NwFiller *filler);
  * `filler` must be null or valid.
  */
 char *nw_filler_account(const struct NwFiller *filler);
+
+/**
+ * Whether the vault can be unlocked with the device instead of the master password, with
+ * Touch ID for one, as the app said the last time it was asked how things stand. Where it
+ * can, `nw_filler_ask_device_unlock` asks for that.
+ *
+ * # Safety
+ *
+ * `filler` must be null or valid.
+ */
+bool nw_filler_device_unlock(const struct NwFiller *filler);
+
+/**
+ * Asks the app to unlock the vault with the device. It is the app that has the device
+ * prove its owner is there, and that holds what comes of it: nothing of that passes
+ * through here. This returns once the app has been asked, not once the vault is open,
+ * which `nw_filler_state` says when it is so. The owner may say no, and the master
+ * password goes on working.
+ *
+ * `NW_PROBLEM_NONE` if the app was asked, or the vault is open already.
+ * `NW_PROBLEM_UNSUPPORTED` if unlocking with the device is not set up or the app has no
+ * way to do it, and `NW_PROBLEM_NETWORK` if the app did not answer.
+ *
+ * # Safety
+ *
+ * `filler` must be null or valid.
+ */
+enum NwProblem nw_filler_ask_device_unlock(const struct NwFiller *filler);
 
 /**
  * What the last thing that failed said about it, in a sentence for the user. Null if the

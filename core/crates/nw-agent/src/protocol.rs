@@ -15,7 +15,7 @@ use nw_core::{
 use serde::{Deserialize, Serialize};
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -164,6 +164,10 @@ pub enum Request {
         #[serde(default)]
         password: Option<String>,
     },
+    /// Ask whoever holds the vault to unlock it with the device: with a fingerprint, for
+    /// one. Answered at once with [`Reply::Status`], which says how the vault stands now
+    /// and not what will come of the asking. See `Core::ask_device_unlock`.
+    AskDeviceUnlock,
     /// Log out and remove the account's local data.
     Logout,
     /// Shut the agent down.
@@ -172,13 +176,15 @@ pub enum Request {
 
 impl Request {
     /// Whether this is something that fills logins in may ask: how the vault stands, to
-    /// have it unlocked, which logins there are to offer, and the one that was chosen.
+    /// have it unlocked, with the master password or by the device, which logins there are
+    /// to offer, and the one that was chosen.
     /// That is all the socket for filling in answers. See [`crate::serve_fills`].
     pub fn is_for_filling(&self) -> bool {
         matches!(
             self,
             Request::Status
                 | Request::Unlock { .. }
+                | Request::AskDeviceUnlock
                 | Request::FillCandidates { .. }
                 | Request::FillCredential { .. }
         )

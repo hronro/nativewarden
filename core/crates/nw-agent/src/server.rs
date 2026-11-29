@@ -304,6 +304,7 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
             .fill_credential(&id, password.as_deref())
             .await
             .map(Reply::Credential),
+        Request::AskDeviceUnlock => core.ask_device_unlock().map(Reply::Status),
         Request::Logout => core.logout().map(|()| Reply::Done),
         Request::Stop => {
             stop.notify_one();

@@ -3220,6 +3220,10 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
     });
     unsafe {
         assert_eq!(nw_filler_state(filler), NwFillerState::Locked);
+        // Unlocking with the device is not set up for this account, which is known from
+        // how things stand, and asking for it says so.
+        assert!(!nw_filler_device_unlock(filler));
+        assert_eq!(nw_filler_ask_device_unlock(filler), NwProblem::Unsupported);
         assert!(nw_filler_candidates(filler, ptr::null()).is_null());
         assert!(nw_filler_credential(filler, id.as_ptr(), ptr::null(), &mut problem).is_null());
         assert_eq!(problem, NwProblem::Locked);
@@ -3264,6 +3268,12 @@ fn filling_in_is_answered_with_nulls_where_there_is_nothing_to_ask() {
             nw_filler_unlock(ptr::null(), ptr::null()),
             NwProblem::InvalidInput
         );
+        assert!(!nw_filler_device_unlock(ptr::null()));
+        assert_eq!(
+            nw_filler_ask_device_unlock(ptr::null()),
+            NwProblem::InvalidInput
+        );
+        assert_eq!(nw_snapshot_device_unlock_asked(ptr::null()), 0);
         nw_filler_add_target(ptr::null(), ptr::null(), true);
         assert!(nw_filler_candidates(ptr::null(), ptr::null()).is_null());
         assert_eq!(nw_fill_candidates_count(ptr::null()), 0);

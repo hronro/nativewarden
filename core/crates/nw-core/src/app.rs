@@ -1036,6 +1036,11 @@ pub struct View {
     /// password: with Touch ID, for one. A shell that finds this set offers it where it
     /// asks for the master password, if the device is able to just now.
     pub device_unlock: bool,
+    /// How often something that cannot do it itself has asked for the vault to be unlocked
+    /// with the device: what fills logins in, which is a client of this app. A shell that
+    /// sees this go up while the vault is locked does what it does on its own lock screen,
+    /// and need not show a window for it. See [`Core::ask_device_unlock`].
+    pub device_unlock_asked: u64,
     /// The items in the scope that match the search, sorted by name.
     pub items: Arc<Vec<Row>>,
     /// Goes up whenever `items` changes, so a shell can leave its list alone otherwise.
@@ -1307,6 +1312,7 @@ impl App {
                     icons_revision: 0,
                     settings_revision: 0,
                     device_unlock: false,
+                    device_unlock_asked: 0,
                     items: Arc::new(Vec::new()),
                     items_revision: 0,
                     detail: None,
@@ -1324,6 +1330,8 @@ impl App {
         });
         // A shell is there to ask the user with, which is what lets the SSH agent ask.
         app.core.set_ssh_can_ask(true);
+        // And one that can have the device prove its owner is there, where it is able to.
+        app.core.set_asks_device(true);
         app.refresh();
 
         // Follow the core, whoever changes it. The task holds the app weakly so that it ends
@@ -2435,6 +2443,7 @@ impl App {
                 icons_revision: ui.icons_revision,
                 settings_revision: ui.settings_revision,
                 device_unlock: status.device_unlock,
+                device_unlock_asked: self.core.device_unlock_asked(),
                 items: if items_changed {
                     Arc::new(rows)
                 } else {

@@ -120,6 +120,12 @@ struct State {
     device_unlock: Option<DeviceUnlock>,
     /// What the SSH agent goes by: the keys it lists, and what is waiting for the user.
     ssh: ssh::SshState,
+    /// Whether whoever holds this core can have the device prove that its owner is there.
+    /// See [`Core::set_asks_device`].
+    asks_device: bool,
+    /// How often it was asked that the vault be unlocked with the device. See
+    /// [`Core::ask_device_unlock`].
+    device_unlock_asked: u64,
 }
 
 /// The downloaded vault, parsed but still encrypted.
@@ -248,6 +254,8 @@ impl Core {
                 unlocked: None,
                 last_used: Instant::now(),
                 ssh: ssh::SshState::default(),
+                asks_device: false,
+                device_unlock_asked: 0,
             }),
             network: tokio::sync::Mutex::new(()),
             changes: tokio::sync::watch::Sender::new(0),
@@ -408,6 +416,53 @@ impl Core {
         state.account.as_ref()?;
         let handle = &state.device_unlock.as_ref()?.handle;
         data_encoding::BASE64.decode(handle.as_bytes()).ok()
+    }
+
+    /// Says whether whoever holds this core can have the device prove that its owner is
+    /// there, and so unlock the vault when that is asked for: see
+    /// [`Core::ask_device_unlock`]. An app can. The command line's agent has no face to do
+    /// it with, and says nothing, which is no.
+    pub fn set_asks_device(&self, asks: bool) {
+        self.state().asks_device = asks;
+    }
+
+    /// How often it was asked that the vault be unlocked with the device. A shell that can
+    /// do that watches this go up.
+    pub fn device_unlock_asked(&self) -> u64 {
+        self.state().device_unlock_asked
+    }
+
+    /// Asks whoever holds the vault to unlock it with the device: with a fingerprint, for
+    /// one. This is for something that has no way of doing that itself and no business
+    /// holding what the device gives: whatever fills logins in, which is a client of the
+    /// app that holds the vault.
+    ///
+    /// The asking is all this does, and it returns at once. Whether anything came of it is
+    /// seen in the state: the owner may not be there, or may say no. A vault that is open
+    /// already is not asked about. Where unlocking with the device is not set up, or
+    /// nobody here could do it, that is said: [`Error::Unsupported`].
+    pub fn ask_device_unlock(&self) -> Result<Status> {
+        {
+            let mut state = self.state();
+            if state.account.is_none() {
+                return Err(Error::NotLoggedIn);
+            }
+            if state.unlocked.is_none() {
+                if state.device_unlock.is_none() {
+                    return Err(Error::Unsupported(
+                        "unlocking with this device has not been set up".into(),
+                    ));
+                }
+                if !state.asks_device {
+                    return Err(Error::Unsupported(
+                        "nothing here can ask the device to unlock the vault".into(),
+                    ));
+                }
+                state.device_unlock_asked += 1;
+            }
+        }
+        self.announce_change();
+        Ok(self.status())
     }
 
     /// Unlocks the vault with the secret the device has produced again.
@@ -2210,6 +2265,22 @@ mod tests {
         core.lock();
         assert_eq!(core.status().state, VaultState::Locked);
         assert!(core.status().device_unlock);
+
+        // Something that cannot do it itself asks for the vault to be unlocked this way.
+        // With nobody here who could, that is said, and nothing is asked of anybody.
+        match core.ask_device_unlock() {
+            Err(Error::Unsupported(why)) => assert!(why.contains("nothing here can ask"), "{why}"),
+            _ => panic!("it was asked of nobody"),
+        }
+        assert_eq!(core.device_unlock_asked(), 0);
+        // With a shell that can, the asking is counted, for the shell to see, and the
+        // vault is as locked as before: opening it is the shell's to do.
+        core.set_asks_device(true);
+        let mut changes = core.subscribe();
+        assert_eq!(core.ask_device_unlock().unwrap().state, VaultState::Locked);
+        assert_eq!(core.device_unlock_asked(), 1);
+        assert!(changes.has_changed().unwrap());
+        changes.mark_unchanged();
         invalid(
             core.unlock_with_device(&[8_u8; 32]),
             "no longer opens the vault",
@@ -2218,6 +2289,12 @@ mod tests {
         assert_eq!(core.status().state, VaultState::Locked);
         assert!(core.status().device_unlock, "a wrong secret costs nothing");
         let status = core.unlock_with_device(&secret).unwrap();
+        // An open vault is not asked about, whoever asks.
+        assert_eq!(
+            core.ask_device_unlock().unwrap().state,
+            VaultState::Unlocked
+        );
+        assert_eq!(core.device_unlock_asked(), 1);
         assert_eq!(status.state, VaultState::Unlocked);
         assert_eq!(core.list().unwrap().len(), items);
         // The master password works as before.

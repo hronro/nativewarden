@@ -106,6 +106,8 @@ fn the_socket_for_filling_in_answers_what_filling_in_takes_and_nothing_else() {
         })
         .unwrap();
     assert_eq!(refusal(asked).0, ErrorCode::NotLoggedIn);
+    let asked = client.call(Request::AskDeviceUnlock).unwrap();
+    assert_eq!(refusal(asked).0, ErrorCode::NotLoggedIn);
 
     // Anything else is not for this socket: not reading the vault, not changing it, not
     // locking it, and not stopping whoever serves.

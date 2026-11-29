@@ -278,6 +278,8 @@ struct Inner {
     message: Option<String>,
     /// The account the app has open, as it last said.
     account: Option<String>,
+    /// Whether the vault can be unlocked with the device, as the app last said.
+    device_unlock: bool,
 }
 
 impl NwFiller {
@@ -328,6 +330,7 @@ impl Inner {
 
     fn note(&mut self, status: &Status) -> NwFillerState {
         self.account = status.email.clone();
+        self.device_unlock = status.device_unlock;
         match status.state {
             VaultState::LoggedOut => NwFillerState::LoggedOut,
             VaultState::Locked => NwFillerState::Locked,
@@ -447,6 +450,53 @@ pub unsafe extern "C" fn nw_filler_account(filler: *const NwFiller) -> *mut c_ch
         match &filler.inner().account {
             Some(account) => text(account).into_raw(),
             None => ptr::null_mut(),
+        }
+    })
+}
+
+/// Whether the vault can be unlocked with the device instead of the master password, with
+/// Touch ID for one, as the app said the last time it was asked how things stand. Where it
+/// can, `nw_filler_ask_device_unlock` asks for that.
+///
+/// # Safety
+///
+/// `filler` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_device_unlock(filler: *const NwFiller) -> bool {
+    guard(false, || {
+        // SAFETY: the caller promises `filler` is null or valid.
+        unsafe { filler.as_ref() }.is_some_and(|filler| filler.inner().device_unlock)
+    })
+}
+
+/// Asks the app to unlock the vault with the device. It is the app that has the device
+/// prove its owner is there, and that holds what comes of it: nothing of that passes
+/// through here. This returns once the app has been asked, not once the vault is open,
+/// which `nw_filler_state` says when it is so. The owner may say no, and the master
+/// password goes on working.
+///
+/// `NW_PROBLEM_NONE` if the app was asked, or the vault is open already.
+/// `NW_PROBLEM_UNSUPPORTED` if unlocking with the device is not set up or the app has no
+/// way to do it, and `NW_PROBLEM_NETWORK` if the app did not answer.
+///
+/// # Safety
+///
+/// `filler` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_ask_device_unlock(filler: *const NwFiller) -> NwProblem {
+    guard(NwProblem::Internal, || {
+        // SAFETY: the caller promises `filler` is null or valid.
+        let Some(filler) = (unsafe { filler.as_ref() }) else {
+            return NwProblem::InvalidInput;
+        };
+        let mut inner = filler.inner();
+        match inner.ask(&filler.socket, || Request::AskDeviceUnlock) {
+            Ok(Reply::Status(status)) => {
+                inner.note(&status);
+                NwProblem::None
+            }
+            Ok(_) => NwProblem::Internal,
+            Err(unanswered) => unanswered.problem(),
         }
     })
 }

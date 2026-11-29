@@ -2526,6 +2526,21 @@ pub unsafe extern "C" fn nw_snapshot_device_unlock(snapshot: *const NwSnapshot) 
     unsafe { read(snapshot, false, |snapshot| snapshot.view.device_unlock) }
 }
 
+/// How often something that cannot do it itself has asked for the vault to be unlocked with
+/// the device: what fills logins in, which is a client of this app and holds no keys. A
+/// shell that sees this go up while the vault is locked, and that can have the device prove
+/// its owner is there, does so as it does on its own lock screen, and unlocks the vault
+/// with `nw_app_unlock_with_device`. It need not show a window for it.
+///
+/// # Safety
+///
+/// `snapshot` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_device_unlock_asked(snapshot: *const NwSnapshot) -> u64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| snapshot.view.device_unlock_asked) }
+}
+
 /// Makes a password as the settings say one is made: the `NW_SETTING_GENERATOR_` ones. For a
 /// shell to show and to copy. It is kept nowhere, and the next call makes another.
 ///
