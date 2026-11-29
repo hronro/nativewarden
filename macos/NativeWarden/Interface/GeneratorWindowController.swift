@@ -1,31 +1,18 @@
 import AppKit
 
 /// The password generator: a password made the way the user wants them made, to look at and
-/// to copy, and the choices that say what that way is.
+/// to copy, and under it the choices that say what that way is.
 ///
-/// The choices are settings like the others, kept by the core, and the die in an item's
-/// editor makes passwords from the same ones. What a password can be made of is the core's to
-/// say: a choice that would leave nothing to make one from is refused there, and the box
-/// that was clicked goes back to what holds.
+/// The choices are the same ones an item's editor goes by when it generates a password, and
+/// the same view shows them there: see `GeneratorOptionsView`.
 final class GeneratorWindowController: NSWindowController {
     private let core: Core
     private let clipboard: Clipboard
 
     private let passwordLabel = NSTextField(wrappingLabelWithString: "")
-    private let lengthPopUp = NSPopUpButton()
-    private var boxes: [Setting: NSButton] = [:]
-    private let problemView = ProblemView(named: "generator.problem")
     private let copyButton = NSButton()
     /// The password that is showing.
     private(set) var password = ""
-
-    /// The kinds of character, in the order to offer them, and what each is called.
-    private static let kinds: [(Setting, String)] = [
-        (.generatorUppercase, "A–Z"),
-        (.generatorLowercase, "a–z"),
-        (.generatorDigits, "0–9"),
-        (.generatorSymbols, "!@#$%^&*"),
-    ]
 
     init(core: Core, clipboard: Clipboard) {
         self.core = core
@@ -38,15 +25,20 @@ final class GeneratorWindowController: NSWindowController {
         window.tabbingMode = .disallowed
         super.init(window: window)
 
-        passwordLabel.isSelectable = true
-        passwordLabel.maximumNumberOfLines = 4
-        passwordLabel.lineBreakMode = .byCharWrapping
+        // A label, and not a field to select text in: while text is selected in one it is
+        // drawn plain, and the colours that tell a zero from an O would come and go. The
+        // button copies the whole of it, which is what a password is copied as.
+        passwordLabel.isSelectable = false
+        passwordLabel.maximumNumberOfLines = 0
+        // It takes whatever room the button leaves, so the button is always at the edge.
+        passwordLabel.setContentHuggingPriority(.init(1), for: .horizontal)
         passwordLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         passwordLabel.named("generator.password")
 
         let again = NSButton.symbol(
             .generate, described: String(localized: "Generate Another"), target: self,
             action: #selector(generateAgain))
+        again.setContentHuggingPriority(.required, for: .horizontal)
         again.named("generator.again")
         copyButton.title = String(localized: "Copy")
         copyButton.bezelStyle = .rounded
@@ -55,41 +47,30 @@ final class GeneratorWindowController: NSWindowController {
         copyButton.action = #selector(copyPassword)
         copyButton.named("generator.copy")
 
-        let preview = CardView(rows: [Self.padded(row([passwordLabel, again], spacing: 10))])
-
-        lengthPopUp.target = self
-        lengthPopUp.action = #selector(lengthChosen)
-        lengthPopUp.setAccessibilityLabel(Setting.generatorLength.label)
-        lengthPopUp.named("generator.length")
-        let length = row([
-            NSTextField(labelWithString: Setting.generatorLength.label), spacer(), lengthPopUp,
+        let line = row([passwordLabel, again], spacing: 10)
+        line.alignment = .centerY
+        let holder = NSView()
+        holder.addSubview(line)
+        line.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
+            line.trailingAnchor.constraint(
+                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
+            line.topAnchor.constraint(equalTo: holder.topAnchor, constant: 12),
+            line.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -12),
         ])
+        let preview = CardView(rows: [holder])
 
-        var kindBoxes: [NSView] = []
-        for (setting, title) in Self.kinds {
-            let box = checkbox(for: setting, titled: title)
-            box.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-            kindBoxes.append(box)
-        }
-        kindBoxes.append(spacer())
-        let alike = checkbox(
-            for: .generatorAvoidAmbiguous, titled: Setting.generatorAvoidAmbiguous.label)
-
-        let options = CardView(rows: [
-            Self.padded(length),
-            Self.padded(row(kindBoxes, spacing: 16)),
-            Self.padded(alike),
-        ])
+        let options = GeneratorOptionsView(core: core)
+        // Made another way, the password that is showing is no longer an example of it.
+        options.changed = { [weak self] in self?.generateAgain() }
 
         let note = NSTextField.paragraph(
-            String(
-                localized:
-                    "The die next to a password in an item's editor makes one the same way."))
+            String(localized: "A password generated in an item's editor is made the same way."))
         note.font = .systemFont(ofSize: 11)
         note.textColor = .tertiaryLabelColor
 
-        let form = column(
-            [preview, options, problemView, row([note, spacer(), copyButton])], spacing: 14)
+        let form = column([preview, options, row([note, spacer(), copyButton])], spacing: 14)
         form.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(form)
@@ -101,12 +82,10 @@ final class GeneratorWindowController: NSWindowController {
             content.widthAnchor.constraint(equalToConstant: 420),
         ])
         window.contentView = content
-        window.center()
-
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
-        showChoices()
+        // Return copies, and nothing in the window is waiting to be typed into.
+        window.initialFirstResponder = copyButton
         generateAgain()
+        window.center()
     }
 
     @available(*, unavailable)
@@ -114,82 +93,38 @@ final class GeneratorWindowController: NSWindowController {
         fatalError("This window is made in code.")
     }
 
-    private func checkbox(for setting: Setting, titled title: String) -> NSButton {
-        let box = NSButton()
-        box.setButtonType(.switch)
-        box.title = title
-        box.target = self
-        box.action = #selector(boxToggled(_:))
-        box.tag = Setting.allCases.firstIndex(of: setting) ?? 0
-        box.named("generator.\(setting)")
-        boxes[setting] = box
-        return box
-    }
-
-    private static func padded(_ view: NSView) -> NSView {
-        let holder = NSView()
-        holder.addSubview(view)
-        view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
-            view.trailingAnchor.constraint(
-                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
-            view.topAnchor.constraint(equalTo: holder.topAnchor, constant: 10),
-            view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -10),
-        ])
-        return holder
-    }
-
-    /// The settings window, or the command line, may have changed what a password is made
-    /// of. The choices follow; the password that is showing stays until another is asked for.
-    @objc private func coreDidChange() {
-        showChoices()
-    }
-
-    /// Brings the controls in line with the settings as they are.
-    private func showChoices() {
-        let (length, lengths) = core.setting(.generatorLength)
-        lengthPopUp.removeAllItems()
-        for choice in lengths {
-            lengthPopUp.addItem(withTitle: String(localized: "\(choice) characters"))
-            lengthPopUp.lastItem?.representedObject = choice
-        }
-        lengthPopUp.selectItem(at: lengths.firstIndex(of: length) ?? 0)
-        for (setting, box) in boxes {
-            box.state = core.setting(setting).value != 0 ? .on : .off
-        }
-    }
-
-    /// Changes one of the choices and, if the core took it, makes a password that way.
-    private func set(_ setting: Setting, to value: UInt64) {
-        core.set(setting, to: value)
-        // A choice that was refused is a problem, which says why, and nothing else changes.
-        let refused = core.snapshot.problem
-        problemView.show(refused)
-        showChoices()
-        if refused == nil {
-            generateAgain()
-        }
-    }
-
-    @objc private func lengthChosen() {
-        guard let length = lengthPopUp.selectedItem?.representedObject as? UInt64 else { return }
-        set(.generatorLength, to: length)
-    }
-
-    @objc private func boxToggled(_ sender: NSButton) {
-        guard Setting.allCases.indices.contains(sender.tag) else { return }
-        set(Setting.allCases[sender.tag], to: sender.state == .on ? 1 : 0)
-    }
-
     /// Makes another password and shows it, its digits and its symbols in colours of their
     /// own, as a password that is shown in an item is.
     @objc func generateAgain() {
         password = core.generatePassword() ?? ""
-        let font = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
-        passwordLabel.attributedStringValue = FieldRowView.colored(password, font: font)
+        passwordLabel.attributedStringValue = Self.displayed(password)
         passwordLabel.setAccessibilityValue(password)
         copyButton.isEnabled = !password.isEmpty
+        fitWindow()
+    }
+
+    /// A password as it is shown here: coloured, and broken wherever the line ends. A
+    /// password has no words, and broken as if it had, at its symbols, its lines come out
+    /// every length.
+    static func displayed(_ password: String) -> NSAttributedString {
+        let font = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
+        let text = NSMutableAttributedString(
+            attributedString: FieldRowView.colored(password, font: font))
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byCharWrapping
+        text.addAttribute(
+            .paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+        return text
+    }
+
+    /// Makes the window as tall as what is in it, which a longer or shorter password
+    /// changes. Its top stays where it is.
+    private func fitWindow() {
+        guard let window, let content = window.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        let top = window.frame.maxY
+        window.setContentSize(content.fittingSize)
+        window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: top))
     }
 
     /// Copies the password that is showing, as the secret it is about to become.

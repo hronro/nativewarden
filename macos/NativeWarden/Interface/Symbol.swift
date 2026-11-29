@@ -60,7 +60,9 @@ enum Symbol: String, CaseIterable {
     // The editor.
     case addRow = "plus.circle.fill"
     case removeRow = "minus.circle.fill"
-    case generate = "dice"
+    // An arrow going round, for making another: a die, at this size, was taken for the two
+    // sheets of paper that mean copying.
+    case generate = "arrow.clockwise"
     case generatorOptions = "slider.horizontal.3"
     case settings = "gearshape"
     case paste = "doc.on.clipboard"

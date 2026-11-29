@@ -3,8 +3,8 @@ import XCTest
 
 @testable import NativeWarden
 
-/// The password generator: what a password is made of is chosen in its window, holds at
-/// once and for good, and is what the die in an item's editor goes by as well.
+/// The password generator: what a password is made of is chosen in its window or next to a
+/// password field, holds at once and for good, and is what both go by.
 @MainActor
 final class GeneratorTests: XCTestCase {
     private var generator: GeneratorWindowController!
@@ -54,6 +54,9 @@ final class GeneratorTests: XCTestCase {
         if let window = generator.window {
             render(window, as: "generator")
         }
+        // It is there to be looked at and copied whole. Text that can be selected is drawn
+        // plain while it is, and the colours would come and go.
+        XCTAssertFalse(shown.isSelectable)
 
         // Another on request.
         try XCTUnwrap(find("generator.again", as: NSButton.self)).performClick(nil)
@@ -93,6 +96,30 @@ final class GeneratorTests: XCTestCase {
         XCTAssertNil(find("generator.problem"))
         XCTAssertNotEqual(generator.password, kept)
 
+        // However short or long the password, the button that makes another is in the
+        // same place, at the end of the line, and the window is as tall as what is in it.
+        let again = try XCTUnwrap(find("generator.again", as: NSButton.self))
+        let window = try XCTUnwrap(generator.window)
+        let content = try XCTUnwrap(window.contentView)
+        func measure(_ title: String, as name: String) -> (button: NSRect, height: CGFloat) {
+            length.selectItem(withTitle: title)
+            length.sendAction(length.action, to: length.target)
+            content.layoutSubtreeIfNeeded()
+            render(window, as: name)
+            XCTAssertEqual(content.frame.height, content.fittingSize.height, accuracy: 0.5, title)
+            return (again.convert(again.bounds, to: content), content.frame.height)
+        }
+        let short = measure("8 characters", as: "generator-short")
+        let long = measure("128 characters", as: "generator-long")
+        XCTAssertEqual(generator.password.count, 128)
+        XCTAssertEqual(short.button.maxX, long.button.maxX, accuracy: 0.5)
+        XCTAssertGreaterThan(short.button.maxX, content.bounds.maxX - 50)
+        XCTAssertGreaterThan(long.height, short.height + 30)
+        // The password ends before the button begins, and takes the lines it needs.
+        let text = shown.convert(shown.bounds, to: content)
+        XCTAssertLessThanOrEqual(text.maxX, long.button.minX)
+        XCTAssertGreaterThan(text.height, 60)
+
         // Copied, it is on the clipboard as a secret, which clipboard managers leave alone.
         try XCTUnwrap(find("generator.copy", as: NSButton.self)).performClick(nil)
         XCTAssertEqual(pasteboard.string(forType: .string), generator.password)
@@ -103,7 +130,28 @@ final class GeneratorTests: XCTestCase {
         XCTAssertEqual(length.titleOfSelectedItem, "12 characters")
     }
 
-    func testTheDieInAnEditorMakesPasswordsTheSameWay() throws {
+    func testAPasswordIsShownInItsColoursAndBrokenWhereTheLineEnds() throws {
+        let shown = GeneratorWindowController.displayed("ab12!?Cd")
+        XCTAssertEqual(shown.string, "ab12!?Cd")
+        func attribute<Value>(_ key: NSAttributedString.Key, at index: Int) -> Value? {
+            shown.attribute(key, at: index, effectiveRange: nil) as? Value
+        }
+        // Letters, digits and symbols each in a colour of their own, every time.
+        let letter: NSColor = try XCTUnwrap(attribute(.foregroundColor, at: 0))
+        let digit: NSColor = try XCTUnwrap(attribute(.foregroundColor, at: 2))
+        let symbol: NSColor = try XCTUnwrap(attribute(.foregroundColor, at: 4))
+        XCTAssertNotEqual(letter, digit)
+        XCTAssertNotEqual(letter, symbol)
+        XCTAssertNotEqual(digit, symbol)
+        XCTAssertEqual(attribute(.foregroundColor, at: 6), letter)
+        // A password has no words to keep whole: a line ends where there is no more room.
+        for index in 0..<shown.length {
+            let paragraph: NSParagraphStyle = try XCTUnwrap(attribute(.paragraphStyle, at: index))
+            XCTAssertEqual(paragraph.lineBreakMode, .byCharWrapping)
+        }
+    }
+
+    func testAnEditorOffersTheChoicesNextToThePasswordAndGeneratesByThem() throws {
         let stage = Stage(core: try makeUnlockedCore(in: self))
         defer { stage.close() }
         let core = stage.core
@@ -114,12 +162,62 @@ final class GeneratorTests: XCTestCase {
 
         core.newItem(.login)
         settle()
-        XCTAssertNotNil(stage.find("editor.generatorOptions"))
+        func draftPassword() -> String? {
+            core.draft()?.fields.first { $0.role == .password }?.value
+        }
         stage.click("editor.generate")
-        let password = try XCTUnwrap(
-            core.draft()?.fields.first { $0.role == .password }?.value)
-        XCTAssertEqual(password.count, 40)
-        XCTAssertTrue(password.allSatisfy { $0.isLowercase && $0.isLetter }, password)
+        let first = try XCTUnwrap(draftPassword())
+        XCTAssertEqual(first.count, 40)
+        XCTAssertTrue(first.allSatisfy { $0.isLowercase && $0.isLetter }, first)
+
+        // The button next to it brings up the choices, and only them: not the generator's
+        // window, whose password would have nothing to do with this field.
+        let editor = try XCTUnwrap(stage.controller.root.vault?.editor)
+        XCTAssertNil(editor.generatorOptions)
+        stage.click("editor.generatorOptions")
+        XCTAssertNil(stage.delegate.generatorWindow)
+        let popover = try XCTUnwrap(editor.generatorOptions)
+        let choices = try XCTUnwrap(popover.contentViewController?.view)
+        func choice<View: NSView>(_ name: String, as type: View.Type) -> View? {
+            func search(_ view: NSView) -> View? {
+                if view.isHidden { return nil }
+                if view.identifier?.rawValue == name, let match = view as? View { return match }
+                return view.subviews.lazy.compactMap(search).first
+            }
+            return search(choices)
+        }
+        XCTAssertNil(choice("generator.password", as: NSTextField.self))
+        XCTAssertNil(choice("generator.copy", as: NSButton.self))
+        let length = try XCTUnwrap(choice("generator.length", as: NSPopUpButton.self))
+        XCTAssertEqual(length.titleOfSelectedItem, "40 characters")
+        XCTAssertEqual(choice("generator.generatorDigits", as: NSButton.self)?.state, .off)
+
+        // A choice made here holds, and leaves what is in the field alone.
+        length.selectItem(withTitle: "16 characters")
+        length.sendAction(length.action, to: length.target)
+        try XCTUnwrap(choice("generator.generatorDigits", as: NSButton.self)).performClick(nil)
+        try XCTUnwrap(choice("generator.generatorLowercase", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(core.setting(.generatorLength).value, 16)
+        XCTAssertEqual(core.setting(.generatorDigits).value, 1)
+        XCTAssertEqual(core.setting(.generatorLowercase).value, 0)
+        XCTAssertEqual(draftPassword(), first)
+        // What cannot be chosen is refused here as it is in the window, and why is said.
+        try XCTUnwrap(choice("generator.generatorDigits", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(core.setting(.generatorDigits).value, 1)
+        XCTAssertNotNil(choice("generator.problem", as: NSView.self))
+        let picture = NSWindow(
+            contentRect: NSRect(origin: .zero, size: choices.fittingSize), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        picture.isReleasedWhenClosed = false
+        picture.contentView = choices
+        render(picture, as: "editor-generator-options")
+        picture.close()
+
+        // The next password generated for the field is made the new way.
+        stage.click("editor.generate")
+        let second = try XCTUnwrap(draftPassword())
+        XCTAssertEqual(second.count, 16)
+        XCTAssertTrue(second.allSatisfy(\.isNumber), second)
         core.cancelEdit()
     }
 }

@@ -66,6 +66,8 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         case showPassword
     }
     private var afterwards: Afterwards?
+    /// The choices for generated passwords, while they are up next to the password field.
+    private(set) var generatorOptions: NSPopover?
 
     init(core: Core, clipboard: Clipboard, icons: IconStore) {
         self.core = core
@@ -652,10 +654,11 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             generate.named("editor.generate")
             inputs.append(generate)
             trailing.append(generate)
-            // What the die makes is decided in the generator's window, which this opens.
+            // What a generated password is made of, chosen right here: the same choices the
+            // password generator's window has, without its window.
             let options = NSButton.symbol(
-                .generatorOptions, described: String(localized: "Password Generator…"),
-                target: nil, action: #selector(AppDelegate.showGenerator(_:)))
+                .generatorOptions, described: String(localized: "What a Generated Password Is Made Of"),
+                target: self, action: #selector(showGeneratorOptions(_:)))
             options.named("editor.generatorOptions")
             inputs.append(options)
             trailing.append(options)
@@ -1062,6 +1065,41 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     @objc private func generatePassword() {
         afterwards = .showPassword
         core.generateDraftPassword()
+    }
+
+    /// The choices go when the editor does.
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        generatorOptions?.close()
+        generatorOptions = nil
+    }
+
+    /// The choices that say what a generated password is made of, as a popover on the
+    /// button that was clicked. They are only the choices: what is in the password field
+    /// stays as it is until a password is generated.
+    @objc func showGeneratorOptions(_ sender: NSButton) {
+        generatorOptions?.close()
+        let options = GeneratorOptionsView(core: core)
+        options.translatesAutoresizingMaskIntoConstraints = false
+        let holder = NSView()
+        holder.addSubview(options)
+        NSLayoutConstraint.activate([
+            options.topAnchor.constraint(equalTo: holder.topAnchor, constant: 14),
+            options.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 14),
+            options.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -14),
+            options.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -14),
+            holder.widthAnchor.constraint(equalToConstant: 400),
+        ])
+        let controller = NSViewController()
+        controller.view = holder
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = controller
+        generatorOptions = popover
+        // A window that is not on screen, as a test's is not, has nowhere to show it.
+        if sender.window?.isVisible == true {
+            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+        }
     }
 
     @objc private func generateKey() {
