@@ -121,6 +121,11 @@ impl KeyRing {
         })
     }
 
+    /// Whether `other` was opened to the same user key as this.
+    pub(crate) fn has_user_key_of(&self, other: &KeyRing) -> bool {
+        self.user.is_same_as(&other.user)
+    }
+
     /// The user key, wrapped under a key made from a secret that only this device can
     /// produce, for keeping until it next does. `account` says whose key it is.
     pub(crate) fn wrap_for_device(&self, secret: &[u8], account: &str) -> Result<String> {

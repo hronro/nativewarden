@@ -347,7 +347,16 @@ impl Core {
         let account = self.account()?;
         self.state().unlocked()?;
         let master_key = derive(password.to_owned(), account.email.clone(), account.kdf).await?;
-        KeyRing::unlock(&master_key, &account.protected_user_key).map(|_| ())
+        let opened = KeyRing::unlock(&master_key, &account.protected_user_key)?;
+        // The key that is kept under the password comes from the server, which sends it
+        // again with every sync, and a server can wrap any key under any password. So it is
+        // not enough that the password opens something: it has to open the key the vault is
+        // open with.
+        if self.state().unlocked()?.keys.has_user_key_of(&opened) {
+            Ok(())
+        } else {
+            Err(Error::WrongPassword)
+        }
     }
 
     /// The account's collections, sorted by name, without counting as use of the vault.
@@ -2664,5 +2673,42 @@ mod tests {
         for name in ["COM10", "console.txt", "null", "LPT", "nul2.txt"] {
             assert_eq!(saved(name, true), Some(folder.join(name)), "{name:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_password_is_checked_against_the_key_the_vault_is_open_with() {
+        const CLASSIC: &str =
+            include_str!("../tests/vectors/bitwarden/users/v1-pbkdf2-password.json");
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+        let password = account_on_disk(CLASSIC, &paths);
+        let core = Core::open(paths.clone()).unwrap();
+        core.unlock(&password).await.unwrap();
+        core.verify_password(&password).await.unwrap();
+        assert!(matches!(
+            core.verify_password("not the password").await,
+            Err(Error::WrongPassword)
+        ));
+
+        // The key that is kept under the password is the server's to send, and a server can
+        // wrap a key of its own under a password of its choosing. That password opens
+        // something, and is still not the password of the vault that is open.
+        let account = core.account().unwrap();
+        let KdfParams::Pbkdf2 { iterations } = account.kdf else {
+            panic!("the vector is of an account on PBKDF2");
+        };
+        let theirs = nw_crypto::MasterKey::derive(
+            "the server's choice",
+            &account.email,
+            &nw_crypto::Kdf::Pbkdf2 { iterations },
+        )
+        .unwrap()
+        .wrap_user_key(&nw_crypto::SymmetricKey::generate().unwrap())
+        .unwrap();
+        core.state().account.as_mut().unwrap().protected_user_key = theirs;
+        assert!(matches!(
+            core.verify_password("the server's choice").await,
+            Err(Error::WrongPassword)
+        ));
     }
 }
