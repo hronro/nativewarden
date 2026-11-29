@@ -29,7 +29,8 @@ nw ssh-agent on                # let ssh and git use the vault's SSH keys; see b
 nw edit Mail --password-stdin --add-uri https://webmail.example
 nw rm Mail                     # to the trash; `nw restore Mail` brings it back
 nw attachment Papers           # lists an item's files; add a file name to save one
-nw generate --length 32
+nw attachment Papers --add scan.pdf   # attaches a file; --remove NAME takes one off
+nw generate --length 32 --no-ambiguous
 ```
 
 It is meant to be safe to use from a shell start-up file:
@@ -157,6 +158,26 @@ memory: `nw lock`, `nw agent stop`, a reboot, or an hour without use (by default
 them. A GUI app hosts the same agent itself, so the app and the command line share one unlocked
 vault: unlock in either and both are unlocked.
 
+### Staying up to date
+
+The copy of the vault on this machine is fetched again when it is older than an hour (or
+whatever `sync_interval_secs` says), when you ask with `nw sync` or the app's Sync Vault,
+and after every change made here.
+
+Beyond that, the server says when something was changed elsewhere. Whatever holds the vault,
+the app or the agent `nw` started, keeps a connection open to the server, over which the
+server announces that an item, a folder or a Send was made, changed or removed, and by which
+device. When it was another device, the vault is fetched again, a moment after the
+announcements stop coming. That is all that is done with an announcement: it names what
+changed and is not taken as saying how, so a full fetch is the one way the vault here gets up
+to date, timer or not. It happens while the vault is locked as well, to the copy on disk.
+
+The connection is a convenience and never the only way. If it cannot be made it is tried
+again at longer and longer intervals, and the timer runs regardless. It does not go through
+a proxy. Against Vaultwarden it is tested from two profiles, one changing and the other
+hearing of it; against Bitwarden's hosted service, where the announcements come from a host
+of their own, it has not been run.
+
 ### The SSH agent
 
 `ssh` and `git` can use the SSH keys that are in the vault, without the keys leaving it.
@@ -247,9 +268,9 @@ the lines `nw ssh-agent` prints, by the agent's own pipe, written with forward s
 they are there; `ssh-keygen` signs through the agent and verifies; and with the vault locked
 the key is listed and the login refused. The automatic checks on Windows speak the protocol
 over the pipe themselves and do not use `ssh`. A request over
-a forwarded connection has not been tried with a real one. The app's question has been
-answered in tests, by Touch ID's stand-in and through the code behind its buttons, and has
-not been seen on a screen.
+a forwarded connection has not been tried with a real one. The app's question is answered
+in tests by Touch ID's stand-in and through the code behind its buttons, and has been seen
+to work on a screen by the person it was written for.
 
 ### Files
 
@@ -264,7 +285,11 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
   (default 90, 0 for never; how long a secret copied in an app stays on the clipboard) and
   `website_icons` (default true; see below) are the settings so far, with `ssh_agent`
   (default false) and `ssh_agent_ask` (`always`, which is the default, `until_locked` or
-  `never`) for [the SSH agent](#the-ssh-agent). An app changes them in its Settings window,
+  `never`) for [the SSH agent](#the-ssh-agent). `generator` says what a password an app
+  generates is made of: `length`, `lowercase`, `uppercase`, `digits`, `symbols` and
+  `avoid_ambiguous`. `status_icon` (default true) and `quick_access_key` (default 1; 0 for
+  none) are whether an app is in the menu bar and which of its keys brings up the quick look
+  into the vault. An app changes them in its Settings window,
   at once and in this file, and `nw ssh-agent` changes those two the same way. Anything else
   an agent that `nw` started by itself reads when it starts, and goes on with until it is
   stopped.
@@ -312,16 +337,19 @@ What it does:
   ask to see one; a password that is shown has its digits and its punctuation in colours of
   their own. A click on a field copies it. A copied secret is marked so that clipboard
   managers leave it alone, and is taken off the clipboard again after a minute and a half if
-  it is still there. Verification codes are shown live with the time each has left. Attached
-  files are listed and can be saved, and the passwords an item had before are listed with
-  when each was replaced.
+  it is still there. Verification codes are shown live with the time each has left. The
+  passwords an item had before are listed with when each was replaced.
+- **Attached files** are listed and saved, added with the paperclip button or by dropping a
+  file on the item, and removed, which asks first. A file is encrypted on this Mac before
+  any of it leaves.
 - **Asking again.** An item can ask for the master password once more before anything
   concealed in it is shown, copied or edited. The app asks the first time that is wanted,
   and again after another item has been looked at.
 - **Making and editing items of every kind**: logins, cards, identities, secure notes and SSH
   keys, with notes, a folder, whether it is a favourite, and custom fields that are text,
   concealed text, a checkbox, or a stand-in for one of the item's own fields. A password can be
-  generated. Each address of a login says how it is matched. An SSH key item starts with a new
+  generated, the way the Password Generator says. Each address of a login says how it is
+  matched. An SSH key item starts with a new
   Ed25519 key, which can be made again or replaced with one you already have, from the
   clipboard: Ed25519 or RSA, in OpenSSH's own format, without a passphrase. Nothing is sent
   until you save, and closing an editor with changes in it asks first.
@@ -336,10 +364,26 @@ What it does:
   goes on working beside them. See [Touch ID and Apple Watch](#touch-id-and-apple-watch).
 - **The SSH agent**: `ssh` and `git` use the vault's SSH keys, and the app asks you before
   one is used. See [the SSH agent](#the-ssh-agent).
-- **Settings**, in a window: how long until the vault locks, how long a copied secret stays
-  on the clipboard, how often the vault is fetched again, whether icons are shown, whether
-  Touch ID or an Apple Watch unlocks the vault, and whether the app is an SSH agent and when
-  it asks.
+- **A password generator**, in a window of its own (File, Password Generator, or the button
+  next to the die in an editor): how long, which of upper-case letters, lower-case letters,
+  digits and symbols, and whether to leave out the characters that are taken for one another.
+  It shows a password made that way, makes another on request, and copies it.
+- **Quick Access, from the menu bar or a key.** A click on the app's icon in the menu bar, or
+  a key pressed in any app (⌃⌥Space unless you choose another, or none), brings up a small
+  panel over whatever is on screen. A few letters find a login, Return copies its password
+  and the panel is gone; ⌘U copies the username, ⌘T the verification code, and ⌘O opens the
+  item in the main window. It searches everything, whatever the main window is showing. An
+  item that asks for the master password again is opened in the main window, which asks.
+  A right click on the icon has a short menu. The icon can be turned off in Settings.
+- **Opening at login**, if you turn it on in Settings (macOS 13 or later). Opened that way,
+  with the icon in the menu bar, the app starts there without a window.
+- **What is changed elsewhere arrives by itself.** The server says when another device has
+  changed the vault, and the app fetches it again, a moment later. See
+  [staying up to date](#staying-up-to-date).
+- **Settings**, in a window with three pages: General (the menu bar, the Quick Access key,
+  opening at login, icons, how often the vault is fetched), Security (how long until the
+  vault locks, how long a copied secret stays on the clipboard, Touch ID and Apple Watch),
+  and SSH Agent.
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
   either unlocks both, and locking in either locks both.
 
@@ -366,9 +410,14 @@ DEVELOPMENT_TEAM = ABCDE12345
 A build machine says the same in the environment, as `NW_SIGNING_TEAM`. Run by hand, the script
 says what it decided and why. `macos/Signing.xcconfig` has the details.
 
-Not there yet: attaching files, which can only be saved; choosing how a password is
-generated; an icon; and a first release to download. The workflow that signs and notarises
-one is there, and no version has been tagged yet. An account on Bitwarden's newer encryption
+Not there yet: an icon, and a first release to download. The workflow that signs and
+notarises one is there, and no version has been tagged yet.
+
+Not yet tried on a real screen: the icon in the menu bar, the key that brings up Quick Access
+from another app, and opening at login. Their tests drive the panel, the menu and the
+settings without putting anything in the menu bar, taking a key, or adding to what the Mac
+opens at login, since doing any of those to the machine the tests run on would be doing it
+to whoever sits at it. An account on Bitwarden's newer encryption
 is read and not changed, here as in `nw`. The app is not sandboxed, because it shares its
 files and its socket with `nw`.
 
@@ -547,9 +596,10 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
 The library covers everything the macOS app does, and nothing in it is particular to the Mac:
 logging in, with two-step and new-device codes, unlocking, the places and the searchable list,
 an item's detail, its attached files and its earlier passwords, making and editing items of
-every kind, folders, collections, the trash, Sends, icons, settings, unlocking with a secret
-that the device keeps, hosting the agent, and being the face of the SSH agent: the request
-that waits for the user, the answer, and the lines that set `ssh` up.
+every kind, attaching files and removing them, folders, collections, the trash, Sends, icons,
+settings, generating passwords, a quick search of the whole vault for a menu bar or a tray,
+unlocking with a secret that the device keeps, hosting the agent, and being the face of the
+SSH agent: the request that waits for the user, the answer, and the lines that set `ssh` up.
 
 A program that links the static library must also link a few system libraries, which differ by
 platform and are listed by:
@@ -724,11 +774,16 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 - **`nw` has no command for folders**, which the app makes, renames and deletes.
 - **Filling logins into a browser** is not there at all, so how an address is matched is
   kept for the clients that do.
-- **Uploading attachments.** They can be listed and downloaded.
+- **Attachments on Bitwarden's hosted service have not been tried.** There a file goes to a
+  storage service and not to the server, by the same request a Send's file makes, and neither
+  has run against it. Against Vaultwarden, attaching, saving and removing are tested, and the
+  official client downloads what this one attaches.
 - **Accounts without a master password**: single sign-on with trusted devices, and key connector.
 - **Two-step login by passkey, security key or Duo.** Authenticator apps and email codes work
   and are tested. YubiKey one-time passwords are implemented but have not been tried.
-- **Live updates** pushed by the server.
+- **Passphrases and usernames** from the generator, which makes passwords only.
+- **Live updates through a proxy.** The connection the server announces changes over is made
+  directly; where a proxy is needed, the vault is fetched on its timer as before.
 
 How far each part has been checked:
 
