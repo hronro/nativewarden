@@ -585,6 +585,7 @@ fn field(name: &str, value: &str, hidden: Option<bool>) -> FieldInput {
         name: name.into(),
         value: value.into(),
         hidden,
+        ..FieldInput::default()
     }
 }
 

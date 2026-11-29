@@ -35,15 +35,16 @@ mod write;
 pub use api::ServerUrls;
 pub use app::{
     AccountView, Activity, App, Challenge, Detail, DetailField, Draft, DraftField, Editing,
-    FieldRole, Place, Problem, Row, Scope, Screen, TotpCode, View,
+    FieldRole, Place, Problem, Row, Scope, Screen, Setting, TotpCode, View, linked_role,
 };
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{PasswordOptions, generate_password};
 pub use housekeeping::keep_house;
 pub use icons::Icon;
 pub use model::{
-    AttachmentView, CardView, FieldKind, FieldSelector, FieldView, IdentityView, Item, ItemKind,
-    ItemQuery, ItemSummary, LoginView, SshKeyView, TwoFactorAnswer, TwoFactorProvider, UriMatch,
+    AttachmentView, CardView, CollectionView, FieldKind, FieldSelector, FieldView, IdentityView,
+    Item, ItemKind, ItemQuery, ItemSummary, LoginView, PastPasswordView, SshKeyView,
+    TwoFactorAnswer, TwoFactorProvider, UriMatch,
 };
 pub use paths::{DATA_DIR_VARIABLE, Paths, create_private_dir};
 pub use send::{

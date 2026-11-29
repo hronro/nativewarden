@@ -13,48 +13,6 @@
 #include <stdlib.h>
 
 /**
- * What kind of item this is.
- */
-typedef enum NwItemKind {
-  /**
-   * A username and password.
-   */
-  NW_ITEM_KIND_LOGIN = 0,
-  /**
-   * Free text.
-   */
-  NW_ITEM_KIND_SECURE_NOTE = 1,
-  /**
-   * A payment card.
-   */
-  NW_ITEM_KIND_CARD = 2,
-  /**
-   * Personal details.
-   */
-  NW_ITEM_KIND_IDENTITY = 3,
-  /**
-   * An SSH key pair.
-   */
-  NW_ITEM_KIND_SSH_KEY = 4,
-  /**
-   * A kind this client does not know.
-   */
-  NW_ITEM_KIND_OTHER = 5,
-  /**
-   * Not an item of the vault but a Send, of some text.
-   */
-  NW_ITEM_KIND_TEXT_SEND = 6,
-  /**
-   * A Send of a file.
-   */
-  NW_ITEM_KIND_FILE_SEND = 7,
-  /**
-   * A Send of a kind this client does not know.
-   */
-  NW_ITEM_KIND_OTHER_SEND = 8,
-} NwItemKind;
-
-/**
  * What a field of an item is. A shell picks its own label for each of these; only a custom
  * field has a label of its own, from `nw_snapshot_detail_field_label`.
  */
@@ -147,7 +105,55 @@ typedef enum NwFieldRole {
    * Whether a Send has been switched off: `true` or `false`.
    */
   NW_FIELD_ROLE_SEND_DISABLED = 43,
+  /**
+   * A field the user defined that stands for one of the item's own, such as its
+   * username. Its value is the number the protocol knows that field by, which
+   * `nw_linked_field_role` turns into the field.
+   */
+  NW_FIELD_ROLE_CUSTOM_LINKED = 44,
 } NwFieldRole;
+
+/**
+ * What kind of item this is.
+ */
+typedef enum NwItemKind {
+  /**
+   * A username and password.
+   */
+  NW_ITEM_KIND_LOGIN = 0,
+  /**
+   * Free text.
+   */
+  NW_ITEM_KIND_SECURE_NOTE = 1,
+  /**
+   * A payment card.
+   */
+  NW_ITEM_KIND_CARD = 2,
+  /**
+   * Personal details.
+   */
+  NW_ITEM_KIND_IDENTITY = 3,
+  /**
+   * An SSH key pair.
+   */
+  NW_ITEM_KIND_SSH_KEY = 4,
+  /**
+   * A kind this client does not know.
+   */
+  NW_ITEM_KIND_OTHER = 5,
+  /**
+   * Not an item of the vault but a Send, of some text.
+   */
+  NW_ITEM_KIND_TEXT_SEND = 6,
+  /**
+   * A Send of a file.
+   */
+  NW_ITEM_KIND_FILE_SEND = 7,
+  /**
+   * A Send of a kind this client does not know.
+   */
+  NW_ITEM_KIND_OTHER_SEND = 8,
+} NwItemKind;
 
 /**
  * How one of a login's addresses is compared with the address of a page. Nothing here fills
@@ -230,6 +236,10 @@ typedef enum NwActivity {
    * A file is being fetched from the server and written to disk.
    */
   NW_ACTIVITY_DOWNLOADING = 5,
+  /**
+   * The master password is being checked, for an item that asks for it again.
+   */
+  NW_ACTIVITY_VERIFYING = 6,
 } NwActivity;
 
 /**
@@ -392,6 +402,11 @@ typedef enum NwScope {
    * edited through the same functions as items, and say what they are by their kind.
    */
   NW_SCOPE_SENDS = 6,
+  /**
+   * The items in one of an organisation's collections. Which collection is said next to
+   * it, by its id.
+   */
+  NW_SCOPE_COLLECTION = 7,
 } NwScope;
 
 /**
@@ -666,6 +681,88 @@ void nw_app_set_scope_kind(const struct NwApp *app, uint32_t kind);
 void nw_app_set_scope_folder(const struct NwApp *app, const char *folder);
 
 /**
+ * Makes the list show the items in the collection with this id, which is what
+ * `nw_snapshot_place_collection` gives. If there is no such collection the list goes back
+ * to showing everything.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `collection` must be null or NUL-terminated.
+ */
+void nw_app_set_scope_collection(const struct NwApp *app, const char *collection);
+
+/**
+ * What a setting is. `setting` is an `NwSetting` value; anything else gives zero.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+uint64_t nw_app_setting(const struct NwApp *app, uint32_t setting);
+
+/**
+ * How many values a shell offers for a setting: the usual ones, in the order to offer
+ * them, and whatever it is set to if that is none of them.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+size_t nw_app_setting_choice_count(const struct NwApp *app, uint32_t setting);
+
+/**
+ * One of the values a shell offers for a setting. Zero if out of range, which is also a
+ * value: ask `nw_app_setting_choice_count` first.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+uint64_t nw_app_setting_choice(const struct NwApp *app, uint32_t setting, size_t index);
+
+/**
+ * Changes a setting, at once and for good: it is written to `settings.json`, and
+ * `nw_snapshot_settings_revision` goes up. `setting` is an `NwSetting` value; anything else
+ * is ignored. If it cannot be written, that is a problem.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_set_setting(const struct NwApp *app, uint32_t setting, uint64_t value);
+
+/**
+ * Checks the master password for the selected item, when `nw_snapshot_detail_needs_password`
+ * says the item asks for it again. The activity is `NW_ACTIVITY_VERIFYING` while it is
+ * checked, which takes as long as unlocking. Right, the item no longer needs it, until
+ * another is selected or the vault is locked. Wrong, that is the problem.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `password` must be null or NUL-terminated.
+ */
+void nw_app_confirm_password(const struct NwApp *app, const char *password);
+
+/**
+ * Returns one of the passwords an item had before, by its position among them. Null if
+ * there is no such item or password, the vault is locked, or the item still needs the
+ * master password. The caller frees the result with `nw_string_free`, promptly.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `item_id` must be null or NUL-terminated.
+ */
+char *nw_app_past_password(const struct NwApp *app, const char *item_id, size_t index);
+
+/**
+ * Which of an item's own fields a custom field stands for, when its role is
+ * `NW_FIELD_ROLE_CUSTOM_LINKED`: its value, and each of its choices where it is edited, is
+ * a number, and this is the field with that number. `NW_FIELD_ROLE_CUSTOM` for a number
+ * this library has no field for.
+ */
+enum NwFieldRole nw_linked_field_role(uint32_t linked_id);
+
+/**
  * Makes a folder with this name. A name that another folder has is refused, with a problem.
  *
  * # Safety
@@ -872,6 +969,16 @@ void nw_app_new_send(const struct NwApp *app, uint32_t kind);
 void nw_app_remove_send_password(const struct NwApp *app);
 
 /**
+ * Says whether the item being edited is to ask for the master password again before its
+ * secrets are shown.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_draft_set_reprompt(const struct NwApp *app, bool reprompt);
+
+/**
  * Says how an address of the login being edited is matched. `matching` is an `NwUriMatch`
  * value; anything else is ignored, and so is a field that is not an address.
  *
@@ -1007,6 +1114,16 @@ const char *nw_draft_folder(const struct NwDraft *draft);
  * `draft` must be null or a draft that has not been freed.
  */
 bool nw_draft_favorite(const struct NwDraft *draft);
+
+/**
+ * Whether the item being edited asks for the master password again before its secrets are
+ * shown.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_reprompt(const struct NwDraft *draft);
 
 /**
  * How many folders there are to choose from.
@@ -1370,6 +1487,99 @@ enum NwItemKind nw_snapshot_place_kind(const struct NwSnapshot *snapshot, size_t
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 const char *nw_snapshot_place_folder(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The id of the collection a place is, if its scope is `NW_SCOPE_COLLECTION`: what
+ * `nw_app_set_scope_collection` takes. Null otherwise.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_place_collection(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The name of the collection a place is. Null for any other place, which a shell names
+ * itself. Two organisations can each have a collection of the same name, which is why one
+ * is chosen by its id. A `/` in a name nests the collection under another, by convention.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_place_name(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The id of the collection the list shows, when the scope is `NW_SCOPE_COLLECTION`. Null
+ * otherwise.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_scope_collection(const struct NwSnapshot *snapshot);
+
+/**
+ * A number that goes up whenever a setting has been changed with `nw_app_set_setting`. A
+ * shell that keeps a setting to act on, such as how long a secret stays on the clipboard,
+ * reads it again.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_settings_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the selected item asks for the master password before anything concealed in it
+ * is shown, copied or edited, and has not been given it yet. Until it has,
+ * `nw_app_reveal`, `nw_app_totp` and `nw_app_past_password` return null for it and
+ * `nw_app_edit_selected` is refused. A shell asks the user for the master password and
+ * passes it to `nw_app_confirm_password`.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_needs_password(const struct NwSnapshot *snapshot);
+
+/**
+ * How many collections the selected item is in.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_detail_collection_count(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of one of the collections the selected item is in. Null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_collection_name(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * How many passwords the selected item had before the one it has now. Each is fetched
+ * with `nw_app_past_password`, newest first.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_detail_past_password_count(const struct NwSnapshot *snapshot);
+
+/**
+ * When one of the selected item's earlier passwords was replaced, in seconds since 1970,
+ * or -1 if that was not recorded, or out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+int64_t nw_snapshot_detail_past_password_date(const struct NwSnapshot *snapshot, size_t index);
 
 /**
  * How many items a place has, whatever is being searched for.

@@ -32,12 +32,12 @@ use crate::{
     generator::{PasswordOptions, generate_password},
     icons::{Claim, Icon, Icons, icon_host},
     model::{
-        AttachmentView, FieldKind, Item, ItemKind, ItemQuery, ItemSummary, TwoFactorAnswer,
-        TwoFactorProvider, UriMatch,
+        AttachmentView, CollectionView, FieldKind, Item, ItemKind, ItemQuery, ItemSummary,
+        TwoFactorAnswer, TwoFactorProvider, UriMatch,
     },
     send::SendKind,
     session::{Core, LoginRequest, VaultState},
-    store::unix_now,
+    store::{Settings, unix_now},
     totp,
     write::{Change, FieldInput, NewItem, Property, SshKeyInput, UriInput},
 };
@@ -70,6 +70,8 @@ pub enum Activity {
     Saving,
     /// A file is being fetched from the server and written to disk.
     Downloading,
+    /// The master password is being checked, for an item that asks for it again.
+    Verifying,
 }
 
 /// Which of the vault's items the list shows.
@@ -91,6 +93,8 @@ pub enum Scope {
     /// The account's Sends: what has been shared by a link. They are not items of the
     /// vault, but they are listed, shown and edited the way items are.
     Sends,
+    /// The items in one of an organisation's collections, by the collection's id.
+    Collection(String),
 }
 
 /// One of the places there are to look in, for a shell to list in a sidebar.
@@ -100,6 +104,55 @@ pub struct Place {
     pub scope: Scope,
     /// How many items are there, whatever is being searched for.
     pub count: usize,
+    /// For a collection, its name. Two organisations can each have one of the same name,
+    /// which is why a collection is chosen by its id.
+    pub name: String,
+}
+
+/// Something about how the app behaves that the user decides. Each is a number: of seconds,
+/// where zero means never, or for a yes or a no, one or zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// How long the vault stays open without being used. Zero: until it is locked.
+    LockTimeout,
+    /// How old the copy of the vault may be before it is fetched again. Zero: only when
+    /// asked.
+    SyncInterval,
+    /// How long a copied secret stays on the clipboard. Zero: until something else is
+    /// copied.
+    ClearClipboard,
+    /// Whether the icons of websites are fetched and shown: one or zero.
+    WebsiteIcons,
+}
+
+impl Setting {
+    /// What a shell offers to choose from, in the order to offer it.
+    fn offered(self) -> &'static [u64] {
+        match self {
+            Setting::LockTimeout => &[60, 300, 900, 1_800, 3_600, 14_400, 0],
+            Setting::SyncInterval => &[900, 1_800, 3_600, 21_600, 86_400, 0],
+            Setting::ClearClipboard => &[10, 30, 60, 90, 120, 300, 0],
+            Setting::WebsiteIcons => &[0, 1],
+        }
+    }
+
+    fn read(self, settings: &Settings) -> u64 {
+        match self {
+            Setting::LockTimeout => settings.lock_timeout_secs,
+            Setting::SyncInterval => settings.sync_interval_secs,
+            Setting::ClearClipboard => settings.clear_clipboard_secs,
+            Setting::WebsiteIcons => u64::from(settings.website_icons),
+        }
+    }
+
+    fn write(self, settings: &mut Settings, value: u64) {
+        match self {
+            Setting::LockTimeout => settings.lock_timeout_secs = value,
+            Setting::SyncInterval => settings.sync_interval_secs = value,
+            Setting::ClearClipboard => settings.clear_clipboard_secs = value,
+            Setting::WebsiteIcons => settings.website_icons = value != 0,
+        }
+    }
 }
 
 /// What the editor is open on.
@@ -223,6 +276,59 @@ pub enum FieldRole {
     SendHideEmail,
     /// Whether a Send has been switched off: `true` or `false`.
     SendDisabled,
+    /// A field the user defined that stands for one of the item's own, such as its
+    /// username. Its value is the number the protocol knows that field by: see
+    /// [`linked_role`].
+    CustomLinked,
+}
+
+/// The fields of an item that a custom field can stand for, by the numbers the protocol
+/// knows them by, for each kind of item that has any.
+const LINKABLE: [(u32, FieldRole); 20] = [
+    (100, FieldRole::Username),
+    (101, FieldRole::Password),
+    (300, FieldRole::CardholderName),
+    (301, FieldRole::CardExpiryMonth),
+    (302, FieldRole::CardExpiryYear),
+    (303, FieldRole::CardSecurityCode),
+    (304, FieldRole::CardBrand),
+    (305, FieldRole::CardNumber),
+    (400, FieldRole::IdentityTitle),
+    (401, FieldRole::IdentityMiddleName),
+    (402, FieldRole::IdentityAddress1),
+    (405, FieldRole::IdentityCity),
+    (406, FieldRole::IdentityState),
+    (407, FieldRole::IdentityPostalCode),
+    (408, FieldRole::IdentityCountry),
+    (409, FieldRole::IdentityCompany),
+    (410, FieldRole::IdentityEmail),
+    (411, FieldRole::IdentityPhone),
+    (416, FieldRole::IdentityFirstName),
+    (417, FieldRole::IdentityLastName),
+];
+
+/// Which of an item's own fields a custom field stands for, by the number the protocol
+/// knows it by. `None` for a number this client has no field for.
+pub fn linked_role(linked_id: u32) -> Option<FieldRole> {
+    LINKABLE
+        .iter()
+        .find(|(id, _)| *id == linked_id)
+        .map(|(_, role)| *role)
+}
+
+/// The numbers of the fields a custom field of an item of this kind can stand for.
+fn linkable(kind: ItemKind) -> Vec<String> {
+    let range = match kind {
+        ItemKind::Login => 100..200,
+        ItemKind::Card => 300..400,
+        ItemKind::Identity => 400..500,
+        _ => return Vec::new(),
+    };
+    LINKABLE
+        .iter()
+        .filter(|(id, _)| range.contains(id))
+        .map(|(id, _)| id.to_string())
+        .collect()
 }
 
 /// One field of the item being looked at.
@@ -270,6 +376,16 @@ pub struct Detail {
     /// For a Send, which kind of Send it is. `None` for an item of the vault. A Send has
     /// no trash: it is deleted outright, with [`App::delete_selected`].
     pub send: Option<SendKind>,
+    /// The names of the collections the item is in, for one an organisation owns.
+    pub collections: Vec<String>,
+    /// Whether the item asks for the master password before anything concealed in it is
+    /// shown, copied or edited, and has not been given it yet. A shell asks the user, and
+    /// passes the answer to [`App::confirm_password`]; until then the item's secrets are
+    /// refused.
+    pub needs_password: bool,
+    /// When each of the passwords the item had before was replaced, newest first, as far
+    /// as that was recorded. A password itself is fetched with [`App::past_password`].
+    pub password_history: Vec<Option<u64>>,
 }
 
 /// One field of an item that is being edited.
@@ -473,6 +589,8 @@ pub struct Draft {
     ssh_problem: Option<String>,
     /// For a Send, which kind of Send it is. `None` for an item of the vault.
     pub send: Option<SendKind>,
+    /// Whether the item asks for the master password again before its secrets are shown.
+    pub reprompt: bool,
 }
 
 impl Draft {
@@ -481,7 +599,9 @@ impl Draft {
     pub fn can_add(&self, role: FieldRole) -> bool {
         match role {
             FieldRole::Uri => self.kind == ItemKind::Login,
-            FieldRole::Custom => self.send.is_none(),
+            FieldRole::Custom | FieldRole::CustomBoolean => self.send.is_none(),
+            // Only where there is something to stand for.
+            FieldRole::CustomLinked => self.send.is_none() && !linkable(self.kind).is_empty(),
             _ => false,
         }
     }
@@ -491,14 +611,11 @@ impl Draft {
     pub fn can_remove(&self, index: usize) -> bool {
         self.fields
             .get(index)
-            .is_some_and(|field| matches!(field.role, FieldRole::Uri | FieldRole::Custom))
+            .is_some_and(|field| field.role == FieldRole::Uri || is_custom(field.role))
     }
 
-    /// The draft of an existing item.
-    ///
-    /// Custom fields that are checkboxes or links to another field are not in it: those are
-    /// shown and cannot be changed here yet, and are left as they are when the item is
-    /// saved. The same goes for an item of a kind this client does not know.
+    /// The draft of an existing item. For an item of a kind this client does not know, that
+    /// is its name, its custom fields and its notes.
     fn of(item: &Item, folders: Vec<String>) -> Self {
         let mut fields = Vec::new();
         match item.kind {
@@ -559,14 +676,23 @@ impl Draft {
             ItemKind::SecureNote | ItemKind::Other => {}
         }
         for field in &item.fields {
-            let concealed = match field.kind {
-                FieldKind::Text => false,
-                FieldKind::Hidden => true,
-                FieldKind::Boolean | FieldKind::Linked => continue,
+            let made = match field.kind {
+                FieldKind::Text | FieldKind::Hidden => DraftField::new(
+                    FieldRole::Custom,
+                    field.value.as_deref(),
+                    field.kind == FieldKind::Hidden,
+                ),
+                FieldKind::Boolean => {
+                    custom_field(FieldRole::CustomBoolean, item.kind, field.value.as_deref())
+                }
+                FieldKind::Linked => {
+                    let stands_for = field.linked_id.map(|id| id.to_string());
+                    custom_field(FieldRole::CustomLinked, item.kind, stands_for.as_deref())
+                }
             };
             fields.push(DraftField {
                 label: field.name.clone(),
-                ..DraftField::new(FieldRole::Custom, field.value.as_deref(), concealed)
+                ..made
             });
         }
         fields.push(DraftField::new(
@@ -583,6 +709,7 @@ impl Draft {
             folders,
             ssh_problem: None,
             send: None,
+            reprompt: item.reprompt,
         }
     }
 
@@ -610,6 +737,9 @@ impl Draft {
             attachments: Vec::new(),
             created: None,
             revised: None,
+            reprompt: false,
+            password_history: Vec::new(),
+            collections: Vec::new(),
         };
         Self::of(&blank, folders)
     }
@@ -641,8 +771,13 @@ impl Draft {
                 .position(|field| field.role == FieldRole::Notes)
                 .unwrap_or(self.fields.len()),
         };
-        self.fields
-            .insert(position, DraftField::new(role, None, false));
+        let added = match role {
+            FieldRole::CustomBoolean | FieldRole::CustomLinked => {
+                custom_field(role, self.kind, None)
+            }
+            _ => DraftField::new(role, None, false),
+        };
+        self.fields.insert(position, added);
         true
     }
 
@@ -671,14 +806,37 @@ impl Draft {
         uris
     }
 
-    /// The custom fields that have been filled in: the name, the value, and whether the
-    /// value is concealed. A row with nothing in it is one the user added and left.
-    fn custom_fields(&self) -> Vec<(String, String, bool)> {
+    /// The custom fields that have been filled in, as they are to be stored. A row of text
+    /// with nothing in it is one the user added and left; a checkbox or a link always says
+    /// something, so those count once they have a name.
+    fn custom_fields(&self) -> Vec<FieldInput> {
         self.fields
             .iter()
-            .filter(|field| field.role == FieldRole::Custom)
-            .filter(|field| !(field.label.trim().is_empty() && field.value.is_empty()))
-            .map(|field| (field.label.clone(), field.value.clone(), field.concealed))
+            .filter(|field| is_custom(field.role))
+            .filter(|field| {
+                let is_text = field.role == FieldRole::Custom;
+                !(field.label.trim().is_empty() && (field.value.is_empty() || !is_text))
+            })
+            .map(|field| match field.role {
+                FieldRole::CustomBoolean => FieldInput {
+                    name: field.label.clone(),
+                    value: field.value.clone(),
+                    kind: Some(FieldKind::Boolean),
+                    ..FieldInput::default()
+                },
+                FieldRole::CustomLinked => FieldInput {
+                    name: field.label.clone(),
+                    kind: Some(FieldKind::Linked),
+                    linked_id: field.value.parse().ok(),
+                    ..FieldInput::default()
+                },
+                _ => FieldInput {
+                    name: field.label.clone(),
+                    value: field.value.clone(),
+                    hidden: Some(field.concealed),
+                    ..FieldInput::default()
+                },
+            })
             .collect()
     }
 
@@ -752,9 +910,15 @@ impl Draft {
         } else if self
             .custom_fields()
             .iter()
-            .any(|(label, ..)| label.trim().is_empty())
+            .any(|field| field.name.trim().is_empty())
         {
             Some("a field needs a name".into())
+        } else if self
+            .custom_fields()
+            .iter()
+            .any(|field| field.kind == Some(FieldKind::Linked) && field.linked_id.is_none())
+        {
+            Some("a linked field has to say which field it stands for".into())
         } else {
             self.ssh_problem.clone()
         }
@@ -799,6 +963,8 @@ pub struct View {
     /// Goes up whenever an icon has arrived that [`App::icon`] did not have when it was
     /// asked: a shell then asks again for the ones it is showing.
     pub icons_revision: u64,
+    /// Goes up whenever a setting has been changed with [`App::set_setting`].
+    pub settings_revision: u64,
     /// The items in the scope that match the search, sorted by name.
     pub items: Arc<Vec<Row>>,
     /// Goes up whenever `items` changes, so a shell can leave its list alone otherwise.
@@ -865,6 +1031,10 @@ struct Ui {
     /// The folder the list is showing that is being given another name, and that name, so
     /// that the list goes on showing it whichever name it is found under.
     renaming: Option<(String, String)>,
+    /// The item the master password has been given for, among those that ask for it again.
+    verified: Option<String>,
+    /// See [`View::settings_revision`].
+    settings_revision: u64,
     view: Arc<View>,
 }
 
@@ -915,7 +1085,10 @@ impl Editor {
             changes.push(Change::SshKey(key));
         }
         if new.custom_fields() != old.custom_fields() {
-            changes.push(Change::Fields(field_inputs(new)));
+            changes.push(Change::Fields(new.custom_fields()));
+        }
+        if new.reprompt != old.reprompt {
+            changes.push(Change::Reprompt(new.reprompt));
         }
         if new.value(FieldRole::Notes) != old.value(FieldRole::Notes) {
             changes.push(Change::Notes(new.value(FieldRole::Notes)));
@@ -957,7 +1130,8 @@ impl Editor {
             notes: draft.value(FieldRole::Notes),
             folder: draft.folder.clone(),
             favorite: draft.favorite,
-            fields: field_inputs(draft),
+            reprompt: draft.reprompt,
+            fields: draft.custom_fields(),
             username: draft.value(FieldRole::Username),
             password: draft.value(FieldRole::Password),
             totp: draft.value(FieldRole::Totp),
@@ -969,16 +1143,30 @@ impl Editor {
     }
 }
 
-fn field_inputs(draft: &Draft) -> Vec<FieldInput> {
-    draft
-        .custom_fields()
-        .into_iter()
-        .map(|(name, value, concealed)| FieldInput {
-            name,
-            value,
-            hidden: Some(concealed),
-        })
-        .collect()
+/// Whether a field is one the user defined, of whichever kind.
+fn is_custom(role: FieldRole) -> bool {
+    matches!(
+        role,
+        FieldRole::Custom | FieldRole::CustomBoolean | FieldRole::CustomLinked
+    )
+}
+
+/// A custom field that is one of a few things: a checkbox, which is `true` or `false`, or a
+/// stand-in for one of the item's own fields, by that field's number. Whatever an item
+/// already has stays one of the choices.
+fn custom_field(role: FieldRole, kind: ItemKind, value: Option<&str>) -> DraftField {
+    let (mut choices, fallback) = match role {
+        FieldRole::CustomBoolean => (vec!["false".to_owned(), "true".to_owned()], "false"),
+        _ => (linkable(kind), ""),
+    };
+    let value = value.filter(|value| !value.is_empty()).unwrap_or(fallback);
+    if !value.is_empty() && !choices.iter().any(|choice| choice == value) {
+        choices.push(value.to_owned());
+    }
+    DraftField {
+        choices,
+        ..DraftField::new(role, Some(value), false)
+    }
 }
 
 /// The query that finds exactly one item, by its id.
@@ -1017,6 +1205,8 @@ impl App {
                 draft_revision: 0,
                 icons_revision: 0,
                 renaming: None,
+                verified: None,
+                settings_revision: 0,
                 view: Arc::new(View {
                     revision: 0,
                     screen: Screen::LoggedOut,
@@ -1030,6 +1220,7 @@ impl App {
                     places: Arc::new(Vec::new()),
                     places_revision: 0,
                     icons_revision: 0,
+                    settings_revision: 0,
                     items: Arc::new(Vec::new()),
                     items_revision: 0,
                     detail: None,
@@ -1249,6 +1440,11 @@ impl App {
     /// that is there: a shell has asked where to put it, and about replacing.
     pub fn save_attachment(self: &Arc<Self>, attachment: usize, destination: &Path) {
         let detail = self.ui().view.detail.clone();
+        if detail.as_ref().is_some_and(|detail| detail.needs_password) {
+            return self.fail(&Error::InvalidInput(
+                "this item asks for the master password first".into(),
+            ));
+        }
         let chosen = detail.as_ref().and_then(|detail| {
             let attachment = detail.attachments.get(attachment)?;
             Some((detail.id.clone(), detail.trashed, attachment.id.clone()))
@@ -1289,6 +1485,83 @@ impl App {
                 return;
             }
             ui.selected = item_id.map(str::to_owned);
+            // The master password was given for the item that was being looked at.
+            if ui.verified != ui.selected {
+                ui.verified = None;
+            }
+        }
+        self.refresh();
+    }
+
+    /// Whether an item asks for the master password and has not been given it.
+    fn needs_password(&self, item: &Item) -> bool {
+        item.reprompt && self.ui().verified.as_deref() != Some(item.id.as_str())
+    }
+
+    /// Refuses, for an item that asks for the master password and has not been given it.
+    fn check_password_given(&self, item: &Item) -> Result<()> {
+        if self.needs_password(item) {
+            return Err(Error::InvalidInput(
+                "this item asks for the master password first".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Checks the master password for the selected item, which asks for it again before its
+    /// secrets are shown. If it is right, [`Detail::needs_password`] is no longer set, until
+    /// another item is selected or the vault is locked. If it is wrong, that is the
+    /// [`Problem`].
+    pub fn confirm_password(self: &Arc<Self>, password: &str) {
+        let Some(selected) = self.ui().selected.clone() else {
+            return self.fail(&Error::InvalidInput("no item is selected".into()));
+        };
+        let password = password.to_owned();
+        self.run(Activity::Verifying, move |app: Arc<App>| async move {
+            app.core.verify_password(&password).await?;
+            let mut ui = app.ui();
+            // Only if it is still the item that was being asked about.
+            if ui.selected.as_ref() == Some(&selected) {
+                ui.verified = Some(selected);
+            }
+            Ok(())
+        });
+    }
+
+    /// One of the passwords an item had before, by its position in
+    /// [`Detail::password_history`].
+    pub fn past_password(&self, item_id: &str, index: usize) -> Result<String> {
+        self.core.note_use();
+        let item = self.core.peek_item(item_id)?;
+        self.check_password_given(&item)?;
+        item.password_history
+            .into_iter()
+            .nth(index)
+            .map(|past| past.password)
+            .ok_or_else(|| Error::NoSuchField(format!("past password number {index}")))
+    }
+
+    /// What a setting is, and what a shell offers to choose from: the usual values, and
+    /// whatever it is set to if that is none of them.
+    pub fn setting(&self, setting: Setting) -> (u64, Vec<u64>) {
+        let value = setting.read(&self.core.settings());
+        let mut offered = setting.offered().to_vec();
+        if !offered.contains(&value) {
+            offered.push(value);
+        }
+        (value, offered)
+    }
+
+    /// Changes a setting, at once and for good. If it cannot be written down, that is the
+    /// [`Problem`].
+    pub fn set_setting(&self, setting: Setting, value: u64) {
+        let mut settings = self.core.settings();
+        setting.write(&mut settings, value);
+        let result = self.core.set_settings(settings);
+        {
+            let mut ui = self.ui();
+            ui.settings_revision += 1;
+            ui.problem = result.as_ref().err().map(Problem::from);
         }
         self.refresh();
     }
@@ -1375,6 +1648,8 @@ impl App {
                     "an item in the trash has to be restored before it can be changed".into(),
                 ));
             }
+            // The editor shows every secret the item has.
+            self.check_password_given(&item)?;
             let draft = Draft::of(&item, self.core.peek_folders()?);
             Ok(Editor {
                 item_id: Some(id),
@@ -1401,7 +1676,8 @@ impl App {
                             }
                             Scope::Kind(kind) => !is_send && *kind == editor.draft.kind,
                             Scope::Sends => is_send,
-                            Scope::Trash => false,
+                            // What is made here is the user's own, and in no collection.
+                            Scope::Trash | Scope::Collection(_) => false,
                         };
                         if !stays {
                             ui.scope = if is_send { Scope::Sends } else { Scope::All };
@@ -1484,7 +1760,7 @@ impl App {
     pub fn set_draft_label(&self, field: usize, label: &str) {
         self.edit_draft(|draft| {
             if let Some(field) = draft.fields.get_mut(field)
-                && field.role == FieldRole::Custom
+                && is_custom(field.role)
             {
                 field.label = label.to_owned();
             }
@@ -1537,6 +1813,17 @@ impl App {
                     draft.folder = Some(name.to_owned());
                 }
                 Some(_) => {}
+            }
+            false
+        });
+    }
+
+    /// Says whether the item being edited is to ask for the master password again before
+    /// its secrets are shown.
+    pub fn set_draft_reprompt(&self, reprompt: bool) {
+        self.edit_draft(|draft| {
+            if draft.send.is_none() {
+                draft.reprompt = reprompt;
             }
             false
         });
@@ -1728,6 +2015,7 @@ impl App {
             };
         }
         let item = self.core.peek_item(item_id)?;
+        self.check_password_given(&item)?;
         let (role, value) = fields_of(&item)
             .into_iter()
             .nth(field)
@@ -1746,6 +2034,8 @@ impl App {
     /// must not keep a vault open that nobody is sitting in front of.
     pub fn totp(&self, item_id: &str) -> Result<TotpCode> {
         let item = self.core.peek_item(item_id)?;
+        // A code is as good as the key it is made from, for as long as it lasts.
+        self.check_password_given(&item)?;
         let key = item
             .login
             .as_ref()
@@ -1858,6 +2148,7 @@ impl App {
                 // everything.
                 ui.editor = None;
                 ui.scope = Scope::All;
+                ui.verified = None;
                 self.icons.clear();
             }
 
@@ -1874,11 +2165,19 @@ impl App {
                     _ => Scope::All,
                 };
             }
+            let collections = self.core.peek_collections().unwrap_or_default();
+            if let Scope::Collection(id) = &ui.scope
+                && !collections.iter().any(|collection| collection.id == *id)
+            {
+                // The collection is gone, or no longer shared with this account.
+                ui.scope = Scope::All;
+            }
             let scope = ui.scope.clone();
             let shared = self.core.peek_sends().unwrap_or_default();
             let places = places_of(
                 &everything,
                 &folders,
+                &collections,
                 shared.len(),
                 screen == Screen::Unlocked,
             );
@@ -1917,7 +2216,10 @@ impl App {
                     // An item that has gone into the trash, or come out of it, is no longer
                     // among what is being looked at.
                     .filter(|item| item.trashed == (scope == Scope::Trash))
-                    .map(|item| detail_of(&item, shows_icons));
+                    .map(|item| {
+                        let given = ui.verified.as_deref() == Some(item.id.as_str());
+                        detail_of(&item, shows_icons, item.reprompt && !given)
+                    });
                 (rows, detail)
             };
             if detail.is_none() {
@@ -1962,6 +2264,7 @@ impl App {
                 },
                 places_revision: old.places_revision + u64::from(places_changed),
                 icons_revision: ui.icons_revision,
+                settings_revision: ui.settings_revision,
                 items: if items_changed {
                     Arc::new(rows)
                 } else {
@@ -2038,6 +2341,7 @@ fn in_scope(scope: &Scope, item: &ItemSummary) -> bool {
         Scope::NoFolder => item.folder.is_none(),
         // Sends are not items.
         Scope::Sends => false,
+        Scope::Collection(id) => item.collection_ids.contains(id),
     }
 }
 
@@ -2052,7 +2356,13 @@ const KINDS: [ItemKind; 5] = [
 
 /// The places there are to look in, with how many items, or Sends, each has. A vault that
 /// is not open has none.
-fn places_of(items: &[ItemSummary], folders: &[String], sends: usize, is_open: bool) -> Vec<Place> {
+fn places_of(
+    items: &[ItemSummary],
+    folders: &[String],
+    collections: &[CollectionView],
+    sends: usize,
+    is_open: bool,
+) -> Vec<Place> {
     if !is_open {
         return Vec::new();
     }
@@ -2063,6 +2373,11 @@ fn places_of(items: &[ItemSummary], folders: &[String], sends: usize, is_open: b
         // Without folders, "in no folder" is everything, and says nothing.
         scopes.push(Scope::NoFolder);
     }
+    scopes.extend(
+        collections
+            .iter()
+            .map(|collection| Scope::Collection(collection.id.clone())),
+    );
     scopes.push(Scope::Sends);
     scopes.push(Scope::Trash);
     scopes
@@ -2071,6 +2386,14 @@ fn places_of(items: &[ItemSummary], folders: &[String], sends: usize, is_open: b
             count: match scope {
                 Scope::Sends => sends,
                 _ => items.iter().filter(|item| in_scope(&scope, item)).count(),
+            },
+            name: match &scope {
+                Scope::Collection(id) => collections
+                    .iter()
+                    .find(|collection| collection.id == *id)
+                    .map(|collection| collection.name.clone())
+                    .unwrap_or_default(),
+                _ => String::new(),
             },
             scope,
         })
@@ -2163,13 +2486,19 @@ fn fields_of(item: &Item) -> Vec<FullField> {
         );
     }
     for field in &item.fields {
+        let stands_for = field.linked_id.map(|id| id.to_string());
         fields.push(FullField {
             role: match field.kind {
                 FieldKind::Boolean => FieldRole::CustomBoolean,
+                FieldKind::Linked => FieldRole::CustomLinked,
                 _ => FieldRole::Custom,
             },
             label: field.name.clone(),
-            secret: field.value.clone().unwrap_or_default(),
+            // A field that stands for another says which, by that one's number.
+            secret: match field.kind {
+                FieldKind::Linked => stands_for.unwrap_or_default(),
+                _ => field.value.clone().unwrap_or_default(),
+            },
             concealed: field.kind == FieldKind::Hidden,
             matching: UriMatch::Default,
         });
@@ -2179,7 +2508,7 @@ fn fields_of(item: &Item) -> Vec<FullField> {
 }
 
 /// The view of an item: its fields, with the concealed values left out.
-fn detail_of(item: &Item, shows_icons: bool) -> Detail {
+fn detail_of(item: &Item, shows_icons: bool, needs_password: bool) -> Detail {
     let uris = item.login.as_ref().map(|login| login.uris.as_slice());
     Detail {
         id: item.id.clone(),
@@ -2204,6 +2533,13 @@ fn detail_of(item: &Item, shows_icons: bool) -> Detail {
         created: item.created,
         revised: item.revised,
         send: None,
+        collections: item.collections.clone(),
+        needs_password,
+        password_history: item
+            .password_history
+            .iter()
+            .map(|past| past.last_used)
+            .collect(),
     }
 }
 
@@ -2223,6 +2559,7 @@ mod tests {
             uris: uris.iter().map(|uri| (*uri).to_owned()).collect(),
             favorite: false,
             trashed: false,
+            collection_ids: Vec::new(),
         }
     }
 
@@ -2265,22 +2602,27 @@ mod tests {
                     name: "Plan".into(),
                     value: Some("free".into()),
                     kind: FieldKind::Text,
+                    linked_id: None,
                 },
                 FieldView {
                     name: "PIN".into(),
                     value: Some("1234".into()),
                     kind: FieldKind::Hidden,
+                    linked_id: None,
                 },
             ],
             attachments: Vec::new(),
             created: Some(1_700_000_000),
             revised: Some(1_700_000_600),
+            reprompt: false,
+            password_history: Vec::new(),
+            collections: Vec::new(),
         }
     }
 
     #[test]
     fn a_detail_lists_the_fields_in_order_and_carries_no_secret() {
-        let detail = detail_of(&login_item(), true);
+        let detail = detail_of(&login_item(), true, false);
         let roles: Vec<FieldRole> = detail.fields.iter().map(|field| field.role).collect();
         assert_eq!(
             roles,
@@ -2363,6 +2705,7 @@ mod tests {
                 Change::Fields(_) => "fields",
                 Change::Set(..) => "set",
                 Change::SshKey(_) => "ssh key",
+                Change::Reprompt(_) => "reprompt",
             })
             .collect()
     }
@@ -2414,21 +2757,10 @@ mod tests {
             rows(&Draft::of(&bare, Vec::new()))
         );
 
-        // Anything else has its custom fields and its notes. What it is made of, and custom
-        // fields that are not text, are not there to be edited.
+        // Anything else has its custom fields and its notes.
         let mut note = login_item();
         note.kind = ItemKind::SecureNote;
         note.login = None;
-        note.fields.push(FieldView {
-            name: "Remember".into(),
-            value: Some("true".into()),
-            kind: FieldKind::Boolean,
-        });
-        note.fields.push(FieldView {
-            name: "Same as".into(),
-            value: None,
-            kind: FieldKind::Linked,
-        });
         let draft = Draft::of(&note, Vec::new());
         assert_eq!(
             rows(&draft),
@@ -2440,7 +2772,119 @@ mod tests {
         );
         assert!(!draft.can_add(FieldRole::Uri));
         assert!(draft.can_add(FieldRole::Custom));
+        assert!(draft.can_add(FieldRole::CustomBoolean));
+        // A note has no field of its own for a custom field to stand for.
+        assert!(!draft.can_add(FieldRole::CustomLinked));
         assert!(!draft.can_add(FieldRole::Password));
+    }
+
+    #[test]
+    fn a_custom_field_can_be_text_a_checkbox_or_a_stand_in_for_one_of_the_items_own() {
+        let mut item = login_item();
+        item.fields.push(FieldView {
+            name: "Remember".into(),
+            value: Some("true".into()),
+            kind: FieldKind::Boolean,
+            linked_id: None,
+        });
+        item.fields.push(FieldView {
+            name: "Same as".into(),
+            value: None,
+            kind: FieldKind::Linked,
+            linked_id: Some(101),
+        });
+        // On show, a link says which field it stands for by that field's number.
+        let detail = detail_of(&item, true, false);
+        let shown: Vec<(FieldRole, &str, Option<&str>)> = detail
+            .fields
+            .iter()
+            .filter(|field| is_custom(field.role))
+            .map(|field| (field.role, field.label.as_str(), field.value.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (FieldRole::Custom, "Plan", Some("free")),
+                (FieldRole::Custom, "PIN", None),
+                (FieldRole::CustomBoolean, "Remember", Some("true")),
+                (FieldRole::CustomLinked, "Same as", Some("101")),
+            ]
+        );
+        assert_eq!(linked_role(101), Some(FieldRole::Password));
+        assert_eq!(linked_role(300), Some(FieldRole::CardholderName));
+        assert_eq!(linked_role(999), None);
+
+        let mut editor = editor_on(&item);
+        assert!(
+            editor.changes().is_empty(),
+            "opening the editor changes nothing"
+        );
+        let checkbox = editor.draft.fields.len() - 3;
+        let link = checkbox + 1;
+        assert_eq!(editor.draft.fields[checkbox].role, FieldRole::CustomBoolean);
+        assert_eq!(editor.draft.fields[checkbox].choices, ["false", "true"]);
+        assert_eq!(editor.draft.fields[link].role, FieldRole::CustomLinked);
+        // A login's own fields that can be stood for: its username and its password.
+        assert_eq!(editor.draft.fields[link].choices, ["100", "101"]);
+        assert!(editor.draft.can_remove(checkbox) && editor.draft.can_remove(link));
+        assert!(editor.draft.can_add(FieldRole::CustomLinked));
+
+        editor.draft.fields[checkbox].value = "false".into();
+        editor.draft.fields[link].value = "100".into();
+        let changes = editor.changes();
+        let [Change::Fields(fields)] = changes.as_slice() else {
+            panic!("one change, to the fields");
+        };
+        // Every custom field is named, of whatever kind, so that none is lost.
+        let named: Vec<(&str, Option<FieldKind>, &str, Option<u32>)> = fields
+            .iter()
+            .map(|field| {
+                (
+                    field.name.as_str(),
+                    field.kind,
+                    field.value.as_str(),
+                    field.linked_id,
+                )
+            })
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("Plan", None, "free", None),
+                ("PIN", None, "1234", None),
+                ("Remember", Some(FieldKind::Boolean), "false", None),
+                ("Same as", Some(FieldKind::Linked), "", Some(100)),
+            ]
+        );
+
+        // New ones start as a box that is not ticked and a link that stands for nothing
+        // yet, which has to be said before the item can be saved.
+        assert!(editor.draft.add(FieldRole::CustomBoolean));
+        assert!(editor.draft.add(FieldRole::CustomLinked));
+        let added = editor.draft.fields.len() - 3;
+        assert_eq!(editor.draft.fields[added].value, "false");
+        assert_eq!(editor.draft.fields[added + 1].value, "");
+        // Neither has a name yet, so neither counts.
+        assert_eq!(editor.draft.custom_fields().len(), 4);
+        editor.draft.fields[added].label = "Agreed".into();
+        editor.draft.fields[added + 1].label = "User".into();
+        assert!(
+            editor
+                .draft
+                .problem()
+                .unwrap()
+                .contains("which field it stands for")
+        );
+        editor.draft.fields[added + 1].value = "100".into();
+        assert_eq!(editor.draft.problem(), None);
+        assert_eq!(editor.draft.custom_fields().len(), 6);
+
+        // An item that asks for the master password again says so, and that can be changed.
+        let mut editor = editor_on(&login_item());
+        assert!(!editor.draft.reprompt);
+        editor.draft.reprompt = true;
+        assert_eq!(kinds(&editor.changes()), ["reprompt"]);
+        assert!(editor.new_item().reprompt);
     }
 
     #[test]
@@ -2715,7 +3159,7 @@ mod tests {
 
         // The places are every scope there is to choose, each with how many it shows.
         let folders = ["Empty".to_owned(), "Home".to_owned(), "Work".to_owned()];
-        let places: Vec<(Scope, usize)> = places_of(&items, &folders, 4, true)
+        let places: Vec<(Scope, usize)> = places_of(&items, &folders, &[], 4, true)
             .into_iter()
             .map(|place| (place.scope, place.count))
             .collect();
@@ -2739,10 +3183,10 @@ mod tests {
         );
         assert_eq!(shown(Scope::Sends), [false; 5], "Sends are not items");
         // Without folders there is no "in no folder", and a closed vault has no places.
-        let places = places_of(&items, &[], 0, true);
+        let places = places_of(&items, &[], &[], 0, true);
         assert!(!places.iter().any(|place| place.scope == Scope::NoFolder));
         assert_eq!(places.len(), 9);
-        assert!(places_of(&items, &folders, 4, false).is_empty());
+        assert!(places_of(&items, &folders, &[], 4, false).is_empty());
     }
 
     /// An item of a kind with nothing in it, as [`Draft::new`] starts from.
@@ -2853,7 +3297,7 @@ mod tests {
             Change::Set(Property::CardSecurityCode, None)
         ));
         // The detail shows it in the same order as the editor.
-        let shown: Vec<FieldRole> = detail_of(&item, true)
+        let shown: Vec<FieldRole> = detail_of(&item, true, false)
             .fields
             .iter()
             .map(|f| f.role)
@@ -2999,7 +3443,7 @@ mod tests {
         login.password = Some(String::new());
         login.totp = None;
         login.uris.clear();
-        let detail = detail_of(&item, true);
+        let detail = detail_of(&item, true, false);
         assert_eq!(detail.fields.len(), 1);
         assert_eq!(detail.fields[0].role, FieldRole::Username);
     }

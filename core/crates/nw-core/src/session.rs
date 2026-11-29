@@ -21,8 +21,8 @@ use crate::{
     crypto::{KdfParams, KeyRing, LocalKey, MasterKey},
     error::{Error, Result},
     model::{
-        self, Cipher, Directory, FieldSelector, Item, ItemQuery, ItemSummary, SyncData,
-        TwoFactorAnswer,
+        self, Cipher, CollectionView, Directory, FieldSelector, Item, ItemQuery, ItemSummary,
+        SyncData, TwoFactorAnswer,
     },
     paths::Paths,
     store::{self, Account, Settings, VaultCache, iso_timestamp, unix_now},
@@ -90,7 +90,7 @@ pub struct LoginRequest {
 /// The core. One per process, shared by everything in it.
 pub struct Core {
     paths: Paths,
-    settings: Settings,
+    settings: Mutex<Settings>,
     device_id: String,
     state: Mutex<State>,
     /// Held by anything that talks to the server, so that two requests never refresh the same
@@ -207,7 +207,7 @@ impl Core {
         };
         Ok(Self {
             paths,
-            settings,
+            settings: Mutex::new(settings),
             device_id,
             state: Mutex::new(State {
                 account,
@@ -239,9 +239,57 @@ impl Core {
         &self.paths
     }
 
-    /// The settings read when the core was opened.
-    pub fn settings(&self) -> &Settings {
-        &self.settings
+    /// The settings as they stand: read from `settings.json` when the core was opened, and
+    /// changed since by [`Core::set_settings`].
+    pub fn settings(&self) -> Settings {
+        self.settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Changes the settings, for this core at once and for the next one by writing them to
+    /// `settings.json`. Another process that has the same directory open, such as an agent
+    /// the command line started, goes on with what it read until it is started again.
+    pub fn set_settings(&self, settings: Settings) -> Result<()> {
+        store::save_settings(&self.paths, &settings)?;
+        *self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+        // When the vault locks and when it is next fetched may both have changed.
+        self.announce_change();
+        Ok(())
+    }
+
+    /// Checks that `password` is the account's master password, without changing anything.
+    /// For an item that asks for it again before its secrets are shown. It takes as long as
+    /// unlocking does, for the same reason.
+    pub async fn verify_password(&self, password: &str) -> Result<()> {
+        let account = self.account()?;
+        self.state().unlocked()?;
+        let master_key = derive(password.to_owned(), account.email.clone(), account.kdf).await?;
+        KeyRing::unlock(&master_key, &account.protected_user_key).map(|_| ())
+    }
+
+    /// The account's collections, sorted by name, without counting as use of the vault.
+    pub fn peek_collections(&self) -> Result<Vec<CollectionView>> {
+        let state = self.state();
+        let mut collections: Vec<CollectionView> = state
+            .unlocked()?
+            .directory
+            .collections
+            .values()
+            .cloned()
+            .collect();
+        collections.sort_by_cached_key(|collection| {
+            (
+                collection.name.to_lowercase(),
+                collection.name.clone(),
+                collection.id.clone(),
+            )
+        });
+        Ok(collections)
     }
 
     /// A snapshot of the current state.
@@ -423,7 +471,7 @@ impl Core {
 
     /// Whether the local copy of the vault is old enough that it should be refreshed.
     pub fn sync_is_due(&self) -> bool {
-        let interval = self.settings.sync_interval_secs;
+        let interval = self.settings().sync_interval_secs;
         let state = self.state();
         if state.account.is_none() || interval == 0 {
             return false;
@@ -437,7 +485,7 @@ impl Core {
     /// How long until the local copy of the vault is due a refresh. Zero when it is due now,
     /// `None` when nobody is logged in or refreshing is switched off.
     pub fn sync_due_in(&self) -> Option<Duration> {
-        let interval = self.settings.sync_interval_secs;
+        let interval = self.settings().sync_interval_secs;
         let state = self.state();
         if state.account.is_none() || interval == 0 {
             return None;
@@ -828,7 +876,7 @@ impl Core {
 
     fn locks_in_with(&self, state: &State) -> Option<Duration> {
         state.unlocked.as_ref()?;
-        let timeout = match self.settings.lock_timeout_secs {
+        let timeout = match self.settings().lock_timeout_secs {
             0 => return None,
             seconds => Duration::from_secs(seconds),
         };
@@ -1230,6 +1278,7 @@ mod tests {
                     name: "PIN".into(),
                     value: "1234".into(),
                     hidden: Some(true),
+                    ..FieldInput::default()
                 }),
                 Change::Folder(Some("Work".into())),
                 Change::Favorite(true),
@@ -1379,16 +1428,19 @@ mod tests {
                 name: "Note".into(),
                 value: "one".into(),
                 hidden: None,
+                ..FieldInput::default()
             }),
             Change::SetField(FieldInput {
                 name: "Other".into(),
                 value: "x".into(),
                 hidden: Some(true),
+                ..FieldInput::default()
             }),
             Change::SetField(FieldInput {
                 name: "Note".into(),
                 value: "two".into(),
                 hidden: None,
+                ..FieldInput::default()
             }),
             Change::RemoveUri("https://a.example".into()),
             Change::RemoveField("Other".into()),
@@ -1409,6 +1461,7 @@ mod tests {
             name: name.into(),
             value: value.into(),
             hidden,
+            ..FieldInput::default()
         };
         let (keys, _, mut item) = edit(
             "Keyed Login",
@@ -1442,8 +1495,8 @@ mod tests {
             )
         };
 
-        // Things another client put there, which this one has no way of editing: how an
-        // address is matched, a checkbox, a link to the item's own username, and a key
+        // Things another client put there: how an address is matched, a checkbox, a link to
+        // the item's own username, a field of a kind nobody here has heard of, and a key
         // nobody here has heard of.
         {
             let cipher: Cipher = serde_json::from_value(stored(&item)).unwrap();
@@ -1457,10 +1510,15 @@ mod tests {
                 "value": null, "linkedId": 100,
             });
             item["login"]["uris"][0]["match"] = json!(3);
+            let from_the_future = json!({
+                "type": 9, "name": crypto.encrypt("From the future").unwrap(),
+                "value": crypto.encrypt("?").unwrap(), "linkedId": null,
+            });
             let fields = item["fields"].as_array_mut().unwrap();
             fields[0]["somethingNew"] = json!("kept");
             fields.insert(1, checkbox);
             fields.push(link);
+            fields.push(from_the_future);
         }
         let before = item.clone();
 
@@ -1481,11 +1539,23 @@ mod tests {
                         matching: UriMatch::Exact,
                     },
                 ]),
-                // The concealed field with a new value, a new field, and the first one as
-                // it was.
+                // The concealed field with a new value, the checkbox cleared, a new field,
+                // the link pointed at the password, and the first field as it was.
                 Change::Fields(vec![
                     hidden("PIN", "4321", None),
+                    FieldInput {
+                        name: "Remember me".into(),
+                        value: "false".into(),
+                        kind: Some(FieldKind::Boolean),
+                        ..FieldInput::default()
+                    },
                     hidden("Extra", "x", Some(true)),
+                    FieldInput {
+                        name: "Same as".into(),
+                        kind: Some(FieldKind::Linked),
+                        linked_id: Some(101),
+                        ..FieldInput::default()
+                    },
                     hidden("Note", "one", None),
                 ]),
             ],
@@ -1534,42 +1604,86 @@ mod tests {
         let defaulted = change(&item, &[Change::Uris(vec!["https://a.example".into()])]).unwrap();
         assert!(defaulted["login"]["uris"][0]["match"].is_null());
 
-        let fields: Vec<(&str, Option<&str>, FieldKind)> = read
+        let fields: Vec<(&str, Option<&str>, FieldKind, Option<u32>)> = read
             .fields
             .iter()
-            .map(|field| (field.name.as_str(), field.value.as_deref(), field.kind))
+            .map(|field| {
+                (
+                    field.name.as_str(),
+                    field.value.as_deref(),
+                    field.kind,
+                    field.linked_id,
+                )
+            })
             .collect();
         assert_eq!(
             fields,
             [
-                // Where a text field was, in the order asked for,
-                ("PIN", Some("4321"), FieldKind::Hidden),
-                // the checkbox where it was,
-                ("Remember me", Some("true"), FieldKind::Boolean),
-                ("Extra", Some("x"), FieldKind::Hidden),
-                // the link where it was,
-                ("Same as", None, FieldKind::Linked),
+                // In the order asked for, in the places fields of known kinds were,
+                ("PIN", Some("4321"), FieldKind::Hidden, None),
+                ("Remember me", Some("false"), FieldKind::Boolean, None),
+                ("Extra", Some("x"), FieldKind::Hidden, None),
+                ("Same as", None, FieldKind::Linked, Some(101)),
+                // the field nobody here has heard of where it was, read as best it can be,
+                ("From the future", Some("?"), FieldKind::Text, None),
                 // and what there was no place left for, at the end.
-                ("Note", Some("one"), FieldKind::Text),
+                ("Note", Some("one"), FieldKind::Text, None),
             ]
         );
         let (old, new) = (&before["fields"], &request["fields"]);
-        assert_eq!(new[1], old[1], "the checkbox is untouched");
-        assert_eq!(new[3], old[3], "the link is untouched");
-        assert_eq!(new[4], old[0], "an unchanged field is sent back as it came");
-        assert_eq!(new[4]["somethingNew"], "kept");
+        assert_eq!(new[4], old[4], "a field of an unknown kind is untouched");
+        assert_eq!(new[4]["type"], 9);
+        assert_eq!(new[5], old[0], "an unchanged field is sent back as it came");
+        assert_eq!(new[5]["somethingNew"], "kept");
         assert_eq!(
             new[0]["name"], old[2]["name"],
             "a changed field is the same field"
         );
         assert_ne!(new[0]["value"], old[2]["value"]);
+        // The checkbox and the link are the fields they were, with what was asked changed.
+        assert_eq!(new[1]["name"], old[1]["name"]);
+        assert_ne!(new[1]["value"], old[1]["value"]);
+        assert_eq!(new[3]["name"], old[3]["name"]);
+        assert_eq!(new[3]["linkedId"], 101);
+        assert!(new[3]["value"].is_null(), "a link has no value of its own");
 
-        // Setting either to nothing empties it, and leaves the fields of other kinds.
+        // Setting either to nothing empties it, but for what this client does not know.
         let request = change(&item, &[Change::Uris(vec![]), Change::Fields(vec![])]).unwrap();
         let read = read_back(&keys, &request);
         assert!(read.login.unwrap().uris.is_empty());
-        let kinds: Vec<FieldKind> = read.fields.iter().map(|field| field.kind).collect();
-        assert_eq!(kinds, [FieldKind::Boolean, FieldKind::Linked]);
+        let names: Vec<&str> = read
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect();
+        assert_eq!(names, ["From the future"]);
+        assert_eq!(request["fields"][0]["type"], 9);
+
+        // A field can become one of another kind: text a checkbox, a link text.
+        let request = change(
+            &item,
+            &[Change::Fields(vec![
+                FieldInput {
+                    name: "Note".into(),
+                    value: "true".into(),
+                    kind: Some(FieldKind::Boolean),
+                    ..FieldInput::default()
+                },
+                FieldInput {
+                    name: "Same as".into(),
+                    value: "now text".into(),
+                    kind: Some(FieldKind::Text),
+                    ..FieldInput::default()
+                },
+            ])],
+        )
+        .unwrap();
+        let read = read_back(&keys, &request);
+        assert_eq!(read.fields[0].kind, FieldKind::Boolean);
+        assert_eq!(read.fields[0].value.as_deref(), Some("true"));
+        assert_eq!(read.fields[1].kind, FieldKind::Text);
+        assert_eq!(read.fields[1].value.as_deref(), Some("now text"));
+        assert_eq!(read.fields[1].linked_id, None);
 
         // A field can be shown where it was concealed, and two fields can share a name.
         let request = change(

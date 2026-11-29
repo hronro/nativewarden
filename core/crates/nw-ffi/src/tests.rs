@@ -2120,3 +2120,372 @@ fn a_send_is_made_shown_changed_and_deleted_through_the_c_abi() {
         nw_app_remove_send_password(nothing);
     }
 }
+
+#[test]
+fn the_settings_are_read_offered_and_changed_through_the_c_abi() {
+    let shell = Shell::new(false);
+    let app = shell.app;
+    let value = |setting: NwSetting| unsafe { nw_app_setting(app, setting as u32) };
+    let choices = |setting: NwSetting| -> Vec<u64> {
+        unsafe {
+            (0..nw_app_setting_choice_count(app, setting as u32))
+                .map(|index| nw_app_setting_choice(app, setting as u32, index))
+                .collect()
+        }
+    };
+    // As they are when nobody has changed anything, with what there is to choose from.
+    assert_eq!(value(NwSetting::LockTimeout), 3_600);
+    assert_eq!(value(NwSetting::SyncInterval), 3_600);
+    assert_eq!(value(NwSetting::ClearClipboard), 90);
+    assert_eq!(value(NwSetting::WebsiteIcons), 1);
+    assert_eq!(
+        choices(NwSetting::LockTimeout),
+        [60, 300, 900, 1_800, 3_600, 14_400, 0]
+    );
+    assert_eq!(choices(NwSetting::WebsiteIcons), [0, 1]);
+    let before = shell.read(|snapshot| unsafe { nw_snapshot_settings_revision(snapshot) });
+
+    // A change is made at once, said in the snapshot, and written down.
+    unsafe { nw_app_set_setting(app, NwSetting::ClearClipboard as u32, 30) };
+    assert_eq!(value(NwSetting::ClearClipboard), 30);
+    assert_eq!(unsafe { nw_app_clear_clipboard_seconds(app) }, 30);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_settings_revision(snapshot), before + 1);
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
+    });
+    let file = shell.dir.path().join("settings.json");
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(written["clear_clipboard_secs"], 30);
+    assert_eq!(written["lock_timeout_secs"], 3_600);
+
+    // A value that is none of the usual ones is offered as well, for as long as it is set,
+    // and whatever else is in the file stays there.
+    std::fs::write(
+        &file,
+        r#"{"lock_timeout_secs": 3600, "something_newer": {"kept": true}}"#,
+    )
+    .unwrap();
+    unsafe {
+        nw_app_set_setting(app, NwSetting::LockTimeout as u32, 42);
+        nw_app_set_setting(app, NwSetting::WebsiteIcons as u32, 0);
+        nw_app_set_setting(app, NwSetting::SyncInterval as u32, 0);
+    }
+    assert_eq!(
+        choices(NwSetting::LockTimeout),
+        [60, 300, 900, 1_800, 3_600, 14_400, 0, 42]
+    );
+    assert_eq!(value(NwSetting::WebsiteIcons), 0);
+    assert_eq!(value(NwSetting::SyncInterval), 0);
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(written["lock_timeout_secs"], 42);
+    assert_eq!(written["website_icons"], false);
+    assert_eq!(written["something_newer"]["kept"], true);
+
+    // A number that is no setting, and no app.
+    unsafe {
+        nw_app_set_setting(app, 99, 1);
+        assert_eq!(nw_app_setting(app, 99), 0);
+        assert_eq!(nw_app_setting_choice_count(app, 99), 0);
+        assert_eq!(
+            nw_app_setting_choice(app, NwSetting::LockTimeout as u32, 99),
+            0
+        );
+        let nothing: *const NwApp = ptr::null();
+        nw_app_set_setting(nothing, 0, 1);
+        assert_eq!(nw_app_setting(nothing, 0), 0);
+        assert_eq!(nw_snapshot_settings_revision(ptr::null()), 0);
+    }
+    // Which of an item's own fields a number stands for is known without any vault.
+    assert_eq!(nw_linked_field_role(100), NwFieldRole::Username);
+    assert_eq!(nw_linked_field_role(101), NwFieldRole::Password);
+    assert_eq!(nw_linked_field_role(305), NwFieldRole::CardNumber);
+    assert_eq!(nw_linked_field_role(7), NwFieldRole::Custom);
+}
+
+#[test]
+#[ignore = "needs NW_TEST_SERVER"]
+fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
+    use nw_testkit::LoginSpec;
+
+    let (shell, account) = logged_in_shell();
+    let app = shell.app;
+    let password = c(&account.password);
+    let detail_roles = |shell: &Shell| -> Vec<NwFieldRole> {
+        shell.read(|snapshot| unsafe {
+            (0..nw_snapshot_detail_field_count(snapshot))
+                .map(|index| nw_snapshot_detail_field_role(snapshot, index))
+                .collect()
+        })
+    };
+
+    // MARK: a collection of an organisation
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let organization = account.create_organization("Acme").await;
+        account
+            .create_organization_login(
+                &organization,
+                &LoginSpec {
+                    name: "Shared login",
+                    username: Some("team"),
+                    password: Some("shared-password"),
+                    ..LoginSpec::default()
+                },
+            )
+            .await;
+    });
+    unsafe { nw_app_sync(app) };
+    shell.until("the organisation's item", |snapshot| unsafe {
+        nw_snapshot_activity(snapshot) == NwActivity::Idle && nw_snapshot_item_count(snapshot) == 2
+    });
+    let collection = places(&shell)
+        .iter()
+        .position(|place| place.0 == NwScope::Collection)
+        .expect("a place for the collection");
+    let collection_id = shell.read(|snapshot| unsafe {
+        assert_eq!(
+            string(nw_snapshot_place_name(snapshot, collection)).as_deref(),
+            Some("Default collection")
+        );
+        assert_eq!(nw_snapshot_place_items(snapshot, collection), 1);
+        // Only a collection has a name of its own; the other places are named by the shell.
+        assert!(nw_snapshot_place_name(snapshot, 0).is_null());
+        assert!(nw_snapshot_place_collection(snapshot, 0).is_null());
+        assert!(nw_snapshot_scope_collection(snapshot).is_null());
+        c(&string(nw_snapshot_place_collection(snapshot, collection)).unwrap())
+    });
+    unsafe { nw_app_set_scope_collection(app, collection_id.as_ptr()) };
+    assert_eq!(shell.names(), ["Shared login"]);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::Collection);
+        assert_eq!(
+            string(nw_snapshot_scope_collection(snapshot)),
+            Some(collection_id.to_str().unwrap().to_owned())
+        );
+    });
+    shell.select("Shared login");
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_detail_collection_count(snapshot), 1);
+        assert_eq!(
+            string(nw_snapshot_detail_collection_name(snapshot, 0)).as_deref(),
+            Some("Default collection")
+        );
+        assert!(nw_snapshot_detail_collection_name(snapshot, 1).is_null());
+        assert_eq!(
+            string(nw_snapshot_detail_organization(snapshot)).as_deref(),
+            Some("Acme")
+        );
+    });
+    // What is made is the user's own, and in no collection: the list shows everything.
+    unsafe { nw_app_new_item(app, NwItemKind::Login as u32) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::All);
+    });
+    unsafe { nw_app_cancel_edit(app) };
+    // A collection that is not there is everything.
+    let missing = c("00000000-0000-0000-0000-000000000000");
+    unsafe { nw_app_set_scope_collection(app, missing.as_ptr()) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::All);
+    });
+
+    // MARK: the passwords an item had before
+
+    shell.select("GitHub");
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_detail_collection_count(snapshot), 0);
+        assert_eq!(nw_snapshot_detail_past_password_count(snapshot), 0);
+        assert!(!nw_snapshot_detail_needs_password(snapshot));
+    });
+    let id = shell.read(|snapshot| unsafe { c(&string(nw_snapshot_detail_id(snapshot)).unwrap()) });
+    for new in ["hunter3", "hunter4"] {
+        let new = c(new);
+        unsafe {
+            nw_app_edit_selected(app);
+            nw_app_draft_set_value(app, 1, new.as_ptr());
+            nw_app_save(app);
+        }
+        assert_eq!(shell.settled("the password changed"), NwProblem::None);
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_detail_past_password_count(snapshot), 2);
+        assert!(nw_snapshot_detail_past_password_date(snapshot, 0) > 1_700_000_000);
+        assert_eq!(nw_snapshot_detail_past_password_date(snapshot, 2), -1);
+    });
+    let past = |index: usize| {
+        let value = unsafe { nw_app_past_password(app, id.as_ptr(), index) };
+        let text = string(value);
+        unsafe { nw_string_free(value) };
+        text
+    };
+    // Newest first.
+    assert_eq!(past(0).as_deref(), Some("hunter3"));
+    assert_eq!(past(1).as_deref(), Some("hunter2"));
+    assert_eq!(past(2), None);
+
+    // MARK: custom fields of every kind
+
+    unsafe {
+        nw_app_edit_selected(app);
+        nw_app_draft_add_field(app, NwFieldRole::CustomBoolean as u32);
+        nw_app_draft_add_field(app, NwFieldRole::CustomLinked as u32);
+    }
+    let checkbox = shell.last_field(NwFieldRole::CustomBoolean);
+    let link = shell.last_field(NwFieldRole::CustomLinked);
+    assert_eq!(link, checkbox + 1, "each goes after the fields there are");
+    shell.draft(|draft| unsafe {
+        assert!(nw_draft_can_add(draft, NwFieldRole::CustomBoolean as u32));
+        assert!(nw_draft_can_add(draft, NwFieldRole::CustomLinked as u32));
+        assert_eq!(
+            string(nw_draft_field_value(draft, checkbox)).as_deref(),
+            Some("false")
+        );
+        assert_eq!(nw_draft_field_choice_count(draft, checkbox), 2);
+        // What a login has for a field to stand for: its username and its password.
+        assert_eq!(nw_draft_field_choice_count(draft, link), 2);
+        assert_eq!(
+            string(nw_draft_field_choice(draft, link, 1)).as_deref(),
+            Some("101")
+        );
+        assert!(nw_draft_field_can_remove(draft, checkbox));
+        assert!(nw_draft_field_can_remove(draft, link));
+    });
+    let (agreed, yes, user, stands_for) = (c("Agreed"), c("true"), c("User"), c("100"));
+    unsafe {
+        nw_app_draft_set_label(app, checkbox, agreed.as_ptr());
+        nw_app_draft_set_value(app, checkbox, yes.as_ptr());
+        nw_app_draft_set_label(app, link, user.as_ptr());
+    }
+    // A link that stands for nothing yet keeps the item from being saved.
+    shell.read(|snapshot| unsafe { assert!(!nw_snapshot_draft_can_save(snapshot)) });
+    unsafe {
+        nw_app_draft_set_value(app, link, stands_for.as_ptr());
+        nw_app_save(app);
+    }
+    assert_eq!(shell.settled("the fields saved"), NwProblem::None);
+    let roles = detail_roles(&shell);
+    let checkbox = roles
+        .iter()
+        .position(|&role| role == NwFieldRole::CustomBoolean)
+        .expect("the checkbox");
+    shell.read(|snapshot| unsafe {
+        assert_eq!(
+            string(nw_snapshot_detail_field_label(snapshot, checkbox)).as_deref(),
+            Some("Agreed")
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_field_value(snapshot, checkbox)).as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            nw_snapshot_detail_field_role(snapshot, checkbox + 1),
+            NwFieldRole::CustomLinked
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_field_value(snapshot, checkbox + 1)).as_deref(),
+            Some("100")
+        );
+        // The two that were there are still there.
+        assert_eq!(
+            string(nw_snapshot_detail_field_label(snapshot, checkbox - 2)).as_deref(),
+            Some("Plan")
+        );
+    });
+
+    // MARK: an item that asks for the master password again
+
+    unsafe {
+        nw_app_edit_selected(app);
+        nw_app_draft_set_reprompt(app, true);
+    }
+    shell.draft(|draft| unsafe { assert!(nw_draft_reprompt(draft)) });
+    unsafe { nw_app_save(app) };
+    assert_eq!(shell.settled("the item protected"), NwProblem::None);
+    let reveal = |field: usize| {
+        let value = unsafe { nw_app_reveal(app, id.as_ptr(), field) };
+        let text = string(value);
+        unsafe { nw_string_free(value) };
+        text
+    };
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_detail_needs_password(snapshot));
+        // What is not concealed is in the snapshot as ever.
+        assert_eq!(
+            string(nw_snapshot_detail_field_value(snapshot, 0)).as_deref(),
+            Some("octocat")
+        );
+    });
+    // Until it has been given, nothing concealed comes out, and the item is not edited.
+    assert_eq!(reveal(1), None);
+    assert_eq!(past(0), None);
+    unsafe {
+        assert!(nw_app_totp(app, id.as_ptr(), ptr::null_mut()).is_null());
+        nw_app_edit_selected(app);
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
+    });
+    let wrong = c("not the password");
+    unsafe { nw_app_confirm_password(app, wrong.as_ptr()) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_activity(snapshot), NwActivity::Verifying);
+    });
+    assert_eq!(
+        shell.settled("the wrong password refused"),
+        NwProblem::WrongPassword
+    );
+    shell.read(|snapshot| unsafe { assert!(nw_snapshot_detail_needs_password(snapshot)) });
+    assert_eq!(reveal(1), None);
+
+    unsafe { nw_app_confirm_password(app, password.as_ptr()) };
+    assert_eq!(shell.settled("the password accepted"), NwProblem::None);
+    shell.read(|snapshot| unsafe {
+        assert!(!nw_snapshot_detail_needs_password(snapshot));
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Unlocked);
+    });
+    assert_eq!(reveal(1).as_deref(), Some("hunter4"));
+    assert_eq!(past(0).as_deref(), Some("hunter3"));
+    unsafe {
+        let code = nw_app_totp(app, id.as_ptr(), ptr::null_mut());
+        assert!(!code.is_null());
+        nw_string_free(code);
+    }
+    // It was given for this item while it was being looked at: look away and back, and it
+    // is asked for again.
+    shell.select("Shared login");
+    shell.select("GitHub");
+    shell.read(|snapshot| unsafe { assert!(nw_snapshot_detail_needs_password(snapshot)) });
+    assert_eq!(reveal(1), None);
+
+    // Given again, the item can be edited, and told not to ask any more.
+    unsafe { nw_app_confirm_password(app, password.as_ptr()) };
+    assert_eq!(shell.settled("the password accepted"), NwProblem::None);
+    unsafe {
+        nw_app_edit_selected(app);
+        nw_app_draft_set_reprompt(app, false);
+        nw_app_save(app);
+    }
+    assert_eq!(shell.settled("the item unprotected"), NwProblem::None);
+    shell.select("Shared login");
+    shell.select("GitHub");
+    shell.read(|snapshot| unsafe { assert!(!nw_snapshot_detail_needs_password(snapshot)) });
+    assert_eq!(reveal(1).as_deref(), Some("hunter4"));
+
+    let nothing: *const NwApp = ptr::null();
+    unsafe {
+        nw_app_confirm_password(nothing, password.as_ptr());
+        nw_app_confirm_password(app, ptr::null());
+        nw_app_set_scope_collection(nothing, missing.as_ptr());
+        nw_app_draft_set_reprompt(nothing, true);
+        assert!(nw_app_past_password(nothing, id.as_ptr(), 0).is_null());
+        let none: *const NwSnapshot = ptr::null();
+        assert!(!nw_snapshot_detail_needs_password(none));
+        assert_eq!(nw_snapshot_detail_collection_count(none), 0);
+        assert_eq!(nw_snapshot_detail_past_password_count(none), 0);
+        assert!(nw_snapshot_place_name(none, 0).is_null());
+        assert!(!nw_draft_reprompt(ptr::null()));
+    }
+}

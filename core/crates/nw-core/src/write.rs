@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     crypto::ItemCrypto,
     error::{Error, Result},
-    model::{ItemKind, UriMatch},
+    model::{FieldKind, ItemKind, UriMatch},
 };
 
 /// How many old passwords an item remembers. This is the limit Bitwarden's clients keep to.
@@ -42,15 +42,65 @@ const NOT_PART_OF_AN_UPDATE: &[&str] = &[
 ];
 
 /// A custom field to add to an item or to change on it.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldInput {
     /// The field's label. An existing field with exactly this label is the one that changes.
     pub name: String,
-    /// The field's new value.
+    /// The field's new value. For a checkbox, `true` or `false`.
     pub value: String,
     /// Whether the value should be concealed. `None` keeps an existing field as it is and makes
     /// a new one plain text.
     pub hidden: Option<bool>,
+    /// What kind of field it is to be, where `hidden` does not say enough: a checkbox, or a
+    /// field that stands for one of the item's own. `None` leaves it to `hidden`.
+    #[serde(default)]
+    pub kind: Option<FieldKind>,
+    /// For a field that stands for one of the item's own, the number the protocol knows
+    /// that one by.
+    #[serde(default)]
+    pub linked_id: Option<u32>,
+}
+
+impl FieldInput {
+    /// The kind's number in the protocol, if this says what kind the field is to be.
+    fn wire_kind(&self) -> Option<u8> {
+        match (self.kind, self.hidden) {
+            (Some(FieldKind::Text), _) => Some(0),
+            (Some(FieldKind::Hidden), _) => Some(1),
+            (Some(FieldKind::Boolean), _) => Some(2),
+            (Some(FieldKind::Linked), _) => Some(3),
+            (None, Some(hidden)) => Some(u8::from(hidden)),
+            (None, None) => None,
+        }
+    }
+
+    /// Puts what this says into a field as the protocol stores one. A field that stands for
+    /// another has no value of its own.
+    fn write_into(&self, stored: &mut Map<String, Value>, crypto: &ItemCrypto<'_>) -> Result<()> {
+        let kind = self.wire_kind();
+        if let Some(kind) = kind {
+            stored.insert("type".into(), json!(kind));
+        }
+        let is_linked = stored.get("type").and_then(Value::as_u64) == Some(3);
+        if is_linked {
+            stored.insert("value".into(), Value::Null);
+            if kind.is_some() {
+                stored.insert("linkedId".into(), json!(self.linked_id));
+            }
+            return Ok(());
+        }
+        // A value that has not changed is sent back as it came.
+        let current = stored.get("value").and_then(Value::as_str);
+        if crypto.optional(current)?.unwrap_or_default() != self.value
+            || !stored.contains_key("value")
+        {
+            stored.insert("value".into(), json!(crypto.encrypt(&self.value)?));
+        }
+        if kind.is_some() {
+            stored.insert("linkedId".into(), Value::Null);
+        }
+        Ok(())
+    }
 }
 
 /// One of a login's addresses, and how it is matched.
@@ -207,6 +257,10 @@ pub struct NewItem {
     pub password: Option<String>,
     /// A login's authenticator key: a base32 secret or an `otpauth://` URI.
     pub totp: Option<String>,
+    /// Whether the item is to ask for the master password again before its secrets are
+    /// shown.
+    #[serde(default)]
+    pub reprompt: bool,
     /// The addresses a login is for.
     pub uris: Vec<UriInput>,
     /// What a card or an identity is made of. Each has to be one the kind has.
@@ -228,6 +282,7 @@ impl NewItem {
             username: None,
             password: None,
             totp: None,
+            reprompt: false,
             uris: Vec::new(),
             properties: Vec::new(),
             ssh_key: None,
@@ -303,12 +358,14 @@ pub enum Change {
     /// Make the login's addresses exactly these, in this order, each matched as it says. An
     /// address that is already there keeps whatever else is stored with it.
     Uris(Vec<UriInput>),
-    /// Make the item's custom fields that hold text, concealed or not, exactly these, in this
-    /// order. A field whose label is already there is that field with a new value, and the
-    /// rest of what is stored with it is kept. Custom fields of the other kinds, the
-    /// checkboxes and the links to an item's own fields, are left as they are and where they
-    /// are.
+    /// Make the item's custom fields exactly these, in this order. A field whose label is
+    /// already there is that field with a new value, and the rest of what is stored with it
+    /// is kept. A custom field of a kind this client does not know is left as it is and
+    /// where it is.
     Fields(Vec<FieldInput>),
+    /// Say whether the item asks for the master password again before its secrets are
+    /// shown.
+    Reprompt(bool),
     /// Set or clear one of the texts a card or an identity is made of.
     Set(Property, Option<String>),
     /// Replace the key of an SSH key item.
@@ -337,7 +394,7 @@ pub(crate) fn new_item(
         "name": crypto.encrypt(usable_name(&new.name)?)?,
         "notes": optional(new.notes.as_deref(), crypto)?,
         "favorite": new.favorite,
-        "reprompt": 0,
+        "reprompt": u8::from(new.reprompt),
         "folderId": folder_id,
         "organizationId": null,
         "key": null,
@@ -457,6 +514,9 @@ fn apply(
         Change::Favorite(favorite) => {
             object.insert("favorite".into(), json!(favorite));
         }
+        Change::Reprompt(reprompt) => {
+            object.insert("reprompt".into(), json!(u8::from(*reprompt)));
+        }
         Change::Folder(folder) => {
             let id = match folder {
                 Some(name) => json!(folder_id(name)?),
@@ -505,10 +565,7 @@ fn apply(
             match position(fields, "name", &field.name, crypto)? {
                 Some(index) => {
                     let existing = fields[index].as_object_mut().ok_or_else(unexpected_shape)?;
-                    existing.insert("value".into(), json!(crypto.encrypt(&field.value)?));
-                    if let Some(hidden) = field.hidden {
-                        existing.insert("type".into(), json!(u8::from(hidden)));
-                    }
+                    field.write_into(existing, crypto)?;
                 }
                 None => fields.push(field_entry(field, crypto)?),
             }
@@ -551,7 +608,7 @@ fn apply(
             // The fields this change is about, each to be used once.
             let mut reusable: Vec<Option<Value>> = existing
                 .iter()
-                .filter(|entry| holds_text(entry))
+                .filter(|entry| is_of_a_known_kind(entry))
                 .cloned()
                 .map(Some)
                 .collect();
@@ -571,14 +628,7 @@ fn apply(
                 built.push(match found {
                     Some(mut entry) => {
                         let stored = entry.as_object_mut().ok_or_else(unexpected_shape)?;
-                        // A value that has not changed is sent back as it came.
-                        let value = stored.get("value").and_then(Value::as_str);
-                        if crypto.optional(value)?.unwrap_or_default() != field.value {
-                            stored.insert("value".into(), json!(crypto.encrypt(&field.value)?));
-                        }
-                        if let Some(hidden) = field.hidden {
-                            stored.insert("type".into(), json!(u8::from(hidden)));
-                        }
+                        field.write_into(stored, crypto)?;
                         entry
                     }
                     None => field_entry(field, crypto)?,
@@ -589,7 +639,7 @@ fn apply(
             let mut built = built.into_iter();
             let mut replaced = Vec::with_capacity(existing.len());
             for entry in existing {
-                if !holds_text(&entry) {
+                if !is_of_a_known_kind(&entry) {
                     replaced.push(entry);
                 } else if let Some(next) = built.next() {
                     replaced.push(next);
@@ -602,10 +652,10 @@ fn apply(
     Ok(())
 }
 
-/// Whether a custom field is one that holds text, shown or concealed, as opposed to a
-/// checkbox or a link to one of the item's own fields.
-fn holds_text(field: &Value) -> bool {
-    matches!(field.get("type").and_then(Value::as_u64), Some(0 | 1))
+/// Whether a custom field is of a kind this client knows: text, shown or concealed, a
+/// checkbox, or a link to one of the item's own fields.
+fn is_of_a_known_kind(field: &Value) -> bool {
+    matches!(field.get("type").and_then(Value::as_u64), Some(0..=3))
 }
 
 /// Replaces the password the way Bitwarden's clients do: the old one moves to the front of the
@@ -745,12 +795,12 @@ fn field_entry(field: &FieldInput, crypto: &ItemCrypto<'_>) -> Result<Value> {
     if field.name.is_empty() {
         return Err(Error::InvalidInput("a field needs a name".into()));
     }
-    Ok(json!({
-        "type": u8::from(field.hidden.unwrap_or(false)),
-        "name": crypto.encrypt(&field.name)?,
-        "value": crypto.encrypt(&field.value)?,
-        "linkedId": null,
-    }))
+    let mut entry = Map::new();
+    entry.insert("type".into(), json!(field.wire_kind().unwrap_or(0)));
+    entry.insert("name".into(), json!(crypto.encrypt(&field.name)?));
+    entry.insert("linkedId".into(), json!(field.linked_id));
+    field.write_into(&mut entry, crypto)?;
+    Ok(Value::Object(entry))
 }
 
 /// Encrypts a value, or gives `null` for a missing or empty one.

@@ -45,7 +45,8 @@ use std::{
 use nw_agent::{Client, ServeError, protocol::Request};
 use nw_core::{
     Activity, App, Challenge, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind, Paths, Scope,
-    Screen, SendKind, ServerUrls, TwoFactorProvider, UriMatch, View, keep_house,
+    Screen, SendKind, ServerUrls, Setting, TwoFactorProvider, UriMatch, View, keep_house,
+    linked_role,
 };
 
 #[cfg(test)]
@@ -72,10 +73,19 @@ pub struct NwSnapshot {
     search: CString,
     /// The folder the list shows, when it shows one.
     scope_folder: Option<CString>,
-    /// For each place, the folder it is, if it is one.
-    places: Vec<Option<CString>>,
+    /// The collection the list shows, when it shows one, by its id.
+    scope_collection: Option<CString>,
+    places: Vec<PlaceText>,
     items: Vec<RowText>,
     detail: Option<DetailText>,
+}
+
+struct PlaceText {
+    /// The folder the place is, if it is one.
+    folder: Option<CString>,
+    /// The id of the collection the place is, if it is one, and the collection's name.
+    collection: Option<CString>,
+    name: Option<CString>,
 }
 
 struct RowText {
@@ -95,6 +105,8 @@ struct DetailText {
     fields: Vec<(CString, Option<CString>)>,
     /// The names of the attached files.
     attachments: Vec<CString>,
+    /// The names of the collections the item is in.
+    collections: Vec<CString>,
 }
 
 /// A copy of the item being edited, secrets included. See the accessors named `nw_draft_*`.
@@ -164,6 +176,25 @@ pub enum NwActivity {
     Saving = 4,
     /// A file is being fetched from the server and written to disk.
     Downloading = 5,
+    /// The master password is being checked, for an item that asks for it again.
+    Verifying = 6,
+}
+
+/// Something about how the app behaves that the user decides. Each is a number: of seconds,
+/// where zero means never, or for a yes or a no, one or zero.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwSetting {
+    /// How long the vault stays open without being used, in seconds. Zero: until locked.
+    LockTimeout = 0,
+    /// How old the copy of the vault may be before it is fetched again, in seconds. Zero:
+    /// only when asked.
+    SyncInterval = 1,
+    /// How long a copied secret stays on the clipboard, in seconds. Zero: until something
+    /// else is copied.
+    ClearClipboard = 2,
+    /// Whether the icons of websites are fetched and shown: one or zero.
+    WebsiteIcons = 3,
 }
 
 /// Which of the vault's items the list shows.
@@ -185,6 +216,9 @@ pub enum NwScope {
     /// The account's Sends: what has been shared by a link. They are listed, shown and
     /// edited through the same functions as items, and say what they are by their kind.
     Sends = 6,
+    /// The items in one of an organisation's collections. Which collection is said next to
+    /// it, by its id.
+    Collection = 7,
 }
 
 /// What the editor is open on.
@@ -364,6 +398,10 @@ pub enum NwFieldRole {
     SendHideEmail = 42,
     /// Whether a Send has been switched off: `true` or `false`.
     SendDisabled = 43,
+    /// A field the user defined that stands for one of the item's own, such as its
+    /// username. Its value is the number the protocol knows that field by, which
+    /// `nw_linked_field_role` turns into the field.
+    CustomLinked = 44,
 }
 
 /// How one of a login's addresses is compared with the address of a page. Nothing here fills
@@ -758,6 +796,146 @@ pub unsafe extern "C" fn nw_app_set_scope_folder(app: *const NwApp, folder: *con
     });
 }
 
+/// Makes the list show the items in the collection with this id, which is what
+/// `nw_snapshot_place_collection` gives. If there is no such collection the list goes back
+/// to showing everything.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `collection` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_scope_collection(app: *const NwApp, collection: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `collection` is null or NUL-terminated.
+        if let Some(collection) = unsafe { str_from(collection) } {
+            app.set_scope(Scope::Collection(collection.to_owned()));
+        }
+    });
+}
+
+/// What a setting is. `setting` is an `NwSetting` value; anything else gives zero.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_setting(app: *const NwApp, setting: u32) -> u64 {
+    guard(0, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let app = unsafe { app_of(app) };
+        app.zip(setting_of(setting))
+            .map_or(0, |(app, setting)| app.setting(setting).0)
+    })
+}
+
+/// How many values a shell offers for a setting: the usual ones, in the order to offer
+/// them, and whatever it is set to if that is none of them.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_setting_choice_count(app: *const NwApp, setting: u32) -> usize {
+    guard(0, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let app = unsafe { app_of(app) };
+        app.zip(setting_of(setting))
+            .map_or(0, |(app, setting)| app.setting(setting).1.len())
+    })
+}
+
+/// One of the values a shell offers for a setting. Zero if out of range, which is also a
+/// value: ask `nw_app_setting_choice_count` first.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_setting_choice(
+    app: *const NwApp,
+    setting: u32,
+    index: usize,
+) -> u64 {
+    guard(0, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let app = unsafe { app_of(app) };
+        app.zip(setting_of(setting))
+            .and_then(|(app, setting)| app.setting(setting).1.get(index).copied())
+            .unwrap_or(0)
+    })
+}
+
+/// Changes a setting, at once and for good: it is written to `settings.json`, and
+/// `nw_snapshot_settings_revision` goes up. `setting` is an `NwSetting` value; anything else
+/// is ignored. If it cannot be written, that is a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_setting(app: *const NwApp, setting: u32, value: u64) {
+    with_app(app, |app| {
+        if let Some(setting) = setting_of(setting) {
+            app.set_setting(setting, value);
+        }
+    });
+}
+
+/// Checks the master password for the selected item, when `nw_snapshot_detail_needs_password`
+/// says the item asks for it again. The activity is `NW_ACTIVITY_VERIFYING` while it is
+/// checked, which takes as long as unlocking. Right, the item no longer needs it, until
+/// another is selected or the vault is locked. Wrong, that is the problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `password` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_confirm_password(app: *const NwApp, password: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `password` is null or NUL-terminated.
+        if let Some(password) = unsafe { str_from(password) } {
+            app.confirm_password(password);
+        }
+    });
+}
+
+/// Returns one of the passwords an item had before, by its position among them. Null if
+/// there is no such item or password, the vault is locked, or the item still needs the
+/// master password. The caller frees the result with `nw_string_free`, promptly.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `item_id` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_past_password(
+    app: *const NwApp,
+    item_id: *const c_char,
+    index: usize,
+) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller's promises, as stated above.
+        let (Some(app), Some(item_id)) = (unsafe { app_of(app) }, unsafe { str_from(item_id) })
+        else {
+            return ptr::null_mut();
+        };
+        match app.past_password(item_id, index) {
+            Ok(password) => text(&password).into_raw(),
+            Err(_) => ptr::null_mut(),
+        }
+    })
+}
+
+/// Which of an item's own fields a custom field stands for, when its role is
+/// `NW_FIELD_ROLE_CUSTOM_LINKED`: its value, and each of its choices where it is edited, is
+/// a number, and this is the field with that number. `NW_FIELD_ROLE_CUSTOM` for a number
+/// this library has no field for.
+#[unsafe(no_mangle)]
+pub extern "C" fn nw_linked_field_role(linked_id: u32) -> NwFieldRole {
+    guard(NwFieldRole::Custom, || {
+        linked_role(linked_id).map_or(NwFieldRole::Custom, field_role)
+    })
+}
+
 /// Makes a folder with this name. A name that another folder has is refused, with a problem.
 ///
 /// # Safety
@@ -1082,6 +1260,17 @@ pub unsafe extern "C" fn nw_app_remove_send_password(app: *const NwApp) {
     with_app(app, |app| app.remove_send_password());
 }
 
+/// Says whether the item being edited is to ask for the master password again before its
+/// secrets are shown.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_draft_set_reprompt(app: *const NwApp, reprompt: bool) {
+    with_app(app, |app| app.set_draft_reprompt(reprompt));
+}
+
 /// Says how an address of the login being edited is matched. `matching` is an `NwUriMatch`
 /// value; anything else is ignored, and so is a field that is not an address.
 ///
@@ -1288,6 +1477,18 @@ pub unsafe extern "C" fn nw_draft_folder(draft: *const NwDraft) -> *const c_char
 pub unsafe extern "C" fn nw_draft_favorite(draft: *const NwDraft) -> bool {
     // SAFETY: the caller promises `draft` is null or valid.
     unsafe { read_draft(draft, false, |draft| draft.draft.favorite) }
+}
+
+/// Whether the item being edited asks for the master password again before its secrets are
+/// shown.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_reprompt(draft: *const NwDraft) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe { read_draft(draft, false, |draft| draft.draft.reprompt) }
 }
 
 /// How many folders there are to choose from.
@@ -1621,10 +1822,15 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
             problem: view.problem.as_ref().map(|problem| text(&problem.message)),
             search: text(&view.search),
             scope_folder: folder_of(&view.scope),
+            scope_collection: collection_of(&view.scope),
             places: view
                 .places
                 .iter()
-                .map(|place| folder_of(&place.scope))
+                .map(|place| PlaceText {
+                    folder: folder_of(&place.scope),
+                    collection: collection_of(&place.scope),
+                    name: collection_of(&place.scope).map(|_| text(&place.name)),
+                })
                 .collect(),
             items: view
                 .items
@@ -1652,6 +1858,7 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                     .iter()
                     .map(|attachment| text(&attachment.file_name))
                     .collect(),
+                collections: detail.collections.iter().map(|name| text(name)).collect(),
             }),
             view,
         };
@@ -1721,6 +1928,7 @@ pub unsafe extern "C" fn nw_snapshot_activity(snapshot: *const NwSnapshot) -> Nw
                 Activity::Syncing => NwActivity::Syncing,
                 Activity::Saving => NwActivity::Saving,
                 Activity::Downloading => NwActivity::Downloading,
+                Activity::Verifying => NwActivity::Verifying,
             }
         })
     }
@@ -2001,7 +2209,197 @@ pub unsafe extern "C" fn nw_snapshot_place_folder(
     // SAFETY: the caller promises `snapshot` is null or valid.
     unsafe {
         read(snapshot, ptr::null(), |snapshot| {
-            snapshot.places.get(index).map_or(ptr::null(), optional)
+            snapshot
+                .places
+                .get(index)
+                .map_or(ptr::null(), |place| optional(&place.folder))
+        })
+    }
+}
+
+/// The id of the collection a place is, if its scope is `NW_SCOPE_COLLECTION`: what
+/// `nw_app_set_scope_collection` takes. Null otherwise.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_place_collection(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .places
+                .get(index)
+                .map_or(ptr::null(), |place| optional(&place.collection))
+        })
+    }
+}
+
+/// The name of the collection a place is. Null for any other place, which a shell names
+/// itself. Two organisations can each have a collection of the same name, which is why one
+/// is chosen by its id. A `/` in a name nests the collection under another, by convention.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_place_name(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .places
+                .get(index)
+                .map_or(ptr::null(), |place| optional(&place.name))
+        })
+    }
+}
+
+/// The id of the collection the list shows, when the scope is `NW_SCOPE_COLLECTION`. Null
+/// otherwise.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_scope_collection(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            optional(&snapshot.scope_collection)
+        })
+    }
+}
+
+/// A number that goes up whenever a setting has been changed with `nw_app_set_setting`. A
+/// shell that keeps a setting to act on, such as how long a secret stays on the clipboard,
+/// reads it again.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_settings_revision(snapshot: *const NwSnapshot) -> u64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, 0, |snapshot| snapshot.view.settings_revision) }
+}
+
+/// Whether the selected item asks for the master password before anything concealed in it
+/// is shown, copied or edited, and has not been given it yet. Until it has,
+/// `nw_app_reveal`, `nw_app_totp` and `nw_app_past_password` return null for it and
+/// `nw_app_edit_selected` is refused. A shell asks the user for the master password and
+/// passes it to `nw_app_confirm_password`.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_needs_password(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.needs_password)
+        })
+    }
+}
+
+/// How many collections the selected item is in.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_collection_count(snapshot: *const NwSnapshot) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, 0, |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .map_or(0, |detail| detail.collections.len())
+        })
+    }
+}
+
+/// The name of one of the collections the selected item is in. Null if out of range.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_collection_name(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.collections.get(index))
+                .map_or(ptr::null(), |name| name.as_ptr())
+        })
+    }
+}
+
+/// How many passwords the selected item had before the one it has now. Each is fetched
+/// with `nw_app_past_password`, newest first.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_past_password_count(
+    snapshot: *const NwSnapshot,
+) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, 0, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .map_or(0, |detail| detail.password_history.len())
+        })
+    }
+}
+
+/// When one of the selected item's earlier passwords was replaced, in seconds since 1970,
+/// or -1 if that was not recorded, or out of range.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_past_password_date(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> i64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, -1, |snapshot| {
+            moment(
+                snapshot
+                    .view
+                    .detail
+                    .as_ref()
+                    .and_then(|detail| detail.password_history.get(index).copied())
+                    .flatten(),
+            )
         })
     }
 }
@@ -2848,6 +3246,7 @@ fn scope_number(scope: &Scope) -> NwScope {
         Scope::Folder(_) => NwScope::Folder,
         Scope::NoFolder => NwScope::NoFolder,
         Scope::Sends => NwScope::Sends,
+        Scope::Collection(_) => NwScope::Collection,
     }
 }
 
@@ -2865,6 +3264,26 @@ fn folder_of(scope: &Scope) -> Option<CString> {
         Scope::Folder(name) => Some(text(name)),
         _ => None,
     }
+}
+
+/// The collection a scope shows, if it shows one, by its id.
+fn collection_of(scope: &Scope) -> Option<CString> {
+    match scope {
+        Scope::Collection(id) => Some(text(id)),
+        _ => None,
+    }
+}
+
+/// The setting a shell named by its number, if there is one with that number.
+fn setting_of(setting: u32) -> Option<Setting> {
+    [
+        (NwSetting::LockTimeout, Setting::LockTimeout),
+        (NwSetting::SyncInterval, Setting::SyncInterval),
+        (NwSetting::ClearClipboard, Setting::ClearClipboard),
+        (NwSetting::WebsiteIcons, Setting::WebsiteIcons),
+    ]
+    .into_iter()
+    .find_map(|(number, named)| (number as u32 == setting).then_some(named))
 }
 
 /// The kind of item a shell named by its number, if it is one this client makes.
@@ -2916,6 +3335,8 @@ fn addable_role(role: u32) -> Option<FieldRole> {
     [
         (NwFieldRole::Uri, FieldRole::Uri),
         (NwFieldRole::Custom, FieldRole::Custom),
+        (NwFieldRole::CustomBoolean, FieldRole::CustomBoolean),
+        (NwFieldRole::CustomLinked, FieldRole::CustomLinked),
     ]
     .into_iter()
     .find_map(|(number, role_named)| (number as u32 == role).then_some(role_named))
@@ -3060,5 +3481,6 @@ fn field_role(role: FieldRole) -> NwFieldRole {
         FieldRole::SendPassword => NwFieldRole::SendPassword,
         FieldRole::SendHideEmail => NwFieldRole::SendHideEmail,
         FieldRole::SendDisabled => NwFieldRole::SendDisabled,
+        FieldRole::CustomLinked => NwFieldRole::CustomLinked,
     }
 }

@@ -49,7 +49,7 @@ pub(crate) struct VaultCache {
 }
 
 /// Settings a user can change by editing `settings.json`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Lock the vault after this many seconds without use. Zero means never.
@@ -178,6 +178,22 @@ pub(crate) fn save_vault(paths: &Paths, vault: &VaultCache) -> Result<()> {
 
 pub(crate) fn load_settings(paths: &Paths) -> Result<Settings> {
     Ok(read_json(&paths.settings_file())?.unwrap_or_default())
+}
+
+/// Writes the settings. Whatever else is in the file, such as a setting of a newer version
+/// of this program, stays as it is.
+pub(crate) fn save_settings(paths: &Paths, settings: &Settings) -> Result<()> {
+    let file = paths.settings_file();
+    let mut kept: serde_json::Map<String, serde_json::Value> =
+        read_json(&file).ok().flatten().unwrap_or_default();
+    let ours = serde_json::to_value(settings)
+        .map_err(|error| Error::Storage(format!("cannot encode the settings: {error}")))?;
+    if let serde_json::Value::Object(ours) = ours {
+        kept.extend(ours);
+    }
+    let bytes = serde_json::to_vec_pretty(&kept)
+        .map_err(|error| Error::Storage(format!("cannot encode the settings: {error}")))?;
+    write_private(paths, &file, &bytes)
 }
 
 /// Removes everything that belongs to the logged-in account.

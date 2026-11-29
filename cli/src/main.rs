@@ -1025,6 +1025,7 @@ fn field_inputs(plain: &[String], hidden: &[String]) -> Result<Vec<FieldInput>, 
             name: name.to_owned(),
             value: value.to_owned(),
             hidden: Some(hidden),
+            ..FieldInput::default()
         })
     };
     plain

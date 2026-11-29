@@ -27,6 +27,8 @@ pub(crate) struct SyncData {
     /// Kept as raw JSON so that one item this client cannot parse does not hide all the others.
     #[serde(default, deserialize_with = "null_as_default")]
     pub ciphers: Vec<serde_json::Value>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub collections: Vec<Collection>,
     /// The account's Sends, as raw JSON for the same reason. See the `send` module.
     #[serde(default, deserialize_with = "null_as_default")]
     pub sends: Vec<serde_json::Value>,
@@ -57,6 +59,16 @@ pub(crate) struct Folder {
     pub name: Option<String>,
 }
 
+/// A collection: what an organisation sorts its items into. Its name is encrypted with the
+/// organisation's key.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Collection {
+    pub id: String,
+    pub organization_id: Option<String>,
+    pub name: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Cipher {
@@ -70,6 +82,13 @@ pub(crate) struct Cipher {
     pub key: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub favorite: bool,
+    /// Not zero if the item asks for the master password again before its secrets are
+    /// shown.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub reprompt: u32,
+    /// The collections the item is in, for an item that an organisation owns.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub collection_ids: Vec<String>,
     pub deleted_date: Option<String>,
     pub creation_date: Option<String>,
     pub revision_date: Option<String>,
@@ -111,6 +130,18 @@ pub(crate) struct Contents {
     pub ssh_key: Option<SshKey>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub fields: Vec<Field>,
+    /// The passwords the item had before, newest first.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub password_history: Vec<PastPassword>,
+}
+
+/// A password an item had before.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PastPassword {
+    pub password: Option<String>,
+    /// When it was replaced.
+    pub last_used_date: Option<String>,
 }
 
 /// The envelope a newer-format item keeps in its `data` field.
@@ -132,6 +163,8 @@ struct BlobV1 {
     type_data: serde_json::Map<String, serde_json::Value>,
     #[serde(default, deserialize_with = "null_as_default")]
     fields: Vec<Field>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    password_history: Vec<PastPassword>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -204,6 +237,10 @@ pub(crate) struct Field {
     pub value: Option<String>,
     #[serde(rename = "type", default, deserialize_with = "null_as_default")]
     pub kind: u32,
+    /// For a field that stands for one of the item's own, which one. Kept as whatever was
+    /// sent, and read as a number where it is one.
+    #[serde(default)]
+    pub linked_id: Option<serde_json::Value>,
 }
 
 /// Treats an explicit JSON `null` the same as a missing field.
@@ -346,6 +383,9 @@ pub struct ItemSummary {
     pub favorite: bool,
     /// Whether the item is in the trash.
     pub trashed: bool,
+    /// The ids of the collections the item is in.
+    #[serde(default)]
+    pub collection_ids: Vec<String>,
 }
 
 /// A fully decrypted item. It holds secrets, so it deliberately has no `Debug` implementation.
@@ -387,6 +427,36 @@ pub struct Item {
     /// When the item was last changed, in seconds since the epoch, if the server said.
     #[serde(default)]
     pub revised: Option<u64>,
+    /// Whether the item asks for the master password again before its secrets are shown.
+    /// The command line does not ask: see the README.
+    #[serde(default)]
+    pub reprompt: bool,
+    /// The passwords the item had before, newest first.
+    #[serde(default)]
+    pub password_history: Vec<PastPasswordView>,
+    /// The names of the collections the item is in.
+    #[serde(default)]
+    pub collections: Vec<String>,
+}
+
+/// A password an item had before.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PastPasswordView {
+    /// The password.
+    pub password: String,
+    /// When it was replaced, in seconds since the epoch, if that was recorded.
+    pub last_used: Option<u64>,
+}
+
+/// A collection of an organisation, as a shell lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectionView {
+    /// The collection's id on the server.
+    pub id: String,
+    /// The collection's name. A `/` in it nests it under another, by convention.
+    pub name: String,
+    /// The name of the organisation it belongs to.
+    pub organization: Option<String>,
 }
 
 /// A file attached to an item.
@@ -471,6 +541,10 @@ pub struct FieldView {
     /// How the field is meant to be shown.
     #[serde(rename = "type")]
     pub kind: FieldKind,
+    /// For a field that stands for one of the item's own, the number the protocol knows
+    /// that one by.
+    #[serde(default)]
+    pub linked_id: Option<u32>,
 }
 
 /// How a custom field is meant to be shown.
@@ -564,6 +638,8 @@ pub struct TwoFactorAnswer {
 pub(crate) struct Directory {
     pub folders: HashMap<String, String>,
     pub organizations: HashMap<String, String>,
+    /// The collections by id.
+    pub collections: HashMap<String, CollectionView>,
 }
 
 impl Directory {
@@ -601,6 +677,26 @@ impl Directory {
                     .insert(organization.id.clone(), name.clone());
             }
         }
+        // A collection's name is under its organisation's key. One that does not decrypt
+        // is left out, which costs its items a place to be found in and nothing else.
+        for collection in &data.collections {
+            let organization = collection.organization_id.as_deref();
+            let name = organization
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .and_then(|id| keys.for_item(Some(id), None).ok())
+                .and_then(|crypto| crypto.optional(collection.name.as_deref()).ok().flatten());
+            if let Some(name) = name {
+                directory.collections.insert(
+                    collection.id.clone(),
+                    CollectionView {
+                        id: collection.id.clone(),
+                        name,
+                        organization: organization
+                            .and_then(|id| directory.organizations.get(id).cloned()),
+                    },
+                );
+            }
+        }
         directory
     }
 }
@@ -633,6 +729,13 @@ impl Cipher {
             uris: Vec::new(),
             favorite: self.favorite,
             trashed: self.deleted_date.is_some(),
+            // Only the collections that could be read: the others are nowhere to be found.
+            collection_ids: self
+                .collection_ids
+                .iter()
+                .filter(|id| directory.collections.contains_key(*id))
+                .cloned()
+                .collect(),
         }
     }
 
@@ -683,6 +786,7 @@ impl Cipher {
             name: blob.name,
             notes: blob.notes,
             fields: blob.fields,
+            password_history: blob.password_history,
             ..Contents::default()
         };
         let kind = blob
@@ -813,8 +917,29 @@ impl Cipher {
                     3 => FieldKind::Linked,
                     _ => FieldKind::Text,
                 },
+                linked_id: field
+                    .linked_id
+                    .as_ref()
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|id| u32::try_from(id).ok()),
             });
         }
+        // A past password that does not decrypt is left out: it must not hide the item.
+        let mut password_history = Vec::with_capacity(contents.password_history.len());
+        for past in &contents.password_history {
+            if let Ok(Some(password)) = d.optional(past.password.as_deref()) {
+                password_history.push(PastPasswordView {
+                    password,
+                    last_used: past.last_used_date.as_deref().and_then(unix_seconds),
+                });
+            }
+        }
+        let collections = summary
+            .collection_ids
+            .iter()
+            .filter_map(|id| directory.collections.get(id))
+            .map(|collection| collection.name.clone())
+            .collect();
 
         Ok(Item {
             id: summary.id,
@@ -833,6 +958,9 @@ impl Cipher {
             attachments: self.attachment_views(keys)?,
             created: self.creation_date.as_deref().and_then(unix_seconds),
             revised: self.revision_date.as_deref().and_then(unix_seconds),
+            reprompt: self.reprompt != 0,
+            password_history,
+            collections,
         })
     }
 
@@ -1162,6 +1290,7 @@ mod tests {
             uris: Vec::new(),
             favorite: false,
             trashed: false,
+            collection_ids: Vec::new(),
         }
     }
 

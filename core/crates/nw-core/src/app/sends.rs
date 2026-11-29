@@ -123,6 +123,9 @@ pub(super) fn detail_of(send: &SendView) -> Detail {
         created: None,
         revised: send.revision_date,
         send: Some(send.kind),
+        collections: Vec::new(),
+        needs_password: false,
+        password_history: Vec::new(),
     }
 }
 
@@ -199,6 +202,7 @@ fn draft(
         folders: Vec::new(),
         ssh_problem: None,
         send: Some(kind),
+        reprompt: false,
     }
 }
 
