@@ -40,6 +40,18 @@ typedef enum NwItemKind {
    * A kind this client does not know.
    */
   NW_ITEM_KIND_OTHER = 5,
+  /**
+   * Not an item of the vault but a Send, of some text.
+   */
+  NW_ITEM_KIND_TEXT_SEND = 6,
+  /**
+   * A Send of a file.
+   */
+  NW_ITEM_KIND_FILE_SEND = 7,
+  /**
+   * A Send of a kind this client does not know.
+   */
+  NW_ITEM_KIND_OTHER_SEND = 8,
 } NwItemKind;
 
 /**
@@ -90,6 +102,51 @@ typedef enum NwFieldRole {
    * A field the user defined that is a checkbox. Its value is `true` or `false`.
    */
   NW_FIELD_ROLE_CUSTOM_BOOLEAN = 33,
+  /**
+   * The text a Send shares. Concealed if it was shared to be shown only on request;
+   * `nw_app_draft_set_concealed` says which, where it is edited.
+   */
+  NW_FIELD_ROLE_SEND_TEXT = 34,
+  /**
+   * The file a Send shares: its name. While a new Send is edited, the value to set is the
+   * path of the file the user chose.
+   */
+  NW_FIELD_ROLE_SEND_FILE = 35,
+  /**
+   * The link a Send is opened with. Always concealed: `nw_app_reveal` gives the link.
+   */
+  NW_FIELD_ROLE_SEND_LINK = 36,
+  /**
+   * When a Send is deleted: where it is shown, in seconds since 1970. Where it is edited
+   * it is one of a few lengths of time from now, in seconds, and no value means to
+   * leave it as it is.
+   */
+  NW_FIELD_ROLE_SEND_DELETION = 37,
+  /**
+   * When a Send stops working, the same way. Where it is edited, `never` is a choice.
+   */
+  NW_FIELD_ROLE_SEND_EXPIRATION = 38,
+  /**
+   * How many times a Send has been opened.
+   */
+  NW_FIELD_ROLE_SEND_ACCESS_COUNT = 39,
+  /**
+   * How many times a Send can be opened at most.
+   */
+  NW_FIELD_ROLE_SEND_MAX_ACCESS_COUNT = 40,
+  /**
+   * Shown, as `true`, for a Send that needs a password. Edited as the password to give
+   * a Send that has none.
+   */
+  NW_FIELD_ROLE_SEND_PASSWORD = 41,
+  /**
+   * Whether a Send keeps its owner's email address to itself: `true` or `false`.
+   */
+  NW_FIELD_ROLE_SEND_HIDE_EMAIL = 42,
+  /**
+   * Whether a Send has been switched off: `true` or `false`.
+   */
+  NW_FIELD_ROLE_SEND_DISABLED = 43,
 } NwFieldRole;
 
 /**
@@ -330,6 +387,11 @@ typedef enum NwScope {
    * The items that are in no folder.
    */
   NW_SCOPE_NO_FOLDER = 5,
+  /**
+   * The account's Sends: what has been shared by a link. They are listed, shown and
+   * edited through the same functions as items, and say what they are by their kind.
+   */
+  NW_SCOPE_SENDS = 6,
 } NwScope;
 
 /**
@@ -789,6 +851,25 @@ void nw_app_draft_set_label(const struct NwApp *app, size_t field, const char *l
  * `app` must be null or valid.
  */
 void nw_app_draft_set_concealed(const struct NwApp *app, size_t field, bool concealed);
+
+/**
+ * Opens the editor on a Send that does not exist yet. `kind` is `NW_ITEM_KIND_TEXT_SEND`
+ * or `NW_ITEM_KIND_FILE_SEND`; anything else is ignored. The list goes to the Sends.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_new_send(const struct NwApp *app, uint32_t kind);
+
+/**
+ * Takes the password off the selected Send, so that its link alone opens it.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_remove_send_password(const struct NwApp *app);
 
 /**
  * Says how an address of the login being edited is matched. `matching` is an `NwUriMatch`

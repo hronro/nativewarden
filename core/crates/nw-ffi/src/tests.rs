@@ -1378,6 +1378,7 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
             (NwScope::Folder, other, Some("Personal".to_owned()), 0),
             (NwScope::Folder, other, Some("Work".to_owned()), 0),
             (NwScope::NoFolder, other, None, 1),
+            (NwScope::Sends, other, None, 0),
             (NwScope::Trash, other, None, 0),
         ]
     );
@@ -1736,7 +1737,7 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
     }
     assert_eq!(shell.names(), ["A note", "GitHub", "Me", "Server", "Visa"]);
     let now: Vec<usize> = places(&shell).iter().map(|place| place.3).collect();
-    assert_eq!(now, [5, 0, 1, 1, 1, 1, 1, 0, 1, 4, 0]);
+    assert_eq!(now, [5, 0, 1, 1, 1, 1, 1, 0, 1, 4, 0, 0]);
 
     // MARK: folders
 
@@ -1841,5 +1842,281 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
         assert_eq!(nw_draft_field_choice_count(no_draft, 0), 0);
         assert!(nw_draft_field_choice(no_draft, 0, 0).is_null());
         assert!(!nw_draft_field_fixed(no_draft, 0));
+    }
+}
+
+#[test]
+#[ignore = "needs NW_TEST_SERVER"]
+fn a_send_is_made_shown_changed_and_deleted_through_the_c_abi() {
+    let (shell, account) = logged_in_shell();
+    let app = shell.app;
+    let roles = |shell: &Shell| -> Vec<NwFieldRole> {
+        shell.read(|snapshot| unsafe {
+            (0..nw_snapshot_detail_field_count(snapshot))
+                .map(|index| nw_snapshot_detail_field_role(snapshot, index))
+                .collect()
+        })
+    };
+    let position = |shell: &Shell, role: NwFieldRole| {
+        shell
+            .draft_roles()
+            .iter()
+            .position(|&found| found == role)
+            .expect("the draft has a field of that kind")
+    };
+
+    // The Sends are a place of their own, after the folders and before the trash.
+    let listed = places(&shell);
+    assert_eq!(listed[listed.len() - 2].0, NwScope::Sends);
+    assert_eq!(listed[listed.len() - 2].3, 0);
+    unsafe { nw_app_set_scope(app, NwScope::Sends as u32) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::Sends);
+        assert_eq!(nw_snapshot_item_count(snapshot), 0);
+    });
+
+    // MARK: a new Send of some text
+
+    unsafe {
+        // Neither of these is a kind of Send.
+        nw_app_new_send(app, NwItemKind::Login as u32);
+        nw_app_new_send(app, NwItemKind::OtherSend as u32);
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+    });
+    unsafe { nw_app_new_send(app, NwItemKind::TextSend as u32) };
+    assert_eq!(
+        shell.draft_roles(),
+        [
+            NwFieldRole::SendText,
+            NwFieldRole::SendDeletion,
+            NwFieldRole::SendExpiration,
+            NwFieldRole::SendMaxAccessCount,
+            NwFieldRole::SendPassword,
+            NwFieldRole::SendHideEmail,
+            NwFieldRole::SendDisabled,
+            NwFieldRole::Notes,
+        ]
+    );
+    shell.draft(|draft| unsafe {
+        assert_eq!(nw_draft_kind(draft), NwItemKind::TextSend);
+        // A Send has no custom fields and no addresses to add.
+        assert!(!nw_draft_can_add(draft, NwFieldRole::Custom as u32));
+        assert!(!nw_draft_can_add(draft, NwFieldRole::Uri as u32));
+        // It lasts a week unless something else is chosen, and never stops working sooner.
+        assert_eq!(
+            string(nw_draft_field_value(draft, 1)).as_deref(),
+            Some("604800")
+        );
+        assert_eq!(nw_draft_field_choice_count(draft, 1), 7);
+        assert_eq!(
+            string(nw_draft_field_value(draft, 2)).as_deref(),
+            Some("never")
+        );
+        assert_eq!(
+            string(nw_draft_field_choice(draft, 2, 0)).as_deref(),
+            Some("never")
+        );
+        assert_eq!(nw_draft_field_choice_count(draft, 5), 2);
+    });
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewItem);
+        assert!(
+            !nw_snapshot_draft_can_save(snapshot),
+            "it has neither a name nor text"
+        );
+    });
+    let (name, text_, password, most, day) = (
+        c("Wifi"),
+        c("the password is swordfish"),
+        c("open sesame"),
+        c("3"),
+        c("86400"),
+    );
+    unsafe {
+        nw_app_draft_set_name(app, name.as_ptr());
+        nw_app_draft_set_value(app, 0, text_.as_ptr());
+        // Shown only when whoever opens it asks.
+        nw_app_draft_set_concealed(app, 0, true);
+        nw_app_draft_set_value(app, 1, day.as_ptr());
+        nw_app_draft_set_value(app, 3, most.as_ptr());
+        nw_app_draft_set_value(app, 4, password.as_ptr());
+        nw_app_save(app);
+    }
+    assert_eq!(shell.settled("the Send saved"), NwProblem::None);
+    assert_eq!(shell.names(), ["Wifi"]);
+    let id = shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::Sends);
+        assert_eq!(nw_snapshot_item_kind(snapshot, 0), NwItemKind::TextSend);
+        assert_eq!(nw_snapshot_detail_kind(snapshot), NwItemKind::TextSend);
+        assert!(!nw_snapshot_detail_trashed(snapshot));
+        c(&string(nw_snapshot_detail_id(snapshot)).unwrap())
+    });
+    assert_eq!(
+        roles(&shell),
+        [
+            NwFieldRole::SendText,
+            NwFieldRole::SendLink,
+            NwFieldRole::SendDeletion,
+            NwFieldRole::SendAccessCount,
+            NwFieldRole::SendMaxAccessCount,
+            NwFieldRole::SendPassword,
+        ]
+    );
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    shell.read(|snapshot| unsafe {
+        // The text was shared hidden, so it is concealed here too, as the link always is.
+        assert!(nw_snapshot_detail_field_concealed(snapshot, 0));
+        assert!(nw_snapshot_detail_field_value(snapshot, 0).is_null());
+        assert!(nw_snapshot_detail_field_concealed(snapshot, 1));
+        assert!(nw_snapshot_detail_field_value(snapshot, 1).is_null());
+        let deleted_at: i64 = string(nw_snapshot_detail_field_value(snapshot, 2))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            (now + 86_000..now + 86_800).contains(&deleted_at),
+            "{deleted_at}"
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_field_value(snapshot, 3)).as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_field_value(snapshot, 4)).as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_field_value(snapshot, 5)).as_deref(),
+            Some("true")
+        );
+    });
+    let reveal = |field: usize| {
+        let value = unsafe { nw_app_reveal(app, id.as_ptr(), field) };
+        let text = string(value);
+        unsafe { nw_string_free(value) };
+        text
+    };
+    assert_eq!(reveal(0).as_deref(), Some("the password is swordfish"));
+    let link = reveal(1).expect("the link");
+    assert!(
+        link.starts_with(&format!("{}/#/send/", account.server)),
+        "{link}"
+    );
+    assert!(reveal(99).is_none());
+
+    // The link and the password open it for someone who has no account.
+    let received = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        assert!(
+            nw_testkit::receive_send(&account.server, &link, None)
+                .await
+                .is_err(),
+            "it opened without its password"
+        );
+        nw_testkit::receive_send(&account.server, &link, Some("open sesame"))
+            .await
+            .unwrap()
+    });
+    assert_eq!(received.name, "Wifi");
+    assert_eq!(received.text.as_deref(), Some("the password is swordfish"));
+    assert!(received.text_hidden);
+
+    // MARK: changing it
+
+    // A Send is not thrown away or marked: it has no trash and is no favourite.
+    unsafe { nw_app_trash_selected(app) };
+    assert_ne!(shell.settled("the trash refused"), NwProblem::None);
+    unsafe { nw_app_remove_send_password(app) };
+    assert_eq!(shell.settled("the password taken off"), NwProblem::None);
+    assert!(!roles(&shell).contains(&NwFieldRole::SendPassword));
+
+    unsafe { nw_app_edit_selected(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_editing(snapshot), NwEditing::Item);
+        assert!(!nw_snapshot_draft_changed(snapshot));
+    });
+    shell.draft(|draft| unsafe {
+        assert_eq!(string(nw_draft_name(draft)).as_deref(), Some("Wifi"));
+        assert_eq!(
+            string(nw_draft_field_value(draft, 0)).as_deref(),
+            Some("the password is swordfish")
+        );
+        assert!(nw_draft_field_concealed(draft, 0));
+        // Neither date is chosen again, so neither will change.
+        assert_eq!(string(nw_draft_field_value(draft, 1)).as_deref(), Some(""));
+        assert_eq!(string(nw_draft_field_value(draft, 2)).as_deref(), Some(""));
+    });
+    let (renamed, new_text, yes) = (c("Guest wifi"), c("the password is marlin"), c("true"));
+    let disabled = position(&shell, NwFieldRole::SendDisabled);
+    unsafe {
+        nw_app_draft_set_name(app, renamed.as_ptr());
+        nw_app_draft_set_value(app, 0, new_text.as_ptr());
+        nw_app_draft_set_concealed(app, 0, false);
+        nw_app_draft_set_value(app, disabled, yes.as_ptr());
+        nw_app_save(app);
+    }
+    assert_eq!(shell.settled("the Send changed"), NwProblem::None);
+    assert_eq!(shell.names(), ["Guest wifi"]);
+    shell.read(|snapshot| unsafe {
+        // Shown at once now, so it is in the snapshot.
+        assert_eq!(
+            string(nw_snapshot_detail_field_value(snapshot, 0)).as_deref(),
+            Some("the password is marlin")
+        );
+    });
+    assert!(roles(&shell).contains(&NwFieldRole::SendDisabled));
+    // The link is the same one: a Send keeps its secret when it is changed.
+    assert_eq!(reveal(1).as_deref(), Some(link.as_str()));
+
+    // MARK: deleting it
+
+    unsafe { nw_app_delete_selected(app) };
+    assert_eq!(shell.settled("the Send deleted"), NwProblem::None);
+    assert!(shell.names().is_empty());
+    shell.read(|snapshot| unsafe {
+        assert!(!nw_snapshot_has_detail(snapshot));
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::Sends);
+    });
+
+    // MARK: a file, and nothing of this without an app
+
+    unsafe { nw_app_new_send(app, NwItemKind::FileSend as u32) };
+    assert_eq!(shell.draft_roles()[0], NwFieldRole::SendFile);
+    let file = shell.dir.path().join("report.txt");
+    std::fs::write(&file, b"the report").unwrap();
+    let (name, path) = (c("Report"), c(file.to_str().unwrap()));
+    unsafe {
+        nw_app_draft_set_name(app, name.as_ptr());
+        nw_app_draft_set_value(app, 0, path.as_ptr());
+        nw_app_save(app);
+    }
+    assert_eq!(shell.settled("the file shared"), NwProblem::None);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_detail_kind(snapshot), NwItemKind::FileSend);
+        assert_eq!(
+            nw_snapshot_detail_field_role(snapshot, 0),
+            NwFieldRole::SendFile
+        );
+        assert_eq!(
+            string(nw_snapshot_detail_field_value(snapshot, 0)).as_deref(),
+            Some("report.txt")
+        );
+        assert_eq!(
+            string(nw_snapshot_item_subtitle(snapshot, 0)).as_deref(),
+            Some("report.txt")
+        );
+    });
+    let nothing: *const NwApp = ptr::null();
+    unsafe {
+        nw_app_new_send(nothing, NwItemKind::TextSend as u32);
+        nw_app_remove_send_password(nothing);
     }
 }

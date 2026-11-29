@@ -45,7 +45,7 @@ use std::{
 use nw_agent::{Client, ServeError, protocol::Request};
 use nw_core::{
     Activity, App, Challenge, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind, Paths, Scope,
-    Screen, ServerUrls, TwoFactorProvider, UriMatch, View, keep_house,
+    Screen, SendKind, ServerUrls, TwoFactorProvider, UriMatch, View, keep_house,
 };
 
 #[cfg(test)]
@@ -182,6 +182,9 @@ pub enum NwScope {
     Folder = 4,
     /// The items that are in no folder.
     NoFolder = 5,
+    /// The account's Sends: what has been shared by a link. They are listed, shown and
+    /// edited through the same functions as items, and say what they are by their kind.
+    Sends = 6,
 }
 
 /// What the editor is open on.
@@ -285,6 +288,12 @@ pub enum NwItemKind {
     SshKey = 4,
     /// A kind this client does not know.
     Other = 5,
+    /// Not an item of the vault but a Send, of some text.
+    TextSend = 6,
+    /// A Send of a file.
+    FileSend = 7,
+    /// A Send of a kind this client does not know.
+    OtherSend = 8,
 }
 
 /// What a field of an item is. A shell picks its own label for each of these; only a custom
@@ -330,6 +339,31 @@ pub enum NwFieldRole {
     Custom = 32,
     /// A field the user defined that is a checkbox. Its value is `true` or `false`.
     CustomBoolean = 33,
+    /// The text a Send shares. Concealed if it was shared to be shown only on request;
+    /// `nw_app_draft_set_concealed` says which, where it is edited.
+    SendText = 34,
+    /// The file a Send shares: its name. While a new Send is edited, the value to set is the
+    /// path of the file the user chose.
+    SendFile = 35,
+    /// The link a Send is opened with. Always concealed: `nw_app_reveal` gives the link.
+    SendLink = 36,
+    /// When a Send is deleted: where it is shown, in seconds since 1970. Where it is edited
+    /// it is one of a few lengths of time from now, in seconds, and no value means to
+    /// leave it as it is.
+    SendDeletion = 37,
+    /// When a Send stops working, the same way. Where it is edited, `never` is a choice.
+    SendExpiration = 38,
+    /// How many times a Send has been opened.
+    SendAccessCount = 39,
+    /// How many times a Send can be opened at most.
+    SendMaxAccessCount = 40,
+    /// Shown, as `true`, for a Send that needs a password. Edited as the password to give
+    /// a Send that has none.
+    SendPassword = 41,
+    /// Whether a Send keeps its owner's email address to itself: `true` or `false`.
+    SendHideEmail = 42,
+    /// Whether a Send has been switched off: `true` or `false`.
+    SendDisabled = 43,
 }
 
 /// How one of a login's addresses is compared with the address of a page. Nothing here fills
@@ -1021,6 +1055,33 @@ pub unsafe extern "C" fn nw_app_draft_set_concealed(
     with_app(app, |app| app.set_draft_concealed(field, concealed));
 }
 
+/// Opens the editor on a Send that does not exist yet. `kind` is `NW_ITEM_KIND_TEXT_SEND`
+/// or `NW_ITEM_KIND_FILE_SEND`; anything else is ignored. The list goes to the Sends.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_new_send(app: *const NwApp, kind: u32) {
+    with_app(app, |app| {
+        if kind == NwItemKind::TextSend as u32 {
+            app.new_send(SendKind::Text);
+        } else if kind == NwItemKind::FileSend as u32 {
+            app.new_send(SendKind::File);
+        }
+    });
+}
+
+/// Takes the password off the selected Send, so that its link alone opens it.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_remove_send_password(app: *const NwApp) {
+    with_app(app, |app| app.remove_send_password());
+}
+
 /// Says how an address of the login being edited is matched. `matching` is an `NwUriMatch`
 /// value; anything else is ignored, and so is a field that is not an address.
 ///
@@ -1191,7 +1252,7 @@ pub unsafe extern "C" fn nw_draft_kind(draft: *const NwDraft) -> NwItemKind {
     // SAFETY: the caller promises `draft` is null or valid.
     unsafe {
         read_draft(draft, NwItemKind::Other, |draft| {
-            item_kind(draft.draft.kind)
+            kind_number(draft.draft.kind, draft.draft.send)
         })
     }
 }
@@ -2177,7 +2238,7 @@ pub unsafe extern "C" fn nw_snapshot_item_kind(
                 .view
                 .items
                 .get(index)
-                .map_or(NwItemKind::Other, |row| item_kind(row.kind))
+                .map_or(NwItemKind::Other, |row| kind_number(row.kind, row.send))
         })
     }
 }
@@ -2276,7 +2337,9 @@ pub unsafe extern "C" fn nw_snapshot_detail_kind(snapshot: *const NwSnapshot) ->
                 .view
                 .detail
                 .as_ref()
-                .map_or(NwItemKind::Other, |detail| item_kind(detail.kind))
+                .map_or(NwItemKind::Other, |detail| {
+                    kind_number(detail.kind, detail.send)
+                })
         })
     }
 }
@@ -2770,6 +2833,7 @@ fn scope_of(scope: u32) -> Option<Scope> {
         (NwScope::Favorites, Scope::Favorites),
         (NwScope::Trash, Scope::Trash),
         (NwScope::NoFolder, Scope::NoFolder),
+        (NwScope::Sends, Scope::Sends),
     ]
     .into_iter()
     .find_map(|(number, scope_named)| (number as u32 == scope).then_some(scope_named))
@@ -2783,6 +2847,7 @@ fn scope_number(scope: &Scope) -> NwScope {
         Scope::Kind(_) => NwScope::Kind,
         Scope::Folder(_) => NwScope::Folder,
         Scope::NoFolder => NwScope::NoFolder,
+        Scope::Sends => NwScope::Sends,
     }
 }
 
@@ -2927,6 +2992,17 @@ fn problem_code(code: ErrorCode) -> NwProblem {
     }
 }
 
+/// What something in the list, on show or being edited is: a kind of item, or a kind of
+/// Send.
+fn kind_number(kind: ItemKind, send: Option<SendKind>) -> NwItemKind {
+    match send {
+        None => item_kind(kind),
+        Some(SendKind::Text) => NwItemKind::TextSend,
+        Some(SendKind::File) => NwItemKind::FileSend,
+        Some(SendKind::Other) => NwItemKind::OtherSend,
+    }
+}
+
 fn item_kind(kind: ItemKind) -> NwItemKind {
     match kind {
         ItemKind::Login => NwItemKind::Login,
@@ -2974,5 +3050,15 @@ fn field_role(role: FieldRole) -> NwFieldRole {
         FieldRole::SshPrivateKey => NwFieldRole::SshPrivateKey,
         FieldRole::Custom => NwFieldRole::Custom,
         FieldRole::CustomBoolean => NwFieldRole::CustomBoolean,
+        FieldRole::SendText => NwFieldRole::SendText,
+        FieldRole::SendFile => NwFieldRole::SendFile,
+        FieldRole::SendLink => NwFieldRole::SendLink,
+        FieldRole::SendDeletion => NwFieldRole::SendDeletion,
+        FieldRole::SendExpiration => NwFieldRole::SendExpiration,
+        FieldRole::SendAccessCount => NwFieldRole::SendAccessCount,
+        FieldRole::SendMaxAccessCount => NwFieldRole::SendMaxAccessCount,
+        FieldRole::SendPassword => NwFieldRole::SendPassword,
+        FieldRole::SendHideEmail => NwFieldRole::SendHideEmail,
+        FieldRole::SendDisabled => NwFieldRole::SendDisabled,
     }
 }

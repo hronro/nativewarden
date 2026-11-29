@@ -35,11 +35,14 @@ use crate::{
         AttachmentView, FieldKind, Item, ItemKind, ItemQuery, ItemSummary, TwoFactorAnswer,
         TwoFactorProvider, UriMatch,
     },
+    send::SendKind,
     session::{Core, LoginRequest, VaultState},
     store::unix_now,
     totp,
     write::{Change, FieldInput, NewItem, Property, SshKeyInput, UriInput},
 };
+
+mod sends;
 
 /// Which of the three screens a shell should be showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +88,9 @@ pub enum Scope {
     Folder(String),
     /// The items that are in no folder.
     NoFolder,
+    /// The account's Sends: what has been shared by a link. They are not items of the
+    /// vault, but they are listed, shown and edited the way items are.
+    Sends,
 }
 
 /// One of the places there are to look in, for a shell to list in a sidebar.
@@ -148,6 +154,8 @@ pub struct Row {
     /// The host whose icon stands for the item, which [`App::icon`] takes: the website a
     /// login is for. `None` for an item that has to make do with a picture of its kind.
     pub icon: Option<String>,
+    /// For a Send, which kind of Send it is. `None` for an item of the vault.
+    pub send: Option<SendKind>,
 }
 
 /// What a field of an item is. A shell uses this to pick a label in the user's language and to
@@ -192,6 +200,29 @@ pub enum FieldRole {
     Custom,
     /// A field the user defined that is a checkbox. Its value is `true` or `false`.
     CustomBoolean,
+    /// The text a Send shares. Concealed if it was shared to be shown only on request.
+    SendText,
+    /// The file a Send shares: its name, and while a new Send is edited, its path.
+    SendFile,
+    /// The link a Send is opened with. Always concealed: revealing it gives the link.
+    SendLink,
+    /// When a Send is deleted. Shown as seconds since the epoch; edited as one of a few
+    /// lengths of time from now, in seconds, where none means to leave it as it is.
+    SendDeletion,
+    /// When a Send stops working, the same way. Where it is edited, `never` is a choice.
+    SendExpiration,
+    /// How many times a Send has been opened.
+    SendAccessCount,
+    /// How many times a Send can be opened at most.
+    SendMaxAccessCount,
+    /// Shown, as `true`, for a Send that needs a password. Edited as the password to give
+    /// a Send that has none.
+    SendPassword,
+    /// Whether a Send keeps its owner's email address from whoever opens it: `true` or
+    /// `false`.
+    SendHideEmail,
+    /// Whether a Send has been switched off: `true` or `false`.
+    SendDisabled,
 }
 
 /// One field of the item being looked at.
@@ -236,6 +267,9 @@ pub struct Detail {
     pub created: Option<u64>,
     /// When the item was last changed.
     pub revised: Option<u64>,
+    /// For a Send, which kind of Send it is. `None` for an item of the vault. A Send has
+    /// no trash: it is deleted outright, with [`App::delete_selected`].
+    pub send: Option<SendKind>,
 }
 
 /// One field of an item that is being edited.
@@ -437,6 +471,8 @@ pub struct Draft {
     pub folders: Vec<String>,
     /// Why the private key that was typed or pasted into an SSH key item cannot be used.
     ssh_problem: Option<String>,
+    /// For a Send, which kind of Send it is. `None` for an item of the vault.
+    pub send: Option<SendKind>,
 }
 
 impl Draft {
@@ -445,7 +481,7 @@ impl Draft {
     pub fn can_add(&self, role: FieldRole) -> bool {
         match role {
             FieldRole::Uri => self.kind == ItemKind::Login,
-            FieldRole::Custom => true,
+            FieldRole::Custom => self.send.is_none(),
             _ => false,
         }
     }
@@ -546,6 +582,7 @@ impl Draft {
             fields,
             folders,
             ssh_problem: None,
+            send: None,
         }
     }
 
@@ -893,11 +930,24 @@ impl Editor {
     }
 
     fn is_changed(&self) -> bool {
-        !self.changes().is_empty()
+        match (self.draft.send, &self.item_id) {
+            // Anything typed into a Send that is not there yet would be lost with it.
+            (Some(_), None) => self.draft != self.original,
+            (Some(_), Some(_)) => !sends::changes(&self.original, &self.draft, 0).is_empty(),
+            (None, _) => !self.changes().is_empty(),
+        }
+    }
+
+    /// What keeps the draft from being saved, if anything does.
+    fn problem(&self) -> Option<String> {
+        match self.draft.send {
+            Some(_) => sends::problem(&self.draft, self.item_id.is_none()),
+            None => self.draft.problem(),
+        }
     }
 
     fn can_save(&self) -> bool {
-        self.draft.problem().is_none() && self.is_changed()
+        self.problem().is_none() && self.is_changed()
     }
 
     /// The draft as an item to create.
@@ -1281,11 +1331,44 @@ impl App {
         self.open_editor(editor);
     }
 
-    /// Opens the editor on the selected item.
+    /// Opens the editor on a Send of this kind that does not exist yet, and the list on the
+    /// Sends, which is where it will be.
+    pub fn new_send(&self, kind: SendKind) {
+        let editor = self.core.check_writable().and_then(|()| {
+            let draft = sends::new_draft(kind)?;
+            Ok(Editor {
+                item_id: None,
+                original: draft.clone(),
+                draft,
+            })
+        });
+        self.open_editor(editor);
+    }
+
+    /// Takes the password off the selected Send, so that the link alone opens it.
+    pub fn remove_send_password(self: &Arc<Self>) {
+        self.change_selected(false, |app: Arc<App>, id: String| async move {
+            app.core.remove_send_password(&id).await.map(|_| ())
+        });
+    }
+
+    /// Opens the editor on the selected item, or on the selected Send.
     pub fn edit_selected(&self) {
-        let selected = self.ui().selected.clone();
+        let (selected, scope) = {
+            let ui = self.ui();
+            (ui.selected.clone(), ui.scope.clone())
+        };
         let editor = self.core.check_writable().and_then(|()| {
             let id = selected.ok_or_else(|| Error::InvalidInput("no item is selected".into()))?;
+            if scope == Scope::Sends {
+                let send = self.core.get_send(&id)?;
+                let draft = sends::draft_of(&send);
+                return Ok(Editor {
+                    item_id: Some(send.id),
+                    original: draft.clone(),
+                    draft,
+                });
+            }
             let item = self.core.peek_item(&id)?;
             if item.trashed {
                 return Err(Error::InvalidInput(
@@ -1311,15 +1394,17 @@ impl App {
                 Ok(_) if ui.editor.is_some() => {}
                 Ok(editor) => {
                     if editor.item_id.is_none() {
+                        let is_send = editor.draft.send.is_some();
                         let stays = match &ui.scope {
                             Scope::All | Scope::Favorites | Scope::Folder(_) | Scope::NoFolder => {
-                                true
+                                !is_send
                             }
-                            Scope::Kind(kind) => *kind == editor.draft.kind,
+                            Scope::Kind(kind) => !is_send && *kind == editor.draft.kind,
+                            Scope::Sends => is_send,
                             Scope::Trash => false,
                         };
                         if !stays {
-                            ui.scope = Scope::All;
+                            ui.scope = if is_send { Scope::Sends } else { Scope::All };
                         }
                         ui.selected = None;
                     }
@@ -1415,6 +1500,12 @@ impl App {
                 field.concealed = concealed;
                 true
             }
+            // Whether a Send's text is shown at once to whoever opens it. The text is typed
+            // in the open either way, so nothing about its row changes.
+            Some(field) if field.role == FieldRole::SendText => {
+                field.concealed = concealed;
+                false
+            }
             _ => false,
         });
     }
@@ -1506,17 +1597,31 @@ impl App {
         let Some(editor) = self.ui().editor.clone() else {
             return self.fail(&Error::InvalidInput("nothing is being edited".into()));
         };
-        if let Some(problem) = editor.draft.problem() {
+        if let Some(problem) = editor.problem() {
             return self.fail(&Error::InvalidInput(problem));
         }
         self.run(Activity::Saving, move |app: Arc<App>| async move {
-            let saved = match &editor.item_id {
-                Some(id) => app.core.edit(&by_id(id, false), editor.changes()).await?,
-                None => app.core.create_item(editor.new_item()).await?,
+            let saved = if editor.draft.send.is_some() {
+                let now = unix_now();
+                match &editor.item_id {
+                    Some(id) => {
+                        let changes = sends::changes(&editor.original, &editor.draft, now);
+                        app.core.edit_send(id, changes).await?.id
+                    }
+                    None => {
+                        let new = sends::new_send(&editor.draft, now)?;
+                        app.core.create_send(new).await?.id
+                    }
+                }
+            } else {
+                match &editor.item_id {
+                    Some(id) => app.core.edit(&by_id(id, false), editor.changes()).await?.id,
+                    None => app.core.create_item(editor.new_item()).await?.id,
+                }
             };
             let mut ui = app.ui();
             ui.editor = None;
-            ui.selected = Some(saved.id);
+            ui.selected = Some(saved);
             Ok(())
         });
     }
@@ -1559,8 +1664,20 @@ impl App {
     }
 
     /// Deletes the selected item for good. Only an item in the trash can be: whatever is
-    /// deleted has been thrown away once already.
+    /// deleted has been thrown away once already. A Send has no trash, and is deleted from
+    /// where it is.
     pub fn delete_selected(self: &Arc<Self>) {
+        let is_send = self
+            .ui()
+            .view
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail.send.is_some());
+        if is_send {
+            return self.change_selected(false, |app: Arc<App>, id: String| async move {
+                app.core.delete_send(&id).await.map(|_| ())
+            });
+        }
         self.change_selected(true, |app: Arc<App>, id: String| async move {
             app.core.delete(&by_id(&id, true)).await.map(|_| ())
         });
@@ -1599,6 +1716,17 @@ impl App {
     /// [`Detail::fields`]. For an authenticator field this is the current code.
     pub fn reveal(&self, item_id: &str, field: usize) -> Result<String> {
         self.core.note_use();
+        let no_such_field = || Error::NoSuchField(format!("field number {field}"));
+        let shown = self.ui().view.detail.clone();
+        if shown.is_some_and(|detail| detail.id == item_id && detail.send.is_some()) {
+            let send = self.core.get_send(item_id)?;
+            let found = sends::fields_of(&send).into_iter().nth(field);
+            let found = found.ok_or_else(no_such_field)?;
+            return match found.role {
+                FieldRole::SendLink => self.core.send_link(&send.id),
+                _ => Ok(found.secret),
+            };
+        }
         let item = self.core.peek_item(item_id)?;
         let (role, value) = fields_of(&item)
             .into_iter()
@@ -1747,30 +1875,51 @@ impl App {
                 };
             }
             let scope = ui.scope.clone();
-            let places = places_of(&everything, &folders, screen == Screen::Unlocked);
+            let shared = self.core.peek_sends().unwrap_or_default();
+            let places = places_of(
+                &everything,
+                &folders,
+                shared.len(),
+                screen == Screen::Unlocked,
+            );
             let shows_icons = self.core.settings().website_icons;
             let needle = ui.search.trim().to_lowercase();
-            let rows: Vec<Row> = everything
-                .iter()
-                .filter(|item| in_scope(&scope, item))
-                .filter(|item| matches(item, &needle))
-                .map(|item| Row {
-                    id: item.id.clone(),
-                    name: item.name.clone(),
-                    subtitle: item.username.clone().unwrap_or_default(),
-                    kind: item.kind,
-                    favorite: item.favorite,
-                    icon: icon_host(&item.uris).filter(|_| shows_icons),
-                })
-                .collect();
-            let detail = ui
-                .selected
-                .as_ref()
-                .and_then(|id| self.core.peek_item(id).ok())
-                // An item that has gone into the trash, or come out of it, is no longer
-                // among what is being looked at.
-                .filter(|item| item.trashed == (scope == Scope::Trash))
-                .map(|item| detail_of(&item, shows_icons));
+            let (rows, detail): (Vec<Row>, Option<Detail>) = if scope == Scope::Sends {
+                let rows = shared
+                    .iter()
+                    .filter(|send| sends::matches(send, &needle))
+                    .map(sends::row_of)
+                    .collect();
+                let selected = ui.selected.as_ref();
+                let detail = selected
+                    .and_then(|id| shared.iter().find(|send| send.id == *id))
+                    .map(sends::detail_of);
+                (rows, detail)
+            } else {
+                let rows = everything
+                    .iter()
+                    .filter(|item| in_scope(&scope, item))
+                    .filter(|item| matches(item, &needle))
+                    .map(|item| Row {
+                        id: item.id.clone(),
+                        name: item.name.clone(),
+                        subtitle: item.username.clone().unwrap_or_default(),
+                        kind: item.kind,
+                        favorite: item.favorite,
+                        icon: icon_host(&item.uris).filter(|_| shows_icons),
+                        send: None,
+                    })
+                    .collect();
+                let detail = ui
+                    .selected
+                    .as_ref()
+                    .and_then(|id| self.core.peek_item(id).ok())
+                    // An item that has gone into the trash, or come out of it, is no longer
+                    // among what is being looked at.
+                    .filter(|item| item.trashed == (scope == Scope::Trash))
+                    .map(|item| detail_of(&item, shows_icons));
+                (rows, detail)
+            };
             if detail.is_none() {
                 // The item is gone, or the vault is locked: there is nothing selected any more.
                 ui.selected = None;
@@ -1887,6 +2036,8 @@ fn in_scope(scope: &Scope, item: &ItemSummary) -> bool {
         Scope::Kind(kind) => item.kind == *kind,
         Scope::Folder(name) => item.folder.as_ref() == Some(name),
         Scope::NoFolder => item.folder.is_none(),
+        // Sends are not items.
+        Scope::Sends => false,
     }
 }
 
@@ -1899,9 +2050,9 @@ const KINDS: [ItemKind; 5] = [
     ItemKind::SshKey,
 ];
 
-/// The places there are to look in, with how many items each has. A vault that is not open
-/// has none.
-fn places_of(items: &[ItemSummary], folders: &[String], is_open: bool) -> Vec<Place> {
+/// The places there are to look in, with how many items, or Sends, each has. A vault that
+/// is not open has none.
+fn places_of(items: &[ItemSummary], folders: &[String], sends: usize, is_open: bool) -> Vec<Place> {
     if !is_open {
         return Vec::new();
     }
@@ -1912,11 +2063,15 @@ fn places_of(items: &[ItemSummary], folders: &[String], is_open: bool) -> Vec<Pl
         // Without folders, "in no folder" is everything, and says nothing.
         scopes.push(Scope::NoFolder);
     }
+    scopes.push(Scope::Sends);
     scopes.push(Scope::Trash);
     scopes
         .into_iter()
         .map(|scope| Place {
-            count: items.iter().filter(|item| in_scope(&scope, item)).count(),
+            count: match scope {
+                Scope::Sends => sends,
+                _ => items.iter().filter(|item| in_scope(&scope, item)).count(),
+            },
             scope,
         })
         .collect()
@@ -2048,6 +2203,7 @@ fn detail_of(item: &Item, shows_icons: bool) -> Detail {
         attachments: item.attachments.clone(),
         created: item.created,
         revised: item.revised,
+        send: None,
     }
 }
 
@@ -2559,7 +2715,7 @@ mod tests {
 
         // The places are every scope there is to choose, each with how many it shows.
         let folders = ["Empty".to_owned(), "Home".to_owned(), "Work".to_owned()];
-        let places: Vec<(Scope, usize)> = places_of(&items, &folders, true)
+        let places: Vec<(Scope, usize)> = places_of(&items, &folders, 4, true)
             .into_iter()
             .map(|place| (place.scope, place.count))
             .collect();
@@ -2577,14 +2733,16 @@ mod tests {
                 (Scope::Folder("Home".into()), 1),
                 (Scope::Folder("Work".into()), 1),
                 (Scope::NoFolder, 1),
+                (Scope::Sends, 4),
                 (Scope::Trash, 2),
             ]
         );
+        assert_eq!(shown(Scope::Sends), [false; 5], "Sends are not items");
         // Without folders there is no "in no folder", and a closed vault has no places.
-        let places = places_of(&items, &[], true);
+        let places = places_of(&items, &[], 0, true);
         assert!(!places.iter().any(|place| place.scope == Scope::NoFolder));
-        assert_eq!(places.len(), 8);
-        assert!(places_of(&items, &folders, false).is_empty());
+        assert_eq!(places.len(), 9);
+        assert!(places_of(&items, &folders, 4, false).is_empty());
     }
 
     /// An item of a kind with nothing in it, as [`Draft::new`] starts from.
