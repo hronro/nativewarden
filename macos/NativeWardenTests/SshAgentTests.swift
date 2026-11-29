@@ -29,7 +29,7 @@ final class SshAgentTests: XCTestCase {
         stage = Stage(core: try makeUnlockedCore(in: self, withSshKey: true, hostsAgent: true))
         settings = SettingsWindowController(
             core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard,
-            loginItem: FakeLoginItem())
+            loginItem: FakeLoginItem(), autoFill: FakeAutoFill())
         // A test has no sheet to press a button on. It is handed the question instead.
         stage.controller.sshRequests?.ask = { [unowned self] request, _, answer in
             asked.append((request, answer))

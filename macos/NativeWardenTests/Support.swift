@@ -67,6 +67,27 @@ struct SshKeyFixture {
     }
 }
 
+/// The logins that are kept for tests of filling them in: encrypted for the vault of
+/// `Vector.classic`, where a test has no way to encrypt one itself. The core's own tests
+/// make the file and say what is in it: a login for example.com with an authenticator key,
+/// one for its admin pages only, one that asks for the master password again, one in the
+/// trash, and one with a password and no username. Their passwords guard nothing.
+enum FillLogins {
+    static let example = "f1110000-0000-4000-8000-000000000001"
+    static let guarded = "f1110000-0000-4000-8000-000000000003"
+    static let router = "f1110000-0000-4000-8000-000000000005"
+
+    /// The items as a server would send them.
+    static func encrypted() throws -> [Any] {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("core/crates/nw-core/tests/vectors/fill-logins.json")
+        let parsed = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+        let contents = try XCTUnwrap(parsed as? [String: Any])
+        return try XCTUnwrap(contents["encrypted"] as? [Any])
+    }
+}
+
 /// A core whose vault is already there, and unlocked, with no server anywhere: one of
 /// Bitwarden's test accounts, written into the data directory the way a login and a sync
 /// would have left it. Unlocking and reading work from what is on disk. Anything that needs
@@ -74,12 +95,15 @@ struct SshKeyFixture {
 @MainActor
 ///
 /// - Parameters:
+///   - withFillLogins: Whether the vault also holds the logins that are kept for tests of
+///     filling them in: see `FillLogins`.
 ///   - withSshKey: Whether the vault also holds the SSH key item that is kept for tests:
 ///     see `SshKeyFixture`.
 ///   - hostsAgent: Whether the core answers `nw` and, where the settings say so, `ssh`. Off
 ///     unless a test is about that, since it means sockets in the data directory.
 func makeUnlockedCore(
     in test: XCTestCase, vector name: String = Vector.classic, withSshKey: Bool = false,
+    withFillLogins: Bool = false,
     hostsAgent: Bool = false
 ) throws -> Core {
     let vector = try Vector(named: name)
@@ -129,7 +153,8 @@ func makeUnlockedCore(
                 "key": userKey, "privateKey": privateKey, "organizations": [Any](),
             ] as [String: Any],
             "folders": encrypted("folders"),
-            "ciphers": encrypted("ciphers") + (withSshKey ? [try SshKeyFixture().encrypted] : []),
+            "ciphers": encrypted("ciphers") + (withSshKey ? [try SshKeyFixture().encrypted] : [])
+                + (withFillLogins ? try FillLogins.encrypted() : []),
         ] as [String: Any],
     ]
 
@@ -718,5 +743,34 @@ extension XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         return answer.value ?? nil
+    }
+}
+
+/// The system's side of AutoFill as a test wants it: turned on or off, with a list of
+/// suggestions that is only this one's. Nothing of the system's is asked or told.
+@MainActor
+final class FakeAutoFill: AutoFillSystem {
+    var isAvailable = true
+    var enabled = true
+    var canShowSettings = true
+    /// What the list of suggestions was made, each time it was made something.
+    private(set) var written: [[FillIdentity]] = []
+    /// How often the list was emptied.
+    private(set) var removals = 0
+    /// How often the settings were asked for.
+    private(set) var settingsShown = 0
+
+    func isEnabled() async -> Bool { enabled }
+
+    func replaceSuggestions(with identities: [FillIdentity]) async {
+        written.append(identities)
+    }
+
+    func removeSuggestions() async {
+        removals += 1
+    }
+
+    func showSettings() {
+        settingsShown += 1
     }
 }

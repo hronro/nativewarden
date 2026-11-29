@@ -79,7 +79,7 @@ final class MenuBarTests: XCTestCase {
         try open()
         let login = FakeLoginItem()
         let settings = SettingsWindowController(
-            core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard, loginItem: login)
+            core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard, loginItem: login, autoFill: FakeAutoFill())
         defer { settings.window?.close() }
         func setting<View: NSView>(_ name: String, as type: View.Type) -> View? {
             find(name, in: settings.window?.contentView, as: type)

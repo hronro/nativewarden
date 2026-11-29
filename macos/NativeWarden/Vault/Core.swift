@@ -132,6 +132,28 @@ final class Core {
         refresh()
     }
 
+    /// Starts answering whatever fills logins in, at a socket both it and this app can
+    /// reach: the app's AutoFill extension, in the directory the system gives the two.
+    @discardableResult
+    func serveFills(at socket: URL) -> Bool {
+        nw_app_serve_fills(handle.app, socket.path)
+    }
+
+    /// What the system may be told of the vault's logins, so that it can suggest them.
+    /// `nil` while no vault is open.
+    func fillIdentities() -> [FillIdentity]? {
+        guard let list = nw_app_fill_identities(handle.app) else { return nil }
+        defer { nw_fill_identities_free(list) }
+        return (0..<nw_fill_identities_count(list)).map { index in
+            FillIdentity(
+                id: String(cString: nw_fill_identities_id(list, index)),
+                service: String(cString: nw_fill_identities_service(list, index)),
+                serviceIsURL: nw_fill_identities_service_is_url(list, index),
+                username: String(cString: nw_fill_identities_username(list, index)),
+                hasCode: nw_fill_identities_has_code(list, index))
+        }
+    }
+
     /// What was given to be kept when unlocking with this device was set up, or `nil` if
     /// it is not set up.
     var deviceUnlockHandle: Data? {

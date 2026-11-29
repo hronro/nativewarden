@@ -1,0 +1,428 @@
+import AppKit
+import AuthenticationServices
+import XCTest
+
+@testable import NativeWarden
+
+/// Filling logins in where they are asked for: what the extension shows and gives, which
+/// it asks the app for over a socket, and what the app tells the system.
+///
+/// The extension's view is the one the system would put up, driven here by a test in the
+/// system's place. The app at the other end of the socket is a core of the test's own.
+/// Nothing of the system's is asked or told, and the general pasteboard is left alone.
+@MainActor
+final class AutoFillTests: XCTestCase {
+    private var core: Core!
+    private var socket: URL!
+    private var pasteboard: NSPasteboard!
+    private var password = ""
+    private var outcomes: [FillViewController.Outcome] = []
+    private var shown: FillViewController?
+    private var window: NSWindow?
+
+    /// A vault with the logins that are kept for these tests, open, and somewhere for the
+    /// app and its extension to meet. Each test starts with this: waiting for the vault
+    /// takes the main thread, which a set-up that the test runner awaits does not leave
+    /// free.
+    private func open() throws {
+        core = try makeUnlockedCore(in: self, withFillLogins: true)
+        password = try Vector(named: Vector.classic).password
+        // A short path of its own, as the place the app shares with its extension is.
+        socket = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nwf-\(UUID().uuidString.prefix(8)).sock")
+        pasteboard = NSPasteboard(name: NSPasteboard.Name("nativewarden-tests-\(UUID().uuidString)"))
+        outcomes = []
+    }
+
+    override func tearDown() async throws {
+        window?.close()
+        window = nil
+        shown = nil
+        pasteboard?.releaseGlobally()
+        pasteboard = nil
+        if let socket {
+            try? FileManager.default.removeItem(at: socket)
+        }
+        core = nil
+    }
+
+    /// The app starts listening for its extension, which it does a moment after it is
+    /// asked to.
+    private func serve() {
+        XCTAssertTrue(core.serveFills(at: socket))
+        waitUntil("the app listens") { FileManager.default.fileExists(atPath: self.socket.path) }
+    }
+
+    /// Asks for a login without anything being shown, as the system does first when a
+    /// suggestion was chosen. `nil` is the answer that it takes the user.
+    private func quietly(
+        _ filler: Filler, _ wanted: FillViewController.Wanted, record: String,
+        copiesCode: Bool = false
+    ) -> FillViewController.Outcome? {
+        final class Answer {
+            var given: FillViewController.Outcome??
+        }
+        let answer = Answer()
+        Task {
+            answer.given = .some(
+                await FillViewController.withoutInterface(
+                    filler: filler, wanted: wanted, record: record, pasteboard: pasteboard,
+                    copiesCode: copiesCode))
+        }
+        waitUntil("the extension answers") { answer.given != nil }
+        return answer.given ?? nil
+    }
+
+    /// A client as the extension makes one, for a page at `address` if there is one.
+    private func filler(for address: String? = "https://www.example.com/login") throws -> Filler {
+        let filler = try XCTUnwrap(Filler(socket: socket.path))
+        if let address {
+            filler.addTarget(address, isURL: true)
+        }
+        return filler
+    }
+
+    /// Puts up the extension's view as the system would, in a window that is never on
+    /// screen, and starts it.
+    @discardableResult
+    private func show(
+        _ filler: Filler, wanted: FillViewController.Wanted = .password, record: String? = nil,
+        subject: String? = "www.example.com"
+    ) -> FillViewController {
+        let fill = FillViewController(
+            filler: filler, wanted: wanted, record: record, subject: subject
+        ) { [unowned self] outcome in
+            outcomes.append(outcome)
+        }
+        fill.pasteboard = pasteboard
+        fill.copiesCode = false
+        let window = NSWindow(contentViewController: fill)
+        window.isReleasedWhenClosed = false
+        self.window?.close()
+        self.window = window
+        shown = fill
+        fill.start()
+        return fill
+    }
+
+    private func find<View: NSView>(_ name: String, as type: View.Type = View.self) -> View? {
+        func search(_ view: NSView) -> View? {
+            if view.isHidden { return nil }
+            if view.identifier?.rawValue == name, let match = view as? View { return match }
+            return view.subviews.lazy.compactMap(search).first
+        }
+        return shown.flatMap { search($0.view) }
+    }
+
+    private func text(_ name: String) -> String? {
+        find(name, as: NSTextField.self)?.stringValue
+    }
+
+    private func settled(on screen: FillViewController.Screen, _ fill: FillViewController) {
+        waitUntil("the extension shows \(screen)") { fill.screen == screen && !fill.isBusy }
+    }
+
+    private func type(_ text: String, into name: String) throws {
+        let field = try XCTUnwrap(find(name, as: NSTextField.self))
+        field.stringValue = text
+        _ = field.sendAction(field.action, to: field.target)
+    }
+
+    private func click(_ name: String) throws {
+        let button = try XCTUnwrap(find(name, as: NSButton.self))
+        XCTAssertTrue(button.isEnabled, name)
+        button.performClick(nil)
+    }
+
+    private func isCode(_ text: String?) -> Bool {
+        text?.count == 6 && text?.allSatisfy(\.isNumber) == true
+    }
+
+    func testALoginForThePageIsChosenFromAListAndTheRestCanBeLookedFor() throws {
+        try open()
+        serve()
+        let fill = show(try filler())
+        settled(on: .list, fill)
+        // The login for the site, by domain. The one for its admin pages is for those
+        // only, and the one in the trash for nowhere.
+        XCTAssertEqual(fill.rows.map(\.name), ["Example"])
+        XCTAssertEqual(fill.selected?.username, "me@example.com")
+        XCTAssertEqual(text("fill.message"), "Logins for www.example.com")
+        XCTAssertEqual(find("fill.primary", as: NSButton.self)?.title, "Fill")
+        XCTAssertNil(find("fill.password"))
+        XCTAssertNil(find("fill.empty"))
+        if let window { render(window, as: "autofill-list") }
+
+        // Looked for, a login is found anywhere in the vault.
+        try type("guard", into: "fill.search")
+        waitUntil("the search is answered") { fill.rows.map(\.name) == ["Guarded"] }
+        XCTAssertEqual(fill.selected?.asksAgain, true)
+        try type("no such thing", into: "fill.search")
+        waitUntil("nothing is found") { fill.rows.isEmpty && !fill.isBusy }
+        XCTAssertEqual(text("fill.empty"), "Nothing in your vault matches.")
+        XCTAssertEqual(find("fill.primary", as: NSButton.self)?.isEnabled, false)
+        try type("", into: "fill.search")
+        waitUntil("the logins for the page are back") { fill.rows.map(\.name) == ["Example"] }
+
+        // Chosen, it is handed over, and nothing is put on the clipboard on a system that
+        // takes the code by itself.
+        try click("fill.primary")
+        waitUntil("the login is given") { !self.outcomes.isEmpty }
+        XCTAssertEqual(
+            outcomes, [.password(username: "me@example.com", password: "example-password")])
+        XCTAssertNil(pasteboard.string(forType: .string))
+
+        // A page there is no login for says so, and the vault can still be searched.
+        let elsewhere = show(try filler(for: "https://example.net"), subject: "example.net")
+        settled(on: .list, elsewhere)
+        XCTAssertTrue(elsewhere.rows.isEmpty)
+        XCTAssertEqual(
+            text("fill.empty"),
+            "No login in your vault is for this. Search to look through all of them.")
+        if let window { render(window, as: "autofill-empty") }
+        try click("fill.cancel")
+        XCTAssertEqual(outcomes.last, .cancelled)
+    }
+
+    func testOnASystemWithNoPlaceForCodesTheCodeIsCopiedWhenTheLoginIsFilledIn() throws {
+        try open()
+        serve()
+        let fill = show(try filler())
+        fill.copiesCode = true
+        settled(on: .list, fill)
+        try click("fill.primary")
+        waitUntil("the login is given") { !self.outcomes.isEmpty }
+        XCTAssertEqual(
+            outcomes, [.password(username: "me@example.com", password: "example-password")])
+        // The code, to paste where the site asks for it next, as something that clipboard
+        // managers are asked not to keep.
+        XCTAssertTrue(isCode(pasteboard.string(forType: .string)))
+        XCTAssertNotNil(pasteboard.string(forType: .concealed))
+
+        // A login with no authenticator key leaves the clipboard as it was.
+        pasteboard.clearContents()
+        let router = show(try filler(for: "http://192.168.1.1/login"), subject: "192.168.1.1")
+        router.copiesCode = true
+        settled(on: .list, router)
+        XCTAssertEqual(router.selected?.username, nil)
+        try click("fill.primary")
+        waitUntil("the login is given") { self.outcomes.count == 2 }
+        XCTAssertEqual(outcomes.last, .password(username: "", password: "router-password"))
+        XCTAssertNil(pasteboard.string(forType: .string))
+    }
+
+    func testALockedVaultIsUnlockedRightWhereTheLoginIsAskedFor() throws {
+        try open()
+        serve()
+        core.lock()
+        let fill = show(try filler())
+        settled(on: .locked, fill)
+        XCTAssertEqual(
+            text("fill.message"),
+            "Unlock the vault of \(core.snapshot.account?.email ?? "nobody").")
+        XCTAssertNil(find("fill.list"))
+        XCTAssertNil(find("fill.search"))
+        if let window { render(window, as: "autofill-locked") }
+
+        try type("not the password", into: "fill.password")
+        waitUntil("the password is refused") { self.text("fill.problem") != nil && !fill.isBusy }
+        XCTAssertEqual(fill.screen, .locked)
+        XCTAssertEqual(text("fill.problem"), "That is not the master password.")
+        XCTAssertEqual(core.snapshot.screen, .locked)
+
+        // The right one opens the vault, for the app as well, and the logins are there.
+        try type(password, into: "fill.password")
+        settled(on: .list, fill)
+        XCTAssertNil(find("fill.problem"))
+        XCTAssertEqual(fill.rows.map(\.name), ["Example"])
+        waitUntil("the app's vault is open") { self.core.snapshot.screen == .unlocked }
+    }
+
+    func testALoginThatAsksForTheMasterPasswordAgainGivesNothingWithoutIt() throws {
+        try open()
+        serve()
+        // Chosen from a suggestion, it cannot be given without the user.
+        XCTAssertNil(quietly(try filler(for: nil), .password, record: FillLogins.guarded))
+
+        // So the system asks again, with leave to show something.
+        let fill = show(try filler(for: nil), record: FillLogins.guarded, subject: "example.org")
+        settled(on: .asksAgain(FillLogins.guarded), fill)
+        XCTAssertEqual(text("fill.message"), "This login asks for your master password again.")
+        if let window { render(window, as: "autofill-asks-again") }
+        try type("not the password", into: "fill.password")
+        waitUntil("the password is refused") { self.text("fill.problem") != nil && !fill.isBusy }
+        XCTAssertEqual(fill.screen, .asksAgain(FillLogins.guarded))
+        XCTAssertEqual(text("fill.problem"), "That is not the master password.")
+        XCTAssertTrue(outcomes.isEmpty)
+        try type(password, into: "fill.password")
+        waitUntil("the login is given") { !self.outcomes.isEmpty }
+        XCTAssertEqual(
+            outcomes, [.password(username: "guarded@example.org", password: "guarded-password")])
+    }
+
+    func testASuggestionThatWasChosenIsGivenWithoutAnythingBeingShown() throws {
+        try open()
+        serve()
+        let filler = try filler(for: nil)
+        XCTAssertEqual(
+            quietly(filler, .password, record: FillLogins.example, copiesCode: true),
+            .password(username: "me@example.com", password: "example-password"))
+        XCTAssertTrue(isCode(pasteboard.string(forType: .string)))
+
+        // On a system that asks for the code by itself, that is what it is given.
+        guard case .code(let code) = quietly(filler, .code, record: FillLogins.example) else {
+            return XCTFail("no code was given")
+        }
+        XCTAssertTrue(isCode(code))
+        // A login without an authenticator key has none, and one that is gone is gone.
+        XCTAssertEqual(quietly(filler, .code, record: FillLogins.router), .notFound)
+        XCTAssertEqual(quietly(filler, .password, record: "no such item"), .notFound)
+
+        // A locked vault takes the user, and so does an app that is not there.
+        core.lock()
+        XCTAssertNil(quietly(filler, .password, record: FillLogins.example))
+        let nobody = try XCTUnwrap(Filler(socket: socket.path + ".nobody"))
+        XCTAssertNil(quietly(nobody, .password, record: FillLogins.example))
+    }
+
+    func testWithTheAppNotRunningItIsOfferedToBeOpenedAndThenAnswers() throws {
+        try open()
+        // Nothing listens yet.
+        let fill = show(try filler())
+        var opened = 0
+        fill.openApp = { [unowned self] in
+            opened += 1
+            // The app starts, and listens.
+            serve()
+        }
+        settled(on: .unreachable, fill)
+        XCTAssertEqual(find("fill.primary", as: NSButton.self)?.title, "Open NativeWarden")
+        XCTAssertTrue(text("fill.message")?.contains("is not running") == true)
+        if let window { render(window, as: "autofill-not-running") }
+
+        try click("fill.primary")
+        settled(on: .list, fill)
+        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(fill.rows.map(\.name), ["Example"])
+    }
+
+    func testTheSystemIsToldWhereEachLoginBelongsWhileTheVaultIsOpen() throws {
+        try open()
+        let system = FakeAutoFill()
+        let suggestions = FillSuggestions(core: core, system: system)
+        waitUntil("the system is told") { !system.written.isEmpty }
+        XCTAssertEqual(
+            system.written.last,
+            [
+                FillIdentity(
+                    id: FillLogins.example, service: "www.example.com", serviceIsURL: false,
+                    username: "me@example.com", hasCode: true),
+                FillIdentity(
+                    id: "f1110000-0000-4000-8000-000000000002", service: "admin.example.com",
+                    serviceIsURL: false, username: "admin", hasCode: false),
+                FillIdentity(
+                    id: FillLogins.guarded, service: "example.org", serviceIsURL: false,
+                    username: "guarded@example.org", hasCode: false),
+            ])
+
+        // Locked, the suggestions stay as they are, and unlocked again they are the same,
+        // which is not written twice.
+        core.lock()
+        settle(0.2)
+        core.unlock(password: password)
+        waitUntil("the vault is open") { self.core.snapshot.screen == .unlocked }
+        settle(0.2)
+        XCTAssertEqual(system.written.count, 1)
+        XCTAssertEqual(system.removals, 0)
+        // Unless the system may have lost them meanwhile, as it has when the app was
+        // turned off there and on again.
+        suggestions.update(forgettingWhatWasWritten: true)
+        waitUntil("the system is told again") { system.written.count == 2 }
+
+        // With nobody logged in there is nothing to suggest.
+        core.logOut()
+        waitUntil("the suggestions are gone") { system.removals == 1 }
+        XCTAssertEqual(system.written.count, 2)
+    }
+
+    func testNothingIsToldToASystemThatTheAppIsNotTurnedOnIn() throws {
+        try open()
+        let off = FakeAutoFill()
+        off.enabled = false
+        let suggestions = FillSuggestions(core: core, system: off)
+        settle(0.3)
+        XCTAssertTrue(off.written.isEmpty)
+        // Turned on, it is told the next time it is asked.
+        off.enabled = true
+        suggestions.update()
+        waitUntil("the system is told") { off.written.count == 1 }
+
+        // A copy of the app that cannot provide logins tells nobody anything.
+        let unavailable = FakeAutoFill()
+        unavailable.isAvailable = false
+        _ = FillSuggestions(core: core, system: unavailable)
+        settle(0.3)
+        XCTAssertTrue(unavailable.written.isEmpty)
+    }
+
+    func testSettingsSayHowAutoFillStandsAndShowTheWayToTurnItOn() throws {
+        try open()
+        let stage = Stage(core: core)
+        defer { stage.close() }
+        func settings(with system: FakeAutoFill) -> SettingsWindowController {
+            SettingsWindowController(
+                core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard,
+                loginItem: FakeLoginItem(), autoFill: system)
+        }
+        func find<View: NSView>(_ name: String, in window: NSWindow?, as type: View.Type) -> View? {
+            func search(_ view: NSView) -> View? {
+                if view.isHidden { return nil }
+                if view.identifier?.rawValue == name, let match = view as? View { return match }
+                return view.subviews.lazy.compactMap(search).first
+            }
+            return window?.contentView.flatMap(search)
+        }
+        func status(_ controller: SettingsWindowController) -> String? {
+            find("settings.autoFill.status", in: controller.window, as: NSTextField.self)?.stringValue
+        }
+
+        // Turned off in the system's settings: said, with the way there.
+        let off = FakeAutoFill()
+        off.enabled = false
+        let first = settings(with: off)
+        defer { first.window?.close() }
+        waitUntil("the settings say it is off") { status(first) == "Off" }
+        let open = try XCTUnwrap(find("settings.autoFill.open", in: first.window, as: NSButton.self))
+        XCTAssertEqual(open.title, "Turn On…")
+        open.performClick(nil)
+        XCTAssertEqual(off.settingsShown, 1)
+        // Turned on there meanwhile, which is seen when the user comes back.
+        off.enabled = true
+        first.refreshAutoFill()
+        waitUntil("the settings say it is on") { status(first) == "On" }
+        XCTAssertEqual(open.title, "AutoFill Settings…")
+        if let window = first.window { render(window, as: "settings-autofill") }
+
+        // A copy of the app that was not built for it says that, and offers nothing.
+        let none = FakeAutoFill()
+        none.isAvailable = false
+        let second = settings(with: none)
+        defer { second.window?.close() }
+        XCTAssertEqual(status(second), "Not in This Copy")
+        XCTAssertNil(find("settings.autoFill.open", in: second.window, as: NSButton.self))
+        XCTAssertTrue(
+            find("settings.autoFill.note", in: second.window, as: NSTextField.self)?
+                .stringValue.contains("built without AutoFill") == true)
+    }
+
+    func testWhatAsksIsNamedByItsHost() {
+        let page = ASCredentialServiceIdentifier(
+            identifier: "https://login.example.com/start?x=1", type: .URL)
+        XCTAssertEqual(CredentialProviderViewController.subject(of: page), "login.example.com")
+        let app = ASCredentialServiceIdentifier(identifier: "example.org", type: .domain)
+        XCTAssertEqual(CredentialProviderViewController.subject(of: app), "example.org")
+        // This copy of the app, built for tests, was not signed to provide logins, and
+        // has no place to meet an extension in.
+        XCTAssertFalse(SystemAutoFill().isAvailable)
+    }
+}

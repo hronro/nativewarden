@@ -19,6 +19,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     private let statusItem = StatusItemController()
     /// Whether the app is opened at login, which the system keeps. A test brings its own.
     var loginItem: any LoginItem = SystemLoginItem()
+    /// The system's side of AutoFill. A test brings its own.
+    var autoFill: any AutoFillSystem = SystemAutoFill()
+    /// What keeps the system's suggestions in step with the vault, in a copy of the app
+    /// that provides logins.
+    private(set) var fillSuggestions: FillSuggestions?
     /// What the settings were when the menu bar was last brought in line with them.
     private var appliedSettings: UInt64?
 
@@ -38,9 +43,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
                 self, selector: #selector(windowWillClose(_:)),
                 name: NSWindow.willCloseNotification, object: nil)
             applyShellSettings()
+            startAutoFill()
             // Opened by the system at login, with an icon in the menu bar to be found by,
             // the app starts there and keeps its window to itself until it is asked for.
-            if Self.wasOpenedAtLogin, core.setting(.statusIcon).value != 0 {
+            // So it does when its own extension starts it, to have a login filled in
+            // somewhere else.
+            if Self.wasOpenedAtLogin || Self.wasOpenedInBackground,
+                core.setting(.statusIcon).value != 0
+            {
                 settleInDock()
                 return
             }
@@ -88,6 +98,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         return event?.eventID == kAEOpenApplication
             && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
                 == keyAELaunchedAsLogInItem
+    }
+
+    /// Whether whoever started the app asked for it to start without a window.
+    private static var wasOpenedInBackground: Bool {
+        ProcessInfo.processInfo.arguments.contains(
+            CredentialProviderViewController.backgroundArgument)
+    }
+
+    /// In a copy of the app that provides logins to the system's AutoFill: listens for
+    /// the extension where the two can meet, and keeps the system's suggestions in step
+    /// with the vault.
+    func startAutoFill() {
+        guard let core, autoFill.isAvailable else { return }
+        if !isHostingTests, let socket = FillPlace.socket {
+            core.serveFills(at: socket)
+        }
+        fillSuggestions = FillSuggestions(core: core, system: autoFill)
+    }
+
+    /// Back from somewhere else, which may have been System Settings, where the app is
+    /// turned on for AutoFill and the system's list of suggestions is emptied when it is
+    /// turned off.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        fillSuggestions?.update(forgettingWhatWasWritten: true)
+        settingsWindow?.refreshAutoFill()
     }
 
     @objc private func coreDidChange() {
@@ -214,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
             settingsWindow
             ?? SettingsWindowController(
                 core: core, deviceUnlocker: deviceUnlocker, clipboard: clipboard,
-                loginItem: loginItem)
+                loginItem: loginItem, autoFill: autoFill)
         settingsWindow = settings
         show(settings)
     }

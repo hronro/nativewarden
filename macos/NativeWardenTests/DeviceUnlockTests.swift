@@ -23,7 +23,7 @@ final class DeviceUnlockTests: XCTestCase {
         stage = Stage(core: try makeUnlockedCore(in: self))
         settings = SettingsWindowController(
             core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard,
-            loginItem: FakeLoginItem())
+            loginItem: FakeLoginItem(), autoFill: FakeAutoFill())
     }
 
     override func tearDown() async throws {

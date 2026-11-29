@@ -39,6 +39,10 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private let deviceUnlocker: any DeviceUnlocker
     private let clipboard: Clipboard
     private let loginItem: any LoginItem
+    private let autoFill: any AutoFillSystem
+    private let autoFillStatus = NSTextField(labelWithString: "")
+    private let autoFillNote = NSTextField.paragraph()
+    private let autoFillButton = NSButton()
     private var popUps: [Setting: NSPopUpButton] = [:]
     private let iconsBox = NSButton()
     private let statusBox = NSButton()
@@ -60,12 +64,13 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 
     init(
         core: Core, deviceUnlocker: any DeviceUnlocker, clipboard: Clipboard,
-        loginItem: any LoginItem
+        loginItem: any LoginItem, autoFill: any AutoFillSystem
     ) {
         self.core = core
         self.deviceUnlocker = deviceUnlocker
         self.clipboard = clipboard
         self.loginItem = loginItem
+        self.autoFill = autoFill
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -127,6 +132,27 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             Self.padded(column([loginBox, loginNote], spacing: 6)),
         ])
 
+        // Filling logins in where they are asked for is turned on in the system's own
+        // settings, so here is how that stands and the way there.
+        autoFillStatus.textColor = .secondaryLabelColor
+        autoFillStatus.named("settings.autoFill.status")
+        autoFillNote.font = .systemFont(ofSize: 11)
+        autoFillNote.textColor = .secondaryLabelColor
+        autoFillNote.named("settings.autoFill.note")
+        autoFillButton.bezelStyle = .rounded
+        autoFillButton.controlSize = .small
+        autoFillButton.target = self
+        autoFillButton.action = #selector(autoFillClicked)
+        autoFillButton.named("settings.autoFill.open")
+        let autoFillLine = row([
+            NSTextField(labelWithString: String(localized: "AutoFill")), spacer(), autoFillStatus,
+            autoFillButton,
+        ])
+        autoFillLine.alignment = .centerY
+        let filling = CardView(rows: [
+            Self.padded(column([autoFillLine, autoFillNote], spacing: 6))
+        ])
+
         box(iconsBox, for: .websiteIcons, action: #selector(iconsToggled))
         let icons = CardView(rows: [
             Self.padded(
@@ -147,7 +173,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
                     "These are kept in settings.json, next to the vault. The nw command line reads them when it starts."
             ))
         kept.textColor = .tertiaryLabelColor
-        panes[.general] = column([presence, icons, syncing, kept], spacing: 14)
+        panes[.general] = column([presence, filling, icons, syncing, kept], spacing: 14)
 
         // MARK: Security
 
@@ -349,6 +375,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         let hasStatusIcon = core.setting(.statusIcon).value != 0
         statusBox.state = hasStatusIcon ? .on : .off
         refreshLoginItem()
+        refreshAutoFill()
         let isAgent = core.setting(.sshAgent).value != 0
         sshBox.state = isAgent ? .on : .off
         // When it asks is a question only while it is one.
@@ -387,6 +414,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     @objc private func windowBecameKey() {
         refreshDevice()
         refreshLoginItem()
+        refreshAutoFill()
     }
 
     /// Draws the boxes for the device again: which proofs unlock the vault, whether each
@@ -495,6 +523,42 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             ? String(localized: "It then starts in the menu bar, without a window.") : ""
         loginNote.stringValue = unavailability ?? loginItem.note ?? quiet
         loginNote.isHidden = loginNote.stringValue.isEmpty
+    }
+
+    /// How AutoFill stands is the system's to say, like opening at login: asked here, and
+    /// whenever the app comes back to the front, which is where the user returns to from
+    /// System Settings.
+    func refreshAutoFill() {
+        guard autoFill.isAvailable else {
+            autoFillStatus.stringValue = String(localized: "Not in This Copy")
+            autoFillNote.stringValue = String(
+                localized:
+                    "This copy of NativeWarden was built without AutoFill. The system only takes logins from an app that Apple has let its developer sign for that."
+            )
+            autoFillButton.isHidden = true
+            return
+        }
+        Task { [autoFill] in
+            let isOn = await autoFill.isEnabled()
+            autoFillStatus.stringValue = isOn ? String(localized: "On") : String(localized: "Off")
+            autoFillNote.stringValue =
+                isOn
+                ? String(
+                    localized:
+                        "Safari and apps offer NativeWarden's logins under the field that asks for one. NativeWarden has to be running for that, which opening it at login takes care of."
+                )
+                : String(
+                    localized:
+                        "Turn NativeWarden on under AutoFill & Passwords in System Settings, and Safari and apps offer its logins under the field that asks for one."
+                )
+            autoFillButton.title =
+                isOn ? String(localized: "AutoFill Settings…") : String(localized: "Turn On…")
+            autoFillButton.isHidden = !autoFill.canShowSettings
+        }
+    }
+
+    @objc private func autoFillClicked() {
+        autoFill.showSettings()
     }
 
     @objc private func loginToggled() {

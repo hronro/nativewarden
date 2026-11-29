@@ -457,7 +457,7 @@ final class KindsTests: XCTestCase {
         try open()
         let settings = SettingsWindowController(
             core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard,
-            loginItem: FakeLoginItem())
+            loginItem: FakeLoginItem(), autoFill: FakeAutoFill())
         defer { settings.window?.close() }
         func find<View: NSView>(_ name: String, as type: View.Type) -> View? {
             func search(_ view: NSView) -> View? {
