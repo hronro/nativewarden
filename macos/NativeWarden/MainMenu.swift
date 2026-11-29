@@ -53,6 +53,11 @@ enum MainMenu {
             withTitle: String(localized: "Delete Folder…"),
             action: #selector(AppDelegate.deleteFolder(_:)), keyEquivalent: "")
         file.addItem(.separator())
+        let generator = file.addItem(
+            withTitle: String(localized: "Password Generator…"),
+            action: #selector(AppDelegate.showGenerator(_:)), keyEquivalent: "g")
+        generator.keyEquivalentModifierMask = [.command, .option]
+        file.addItem(.separator())
         file.addItem(
             withTitle: String(localized: "Sync Vault"), action: #selector(AppDelegate.syncVault(_:)),
             keyEquivalent: "r")

@@ -12,6 +12,10 @@ const UPPERCASE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const DIGITS: &[u8] = b"0123456789";
 /// The symbols Bitwarden's own generator uses, which most sites accept.
 const SYMBOLS: &[u8] = b"!@#$%^&*";
+/// Characters that are taken for one another when a password is read off a screen or a
+/// piece of paper and typed in: the letters l, I and O and the digits 1 and 0. Bitwarden's
+/// own generator leaves out the same ones.
+const AMBIGUOUS: &[u8] = b"lIO10";
 
 /// The longest password this generates. It also keeps every random choice below 256 options,
 /// which is what lets one random byte decide it.
@@ -19,6 +23,7 @@ const MAX_LENGTH: usize = 128;
 
 /// What a generated password is made of.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PasswordOptions {
     /// How many characters.
     pub length: usize,
@@ -30,6 +35,9 @@ pub struct PasswordOptions {
     pub digits: bool,
     /// Include `!@#$%^&*`.
     pub symbols: bool,
+    /// Leave out the characters that are taken for one another: l, I, O, 1 and 0.
+    #[serde(default)]
+    pub avoid_ambiguous: bool,
 }
 
 impl Default for PasswordOptions {
@@ -40,32 +48,53 @@ impl Default for PasswordOptions {
             uppercase: true,
             digits: true,
             symbols: true,
+            avoid_ambiguous: false,
         }
+    }
+}
+
+impl PasswordOptions {
+    /// The kinds of character that were asked for, each as the characters it may be.
+    fn kinds(&self) -> Vec<Vec<u8>> {
+        [
+            (self.lowercase, LOWERCASE),
+            (self.uppercase, UPPERCASE),
+            (self.digits, DIGITS),
+            (self.symbols, SYMBOLS),
+        ]
+        .into_iter()
+        .filter(|(wanted, _)| *wanted)
+        .map(|(_, characters)| {
+            characters
+                .iter()
+                .copied()
+                .filter(|character| !self.avoid_ambiguous || !AMBIGUOUS.contains(character))
+                .collect()
+        })
+        .collect()
+    }
+
+    /// Says what is wrong with the options, if a password cannot be made from them.
+    pub fn check(&self) -> Result<()> {
+        let kinds = self.kinds().len();
+        if kinds == 0 {
+            return Err(Error::InvalidInput(
+                "a password needs at least one kind of character".into(),
+            ));
+        }
+        if self.length < kinds || self.length > MAX_LENGTH {
+            return Err(Error::InvalidInput(format!(
+                "a password with these kinds of character can be {kinds} to {MAX_LENGTH} characters long"
+            )));
+        }
+        Ok(())
     }
 }
 
 /// Generates a password with at least one character from every kind that was asked for.
 pub fn generate_password(options: &PasswordOptions) -> Result<String> {
-    let kinds: Vec<&[u8]> = [
-        (options.lowercase, LOWERCASE),
-        (options.uppercase, UPPERCASE),
-        (options.digits, DIGITS),
-        (options.symbols, SYMBOLS),
-    ]
-    .into_iter()
-    .filter_map(|(wanted, characters)| wanted.then_some(characters))
-    .collect();
-    if kinds.is_empty() {
-        return Err(Error::InvalidInput(
-            "a password needs at least one kind of character".into(),
-        ));
-    }
-    if options.length < kinds.len() || options.length > MAX_LENGTH {
-        return Err(Error::InvalidInput(format!(
-            "a password with these kinds of character can be {} to {MAX_LENGTH} characters long",
-            kinds.len()
-        )));
-    }
+    options.check()?;
+    let kinds = options.kinds();
 
     let mut random = Random::new();
     let all: Vec<u8> = kinds.concat();
@@ -140,6 +169,63 @@ mod tests {
                 assert!(has(&password, kind), "{password}");
             }
         }
+    }
+
+    #[test]
+    fn characters_that_are_taken_for_one_another_can_be_left_out() {
+        let options = PasswordOptions {
+            length: 128,
+            avoid_ambiguous: true,
+            ..PasswordOptions::default()
+        };
+        for _ in 0..200 {
+            let password = generate_password(&options).unwrap();
+            assert!(!has(&password, AMBIGUOUS), "{password}");
+            // Every kind is still there: each has plenty left.
+            for kind in [LOWERCASE, UPPERCASE, DIGITS, SYMBOLS] {
+                assert!(has(&password, kind), "{password}");
+            }
+        }
+        // Left in, they turn up, in a password this long as good as always.
+        let with = PasswordOptions {
+            length: 128,
+            ..PasswordOptions::default()
+        };
+        assert!((0..50).any(|_| has(&generate_password(&with).unwrap(), AMBIGUOUS)));
+    }
+
+    #[test]
+    fn options_that_no_password_can_be_made_from_are_said_to_be_that() {
+        assert!(PasswordOptions::default().check().is_ok());
+        let nothing = PasswordOptions {
+            lowercase: false,
+            uppercase: false,
+            digits: false,
+            symbols: false,
+            ..PasswordOptions::default()
+        };
+        assert!(matches!(nothing.check(), Err(Error::InvalidInput(_))));
+        for length in [0, 3, 129] {
+            let options = PasswordOptions {
+                length,
+                ..PasswordOptions::default()
+            };
+            assert!(
+                matches!(options.check(), Err(Error::InvalidInput(_))),
+                "{length}"
+            );
+        }
+        // Options written down by an earlier version, or by hand, with parts left out.
+        let partial: PasswordOptions =
+            serde_json::from_str(r#"{"length": 32, "symbols": false}"#).unwrap();
+        assert_eq!(
+            partial,
+            PasswordOptions {
+                length: 32,
+                symbols: false,
+                ..PasswordOptions::default()
+            }
+        );
     }
 
     #[test]

@@ -330,6 +330,13 @@ extension Setting {
         case .websiteIcons: String(localized: "Show the icons of websites")
         case .sshAgent: String(localized: "Let ssh and git use the SSH keys in the vault")
         case .sshAgentAsk: String(localized: "Ask before a key is used")
+        case .generatorLength: String(localized: "Length")
+        case .generatorLowercase: String(localized: "Lower-case letters")
+        case .generatorUppercase: String(localized: "Upper-case letters")
+        case .generatorDigits: String(localized: "Digits")
+        case .generatorSymbols: String(localized: "Symbols")
+        case .generatorAvoidAmbiguous:
+            String(localized: "Leave out characters that look alike: l, I, O, 1 and 0")
         }
     }
 
@@ -348,11 +355,19 @@ extension Setting {
             case .lockTimeout: String(localized: "Never")
             case .syncInterval: String(localized: "Only When Asked")
             case .clearClipboard: String(localized: "Never")
-            case .websiteIcons, .sshAgent, .sshAgentAsk: String(localized: "No")
+            case .websiteIcons, .sshAgent, .sshAgentAsk, .generatorLength, .generatorLowercase,
+                .generatorUppercase, .generatorDigits, .generatorSymbols, .generatorAvoidAmbiguous:
+                String(localized: "No")
             }
         }
-        if self == .websiteIcons || self == .sshAgent {
+        switch self {
+        case .websiteIcons, .sshAgent, .generatorLowercase, .generatorUppercase, .generatorDigits,
+            .generatorSymbols, .generatorAvoidAmbiguous:
             return String(localized: "Yes")
+        case .generatorLength:
+            return String(localized: "\(value) characters")
+        default:
+            break
         }
         let formatter = DateComponentsFormatter()
         formatter.unitsStyle = .full

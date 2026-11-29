@@ -44,6 +44,17 @@ enum Setting: CaseIterable, Sendable {
     /// When the SSH agent asks before it uses a key: zero for every time, one for the first
     /// time for each key after the vault is unlocked, two for never.
     case sshAgentAsk
+    /// How many characters a generated password has.
+    case generatorLength
+    /// Whether a generated password has each kind of character in it. One of the four has
+    /// to be on, and the core refuses a change that would turn the last one off.
+    case generatorLowercase
+    case generatorUppercase
+    case generatorDigits
+    case generatorSymbols
+    /// Whether a generated password leaves out the characters that are taken for one
+    /// another: l, I, O, 1 and 0.
+    case generatorAvoidAmbiguous
 }
 
 /// What a signature the SSH agent was asked for is wanted for, as far as the request says.

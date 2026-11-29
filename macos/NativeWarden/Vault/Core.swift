@@ -217,6 +217,16 @@ final class Core {
         refresh()
     }
 
+    // MARK: The password generator
+
+    /// A password made as the settings say one is made, to show and to copy. Another each
+    /// time.
+    func generatePassword() -> String? {
+        guard let password = nw_app_generate_password(handle.app) else { return nil }
+        defer { nw_string_free(password) }
+        return String(cString: password)
+    }
+
     // MARK: The SSH agent
 
     /// Answers the request to use an SSH key that the snapshot is showing. Yes is taken
@@ -794,6 +804,12 @@ extension Setting {
             case .websiteIcons: NW_SETTING_WEBSITE_ICONS
             case .sshAgent: NW_SETTING_SSH_AGENT
             case .sshAgentAsk: NW_SETTING_SSH_AGENT_ASK
+            case .generatorLength: NW_SETTING_GENERATOR_LENGTH
+            case .generatorLowercase: NW_SETTING_GENERATOR_LOWERCASE
+            case .generatorUppercase: NW_SETTING_GENERATOR_UPPERCASE
+            case .generatorDigits: NW_SETTING_GENERATOR_DIGITS
+            case .generatorSymbols: NW_SETTING_GENERATOR_SYMBOLS
+            case .generatorAvoidAmbiguous: NW_SETTING_GENERATOR_AVOID_AMBIGUOUS
             }
         return setting.rawValue
     }

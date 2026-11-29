@@ -78,6 +78,8 @@ pub struct Settings {
     pub ssh_agent: bool,
     /// When the SSH agent asks the user before it signs with a key.
     pub ssh_agent_ask: SshAsk,
+    /// What a password that an app generates is made of.
+    pub generator: crate::generator::PasswordOptions,
 }
 
 impl Default for Settings {
@@ -89,6 +91,7 @@ impl Default for Settings {
             website_icons: true,
             ssh_agent: false,
             ssh_agent_ask: SshAsk::Always,
+            generator: crate::generator::PasswordOptions::default(),
         }
     }
 }

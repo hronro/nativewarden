@@ -2599,6 +2599,82 @@ fn a_vault_is_unlocked_with_the_devices_secret_through_the_c_abi() {
     shell.read(|snapshot| unsafe { assert!(!nw_snapshot_device_unlock(snapshot)) });
 }
 
+#[test]
+fn what_a_generated_password_is_made_of_is_set_through_the_c_abi() {
+    let shell = Shell::new(false);
+    let app = shell.app;
+    let value = |setting: NwSetting| unsafe { nw_app_setting(app, setting as u32) };
+    let set = |setting: NwSetting, to: u64| unsafe { nw_app_set_setting(app, setting as u32, to) };
+    let generate = || owned(unsafe { nw_app_generate_password(app) }).unwrap();
+    let problem = |shell: &Shell| shell.read(|snapshot| unsafe { nw_snapshot_problem(snapshot) });
+    const KINDS: [NwSetting; 4] = [
+        NwSetting::GeneratorLowercase,
+        NwSetting::GeneratorUppercase,
+        NwSetting::GeneratorDigits,
+        NwSetting::GeneratorSymbols,
+    ];
+
+    // As it starts out: twenty characters of every kind.
+    assert_eq!(value(NwSetting::GeneratorLength), 20);
+    assert!(KINDS.iter().all(|kind| value(*kind) == 1));
+    assert_eq!(value(NwSetting::GeneratorAvoidAmbiguous), 0);
+    let choices: Vec<u64> = unsafe {
+        (0..nw_app_setting_choice_count(app, NwSetting::GeneratorLength as u32))
+            .map(|index| nw_app_setting_choice(app, NwSetting::GeneratorLength as u32, index))
+            .collect()
+    };
+    assert_eq!(choices.first(), Some(&8));
+    assert_eq!(choices.last(), Some(&128));
+    assert!(choices.contains(&20));
+    let password = generate();
+    assert_eq!(password.len(), 20);
+    assert_ne!(generate(), password, "another each time");
+
+    // Longer, and digits only.
+    set(NwSetting::GeneratorLength, 32);
+    for kind in [
+        NwSetting::GeneratorLowercase,
+        NwSetting::GeneratorUppercase,
+        NwSetting::GeneratorSymbols,
+    ] {
+        set(kind, 0);
+    }
+    assert_eq!(problem(&shell), NwProblem::None);
+    let digits = generate();
+    assert_eq!(digits.len(), 32);
+    assert!(digits.bytes().all(|byte| byte.is_ascii_digit()), "{digits}");
+    set(NwSetting::GeneratorAvoidAmbiguous, 1);
+    for _ in 0..20 {
+        let digits = generate();
+        assert!(!digits.contains(['0', '1']), "{digits}");
+    }
+
+    // The last kind cannot be turned off: there would be nothing to make a password of.
+    set(NwSetting::GeneratorDigits, 0);
+    assert_eq!(problem(&shell), NwProblem::InvalidInput);
+    assert_eq!(value(NwSetting::GeneratorDigits), 1);
+    assert_eq!(generate().len(), 32);
+    // Nor can it be made longer or shorter than a password can be.
+    for length in [0, 500] {
+        set(NwSetting::GeneratorLength, length);
+        assert_eq!(problem(&shell), NwProblem::InvalidInput, "{length}");
+        assert_eq!(value(NwSetting::GeneratorLength), 32);
+    }
+    // The next change that can be made takes the complaint away.
+    set(NwSetting::GeneratorLength, 12);
+    assert_eq!(problem(&shell), NwProblem::None);
+
+    // It is written down with the other settings, for the next time.
+    let written = std::fs::read_to_string(shell.dir.path().join("settings.json")).unwrap();
+    let written: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(written["generator"]["length"], 12);
+    assert_eq!(written["generator"]["digits"], true);
+    assert_eq!(written["generator"]["lowercase"], false);
+    assert_eq!(written["generator"]["avoid_ambiguous"], true);
+
+    unsafe { assert!(nw_app_generate_password(ptr::null()).is_null()) };
+}
+
 // ---------------------------------------------------------------------------------------------
 // The SSH agent
 // ---------------------------------------------------------------------------------------------

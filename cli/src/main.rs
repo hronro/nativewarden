@@ -355,6 +355,9 @@ struct GeneratorOptions {
     /// Leave symbols out of a generated password
     #[arg(long)]
     no_symbols: bool,
+    /// Leave out the characters that are taken for one another: l, I, O, 1 and 0
+    #[arg(long)]
+    no_ambiguous: bool,
 }
 
 impl GeneratorOptions {
@@ -365,6 +368,7 @@ impl GeneratorOptions {
             uppercase: !self.no_uppercase,
             digits: !self.no_digits,
             symbols: !self.no_symbols,
+            avoid_ambiguous: self.no_ambiguous,
         })?)
     }
 }

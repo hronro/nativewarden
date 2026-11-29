@@ -485,6 +485,33 @@ typedef enum NwSetting {
    * time for each key after the vault is unlocked, two for never.
    */
   NW_SETTING_SSH_AGENT_ASK = 5,
+  /**
+   * How many characters a generated password has.
+   */
+  NW_SETTING_GENERATOR_LENGTH = 6,
+  /**
+   * Whether a generated password has lower-case letters in it: one or zero. One of this
+   * and the next three has to be on, and a change that would turn the last one off is
+   * refused, which is a problem.
+   */
+  NW_SETTING_GENERATOR_LOWERCASE = 7,
+  /**
+   * Whether a generated password has upper-case letters in it: one or zero.
+   */
+  NW_SETTING_GENERATOR_UPPERCASE = 8,
+  /**
+   * Whether a generated password has digits in it: one or zero.
+   */
+  NW_SETTING_GENERATOR_DIGITS = 9,
+  /**
+   * Whether a generated password has symbols in it: one or zero.
+   */
+  NW_SETTING_GENERATOR_SYMBOLS = 10,
+  /**
+   * Whether a generated password leaves out the characters that are taken for one
+   * another, l, I, O, 1 and 0: one or zero.
+   */
+  NW_SETTING_GENERATOR_AVOID_AMBIGUOUS = 11,
 } NwSetting;
 
 /**
@@ -1684,6 +1711,19 @@ const char *nw_snapshot_scope_collection(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 bool nw_snapshot_device_unlock(const struct NwSnapshot *snapshot);
+
+/**
+ * Makes a password as the settings say one is made: the `NW_SETTING_GENERATOR_` ones. For a
+ * shell to show and to copy. It is kept nowhere, and the next call makes another.
+ *
+ * Returns null only if something is badly wrong. The caller frees the result with
+ * `nw_string_free`, promptly.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+char *nw_app_generate_password(const struct NwApp *app);
 
 /**
  * The request to use one of the vault's SSH keys that is waiting for the user, by the

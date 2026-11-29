@@ -29,7 +29,7 @@ use std::path::Path;
 use crate::{
     crypto::{generate_ssh_key, read_ssh_key},
     error::{Error, ErrorCode, Result},
-    generator::{PasswordOptions, generate_password},
+    generator::generate_password,
     icons::{Claim, Icon, Icons, icon_host},
     model::{
         AttachmentView, CollectionView, FieldKind, Item, ItemKind, ItemQuery, ItemSummary,
@@ -132,6 +132,21 @@ pub enum Setting {
     /// When the SSH agent asks before it uses a key: zero for every time, one for the first
     /// time for each key after the vault is unlocked, two for never.
     SshAgentAsk,
+    /// How many characters a generated password has.
+    GeneratorLength,
+    /// Whether a generated password has lower-case letters in it: one or zero. So with the
+    /// next three, for upper-case letters, digits and symbols. One of the four has to be
+    /// on, and turning the last one off is refused.
+    GeneratorLowercase,
+    /// See [`Setting::GeneratorLowercase`].
+    GeneratorUppercase,
+    /// See [`Setting::GeneratorLowercase`].
+    GeneratorDigits,
+    /// See [`Setting::GeneratorLowercase`].
+    GeneratorSymbols,
+    /// Whether a generated password leaves out the characters that are taken for one
+    /// another, l, I, O, 1 and 0: one or zero.
+    GeneratorAvoidAmbiguous,
 }
 
 impl Setting {
@@ -141,8 +156,15 @@ impl Setting {
             Setting::LockTimeout => &[60, 300, 900, 1_800, 3_600, 14_400, 0],
             Setting::SyncInterval => &[900, 1_800, 3_600, 21_600, 86_400, 0],
             Setting::ClearClipboard => &[10, 30, 60, 90, 120, 300, 0],
-            Setting::WebsiteIcons | Setting::SshAgent => &[0, 1],
+            Setting::WebsiteIcons
+            | Setting::SshAgent
+            | Setting::GeneratorLowercase
+            | Setting::GeneratorUppercase
+            | Setting::GeneratorDigits
+            | Setting::GeneratorSymbols
+            | Setting::GeneratorAvoidAmbiguous => &[0, 1],
             Setting::SshAgentAsk => &[0, 1, 2],
+            Setting::GeneratorLength => &[8, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 96, 128],
         }
     }
 
@@ -158,6 +180,12 @@ impl Setting {
                 SshAsk::UntilLocked => 1,
                 SshAsk::Never => 2,
             },
+            Setting::GeneratorLength => settings.generator.length as u64,
+            Setting::GeneratorLowercase => u64::from(settings.generator.lowercase),
+            Setting::GeneratorUppercase => u64::from(settings.generator.uppercase),
+            Setting::GeneratorDigits => u64::from(settings.generator.digits),
+            Setting::GeneratorSymbols => u64::from(settings.generator.symbols),
+            Setting::GeneratorAvoidAmbiguous => u64::from(settings.generator.avoid_ambiguous),
         }
     }
 
@@ -176,6 +204,14 @@ impl Setting {
                     _ => SshAsk::Always,
                 }
             }
+            Setting::GeneratorLength => {
+                settings.generator.length = usize::try_from(value).unwrap_or(usize::MAX)
+            }
+            Setting::GeneratorLowercase => settings.generator.lowercase = value != 0,
+            Setting::GeneratorUppercase => settings.generator.uppercase = value != 0,
+            Setting::GeneratorDigits => settings.generator.digits = value != 0,
+            Setting::GeneratorSymbols => settings.generator.symbols = value != 0,
+            Setting::GeneratorAvoidAmbiguous => settings.generator.avoid_ambiguous = value != 0,
         }
     }
 }
@@ -1636,13 +1672,24 @@ impl App {
     pub fn set_setting(&self, setting: Setting, value: u64) {
         let mut settings = self.core.settings();
         setting.write(&mut settings, value);
-        let result = self.core.set_settings(settings);
+        // What a password is made of has to be something a password can be made of. A
+        // change that would leave nothing to make one from is not made.
+        let result = settings
+            .generator
+            .check()
+            .and_then(|()| self.core.set_settings(settings));
         {
             let mut ui = self.ui();
             ui.settings_revision += 1;
             ui.problem = result.as_ref().err().map(Problem::from);
         }
         self.refresh();
+    }
+
+    /// Makes a password as the settings say one is made, for a shell to show and to copy.
+    /// It is kept nowhere: the next call makes another.
+    pub fn generate_password(&self) -> Result<String> {
+        generate_password(&self.core.settings().generator)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1918,7 +1965,7 @@ impl App {
 
     /// Replaces the password of the login being edited with a newly generated one.
     pub fn generate_draft_password(&self) {
-        match generate_password(&PasswordOptions::default()) {
+        match generate_password(&self.core.settings().generator) {
             Ok(password) => self.edit_draft(|draft| {
                 let field = draft
                     .fields

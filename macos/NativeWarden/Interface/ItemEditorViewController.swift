@@ -652,6 +652,13 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             generate.named("editor.generate")
             inputs.append(generate)
             trailing.append(generate)
+            // What the die makes is decided in the generator's window, which this opens.
+            let options = NSButton.symbol(
+                .generatorOptions, described: String(localized: "Password Generator…"),
+                target: nil, action: #selector(AppDelegate.showGenerator(_:)))
+            options.named("editor.generatorOptions")
+            inputs.append(options)
+            trailing.append(options)
         }
         if field.role == .uri {
             trailing.append(matchingControl(for: field, at: index, named: name + ".matching"))

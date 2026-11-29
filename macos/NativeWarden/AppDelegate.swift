@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     private(set) var mainWindow: MainWindowController?
     /// The settings window, once it has been asked for.
     private(set) var settingsWindow: SettingsWindowController?
+    /// The password generator's window, once it has been asked for.
+    private(set) var generatorWindow: GeneratorWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The app has one window, and nothing to put in a tab. Said before the menu bar is
@@ -90,6 +92,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
                 core: core, deviceUnlocker: deviceUnlocker, clipboard: clipboard)
         settingsWindow = settings
         settings.showWindow(nil)
+    }
+
+    @objc func showGenerator(_ sender: Any?) {
+        guard let core, let clipboard else { return }
+        let generator = generatorWindow ?? GeneratorWindowController(core: core, clipboard: clipboard)
+        generatorWindow = generator
+        generator.showWindow(nil)
     }
 
     @objc func syncVault(_ sender: Any?) {
