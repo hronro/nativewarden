@@ -151,8 +151,8 @@ says what it decided and why. `macos/Signing.xcconfig` has the details.
 
 Not there yet: editing what a card, an identity or an SSH key is made of, and making anything
 but a login, neither of which the core does yet; attachments; creating folders; choosing how
-a password is generated; Touch ID; an icon; and a build to download, signed for distribution
-and notarised. An account on
+a password is generated; Touch ID; an icon; and a first release to download. The workflow
+that signs and notarises one is there, and no version has been tagged yet. An account on
 Bitwarden's newer encryption is read and not changed, here as in `nw`. The app is not
 sandboxed, because it shares its files and its socket with `nw`.
 
@@ -363,9 +363,24 @@ If Bitwarden's own command-line client, `bw`, is installed, two of those tests u
 independent check on what this client writes. They are skipped when it is not. It is run with
 a data directory of its own, so it does not touch whatever you use `bw` for.
 
-On GitHub, every push to `master` and every pull request runs the formatter, the linter and the
-tests on Linux, macOS and Windows, the server-backed tests on Linux, and the macOS app's own
-tests that need no server.
+On GitHub there are three workflows:
+
+- **A pull request is checked**: the formatter, the linter and the tests on Linux, macOS and
+  Windows, the server-backed tests on Linux, and the macOS app's own tests that need no server.
+- **A push to `master`** is checked the same way, and the macOS app is built as it would be
+  handed out: optimised, for both kinds of Mac, in a disk image, which is kept with the run.
+  It is signed ad hoc. Started by hand, the same workflow signs and notarises instead, which is
+  how to try that without releasing anything.
+- **A tag such as `v1.2.0`** makes a release: the checks again, the app built from nothing but
+  the sources, signed with a Developer ID certificate and notarised by Apple, and the disk
+  image published as a GitHub release. A tag with more after its three numbers, such as
+  `v1.2.0-beta.1`, is published as a pre-release. The tag has to say the version that
+  `core/Cargo.toml` says, which is the one `nw --version` and the app report.
+
+Signing and notarising take six secrets in the repository's settings, and nothing in the
+repository itself: `APPLE_TEAM_ID`, `DEVELOPER_ID_CERTIFICATE_P12` (the certificate and its key,
+in base64), `DEVELOPER_ID_CERTIFICATE_PASSWORD`, and an App Store Connect API key for the
+notary service as `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
 
 To try the CLI by hand, `cargo run -p nw-testkit --example seed` creates an account with a few
 sample items on that server and prints its email and master password.
