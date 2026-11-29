@@ -58,13 +58,26 @@ fn connect(paths: &Paths) -> io::Result<impl Read + Write> {
 
 #[cfg(windows)]
 fn connect(paths: &Paths) -> io::Result<impl Read + Write> {
-    fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(paths.ssh_pipe_name())
+    /// What Windows answers while every instance of a pipe is taken by another client.
+    const PIPE_BUSY: i32 = 231;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let opened = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(paths.ssh_pipe_name());
+        match opened {
+            // A client waits its turn, as `ssh` does, and does not give up at once.
+            Err(error) if error.raw_os_error() == Some(PIPE_BUSY) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            opened => return opened,
+        }
+    }
 }
 
-/// Waits for the agent to be listening, or to have stopped.
+/// Waits for the agent to be listening, or to have stopped. On Windows a pipe is gone only
+/// once the last connection to it is, so whoever waits for it to stop holds none.
 fn wait_until_listening(paths: &Paths, listening: bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while connect(paths).is_ok() != listening {
@@ -187,6 +200,7 @@ fn the_agent_listens_while_the_setting_says_so() {
     assert_eq!(ask(&mut stream, &[11]).unwrap(), NO_KEYS);
 
     // Turned off, it stops, and on Unix takes its socket away with it.
+    drop(stream);
     turn(false);
     wait_until_listening(&served.paths, false);
     #[cfg(unix)]

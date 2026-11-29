@@ -174,7 +174,41 @@ pub(crate) async fn serve_ssh(core: Arc<Core>) -> io::Result<()> {
     }
 }
 
+/// How many instances of a pipe wait for `ssh` at once. Each client that connects uses one
+/// up, and the next is not there until this side has put it there, so with one alone a
+/// second client arriving in that moment finds the pipe busy. Several programs asking at
+/// once is ordinary: git fetching from more than one place, or anything that runs `ssh` to
+/// many servers. With a few waiting, that many can arrive together.
+const WAITING_INSTANCES: usize = 4;
+
+/// Serves one pipe name, with `first` as its first instance, until the future is dropped.
 async fn serve_ssh_on(
+    name: String,
+    first: NamedPipeServer,
+    mut security: PipeSecurity,
+    core: Arc<Core>,
+) -> io::Result<()> {
+    let mut listeners = vec![first];
+    while listeners.len() < WAITING_INSTANCES {
+        listeners.push(create_instance(&name, &mut security, false)?);
+    }
+    drop(security);
+    // Dropping the set, as happens when this future is dropped, stops every one of them.
+    let mut acceptors = tokio::task::JoinSet::new();
+    for listener in listeners {
+        let security = PipeSecurity::for_current_user()?;
+        acceptors.spawn(accept_ssh(name.clone(), listener, security, core.clone()));
+    }
+    // Each goes on until it cannot put a new instance in place of the one a client took.
+    match acceptors.join_next().await {
+        Some(Ok(ended)) => ended,
+        _ => Ok(()),
+    }
+}
+
+/// Takes one client after another on one instance of a pipe, putting a new instance in its
+/// place each time.
+async fn accept_ssh(
     name: String,
     mut listener: NamedPipeServer,
     mut security: PipeSecurity,
@@ -185,8 +219,8 @@ async fn serve_ssh_on(
             eprintln!("could not accept a connection: {error}");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // Each connection uses up one instance of the pipe, so put a fresh one in place for
-        // the next client before serving this one.
+        // The connection keeps the instance it came in on, so a fresh one takes its place
+        // before this one is served.
         let stream =
             std::mem::replace(&mut listener, create_instance(&name, &mut security, false)?);
         let mut process_id = 0_u32;
