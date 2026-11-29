@@ -125,7 +125,7 @@ final class EditorTests: XCTestCase {
         // While the editor is open, the list, and whatever else would take the item away
         // from under it, is out of reach.
         XCTAssertEqual(isEnabled("vault.list"), false)
-        XCTAssertEqual(isEnabled("vault.scope"), false)
+        XCTAssertEqual(isEnabled("vault.sidebar"), false)
         XCTAssertFalse(stage.offers(#selector(AppDelegate.newLogin(_:))))
         XCTAssertFalse(stage.offers(#selector(AppDelegate.showScope(_:))))
         XCTAssertFalse(stage.offers(#selector(AppDelegate.copyPassword(_:))))
@@ -288,7 +288,7 @@ final class EditorTests: XCTestCase {
         try open()
         stage.selectItem(named: "Keyed Login")
         stage.delegate.newLogin(nil)
-        XCTAssertEqual(core.snapshot.editing, .newLogin)
+        XCTAssertEqual(core.snapshot.editing, .newItem)
         XCTAssertNil(core.snapshot.detail, "a login that is not there yet is not the selected one")
 
         XCTAssertEqual(stage.text("editor.title"), "New Login")
@@ -315,28 +315,37 @@ final class EditorTests: XCTestCase {
 
     func testThePartsOfTheVaultCanBeLookedAtSeparately() throws {
         try open()
-        let scope = try XCTUnwrap(stage.find("vault.scope", as: NSPopUpButton.self))
-        XCTAssertEqual(scope.itemTitles, ["All Items", "Favorites", "Trash"])
-        XCTAssertEqual(scope.titleOfSelectedItem, "All Items")
+        // The sidebar lists the places the core says there are, under its own headings.
+        XCTAssertEqual(
+            stage.placesListed(),
+            [
+                "All Items", "Favorites", "Logins", "Cards", "Identities", "Secure Notes",
+                "SSH Keys", "Test Folder", "No Folder", "Trash",
+            ])
+        XCTAssertEqual(stage.placeChosen(), "All Items")
+        XCTAssertEqual(stage.window.title, "All Items")
+        XCTAssertEqual(stage.window.subtitle, "5 items")
         XCTAssertEqual(stage.namesListed().count, 5)
 
         stage.selectItem(named: "Keyed Login")
-        stage.choose("Favorites", from: "vault.scope")
+        stage.choosePlace("Favorites")
         XCTAssertEqual(core.snapshot.scope, .favorites)
         XCTAssertEqual(stage.namesListed(), [])
         XCTAssertEqual(stage.text("vault.empty"), "No Favorites")
         // What is selected is still an item of the vault, and stays.
         XCTAssertEqual(stage.text("detail.name"), "Keyed Login")
 
-        stage.choose("Trash", from: "vault.scope")
+        stage.choosePlace("Trash")
         XCTAssertEqual(stage.text("vault.empty"), "The Trash Is Empty")
+        XCTAssertEqual(stage.window.title, "Trash")
+        XCTAssertEqual(stage.window.subtitle, "0 items")
         XCTAssertNil(core.snapshot.detail, "nothing outside the trash is selected in it")
         stage.render(as: "vault-trash-empty")
 
         // The View menu does the same, and ticks the part that is showing.
         let menuItem = NSMenuItem(
             title: "", action: #selector(AppDelegate.showScope(_:)), keyEquivalent: "")
-        menuItem.tag = 2
+        menuItem.tag = try XCTUnwrap(AppDelegate.menuScopes.firstIndex(of: .trash))
         XCTAssertTrue(stage.delegate.validateUserInterfaceItem(menuItem))
         XCTAssertEqual(menuItem.state, .on)
         menuItem.tag = 0
@@ -344,8 +353,22 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(menuItem.state, .off)
         stage.delegate.showScope(menuItem)
         XCTAssertEqual(core.snapshot.scope, .all)
-        XCTAssertEqual(scope.titleOfSelectedItem, "All Items")
+        XCTAssertEqual(stage.placeChosen(), "All Items")
         XCTAssertEqual(stage.namesListed().count, 5)
+
+        // The items of one kind, and those of one folder.
+        stage.choosePlace("Logins")
+        XCTAssertEqual(core.snapshot.scope, .kind(.login))
+        XCTAssertEqual(stage.namesListed().count, 5)
+        stage.choosePlace("Cards")
+        XCTAssertEqual(stage.namesListed(), [])
+        XCTAssertEqual(stage.text("vault.empty"), "No Cards")
+        stage.choosePlace("Test Folder")
+        XCTAssertEqual(core.snapshot.scope, .folder("Test Folder"))
+        XCTAssertEqual(stage.window.title, "Test Folder")
+        stage.choosePlace("No Folder")
+        XCTAssertEqual(core.snapshot.scope, .noFolder)
+        stage.render(as: "vault-no-folder")
     }
 
     func testAVaultThatIsOnlyReadOffersNothingThatWouldChangeIt() throws {
@@ -372,7 +395,7 @@ final class EditorTests: XCTestCase {
         XCTAssertNil(stage.core.snapshot.editing)
         XCTAssertEqual(stage.core.snapshot.problem?.kind, .unsupported)
         XCTAssertEqual(stage.text("vault.status"), "This is not supported yet.")
-        stage.core.newLogin()
+        stage.core.newItem(.login)
         XCTAssertNil(stage.core.snapshot.editing)
         XCTAssertNil(stage.find("editor.name"))
     }

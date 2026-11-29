@@ -128,7 +128,52 @@ final class Core {
 
     /// Chooses which of the vault's items the list shows.
     func setScope(_ scope: Scope) {
-        nw_app_set_scope(handle.app, scope.wireValue)
+        switch scope {
+        case .all: nw_app_set_scope(handle.app, NW_SCOPE_ALL.rawValue)
+        case .favorites: nw_app_set_scope(handle.app, NW_SCOPE_FAVORITES.rawValue)
+        case .trash: nw_app_set_scope(handle.app, NW_SCOPE_TRASH.rawValue)
+        case .noFolder: nw_app_set_scope(handle.app, NW_SCOPE_NO_FOLDER.rawValue)
+        case .kind(let kind): nw_app_set_scope_kind(handle.app, kind.wireValue)
+        case .folder(let name): nw_app_set_scope_folder(handle.app, name)
+        }
+        refresh()
+    }
+
+    // MARK: Folders
+
+    func createFolder(named name: String) {
+        nw_app_create_folder(handle.app, name)
+        refresh()
+    }
+
+    func renameFolder(_ name: String, to newName: String) {
+        nw_app_rename_folder(handle.app, name, newName)
+        refresh()
+    }
+
+    /// Deletes a folder. What was in it stays in the vault, in no folder.
+    func deleteFolder(_ name: String) {
+        nw_app_delete_folder(handle.app, name)
+        refresh()
+    }
+
+    // MARK: Icons and files
+
+    /// The icon of a website, by the host an item names, as the bytes of an image file.
+    ///
+    /// This never waits. `nil` means there is no icon, or none yet: if one turns up,
+    /// `Snapshot.iconsRevision` goes up, and whoever shows icons asks again.
+    func icon(host: String) -> Data? {
+        var length = 0
+        guard let bytes = nw_app_icon(handle.app, host, &length) else { return nil }
+        defer { nw_bytes_free(bytes, length) }
+        return Data(bytes: bytes, count: length)
+    }
+
+    /// Fetches one of the selected item's attached files, by its position among them, and
+    /// writes it to `destination`, replacing what is there.
+    func saveAttachment(_ attachment: Int, to destination: URL) {
+        nw_app_save_attachment(handle.app, attachment, destination.path)
         refresh()
     }
 
@@ -164,9 +209,9 @@ final class Core {
         refresh()
     }
 
-    /// Opens the editor on a login that does not exist yet.
-    func newLogin() {
-        nw_app_new_login(handle.app)
+    /// Opens the editor on an item of this kind that does not exist yet.
+    func newItem(_ kind: ItemKind) {
+        nw_app_new_item(handle.app, kind.wireValue)
         refresh()
     }
 
@@ -253,6 +298,18 @@ final class Core {
     /// Replaces the password of the login being edited with a newly generated one.
     func generateDraftPassword() {
         nw_app_draft_generate_password(handle.app)
+        refresh()
+    }
+
+    /// Replaces the key of the SSH key item being edited with a newly made one.
+    func generateDraftSSHKey() {
+        nw_app_draft_generate_ssh_key(handle.app)
+        refresh()
+    }
+
+    /// Says how an address of the login being edited is matched.
+    func setDraftMatching(_ matching: UriMatch, ofField field: Int) {
+        nw_app_draft_set_matching(handle.app, field, matching.wireValue)
         refresh()
     }
 
@@ -388,6 +445,7 @@ extension Snapshot {
             case NW_ACTIVITY_UNLOCKING: .unlocking
             case NW_ACTIVITY_SYNCING: .syncing
             case NW_ACTIVITY_SAVING: .saving
+            case NW_ACTIVITY_DOWNLOADING: .downloading
             default: .idle
             }
         problem = Problem.Kind(nw_snapshot_problem(raw)).map { kind in
@@ -411,17 +469,28 @@ extension Snapshot {
         let syncedAt = nw_snapshot_last_sync(raw)
         lastSync = syncedAt < 0 ? nil : Date(timeIntervalSince1970: TimeInterval(syncedAt))
         search = string(nw_snapshot_search(raw)) ?? ""
-        scope =
-            switch nw_snapshot_scope(raw) {
-            case NW_SCOPE_FAVORITES: .favorites
-            case NW_SCOPE_TRASH: .trash
-            default: .all
+        scope = Scope(
+            nw_snapshot_scope(raw), kind: nw_snapshot_scope_kind(raw),
+            folder: string(nw_snapshot_scope_folder(raw)))
+        placesRevision = nw_snapshot_places_revision(raw)
+        if let previous, previous.placesRevision == placesRevision {
+            places = previous.places
+        } else {
+            places = (0..<nw_snapshot_place_count(raw)).map { index in
+                Place(
+                    scope: Scope(
+                        nw_snapshot_place_scope(raw, index),
+                        kind: nw_snapshot_place_kind(raw, index),
+                        folder: string(nw_snapshot_place_folder(raw, index))),
+                    count: nw_snapshot_place_items(raw, index))
             }
+        }
+        iconsRevision = nw_snapshot_icons_revision(raw)
         canChange = nw_snapshot_can_change(raw)
         editing =
             switch nw_snapshot_editing(raw) {
             case NW_EDITING_ITEM: .item
-            case NW_EDITING_NEW_LOGIN: .newLogin
+            case NW_EDITING_NEW_ITEM: .newItem
             default: nil
             }
         draftRevision = nw_snapshot_draft_revision(raw)
@@ -438,7 +507,8 @@ extension Snapshot {
                     name: string(nw_snapshot_item_name(raw, index)) ?? "",
                     subtitle: string(nw_snapshot_item_subtitle(raw, index)) ?? "",
                     kind: ItemKind(nw_snapshot_item_kind(raw, index)),
-                    isFavorite: nw_snapshot_item_favorite(raw, index))
+                    isFavorite: nw_snapshot_item_favorite(raw, index),
+                    icon: string(nw_snapshot_item_icon(raw, index)))
             }
         }
 
@@ -459,8 +529,18 @@ extension Snapshot {
                         role: FieldRole(nw_snapshot_detail_field_role(raw, index)),
                         label: string(nw_snapshot_detail_field_label(raw, index)) ?? "",
                         value: string(nw_snapshot_detail_field_value(raw, index)),
-                        isConcealed: nw_snapshot_detail_field_concealed(raw, index))
-                })
+                        isConcealed: nw_snapshot_detail_field_concealed(raw, index),
+                        matching: UriMatch(nw_snapshot_detail_field_matching(raw, index)))
+                },
+                icon: string(nw_snapshot_detail_icon(raw)),
+                attachments: (0..<nw_snapshot_detail_attachment_count(raw)).map { index in
+                    let size = nw_snapshot_detail_attachment_size(raw, index)
+                    return Attachment(
+                        name: string(nw_snapshot_detail_attachment_name(raw, index)) ?? "",
+                        size: size < 0 ? nil : Int(size))
+                },
+                created: date(nw_snapshot_detail_created(raw)),
+                revised: date(nw_snapshot_detail_revised(raw)))
         } else {
             detail = nil
         }
@@ -480,7 +560,12 @@ extension Draft {
                 label: string(nw_draft_field_label(raw, index)) ?? "",
                 value: string(nw_draft_field_value(raw, index)) ?? "",
                 isConcealed: nw_draft_field_concealed(raw, index),
-                canRemove: nw_draft_field_can_remove(raw, index))
+                canRemove: nw_draft_field_can_remove(raw, index),
+                matching: UriMatch(nw_draft_field_matching(raw, index)),
+                choices: (0..<nw_draft_field_choice_count(raw, index)).compactMap { choice in
+                    string(nw_draft_field_choice(raw, index, choice))
+                },
+                isFixed: nw_draft_field_fixed(raw, index))
         }
         folders = (0..<nw_draft_folder_count(raw)).compactMap { index in
             string(nw_draft_folder_name(raw, index))
@@ -491,16 +576,54 @@ extension Draft {
 }
 
 extension Scope {
-    /// The scope's number, which is what the core takes.
-    fileprivate var wireValue: UInt32 {
-        let scope =
-            switch self {
-            case .all: NW_SCOPE_ALL
-            case .favorites: NW_SCOPE_FAVORITES
-            case .trash: NW_SCOPE_TRASH
+    /// The scope the core named: by its number, and by the kind or the folder that goes
+    /// with it.
+    fileprivate init(_ scope: NwScope, kind: NwItemKind, folder: String?) {
+        self =
+            switch scope {
+            case NW_SCOPE_FAVORITES: .favorites
+            case NW_SCOPE_TRASH: .trash
+            case NW_SCOPE_KIND: .kind(ItemKind(kind))
+            case NW_SCOPE_FOLDER: .folder(folder ?? "")
+            case NW_SCOPE_NO_FOLDER: .noFolder
+            default: .all
             }
-        return scope.rawValue
     }
+}
+
+extension UriMatch {
+    fileprivate init(_ matching: NwUriMatch) {
+        self =
+            switch matching {
+            case NW_URI_MATCH_DOMAIN: .domain
+            case NW_URI_MATCH_HOST: .host
+            case NW_URI_MATCH_STARTS_WITH: .startsWith
+            case NW_URI_MATCH_EXACT: .exact
+            case NW_URI_MATCH_REGULAR_EXPRESSION: .regularExpression
+            case NW_URI_MATCH_NEVER: .never
+            default: .default
+            }
+    }
+
+    /// The number the core knows this way of matching by.
+    fileprivate var wireValue: UInt32 {
+        let matching =
+            switch self {
+            case .default: NW_URI_MATCH_DEFAULT
+            case .domain: NW_URI_MATCH_DOMAIN
+            case .host: NW_URI_MATCH_HOST
+            case .startsWith: NW_URI_MATCH_STARTS_WITH
+            case .exact: NW_URI_MATCH_EXACT
+            case .regularExpression: NW_URI_MATCH_REGULAR_EXPRESSION
+            case .never: NW_URI_MATCH_NEVER
+            }
+        return matching.rawValue
+    }
+}
+
+/// A moment the core gave as seconds since 1970, or `nil` for its "not known".
+private func date(_ seconds: Int64) -> Date? {
+    seconds < 0 ? nil : Date(timeIntervalSince1970: TimeInterval(seconds))
 }
 
 /// A string the core returned, copied. Null becomes `nil`.
@@ -574,6 +697,20 @@ extension ItemKind {
             default: .other
             }
     }
+
+    /// The number the core knows the kind by.
+    fileprivate var wireValue: UInt32 {
+        let kind =
+            switch self {
+            case .login: NW_ITEM_KIND_LOGIN
+            case .secureNote: NW_ITEM_KIND_SECURE_NOTE
+            case .card: NW_ITEM_KIND_CARD
+            case .identity: NW_ITEM_KIND_IDENTITY
+            case .sshKey: NW_ITEM_KIND_SSH_KEY
+            case .other: NW_ITEM_KIND_OTHER
+            }
+        return kind.rawValue
+    }
 }
 
 extension FieldRole {
@@ -612,6 +749,7 @@ extension FieldRole {
             case NW_FIELD_ROLE_SSH_PUBLIC_KEY: .sshPublicKey
             case NW_FIELD_ROLE_SSH_FINGERPRINT: .sshFingerprint
             case NW_FIELD_ROLE_SSH_PRIVATE_KEY: .sshPrivateKey
+            case NW_FIELD_ROLE_CUSTOM_BOOLEAN: .customBoolean
             default: .custom
             }
     }

@@ -1,26 +1,24 @@
 import AppKit
 
-/// The list of items: which part of the vault it shows, and the items in it that match the
-/// search. Choosing one selects it in the core.
+/// The list of items: the ones in the place being looked at that match the search. Choosing
+/// one selects it in the core.
 final class ItemListViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     private let core: Core
+    private let icons: IconStore
 
-    /// Chooses which part of the vault is listed.
-    private let scopeButton = NSPopUpButton()
     private let tableView = NSTableView()
-    private let emptyLabel = NSTextField.paragraph()
-    /// Under the list: when the vault was last fetched, that it is being fetched, or why
-    /// fetching it failed.
-    private let statusLabel = NSTextField(labelWithString: "")
+    private let emptyView = EmptyStateView(named: "vault.empty")
 
     private var rows: [ItemRow] = []
     private var shownItemsRevision: UInt64?
+    private var shownIconsRevision: UInt64?
     /// Set while the table is being brought in line with the core, so that the selection
     /// this makes is not reported back to the core as the user's.
     private var isApplyingSnapshot = false
 
-    init(core: Core) {
+    init(core: Core, icons: IconStore) {
         self.core = core
+        self.icons = icons
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -35,7 +33,7 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
         tableView.addTableColumn(column)
         tableView.headerView = nil
         tableView.style = .inset
-        tableView.rowHeight = 44
+        tableView.rowHeight = 50
         tableView.allowsEmptySelection = true
         tableView.allowsMultipleSelection = false
         tableView.dataSource = self
@@ -43,63 +41,16 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
         tableView.setAccessibilityLabel(String(localized: "Items"))
         tableView.named("vault.list")
 
-        scopeButton.addItems(withTitles: Scope.allCases.map(\.label))
-        scopeButton.isBordered = false
-        scopeButton.font = .preferredFont(forTextStyle: .headline)
-        scopeButton.target = self
-        scopeButton.action = #selector(scopeChosen)
-        scopeButton.setAccessibilityLabel(String(localized: "Show"))
-        scopeButton.named("vault.scope")
-        scopeButton.translatesAutoresizingMaskIntoConstraints = false
-
         let scrollView = NSScrollView()
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
 
-        emptyLabel.alignment = .center
-        emptyLabel.textColor = .secondaryLabelColor
-        emptyLabel.named("vault.empty")
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        statusLabel.font = .preferredFont(forTextStyle: .subheadline)
-        statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.alignment = .center
-        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        statusLabel.named("vault.status")
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
-
         let container = NSView()
-        container.addSubview(scopeButton)
         container.addSubview(scrollView)
-        container.addSubview(emptyLabel)
-        container.addSubview(separator)
-        container.addSubview(statusLabel)
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            scopeButton.topAnchor.constraint(
-                equalTo: container.safeAreaLayoutGuide.topAnchor, constant: 8),
-            scopeButton.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-            scopeButton.trailingAnchor.constraint(
-                lessThanOrEqualTo: container.trailingAnchor, constant: -12),
-            scrollView.topAnchor.constraint(equalTo: scopeButton.bottomAnchor, constant: 6),
-            scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: separator.topAnchor),
-            separator.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            statusLabel.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 6),
-            statusLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 10),
-            statusLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
-            statusLabel.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -6),
-            emptyLabel.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            emptyLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-            emptyLabel.trailingAnchor.constraint(
-                equalTo: container.trailingAnchor, constant: -16),
-        ])
+        container.addSubview(emptyView)
+        scrollView.pinEdges(to: container)
+        emptyView.pinEdges(to: container)
         view = container
     }
 
@@ -114,28 +65,28 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
         update()
     }
 
-    @objc private func scopeChosen() {
-        let index = scopeButton.indexOfSelectedItem
-        if Scope.allCases.indices.contains(index) {
-            core.setScope(Scope.allCases[index])
-        }
-    }
-
     private func update() {
         let snapshot = core.snapshot
         isApplyingSnapshot = true
         defer { isApplyingSnapshot = false }
 
-        // Which part of the vault is showing is the core's to say, and while the editor is
-        // open neither that nor the selection is to change.
-        scopeButton.selectItem(at: Scope.allCases.firstIndex(of: snapshot.scope) ?? 0)
-        scopeButton.isEnabled = snapshot.editing == nil
+        // While the editor is open the selection is not to change.
         tableView.isEnabled = snapshot.editing == nil
 
         if shownItemsRevision != snapshot.itemsRevision {
             shownItemsRevision = snapshot.itemsRevision
+            shownIconsRevision = snapshot.iconsRevision
             rows = snapshot.items
             tableView.reloadData()
+        } else if shownIconsRevision != snapshot.iconsRevision {
+            // An icon has arrived: the rows in sight ask for theirs again.
+            shownIconsRevision = snapshot.iconsRevision
+            tableView.enumerateAvailableRowViews { rowView, row in
+                guard rows.indices.contains(row),
+                    let cell = rowView.view(atColumn: 0) as? ItemCellView
+                else { return }
+                cell.show(rows[row], icon: icons.image(forHost: rows[row].icon))
+            }
         }
 
         // The core knows which item is selected; the table follows.
@@ -145,6 +96,7 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
         if let selected {
             if tableView.selectedRow != selected {
                 tableView.selectRowIndexes([selected], byExtendingSelection: false)
+                tableView.scrollRowToVisible(selected)
             }
         } else if tableView.selectedRow >= 0 {
             tableView.deselectAll(nil)
@@ -152,46 +104,16 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
 
         if rows.isEmpty {
             let search = snapshot.search.trimmingCharacters(in: .whitespaces)
-            emptyLabel.stringValue =
-                search.isEmpty
-                ? snapshot.scope.emptyLabel
-                : String(localized: "No Results for “\(search)”")
+            if search.isEmpty {
+                emptyView.show(snapshot.scope.mark, title: snapshot.scope.emptyLabel)
+            } else {
+                emptyView.show(
+                    .nothingFound, title: String(localized: "No Results for “\(search)”"),
+                    message: String(localized: "Nothing in \(snapshot.scope.label) matches."))
+            }
         }
-        emptyLabel.isHidden = !rows.isEmpty
-        updateStatus(for: snapshot)
+        emptyView.isHidden = !rows.isEmpty
     }
-
-    private func updateStatus(for snapshot: Snapshot) {
-        if snapshot.activity == .syncing || snapshot.activity == .saving {
-            statusLabel.stringValue =
-                snapshot.activity == .syncing
-                ? String(localized: "Syncing…") : String(localized: "Saving…")
-            statusLabel.textColor = .secondaryLabelColor
-            statusLabel.toolTip = nil
-        } else if let problem = snapshot.problem, snapshot.editing == nil {
-            // A problem with what is being edited is the editor's to show.
-            statusLabel.stringValue = problem.summary
-            statusLabel.textColor = .systemRed
-            statusLabel.toolTip = problem.detail
-        } else if let lastSync = snapshot.lastSync {
-            let when = Self.syncTime.string(from: lastSync)
-            statusLabel.stringValue = String(localized: "Synced \(when)")
-            statusLabel.textColor = .secondaryLabelColor
-            statusLabel.toolTip = nil
-        } else {
-            statusLabel.stringValue = ""
-            statusLabel.toolTip = nil
-        }
-    }
-
-    /// "Today at 14:05", "Yesterday at 09:30", and a date for anything older.
-    private static let syncTime: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        formatter.doesRelativeDateFormatting = true
-        return formatter
-    }()
 
     // MARK: The table
 
@@ -206,7 +128,7 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
         let cell =
             tableView.makeView(withIdentifier: identifier, owner: self) as? ItemCellView
             ?? ItemCellView(identifier: identifier)
-        cell.show(rows[row])
+        cell.show(rows[row], icon: icons.image(forHost: rows[row].icon))
         return cell
     }
 
@@ -217,9 +139,9 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
     }
 }
 
-/// One line of the list: a symbol for the kind of item, its name, and a second line.
+/// One line of the list: the item's picture, its name, and a second line.
 private final class ItemCellView: NSTableCellView {
-    private let icon = NSImageView()
+    private let tile = IconTile(side: 30)
     private let nameLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let star = NSImageView()
@@ -228,35 +150,31 @@ private final class ItemCellView: NSTableCellView {
         super.init(frame: .zero)
         self.identifier = identifier
 
-        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .regular)
-        icon.contentTintColor = .secondaryLabelColor
-        icon.setContentHuggingPriority(.required, for: .horizontal)
+        nameLabel.font = .systemFont(ofSize: 13, weight: .medium)
         nameLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.font = .preferredFont(forTextStyle: .subheadline)
+        subtitleLabel.font = .systemFont(ofSize: 11)
         subtitleLabel.textColor = .secondaryLabelColor
         star.image = Symbol.favorite.image(String(localized: "Favorite"))
-        star.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .regular)
+        star.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .regular)
         star.contentTintColor = .systemYellow
         star.setContentHuggingPriority(.required, for: .horizontal)
 
         let text = NSStackView(views: [nameLabel, subtitleLabel])
         text.orientation = .vertical
         text.alignment = .leading
-        text.spacing = 1
+        text.spacing = 2
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let line = row([icon, text, spacer(), star], spacing: 8)
+        let line = row([tile, text, spacer(), star], spacing: 10)
         line.alignment = .centerY
         addSubview(line)
         line.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: 22),
             line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             line.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        imageView = icon
         textField = nameLabel
     }
 
@@ -265,11 +183,11 @@ private final class ItemCellView: NSTableCellView {
         fatalError("This view is made in code.")
     }
 
-    func show(_ item: ItemRow) {
-        icon.image = item.kind.symbol
+    func show(_ item: ItemRow, icon: NSImage?) {
+        tile.show(kind: item.kind, icon: icon)
         nameLabel.stringValue = item.name
-        subtitleLabel.stringValue = item.subtitle
-        subtitleLabel.isHidden = item.subtitle.isEmpty
+        // An item with no second line of its own says what kind of thing it is.
+        subtitleLabel.stringValue = item.subtitle.isEmpty ? item.kind.label : item.subtitle
         star.isHidden = !item.isFavorite
     }
 }

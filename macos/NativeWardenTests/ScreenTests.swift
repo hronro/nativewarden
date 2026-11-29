@@ -29,7 +29,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertNil(stage.find("login.problem"))
         XCTAssertNil(stage.find("login.serverWarning"))
         // The toolbar belongs to an open vault.
-        XCTAssertEqual(stage.window.toolbar?.isVisible, false)
+        XCTAssertNil(stage.window.toolbar)
         stage.render(as: "login")
     }
 

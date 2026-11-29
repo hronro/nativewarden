@@ -23,12 +23,10 @@ final class UnlockViewController: NSViewController {
     }
 
     override func loadView() {
-        let lock = NSImageView()
-        lock.image = Symbol.locked.image(String(localized: "Locked"))
-        lock.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 40, weight: .regular)
-        lock.contentTintColor = .secondaryLabelColor
+        let lock = centered(
+            Emblem(symbol: .locked, described: String(localized: "Locked"), isMuted: true))
 
-        accountLabel.font = .preferredFont(forTextStyle: .title2)
+        accountLabel.font = .systemFont(ofSize: 20, weight: .semibold)
         accountLabel.alignment = .center
         accountLabel.lineBreakMode = .byTruncatingMiddle
         accountLabel.named("unlock.account")
@@ -55,6 +53,12 @@ final class UnlockViewController: NSViewController {
         unlockButton.keyEquivalent = "\r"
         unlockButton.named("unlock.submit")
 
+        passwordField.controlSize = .large
+        passwordField.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))
+        passwordField.placeholderString = String(localized: "Master Password")
+        for button in [logOutButton, unlockButton] {
+            button.controlSize = .large
+        }
         let buttons = row([logOutButton, spacer(), spinner, unlockButton])
         let form = column(
             [
@@ -62,17 +66,19 @@ final class UnlockViewController: NSViewController {
                 captioned(String(localized: "Master Password"), passwordField), problemView,
                 buttons,
             ], spacing: 12)
+        form.setCustomSpacing(18, after: lock)
         form.setCustomSpacing(4, after: accountLabel)
-        form.setCustomSpacing(24, after: serverLabel)
+        form.setCustomSpacing(26, after: serverLabel)
+        form.setCustomSpacing(18, after: problemView)
         form.translatesAutoresizingMaskIntoConstraints = false
 
         let container = NSView()
         container.addSubview(form)
         NSLayoutConstraint.activate([
-            form.widthAnchor.constraint(equalToConstant: 320),
+            form.widthAnchor.constraint(equalToConstant: 340),
             form.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             form.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            form.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor, constant: 24),
+            form.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor, constant: 36),
             form.bottomAnchor.constraint(
                 lessThanOrEqualTo: container.bottomAnchor, constant: -24),
         ])

@@ -177,7 +177,11 @@ final class Stage {
         delegate.start(with: core, pasteboard: pasteboard)
         controller = delegate.mainWindow!
         window = controller.window!
-        window.setFrame(NSRect(x: 0, y: 0, width: 920, height: 620), display: false)
+        window.setFrame(NSRect(x: 0, y: 0, width: 1040, height: 680), display: false)
+        // The pictures can be taken in the dark appearance as well, to look at both.
+        if ProcessInfo.processInfo.environment["NW_RENDER_DARK"] == "1" {
+            window.appearance = NSAppearance(named: .darkAqua)
+        }
         window.layoutIfNeeded()
     }
 
@@ -254,6 +258,28 @@ final class Stage {
         _ = button.sendAction(button.action, to: button.target)
     }
 
+    /// The places the sidebar lists, in its order.
+    func placesListed() -> [String] {
+        controller.root.vault?.sidebar.placeLabels ?? []
+    }
+
+    /// The place that is selected in the sidebar, as the table shows it.
+    func placeChosen() -> String? {
+        guard let table = find("vault.sidebar", as: NSTableView.self), table.selectedRow >= 0,
+            let cell = table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: true)
+                as? NSTableCellView
+        else { return nil }
+        return cell.textField?.stringValue
+    }
+
+    /// Chooses a place in the sidebar, as a click on it does.
+    func choosePlace(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard controller.root.vault?.sidebar.choosePlace(labelled: label) == true else {
+            return XCTFail("the sidebar does not offer \(label)", file: file, line: line)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+
     /// Selects a row of the item list, as a click on it does.
     func selectItem(named name: String, file: StaticString = #filePath, line: UInt = #line) {
         guard let table = find("vault.list", as: NSTableView.self),
@@ -295,6 +321,18 @@ final class Stage {
         view.layoutSubtreeIfNeeded()
         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: bitmap)
+        // The sidebar's rows sit on the system's glass, and a picture taken of the window
+        // from outside the window server leaves them out. They are drawn in on their own.
+        if let table = find("vault.sidebar", as: NSTableView.self),
+            let rows = table.bitmapImageRepForCachingDisplay(in: table.visibleRect),
+            let context = NSGraphicsContext(bitmapImageRep: bitmap)
+        {
+            table.cacheDisplay(in: table.visibleRect, to: rows)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            rows.draw(in: table.convert(table.visibleRect, to: view))
+            NSGraphicsContext.restoreGraphicsState()
+        }
         let folder = URL(fileURLWithPath: directory, isDirectory: true)
         let url = folder.appendingPathComponent("\(name).png")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

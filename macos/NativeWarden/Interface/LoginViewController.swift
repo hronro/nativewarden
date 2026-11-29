@@ -48,9 +48,14 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     }
 
     override func loadView() {
+        let emblem = centered(Emblem(symbol: .vault, described: "NativeWarden"))
         let title = NSTextField(labelWithString: String(localized: "Log In to Your Vault"))
-        title.font = .preferredFont(forTextStyle: .title1)
+        title.font = .systemFont(ofSize: 22, weight: .semibold)
         title.alignment = .center
+        let subtitle = NSTextField.paragraph(
+            String(localized: "On Bitwarden, or on a server of your own."))
+        subtitle.alignment = .center
+        subtitle.textColor = .secondaryLabelColor
 
         serverField.stringValue = Core.defaultServer
         serverField.placeholderString = Core.defaultServer
@@ -102,19 +107,33 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
         sendEmailRow = row([sendEmailButton, spacer()])
         challengeRows = [instructions, providerRow, codeRow, sendEmailRow]
 
+        for control in [serverField, emailField, passwordField, codeField] as [NSControl] {
+            control.controlSize = .large
+            (control as? NSTextField)?.font = .systemFont(
+                ofSize: NSFont.systemFontSize(for: .large))
+        }
+        for button in [cancelButton, submitButton, sendEmailButton] {
+            button.controlSize = .large
+        }
+        providerPopUp.controlSize = .large
+
         let buttons = row([spacer(), spinner, cancelButton, submitButton])
         let form = column(
-            [title] + credentialRows + challengeRows + [problemView, buttons], spacing: 12)
-        form.setCustomSpacing(24, after: title)
+            [emblem, title, subtitle] + credentialRows + challengeRows + [problemView, buttons],
+            spacing: 12)
+        form.setCustomSpacing(18, after: emblem)
+        form.setCustomSpacing(4, after: title)
+        form.setCustomSpacing(26, after: subtitle)
+        form.setCustomSpacing(18, after: problemView)
         form.translatesAutoresizingMaskIntoConstraints = false
 
         let container = NSView()
         container.addSubview(form)
         NSLayoutConstraint.activate([
-            form.widthAnchor.constraint(equalToConstant: 320),
+            form.widthAnchor.constraint(equalToConstant: 340),
             form.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             form.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            form.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor, constant: 24),
+            form.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor, constant: 36),
             form.bottomAnchor.constraint(
                 lessThanOrEqualTo: container.bottomAnchor, constant: -24),
         ])

@@ -22,22 +22,38 @@ enum Activity: Equatable, Sendable {
     case syncing
     /// A change is being sent to the server.
     case saving
+    /// A file is being fetched from the server and written to disk.
+    case downloading
 }
 
 /// Which of the vault's items the list shows.
-enum Scope: Equatable, Sendable, CaseIterable {
+enum Scope: Hashable, Sendable {
     /// Everything that is not in the trash.
     case all
     case favorites
     case trash
+    /// The items of one kind.
+    case kind(ItemKind)
+    /// The items in the folder with this name.
+    case folder(String)
+    /// The items that are in no folder.
+    case noFolder
+}
+
+/// One of the places there are to look in, which the sidebar lists.
+struct Place: Equatable, Sendable {
+    /// What choosing the place shows.
+    let scope: Scope
+    /// How many items are there, whatever is being searched for.
+    let count: Int
 }
 
 /// What the editor is open on.
 enum Editing: Equatable, Sendable {
     /// The selected item.
     case item
-    /// A login that does not exist yet.
-    case newLogin
+    /// An item that does not exist yet.
+    case newItem
 }
 
 /// Why the last command failed.
@@ -95,7 +111,7 @@ enum Challenge: Equatable, Sendable {
 }
 
 /// What kind of item something in the vault is.
-enum ItemKind: Equatable, Sendable {
+enum ItemKind: Hashable, Sendable {
     case login
     case secureNote
     case card
@@ -112,6 +128,22 @@ struct ItemRow: Equatable, Sendable {
     let subtitle: String
     let kind: ItemKind
     let isFavorite: Bool
+    /// The host whose icon stands for the item, which `Core.icon` takes: the website a login
+    /// is for. `nil` for an item that is shown with a picture of its kind.
+    let icon: String?
+}
+
+/// How one of a login's addresses is compared with the address of a page. Nothing here fills
+/// anything in, so this is only shown and set.
+enum UriMatch: Equatable, Sendable, CaseIterable {
+    /// However the user has said addresses are matched when nothing else is said.
+    case `default`
+    case domain
+    case host
+    case startsWith
+    case exact
+    case regularExpression
+    case never
 }
 
 /// What a field of an item is.
@@ -151,6 +183,8 @@ enum FieldRole: Equatable, Sendable {
     case sshPrivateKey
     /// A field the user defined, which has a name of its own.
     case custom
+    /// A field the user defined that is a checkbox. Its value is `true` or `false`.
+    case customBoolean
 }
 
 /// One field of the item being looked at.
@@ -162,6 +196,16 @@ struct ItemField: Equatable, Sendable {
     let value: String?
     /// Whether the value stays hidden until the user asks to see it.
     let isConcealed: Bool
+    /// For an address, how it is matched.
+    let matching: UriMatch
+}
+
+/// A file attached to an item.
+struct Attachment: Equatable, Sendable {
+    /// The file's name, as whoever attached it chose it.
+    let name: String
+    /// The size of the file as it is stored, in bytes, if the server said.
+    let size: Int?
 }
 
 /// The item being looked at.
@@ -177,6 +221,14 @@ struct ItemDetail: Equatable, Sendable {
     /// The fields that have a value, in the order to show them. A field's position here is
     /// what `Core.reveal` takes.
     let fields: [ItemField]
+    /// The host whose icon stands for the item. See `ItemRow.icon`.
+    let icon: String?
+    /// The files attached to the item. A file's position here is what `Core.saveAttachment`
+    /// takes.
+    let attachments: [Attachment]
+    /// When the item was made and when it was last changed, if the server said.
+    let created: Date?
+    let revised: Date?
 }
 
 /// One field of an item that is being edited.
@@ -191,6 +243,14 @@ struct DraftField: Equatable {
     let isConcealed: Bool
     /// Whether the field can be taken away again, as an address and a custom field can.
     let canRemove: Bool
+    /// For an address, how it is matched.
+    let matching: UriMatch
+    /// What the value can be, for a field that is one of a few things: a card's brand, the
+    /// month it expires in, a title. Empty for a field that takes any text.
+    let choices: [String]
+    /// Whether the value follows from another field and is only shown, as the public key of
+    /// an SSH key follows from the private key.
+    let isFixed: Bool
 }
 
 /// An item as it is being edited, copied out of the core.
@@ -235,6 +295,12 @@ struct Snapshot: Equatable, Sendable {
     var search: String
     /// Which of the vault's items the list shows.
     var scope: Scope
+    /// Goes up whenever `places` changes.
+    var placesRevision: UInt64
+    /// The places there are to look in, in the order to list them.
+    var places: [Place]
+    /// Goes up whenever an icon has arrived that `Core.icon` did not have when it was asked.
+    var iconsRevision: UInt64
     /// Goes up whenever `items` changes.
     var itemsRevision: UInt64
     var items: [ItemRow]

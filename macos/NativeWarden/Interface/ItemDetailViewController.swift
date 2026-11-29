@@ -1,7 +1,7 @@
 import AppKit
 
-/// The selected item: its name, what can be done with it, and its fields, each with what
-/// can be done with that.
+/// The selected item: its name, what can be done with it, and its fields in groups, each
+/// field with what can be done with that.
 ///
 /// The snapshot holds no secrets. A concealed field shows dots until the user asks to see it,
 /// and its value is fetched from the core at that moment, as it is when the user copies it.
@@ -9,28 +9,45 @@ final class ItemDetailViewController: NSViewController {
     private let core: Core
     /// Where copied values go.
     private let clipboard: Clipboard
+    private let icons: IconStore
 
     private let scrollView = NSScrollView()
     private let content = NSStackView()
-    private let placeholder = NSTextField(labelWithString: String(localized: "No Item Selected"))
+    private let emptyView = EmptyStateView(named: "vault.noSelection")
 
     private var shownDetailRevision: UInt64?
+    private var shownIconsRevision: UInt64?
     private var shownItemID: String?
     /// The positions of the concealed fields the user has asked to see.
     private var revealedFields: Set<Int> = []
     private var fieldRows: [FieldRowView] = []
-    /// The buttons in the header, which come and go with the item and are available or not
-    /// with what the core is doing.
+    private var headerTile: IconTile?
+    /// The buttons that come and go with the item and are available or not with what the
+    /// core is doing.
     private var changeButtons: [NSButton] = []
     private var otherButtons: [NSButton] = []
 
     /// Ticks once a second while a verification code is on screen.
     private var codeTimer: Timer?
     private var codeExpiry: Date?
+    private var codePeriod = 30
 
-    init(core: Core, clipboard: Clipboard) {
+    /// Asks where a file is to be saved: the name to suggest, the window to ask in, and what
+    /// to call with the answer. The tests answer for themselves.
+    var chooseDestination: (String, NSWindow, @escaping (URL?) -> Void) -> Void = {
+        name, window, answer in
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.canCreateDirectories = true
+        panel.beginSheetModal(for: window) { response in
+            answer(response == .OK ? panel.url : nil)
+        }
+    }
+
+    init(core: Core, clipboard: Clipboard, icons: IconStore) {
         self.core = core
         self.clipboard = clipboard
+        self.icons = icons
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -42,36 +59,40 @@ final class ItemDetailViewController: NSViewController {
     override func loadView() {
         content.orientation = .vertical
         content.alignment = .leading
-        content.spacing = 0
-        content.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 24, right: 24)
+        content.spacing = 8
         content.translatesAutoresizingMaskIntoConstraints = false
 
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(content)
-        content.pinEdges(to: document)
 
         scrollView.documentView = document
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
         scrollView.named("vault.detail")
 
-        placeholder.textColor = .secondaryLabelColor
-        placeholder.font = .preferredFont(forTextStyle: .title3)
-        placeholder.translatesAutoresizingMaskIntoConstraints = false
-        placeholder.named("vault.noSelection")
-
         let container = NSView()
         container.addSubview(scrollView)
-        container.addSubview(placeholder)
+        container.addSubview(emptyView)
         scrollView.pinEdges(to: container)
+        emptyView.pinEdges(to: container)
+        emptyView.show(
+            .nothingSelected, title: String(localized: "No Item Selected"),
+            message: String(localized: "Choose an item to see what is in it."))
+
+        // The fields keep to a column in the middle of the pane, however wide that is.
+        let fill = content.widthAnchor.constraint(
+            equalTo: document.widthAnchor, constant: -2 * Metrics.margin)
+        fill.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            // The content is as wide as the pane and as tall as it needs to be.
             document.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
             document.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
             document.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
-            placeholder.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            placeholder.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            content.topAnchor.constraint(equalTo: document.topAnchor, constant: 22),
+            content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
+            content.centerXAnchor.constraint(equalTo: document.centerXAnchor),
+            content.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.contentWidth),
+            fill,
         ])
         view = container
     }
@@ -98,14 +119,24 @@ final class ItemDetailViewController: NSViewController {
         let snapshot = core.snapshot
         if shownDetailRevision != snapshot.detailRevision {
             shownDetailRevision = snapshot.detailRevision
+            shownIconsRevision = snapshot.iconsRevision
 
             // Another item, or none, or this one changed: whatever was revealed is concealed
             // again. A field is known by its position, and after a change the position may
             // be another field's.
             let detail = snapshot.detail
+            let isAnotherItem = shownItemID != detail?.id
             shownItemID = detail?.id
             revealedFields = []
             rebuild(for: detail)
+            if isAnotherItem {
+                scrollView.documentView?.scroll(.zero)
+            }
+        } else if shownIconsRevision != snapshot.iconsRevision {
+            shownIconsRevision = snapshot.iconsRevision
+            if let detail = snapshot.detail {
+                headerTile?.show(kind: detail.kind, icon: icons.image(forHost: detail.icon))
+            }
         }
 
         // One thing at a time, and nothing that would add to a vault that is only read.
@@ -127,39 +158,87 @@ final class ItemDetailViewController: NSViewController {
         fieldRows = []
         changeButtons = []
         otherButtons = []
-        placeholder.isHidden = detail != nil
+        headerTile = nil
+        emptyView.isHidden = detail != nil
         scrollView.isHidden = detail == nil
         guard let detail else { return }
 
         let header = header(for: detail)
-        content.addArrangedSubview(header)
-        content.setCustomSpacing(16, after: header)
+        add(header)
+        content.setCustomSpacing(20, after: header)
 
+        // Fields that follow one another under the same heading share a box.
+        var group: (title: String?, card: CardView)?
         for (index, field) in detail.fields.enumerated() {
+            let title = field.role.groupTitle
+            if group == nil || group?.title != title {
+                if let finished = group?.card {
+                    content.setCustomSpacing(18, after: finished)
+                }
+                if let title {
+                    add(NSTextField.heading(title), indented: true)
+                }
+                let card = CardView()
+                add(card)
+                group = (title, card)
+            }
             let row = FieldRowView(field: field, index: index, owner: self)
             fieldRows.append(row)
-            content.addArrangedSubview(row)
-            row.widthAnchor.constraint(
-                equalTo: content.widthAnchor, constant: -(content.edgeInsets.left + content.edgeInsets.right)
-            ).isActive = true
+            group?.card.add(row)
             showValue(of: row)
+        }
+        if let last = group?.card {
+            content.setCustomSpacing(18, after: last)
+        }
+
+        if !detail.attachments.isEmpty {
+            add(NSTextField.heading(String(localized: "Attachments")), indented: true)
+            let card = CardView()
+            for (index, attachment) in detail.attachments.enumerated() {
+                let row = AttachmentRowView(attachment: attachment, index: index, owner: self)
+                otherButtons.append(row.saveButton)
+                card.add(row)
+            }
+            add(card)
+            content.setCustomSpacing(18, after: card)
+        }
+
+        if let dates = Self.dates(of: detail) {
+            let footnote = NSTextField.footnote(dates)
+            footnote.alignment = .center
+            footnote.named("detail.dates")
+            add(footnote)
         }
         if detail.fields.contains(where: { $0.role == .totp }) {
             startCodeTimer()
         }
     }
 
+    /// Adds a view under the ones there are, as wide as the column.
+    private func add(_ view: NSView, indented: Bool = false) {
+        content.addArrangedSubview(view)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        if indented {
+            // A heading starts where the text in the box under it starts.
+            let holder = view
+            holder.leadingAnchor.constraint(
+                equalTo: content.leadingAnchor, constant: Metrics.rowInset
+            ).isActive = true
+        } else {
+            view.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        }
+    }
+
     private func header(for detail: ItemDetail) -> NSView {
-        let icon = NSImageView()
-        icon.image = detail.kind.symbol
-        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 26, weight: .regular)
-        icon.contentTintColor = .controlAccentColor
-        icon.setContentHuggingPriority(.required, for: .horizontal)
+        let tile = IconTile(side: 52)
+        tile.show(kind: detail.kind, icon: icons.image(forHost: detail.icon))
+        headerTile = tile
 
         let name = NSTextField(labelWithString: detail.name)
-        name.font = .preferredFont(forTextStyle: .title1)
+        name.font = .systemFont(ofSize: 22, weight: .semibold)
         name.lineBreakMode = .byTruncatingTail
         name.isSelectable = true
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         name.named("detail.name")
 
         var places: [String] = []
@@ -170,6 +249,7 @@ final class ItemDetailViewController: NSViewController {
             labelWithString: ([detail.kind.label] + places).joined(separator: " · "))
         place.textColor = .secondaryLabelColor
         place.lineBreakMode = .byTruncatingTail
+        place.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         place.named("detail.place")
 
         let text = NSStackView(views: [name, place])
@@ -195,7 +275,7 @@ final class ItemDetailViewController: NSViewController {
                 detail.isFavorite
                 ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
             let favorite = NSButton.symbol(
-                detail.isFavorite ? .favorite : .notFavorite, described: marking, target: self,
+                detail.isFavorite ? .favorite : .favorites, described: marking, target: self,
                 action: #selector(toggleFavorite))
             favorite.contentTintColor = detail.isFavorite ? .systemYellow : .secondaryLabelColor
             favorite.named("detail.favorite")
@@ -206,6 +286,10 @@ final class ItemDetailViewController: NSViewController {
             let edit = NSButton(
                 title: String(localized: "Edit"), target: self, action: #selector(edit))
             edit.named("detail.edit")
+            for button in [favorite, trash] {
+                button.symbolConfiguration = NSImage.SymbolConfiguration(
+                    pointSize: 14, weight: .regular)
+            }
             buttons = [favorite, trash, edit]
             changeButtons = [favorite, edit]
             otherButtons = [trash]
@@ -215,11 +299,29 @@ final class ItemDetailViewController: NSViewController {
                 button.bezelStyle = .rounded
             }
             button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
 
-        let line = row([icon, text, spacer()] + buttons, spacing: 12)
+        let line = row([tile, text, spacer()] + buttons, spacing: 12)
+        line.setCustomSpacing(14, after: tile)
         line.alignment = .centerY
         return line
+    }
+
+    /// When the item was last changed and when it was made, as far as the server said.
+    static func dates(of detail: ItemDetail) -> String? {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting = true
+        var parts: [String] = []
+        if let revised = detail.revised {
+            parts.append(String(localized: "Modified \(formatter.string(from: revised))"))
+        }
+        if let created = detail.created {
+            parts.append(String(localized: "Created \(formatter.string(from: created))"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "  ·  ")
     }
 
     // MARK: The item as a whole
@@ -254,6 +356,22 @@ final class ItemDetailViewController: NSViewController {
         }
     }
 
+    /// Saves one of the item's attached files to wherever the user says.
+    fileprivate func saveAttachment(at index: Int) {
+        guard let detail = core.snapshot.detail, detail.attachments.indices.contains(index),
+            let window = view.window
+        else { return }
+        // The name is whatever the file was attached as, which could be a path. Only its
+        // last part is suggested as a name.
+        let name = (detail.attachments[index].name as NSString).lastPathComponent
+        chooseDestination(name.isEmpty ? String(localized: "Attachment") : name, window) {
+            [core] destination in
+            if let destination {
+                core.saveAttachment(index, to: destination)
+            }
+        }
+    }
+
     // MARK: A field's value
 
     /// Puts into a row what its field should show right now.
@@ -262,7 +380,7 @@ final class ItemDetailViewController: NSViewController {
         if field.role == .totp {
             showCode(in: row)
         } else if !field.isConcealed {
-            row.show(value: field.value ?? "", isRevealed: true)
+            row.show(value: Self.displayed(field.value ?? "", as: field.role), isRevealed: true)
         } else if revealedFields.contains(row.index), let itemID = shownItemID,
             let value = core.reveal(itemID: itemID, field: row.index)
         {
@@ -270,6 +388,17 @@ final class ItemDetailViewController: NSViewController {
         } else {
             revealedFields.remove(row.index)
             row.show(value: String(repeating: "•", count: 10), isRevealed: false)
+        }
+    }
+
+    /// A value as it is shown, where that reads better than the value as it is kept: the
+    /// month a card expires in by its name, and a checkbox as a yes or a no.
+    static func displayed(_ value: String, as role: FieldRole) -> String {
+        switch role {
+        case .cardExpiryMonth: role.choiceLabel(value)
+        case .customBoolean:
+            value == "true" ? String(localized: "Yes") : String(localized: "No")
+        default: value
         }
     }
 
@@ -339,8 +468,11 @@ final class ItemDetailViewController: NSViewController {
             return
         }
         codeExpiry = Date().addingTimeInterval(TimeInterval(code.secondsLeft))
+        // How long a code lasts is not said; all that is known is that this one has this
+        // long left. Nearly all last half a minute.
+        codePeriod = max(codePeriod, code.secondsLeft)
         row.show(value: Self.grouped(code.code), isRevealed: true)
-        row.show(secondsLeft: code.secondsLeft)
+        row.show(secondsLeft: code.secondsLeft, of: codePeriod)
     }
 
     /// A code with a space in the middle, as authenticator apps show it.
@@ -363,13 +495,14 @@ final class ItemDetailViewController: NSViewController {
     private func stopCodeTimer() {
         codeTimer?.invalidate()
         codeTimer = nil
+        codePeriod = 30
     }
 
     private func codeTimerFired() {
         for row in fieldRows where row.field.role == .totp {
             let secondsLeft = codeExpiry.map { Int($0.timeIntervalSinceNow.rounded(.up)) } ?? 0
             if secondsLeft > 0 {
-                row.show(secondsLeft: secondsLeft)
+                row.show(secondsLeft: secondsLeft, of: codePeriod)
             } else {
                 showCode(in: row)
             }
@@ -378,6 +511,7 @@ final class ItemDetailViewController: NSViewController {
 }
 
 /// One field of an item: its caption, its value, and buttons for what can be done with it.
+/// A click anywhere on it that is not on a button copies the value.
 final class FieldRowView: NSView {
     let field: ItemField
     /// The field's position among the item's fields, which is how the core knows it.
@@ -386,37 +520,62 @@ final class FieldRowView: NSView {
     private weak var owner: ItemDetailViewController?
     private let valueLabel: NSTextField
     private let countdown = NSTextField(labelWithString: "")
+    private let ring = CountdownRing()
     private var revealButton: NSButton?
     private var copyButton: NSButton?
+    private var isRevealed = true
+    private var isHovered = false { didSet { needsDisplay = true } }
+    private var isPressed = false { didSet { needsDisplay = true } }
+    private var copiedUntil: Date?
+
+    /// Whether the value runs over several lines, as notes and keys do.
+    private var isLong: Bool {
+        switch field.role {
+        case .notes, .sshPublicKey, .sshPrivateKey: true
+        default: false
+        }
+    }
 
     fileprivate init(field: ItemField, index: Int, owner: ItemDetailViewController) {
         self.field = field
         self.index = index
         self.owner = owner
-        valueLabel =
-            field.role == .notes
-            ? NSTextField(wrappingLabelWithString: "") : NSTextField(labelWithString: "")
+        valueLabel = NSTextField(wrappingLabelWithString: "")
         super.init(frame: .zero)
 
-        let title = field.role == .custom && !field.label.isEmpty ? field.label : field.role.label
-        let caption = NSTextField.caption(title)
+        var title: String
+        switch field.role {
+        case .custom, .customBoolean: title = field.label.isEmpty ? field.role.label : field.label
+        default: title = field.role.label
+        }
+        if field.role == .uri, field.matching != .default {
+            title += " · " + field.matching.label
+        }
+        let caption = NSTextField(labelWithString: title)
+        caption.font = .systemFont(ofSize: 11)
+        caption.textColor = .secondaryLabelColor
+        caption.lineBreakMode = .byTruncatingTail
+        caption.named("field.\(index).caption")
 
-        valueLabel.isSelectable = true
-        valueLabel.lineBreakMode = field.role == .notes ? .byWordWrapping : .byTruncatingMiddle
-        valueLabel.font =
-            field.role.prefersFixedWidth || field.isConcealed
-            ? .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-            : .preferredFont(forTextStyle: .body)
+        // Notes are read and selected from; anything else is copied whole with a click.
+        valueLabel.isSelectable = field.role == .notes
+        valueLabel.maximumNumberOfLines = isLong ? 0 : 1
+        valueLabel.lineBreakMode = isLong ? .byCharWrapping : .byTruncatingMiddle
+        if field.role == .notes {
+            valueLabel.lineBreakMode = .byWordWrapping
+        }
+        valueLabel.font = Self.font(for: field)
         valueLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         valueLabel.setAccessibilityLabel(title)
         valueLabel.named("field.\(index).value")
 
-        countdown.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        countdown.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         countdown.textColor = .secondaryLabelColor
         countdown.isHidden = true
         countdown.named("field.\(index).countdown")
+        ring.isHidden = true
 
-        var buttons: [NSView] = [countdown]
+        var buttons: [NSView] = [countdown, ring]
         if field.isConcealed && field.role != .totp {
             let button = NSButton.symbol(
                 .show, described: String(localized: "Show"), target: self,
@@ -440,32 +599,30 @@ final class FieldRowView: NSView {
         buttons.append(copy)
         for button in buttons {
             button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            (button as? NSButton)?.contentTintColor = .tertiaryLabelColor
         }
 
-        let text = NSStackView(views: [caption, valueLabel])
+        // The notes are under a heading that says what they are, and need no caption too.
+        let text = NSStackView(views: field.role == .notes ? [valueLabel] : [caption, valueLabel])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 3
 
-        let line = row([text, spacer()] + buttons, spacing: 6)
-        line.alignment = .centerY
-        let separator = NSBox()
-        separator.boxType = .separator
-
+        let line = row([text, spacer()] + buttons, spacing: 8)
+        line.alignment = isLong ? .top : .centerY
         addSubview(line)
-        addSubview(separator)
         line.translatesAutoresizingMaskIntoConstraints = false
-        separator.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            line.leadingAnchor.constraint(equalTo: leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor),
-            line.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            separator.topAnchor.constraint(equalTo: line.bottomAnchor, constant: 10),
-            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            separator.bottomAnchor.constraint(equalTo: bottomAnchor),
+            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.rowInset),
+            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.rowInset),
+            line.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+            line.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
         ])
         named("field.\(index)")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(title)
     }
 
     @available(*, unavailable)
@@ -473,11 +630,26 @@ final class FieldRowView: NSView {
         fatalError("This view is made in code.")
     }
 
+    private static func font(for field: ItemField) -> NSFont {
+        switch field.role {
+        case .totp: .monospacedDigitSystemFont(ofSize: 20, weight: .medium)
+        case .sshPublicKey, .sshPrivateKey, .sshFingerprint:
+            .monospacedSystemFont(ofSize: 11, weight: .regular)
+        case let role where role.prefersFixedWidth || field.isConcealed:
+            .monospacedSystemFont(ofSize: 13, weight: .regular)
+        default: .systemFont(ofSize: 13)
+        }
+    }
+
     /// Shows a value, or the dots that stand for one. `isRevealed` sets what the eye offers.
     fileprivate func show(value: String, isRevealed: Bool) {
-        valueLabel.stringValue = value
-        // What stands in for a secret is not worth selecting or reading out.
-        valueLabel.isSelectable = isRevealed
+        self.isRevealed = isRevealed
+        if isRevealed, field.isConcealed, field.role != .sshPrivateKey {
+            valueLabel.attributedStringValue = Self.colored(value, font: Self.font(for: field))
+        } else {
+            valueLabel.stringValue = value
+            valueLabel.textColor = isRevealed ? .labelColor : .secondaryLabelColor
+        }
         guard let revealButton else { return }
         let description = isRevealed ? String(localized: "Hide") : String(localized: "Show")
         revealButton.image = (isRevealed ? Symbol.hide : Symbol.show).image(description)
@@ -485,20 +657,99 @@ final class FieldRowView: NSView {
         revealButton.setAccessibilityLabel(description)
     }
 
+    /// A secret with its digits and its punctuation set apart by colour, so that a zero is
+    /// not taken for an O nor a one for an l.
+    static func colored(_ secret: String, font: NSFont) -> NSAttributedString {
+        let text = NSMutableAttributedString()
+        for character in secret {
+            let color: NSColor =
+                if character.isNumber {
+                    .systemBlue
+                } else if character.isLetter || character.isWhitespace {
+                    .labelColor
+                } else {
+                    .systemOrange
+                }
+            text.append(
+                NSAttributedString(
+                    string: String(character), attributes: [.foregroundColor: color, .font: font]))
+        }
+        return text
+    }
+
     /// Shows how long the verification code on this row stays valid.
-    fileprivate func show(secondsLeft: Int) {
+    fileprivate func show(secondsLeft: Int, of period: Int) {
         countdown.stringValue = String(localized: "\(secondsLeft) s")
         countdown.textColor = secondsLeft <= 5 ? .systemRed : .secondaryLabelColor
         countdown.isHidden = false
+        ring.isHidden = false
+        ring.show(secondsLeft: secondsLeft, of: period)
     }
 
     /// Turns the copy button into a tick for a moment.
     fileprivate func confirmCopied() {
         guard let copyButton else { return }
+        let until = Date().addingTimeInterval(1.2)
+        copiedUntil = until
         copyButton.image = Symbol.copied.image(String(localized: "Copied"))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak copyButton] in
-            copyButton?.image = Symbol.copy.image(String(localized: "Copy"))
+        copyButton.contentTintColor = .systemGreen
+        NSAccessibility.post(
+            element: self, notification: .announcementRequested,
+            userInfo: [.announcement: String(localized: "Copied")])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self, self.copiedUntil == until else { return }
+            self.copyButton?.image = Symbol.copy.image(String(localized: "Copy"))
+            self.copyButton?.contentTintColor = self.isHovered ? .secondaryLabelColor : .tertiaryLabelColor
         }
+    }
+
+    // MARK: The pointer
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas {
+            removeTrackingArea(area)
+        }
+        addTrackingArea(
+            NSTrackingArea(
+                rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        tintButtons(.secondaryLabelColor)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        isPressed = false
+        tintButtons(.tertiaryLabelColor)
+    }
+
+    private func tintButtons(_ color: NSColor) {
+        for button in [revealButton, copyButton].compactMap({ $0 }) {
+            if button === copyButton, copiedUntil.map({ $0 > Date() }) == true { continue }
+            button.contentTintColor = color
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isPressed = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let wasPressed = isPressed
+        isPressed = false
+        if wasPressed, bounds.contains(convert(event.locationInWindow, from: nil)) {
+            owner?.copyValue(of: self)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isHovered || isPressed else { return }
+        NSColor.labelColor.withAlphaComponent(isPressed ? 0.08 : 0.035).setFill()
+        bounds.fill()
     }
 
     @objc private func toggleReveal() {
@@ -511,5 +762,68 @@ final class FieldRowView: NSView {
 
     @objc private func openAddress() {
         owner?.openAddress(of: self)
+    }
+}
+
+/// One file attached to an item: its name, its size, and a button that saves it.
+private final class AttachmentRowView: NSView {
+    let saveButton: NSButton
+    private let index: Int
+    private weak var owner: ItemDetailViewController?
+
+    init(attachment: Attachment, index: Int, owner: ItemDetailViewController) {
+        self.index = index
+        self.owner = owner
+        saveButton = NSButton()
+        super.init(frame: .zero)
+
+        let clip = NSImageView()
+        clip.image = Symbol.attachment.image(String(localized: "Attachment"))
+        clip.contentTintColor = .secondaryLabelColor
+        clip.setContentHuggingPriority(.required, for: .horizontal)
+
+        let name = NSTextField(labelWithString: attachment.name)
+        name.lineBreakMode = .byTruncatingMiddle
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        name.named("attachment.\(index).name")
+        let size = NSTextField(labelWithString: "")
+        if let bytes = attachment.size {
+            size.stringValue = ByteCountFormatter.string(
+                fromByteCount: Int64(bytes), countStyle: .file)
+        }
+        size.font = .systemFont(ofSize: 11)
+        size.textColor = .secondaryLabelColor
+        size.setContentHuggingPriority(.required, for: .horizontal)
+
+        let description = String(localized: "Save…")
+        saveButton.image = Symbol.download.image(description)
+        saveButton.isBordered = false
+        saveButton.contentTintColor = .secondaryLabelColor
+        saveButton.toolTip = description
+        saveButton.setAccessibilityLabel(description)
+        saveButton.target = self
+        saveButton.action = #selector(save)
+        saveButton.setContentHuggingPriority(.required, for: .horizontal)
+        saveButton.named("attachment.\(index).save")
+
+        let line = row([clip, name, spacer(), size, saveButton], spacing: 8)
+        line.alignment = .centerY
+        addSubview(line)
+        line.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.rowInset),
+            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.rowInset),
+            line.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            line.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("This view is made in code.")
+    }
+
+    @objc private func save() {
+        owner?.saveAttachment(at: index)
     }
 }

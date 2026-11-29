@@ -2,9 +2,9 @@ import AppKit
 
 extension NSToolbarItem.Identifier {
     fileprivate static let search = NSToolbarItem.Identifier("search")
-    fileprivate static let newLogin = NSToolbarItem.Identifier("newLogin")
-    fileprivate static let sync = NSToolbarItem.Identifier("sync")
+    fileprivate static let newItem = NSToolbarItem.Identifier("newItem")
     fileprivate static let lock = NSToolbarItem.Identifier("lock")
+    fileprivate static let listSeparator = NSToolbarItem.Identifier("listSeparator")
 }
 
 /// The app's one window, and the toolbar that goes with an open vault.
@@ -13,6 +13,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
     let root: RootViewController
 
     private let searchItem = NSSearchToolbarItem(itemIdentifier: .search)
+    private var shownScreen: Screen?
 
     /// The field in the toolbar that the item list is searched with.
     var searchField: NSSearchField { searchItem.searchField }
@@ -22,12 +23,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
         root = RootViewController(core: core, clipboard: clipboard)
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 920, height: 580),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = "NativeWarden"
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 640, height: 420)
+        window.contentMinSize = NSSize(width: 820, height: 460)
         window.contentViewController = root
         window.center()
         if !isHostingTests {
@@ -41,12 +42,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
         searchField.action = #selector(searchChanged)
         searchField.named("vault.search")
 
-        let toolbar = NSToolbar(identifier: "MainToolbar")
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        window.toolbar = toolbar
         window.toolbarStyle = .unified
-
         NotificationCenter.default.addObserver(
             self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
         update()
@@ -72,26 +68,59 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
     }
 
     private func update() {
+        guard let window else { return }
         let snapshot = core.snapshot
         let isUnlocked = snapshot.screen == .unlocked
-        window?.toolbar?.isVisible = isUnlocked
-        window?.subtitle = isUnlocked ? snapshot.account?.email ?? "" : ""
+        if shownScreen != snapshot.screen {
+            root.update()
+            shownScreen = snapshot.screen
+            // The toolbar belongs to an open vault, and follows the columns of the screen
+            // that shows one, which is made anew each time the vault is opened. Without a
+            // vault the window is one quiet surface.
+            if isUnlocked {
+                let toolbar = NSToolbar(identifier: "VaultToolbar")
+                toolbar.delegate = self
+                toolbar.displayMode = .iconOnly
+                window.toolbar = toolbar
+            } else {
+                window.toolbar = nil
+            }
+            window.titleVisibility = isUnlocked ? .visible : .hidden
+            window.titlebarAppearsTransparent = !isUnlocked
+            window.isMovableByWindowBackground = !isUnlocked
+        }
+        window.toolbar?.isVisible = isUnlocked
+
+        if isUnlocked {
+            // The window is called what is being looked at, and says how much of it there is.
+            window.title = snapshot.scope.label
+            let count = snapshot.items.count
+            window.subtitle =
+                count == 1 ? String(localized: "1 item") : String(localized: "\(count) items")
+        } else {
+            window.title = "NativeWarden"
+            window.subtitle = ""
+        }
 
         // The search text is the core's. The field follows it, unless the user is typing.
         if searchField.currentEditor() == nil, searchField.stringValue != snapshot.search {
             searchField.stringValue = snapshot.search
         }
-        window?.toolbar?.validateVisibleItems()
+        window.toolbar?.validateVisibleItems()
     }
 
     // MARK: The toolbar
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.newLogin, .flexibleSpace, .sync, .lock, .search]
+        toolbarDefaultItemIdentifiers(toolbar)
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.newLogin, .flexibleSpace, .sync, .lock, .search]
+        // What is over the sidebar, over the list, and over the item.
+        [
+            .toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, .newItem, .listSeparator,
+            .flexibleSpace, .lock, .search,
+        ]
     }
 
     func toolbar(
@@ -101,21 +130,34 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
         switch itemIdentifier {
         case .search:
             return searchItem
-        case .newLogin:
-            return button(
-                itemIdentifier, symbol: .add, label: String(localized: "New Login"),
-                action: #selector(AppDelegate.newLogin(_:)))
-        case .sync:
-            return button(
-                itemIdentifier, symbol: .sync, label: String(localized: "Sync"),
-                action: #selector(AppDelegate.syncVault(_:)))
+        case .newItem:
+            return newItemButton()
         case .lock:
             return button(
                 itemIdentifier, symbol: .lock, label: String(localized: "Lock"),
                 action: #selector(AppDelegate.lockVault(_:)))
+        case .listSeparator:
+            guard let splitView = root.vault?.splitView, splitView.subviews.count > 2 else {
+                return nil
+            }
+            return NSTrackingSeparatorToolbarItem(
+                identifier: itemIdentifier, splitView: splitView, dividerIndex: 1)
         default:
             return nil
         }
+    }
+
+    /// The button that makes a new item: a click makes a login, and its menu any other kind.
+    private func newItemButton() -> NSToolbarItem {
+        let label = String(localized: "New Item")
+        let item = NSMenuToolbarItem(itemIdentifier: .newItem)
+        item.label = label
+        item.toolTip = label
+        item.image = Symbol.add.image(label)
+        item.isBordered = true
+        item.showsIndicator = true
+        item.menu = MainMenu.newItemMenu(withShortcuts: false)
+        return item
     }
 
     /// A toolbar button. Its action goes up the responder chain to the app delegate, as the

@@ -38,7 +38,9 @@ final class RootViewController: NSViewController {
         update()
     }
 
-    private func update() {
+    /// Shows the screen the core says is current, if it is not showing already. The window
+    /// asks for this before it puts up the toolbar that goes with the screen.
+    func update() {
         let screen = core.snapshot.screen
         guard screen != shownScreen else { return }
         shownScreen = screen

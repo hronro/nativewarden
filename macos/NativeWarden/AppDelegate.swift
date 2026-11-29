@@ -89,15 +89,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         mainWindow?.focusSearch()
     }
 
+    /// The places that have a command, and a shortcut, of their own in the View menu, in
+    /// the order of the menu. A menu item says which it is for by its tag.
+    static let menuScopes: [Scope] =
+        [.all, .favorites] + ItemKind.creatable.map(Scope.kind) + [.trash]
+
     @objc func showScope(_ sender: NSMenuItem) {
-        guard Scope.allCases.indices.contains(sender.tag) else { return }
+        guard Self.menuScopes.indices.contains(sender.tag) else { return }
         mainWindow?.showWindow(nil)
-        core?.setScope(Scope.allCases[sender.tag])
+        core?.setScope(Self.menuScopes[sender.tag])
+    }
+
+    @objc func toggleSidebar(_ sender: Any?) {
+        mainWindow?.root.vault?.toggleSidebar(sender)
+    }
+
+    private func newItem(_ kind: ItemKind) {
+        mainWindow?.showWindow(nil)
+        core?.newItem(kind)
     }
 
     @objc func newLogin(_ sender: Any?) {
+        newItem(.login)
+    }
+
+    @objc func newCard(_ sender: Any?) {
+        newItem(.card)
+    }
+
+    @objc func newIdentity(_ sender: Any?) {
+        newItem(.identity)
+    }
+
+    @objc func newSecureNote(_ sender: Any?) {
+        newItem(.secureNote)
+    }
+
+    @objc func newSSHKey(_ sender: Any?) {
+        newItem(.sshKey)
+    }
+
+    /// The command that makes an item of each kind.
+    static func newItemAction(for kind: ItemKind) -> Selector? {
+        switch kind {
+        case .login: #selector(newLogin(_:))
+        case .card: #selector(newCard(_:))
+        case .identity: #selector(newIdentity(_:))
+        case .secureNote: #selector(newSecureNote(_:))
+        case .sshKey: #selector(newSSHKey(_:))
+        case .other: nil
+        }
+    }
+
+    @objc func newFolder(_ sender: Any?) {
         mainWindow?.showWindow(nil)
-        core?.newLogin()
+        mainWindow?.root.vault?.sidebar.askForNewFolder()
+    }
+
+    /// The folder being looked at, which is the one the folder commands are about.
+    private var shownFolder: String? {
+        if case .folder(let name) = core?.snapshot.scope { name } else { nil }
+    }
+
+    @objc func renameFolder(_ sender: Any?) {
+        if let shownFolder {
+            mainWindow?.root.vault?.sidebar.askToRename(folder: shownFolder)
+        }
+    }
+
+    @objc func deleteFolder(_ sender: Any?) {
+        if let shownFolder {
+            mainWindow?.root.vault?.sidebar.askToDelete(folder: shownFolder)
+        }
     }
 
     @objc func editItem(_ sender: Any?) {
@@ -156,12 +219,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         case #selector(logOut(_:)):
             return snapshot.screen != .loggedOut
         case #selector(showScope(_:)):
-            if let menuItem, Scope.allCases.indices.contains(menuItem.tag) {
-                menuItem.state = isUnlocked && Scope.allCases[menuItem.tag] == snapshot.scope ? .on : .off
+            if let menuItem, Self.menuScopes.indices.contains(menuItem.tag) {
+                let isShown = isUnlocked && Self.menuScopes[menuItem.tag] == snapshot.scope
+                menuItem.state = isShown ? .on : .off
             }
             return isUnlocked && snapshot.editing == nil
-        case #selector(newLogin(_:)):
+        case #selector(toggleSidebar(_:)):
+            return isUnlocked
+        case #selector(newLogin(_:)), #selector(newCard(_:)), #selector(newIdentity(_:)),
+            #selector(newSecureNote(_:)), #selector(newSSHKey(_:)), #selector(newFolder(_:)):
             return isFree && snapshot.canChange
+        case #selector(renameFolder(_:)), #selector(deleteFolder(_:)):
+            return isFree && snapshot.canChange && shownFolder != nil
         case #selector(editItem(_:)):
             return selected?.isTrashed == false && snapshot.canChange
         case #selector(saveItem(_:)):

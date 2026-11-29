@@ -1,0 +1,270 @@
+import AppKit
+import XCTest
+
+@testable import NativeWarden
+
+/// The kinds of item other than a login, how an address is matched, and attached files,
+/// through the app's own controls. The vault is one of Bitwarden's test accounts, as in
+/// `EditorTests`: there is no server, so nothing here is saved.
+@MainActor
+final class KindsTests: XCTestCase {
+    private var stage: Stage!
+    private var core: Core { stage.core }
+
+    private func open() throws {
+        stage = Stage(core: try makeUnlockedCore(in: self))
+    }
+
+    override func tearDown() async throws {
+        stage?.close()
+        stage = nil
+    }
+
+    /// One of the SSH keys the core's tests were given by `ssh-keygen`.
+    private func sshVector(_ name: String) throws -> String {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("core/crates/nw-crypto/tests/vectors/ssh/\(name)")
+        return try String(contentsOf: file, encoding: .utf8)
+    }
+
+    func testEveryKindOfItemHasACommandThatMakesOne() throws {
+        try open()
+        for kind in ItemKind.creatable {
+            let action = try XCTUnwrap(AppDelegate.newItemAction(for: kind))
+            XCTAssertTrue(stage.offers(action), "\(kind)")
+            _ = stage.delegate.perform(action, with: nil)
+            XCTAssertEqual(core.snapshot.editing, .newItem)
+            XCTAssertEqual(core.draft()?.kind, kind)
+            XCTAssertEqual(stage.text("editor.title"), "New \(kind.label)")
+            // One thing at a time: nothing else is made while this is open.
+            XCTAssertFalse(stage.offers(action))
+            core.cancelEdit()
+        }
+        XCTAssertNil(AppDelegate.newItemAction(for: .other))
+        // The toolbar's button offers the same five, and so does the File menu.
+        XCTAssertEqual(
+            MainMenu.newItemMenu(withShortcuts: false).items.map(\.title),
+            ["New Login", "New Card", "New Identity", "New Secure Note", "New SSH Key"])
+    }
+
+    func testACardIsFilledInFieldByFieldAndSomeFieldsAreChosen() throws {
+        try open()
+        stage.delegate.newCard(nil)
+        XCTAssertEqual(
+            core.draft()?.fields.map(\.role),
+            [
+                .cardholderName, .cardBrand, .cardNumber, .cardExpiryMonth, .cardExpiryYear,
+                .cardSecurityCode, .notes,
+            ])
+        // A card has no addresses to add; a custom field can go on anything.
+        XCTAssertNil(stage.find("editor.addWebsite"))
+        XCTAssertNotNil(stage.find("editor.addField"))
+
+        stage.type("My Card", into: "editor.name")
+        stage.type("A. Holder", into: "editor.field.0")
+        // The number is typed concealed, like any secret.
+        XCTAssertNotNil(stage.find("editor.field.2", as: NSSecureTextField.self))
+        stage.type("4111111111111111", into: "editor.field.2")
+
+        // A brand and a month are one of a few things, and are chosen. A month is offered
+        // by its number and its name, and kept as its number.
+        let brand = try XCTUnwrap(stage.find("editor.field.1", as: NSPopUpButton.self))
+        XCTAssertEqual(brand.titleOfSelectedItem, "None")
+        XCTAssertEqual(brand.itemTitles.filter { !$0.isEmpty }.count, 11)
+        stage.choose("Visa", from: "editor.field.1")
+        let july = FieldRole.cardExpiryMonth.choiceLabel("7")
+        XCTAssertTrue(july.hasPrefix("07"), july)
+        stage.choose(july, from: "editor.field.3")
+        stage.type("2031", into: "editor.field.4")
+
+        let draft = try XCTUnwrap(core.draft())
+        XCTAssertEqual(
+            draft.fields.map(\.value), ["A. Holder", "Visa", "4111111111111111", "7", "2031", "", ""])
+        XCTAssertTrue(core.snapshot.draftCanSave)
+        stage.render(as: "editor-card")
+
+        // And back to nothing.
+        stage.choose("None", from: "editor.field.1")
+        XCTAssertEqual(core.draft()?.fields[1].value, "")
+    }
+
+    func testAnIdentityHasItsPartsInGroups() throws {
+        try open()
+        stage.delegate.newIdentity(nil)
+        let draft = try XCTUnwrap(core.draft())
+        XCTAssertEqual(draft.fields.count, 19)
+        XCTAssertEqual(draft.fields.first?.role, .identityTitle)
+        XCTAssertEqual(draft.fields[0].choices, ["Mr", "Mrs", "Ms", "Mx", "Dr"])
+        stage.choose("Dr", from: "editor.field.0")
+        stage.type("Ada", into: "editor.field.1")
+        stage.type("Lovelace", into: "editor.field.3")
+        stage.type("Me", into: "editor.name")
+        XCTAssertEqual(core.draft()?.fields.prefix(4).map(\.value), ["Dr", "Ada", "", "Lovelace"])
+        stage.render(as: "editor-identity")
+
+        // A note is its name and its notes.
+        core.cancelEdit()
+        stage.delegate.newSecureNote(nil)
+        XCTAssertEqual(core.draft()?.fields.map(\.role), [.notes])
+        XCTAssertNotNil(stage.find("editor.field.0", as: NSTextView.self))
+    }
+
+    func testAnSSHKeyItemStartsWithAKeyAndTakesAnotherFromTheClipboard() throws {
+        try open()
+        stage.delegate.newSSHKey(nil)
+        XCTAssertEqual(
+            core.draft()?.fields.map(\.role),
+            [.sshPrivateKey, .sshPublicKey, .sshFingerprint, .notes])
+
+        // It starts with a key made for it. The private key is out of sight; what follows
+        // from it is shown and is not typed into.
+        let made = try XCTUnwrap(core.draft())
+        XCTAssertTrue(made.fields[0].value.hasPrefix("-----BEGIN OPENSSH PRIVATE KEY-----"))
+        XCTAssertEqual(stage.text("editor.field.1"), made.fields[1].value)
+        XCTAssertTrue(made.fields[1].value.hasPrefix("ssh-ed25519 "))
+        XCTAssertTrue(stage.text("editor.field.2")?.hasPrefix("SHA256:") ?? false)
+        XCTAssertEqual(stage.find("editor.field.1", as: NSTextField.self)?.isEditable, false)
+        XCTAssertNil(stage.find("editor.field.0", as: NSTextView.self))
+        XCTAssertNotNil(stage.find("editor.field.0.cover"))
+        stage.render(as: "editor-ssh")
+
+        stage.click("editor.field.0.reveal")
+        XCTAssertEqual(
+            stage.find("editor.field.0", as: NSTextView.self)?.string, made.fields[0].value)
+        XCTAssertNil(stage.find("editor.field.0.cover"))
+
+        // Another one on request, which stays in sight since it was being looked at.
+        stage.click("editor.generateKey")
+        let second = try XCTUnwrap(core.draft())
+        XCTAssertNotEqual(second.fields[1].value, made.fields[1].value)
+        XCTAssertEqual(stage.text("editor.field.1"), second.fields[1].value)
+        XCTAssertEqual(
+            stage.find("editor.field.0", as: NSTextView.self)?.string, second.fields[0].value)
+
+        // A key the user already has, from the clipboard: the core says what its public key
+        // and fingerprint are.
+        stage.pasteboard.clearContents()
+        stage.pasteboard.setString(try sshVector("ed25519"), forType: .string)
+        stage.click("editor.pasteKey")
+        let expected = try sshVector("ed25519.pub").split(separator: " ").prefix(2)
+            .joined(separator: " ")
+        XCTAssertEqual(stage.text("editor.field.1"), expected)
+        XCTAssertEqual(
+            stage.text("editor.field.2"),
+            try sshVector("ed25519.fingerprint").trimmingCharacters(in: .whitespacesAndNewlines))
+        stage.type("Server", into: "editor.name")
+        XCTAssertTrue(core.snapshot.draftCanSave)
+
+        // What is no key leaves nothing to follow from it, and cannot be saved. Saving all
+        // the same says what is wrong with it.
+        stage.pasteboard.clearContents()
+        stage.pasteboard.setString(try sshVector("protected"), forType: .string)
+        stage.click("editor.pasteKey")
+        XCTAssertEqual(stage.text("editor.field.1"), "")
+        XCTAssertFalse(core.snapshot.draftCanSave)
+        core.save()
+        XCTAssertEqual(core.snapshot.problem?.kind, .invalidInput)
+        XCTAssertTrue(stage.text("editor.problemDetail")?.contains("passphrase") ?? false)
+        stage.render(as: "editor-ssh-problem")
+    }
+
+    func testHowAnAddressIsMatchedIsChosenInItsRow() throws {
+        try open()
+        stage.selectItem(named: "Keyed Login")
+        stage.click("detail.edit")
+        let matching = try XCTUnwrap(stage.find("editor.field.3.matching", as: NSPopUpButton.self))
+        XCTAssertEqual(
+            matching.itemTitles,
+            [
+                "Default Match", "Base Domain", "Host", "Starts With", "Exact",
+                "Regular Expression", "Never",
+            ])
+        XCTAssertEqual(matching.titleOfSelectedItem, "Default Match")
+        XCTAssertNil(stage.find("editor.field.0.matching"), "a username is not matched")
+
+        stage.type("https://example.com/login", into: "editor.field.3")
+        stage.choose("Host", from: "editor.field.3.matching")
+        XCTAssertEqual(core.draft()?.fields[3].matching, .host)
+        XCTAssertTrue(core.snapshot.draftCanSave)
+        // Choosing did not rebuild the row that was being typed into.
+        XCTAssertEqual(stage.text("editor.field.3"), "https://example.com/login")
+
+        // The same address matched the usual way again.
+        stage.choose("Default Match", from: "editor.field.3.matching")
+        XCTAssertEqual(core.draft()?.fields[3].matching, .default)
+    }
+
+    func testAttachedFilesAreListedAndSavedWhereTheUserSays() throws {
+        try open()
+        stage.selectItem(named: "Attachment v1")
+        let detail = try XCTUnwrap(core.snapshot.detail)
+        XCTAssertFalse(detail.attachments.isEmpty)
+        XCTAssertEqual(stage.text("attachment.0.name"), detail.attachments[0].name)
+        stage.render(as: "item-attachment")
+
+        // The user is asked where, with the file's own name suggested, and the core is
+        // told. Declining saves nothing.
+        var suggested: [String] = []
+        var answer: URL?
+        let view = try XCTUnwrap(stage.controller.root.vault?.detail)
+        view.chooseDestination = { name, _, reply in
+            suggested.append(name)
+            reply(answer)
+        }
+        stage.click("attachment.0.save")
+        XCTAssertEqual(suggested, [detail.attachments[0].name])
+        XCTAssertEqual(core.snapshot.activity, .idle)
+
+        // There is no server here, so fetching it fails, and says so.
+        answer = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nativewarden-tests-\(UUID().uuidString)")
+        stage.click("attachment.0.save")
+        wait(for: core, toShow: "that the file could not be fetched") { snapshot in
+            snapshot.activity == .idle && snapshot.problem != nil
+        }
+        XCTAssertEqual(stage.text("vault.status"), "The server could not be reached.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(answer).path))
+    }
+
+    func testAnItemSaysWhenItWasMadeAndChanged() throws {
+        try open()
+        stage.selectItem(named: "Keyed Login")
+        let dates = try XCTUnwrap(stage.text("detail.dates"))
+        XCTAssertTrue(dates.hasPrefix("Modified "), dates)
+        XCTAssertTrue(dates.contains("Created "), dates)
+        // A checkbox reads as a yes or a no, and a month by its name.
+        XCTAssertEqual(ItemDetailViewController.displayed("true", as: .customBoolean), "Yes")
+        XCTAssertEqual(ItemDetailViewController.displayed("false", as: .customBoolean), "No")
+        XCTAssertEqual(ItemDetailViewController.displayed("x", as: .username), "x")
+    }
+
+    func testFoldersAreNamedAndDeletedAfterAsking() throws {
+        let new = NSAlert.folderNamePrompt(renaming: nil)
+        XCTAssertEqual(new.messageText, "New Folder")
+        XCTAssertEqual(new.buttons.map(\.title), ["Create", "Cancel"])
+        XCTAssertEqual((new.accessoryView as? NSTextField)?.stringValue, "")
+        let rename = NSAlert.folderNamePrompt(renaming: "Work")
+        XCTAssertEqual(rename.messageText, "Rename “Work”")
+        XCTAssertEqual(rename.buttons.map(\.title), ["Rename", "Cancel"])
+        XCTAssertEqual((rename.accessoryView as? NSTextField)?.stringValue, "Work")
+        let delete = NSAlert.deleteFolderConfirmation(folderName: "Work")
+        XCTAssertEqual(delete.messageText, "Delete the folder “Work”?")
+        XCTAssertTrue(delete.buttons[0].hasDestructiveAction)
+
+        // The commands for a folder are about the one being looked at.
+        try open()
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.newFolder(_:))))
+        XCTAssertFalse(stage.offers(#selector(AppDelegate.renameFolder(_:))))
+        XCTAssertFalse(stage.offers(#selector(AppDelegate.deleteFolder(_:))))
+        stage.choosePlace("Test Folder")
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.renameFolder(_:))))
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.deleteFolder(_:))))
+        // A new item made here starts out in this folder.
+        stage.delegate.newLogin(nil)
+        XCTAssertEqual(core.draft()?.folder, "Test Folder")
+        XCTAssertEqual(
+            stage.find("editor.folder", as: NSPopUpButton.self)?.titleOfSelectedItem, "Test Folder")
+        XCTAssertFalse(stage.offers(#selector(AppDelegate.newFolder(_:))), "not while editing")
+    }
+}

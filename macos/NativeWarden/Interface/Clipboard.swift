@@ -25,6 +25,12 @@ final class Clipboard {
         self.clearsAfter = clearsAfter
     }
 
+    /// The text that is on the clipboard, if what is on it is text. Read only when the user
+    /// asks for it to be taken, as with a key to paste.
+    var string: String? {
+        pasteboard.string(forType: .string)
+    }
+
     func copy(_ value: String, isSecret: Bool) {
         forget()
         pasteboard.clearContents()

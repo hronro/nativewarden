@@ -65,7 +65,9 @@ final class VaultTests: XCTestCase {
         XCTAssertNil(core.snapshot.problem)
         XCTAssertNil(stage.find("login.server"), "the login screen is gone, and the password with it")
         XCTAssertEqual(stage.window.toolbar?.isVisible, true)
-        XCTAssertEqual(stage.window.subtitle, email)
+        // The window is called what is being looked at, and the sidebar says whose it is.
+        XCTAssertEqual(stage.window.title, "All Items")
+        XCTAssertEqual(stage.text("vault.account"), email)
 
         // An open vault can be synced, locked and searched, but with no item selected there
         // is nothing to copy.
@@ -188,7 +190,7 @@ final class VaultTests: XCTestCase {
         XCTAssertFalse(stage.offers(#selector(AppDelegate.copyPassword(_:))))
         XCTAssertTrue(stage.offers(#selector(AppDelegate.logOut(_:))), "a locked vault can be left")
         XCTAssertEqual(stage.text("unlock.account"), email)
-        XCTAssertEqual(stage.window.toolbar?.isVisible, false)
+        XCTAssertNil(stage.window.toolbar)
         XCTAssertNil(core.reveal(itemID: core.snapshot.items.first?.id ?? "x", field: 1))
         stage.render(as: "unlock")
 
@@ -337,7 +339,7 @@ final class VaultTests: XCTestCase {
 
         // MARK: Favourites
 
-        stage.choose("Favorites", from: "vault.scope")
+        stage.choosePlace("Favorites")
         XCTAssertEqual(stage.namesListed(), ["Bank (joint)"])
         stage.click("detail.favorite")
         done("the mark taken off")
@@ -345,7 +347,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(stage.text("vault.empty"), "No Favorites")
         XCTAssertEqual(
             stage.find("detail.favorite", as: NSButton.self)?.toolTip, "Add to Favorites")
-        stage.choose("All Items", from: "vault.scope")
+        stage.choosePlace("All Items")
 
         // MARK: The trash
 
@@ -355,7 +357,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(stage.namesListed(), ["Example", "GitHub", "Wifi"])
         XCTAssertEqual(stage.text("vault.noSelection"), "No Item Selected")
 
-        stage.choose("Trash", from: "vault.scope")
+        stage.choosePlace("Trash")
         XCTAssertEqual(stage.namesListed(), ["Bank (joint)"])
         stage.selectItem(named: "Bank (joint)")
         XCTAssertEqual(stage.text("detail.place"), "Login · In Trash")
@@ -373,7 +375,7 @@ final class VaultTests: XCTestCase {
         stage.click("detail.restore")
         done("the login taken out again")
         XCTAssertEqual(stage.text("vault.empty"), "The Trash Is Empty")
-        stage.choose("All Items", from: "vault.scope")
+        stage.choosePlace("All Items")
         XCTAssertEqual(stage.namesListed(), ["Bank (joint)", "Example", "GitHub", "Wifi"])
 
         // Thrown away again, and this time deleted. The question that is asked first is the
@@ -381,12 +383,12 @@ final class VaultTests: XCTestCase {
         stage.selectItem(named: "Bank (joint)")
         stage.delegate.moveToTrash(nil)
         done("the login thrown away again")
-        stage.choose("Trash", from: "vault.scope")
+        stage.choosePlace("Trash")
         stage.selectItem(named: "Bank (joint)")
         core.deleteSelected()
         done("the login deleted")
         XCTAssertEqual(stage.namesListed(), [])
-        stage.choose("All Items", from: "vault.scope")
+        stage.choosePlace("All Items")
         XCTAssertEqual(stage.namesListed(), ["Example", "GitHub", "Wifi"])
 
         // MARK: An editor does not outlast the open vault

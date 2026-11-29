@@ -34,9 +34,20 @@ enum MainMenu {
             action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = submenu(of: main, titled: String(localized: "File"))
+        for item in newItemMenu(withShortcuts: true).items {
+            item.menu?.removeItem(item)
+            file.addItem(item)
+        }
+        file.addItem(.separator())
         file.addItem(
-            withTitle: String(localized: "New Login"), action: #selector(AppDelegate.newLogin(_:)),
-            keyEquivalent: "n")
+            withTitle: String(localized: "New Folder…"),
+            action: #selector(AppDelegate.newFolder(_:)), keyEquivalent: "N")
+        file.addItem(
+            withTitle: String(localized: "Rename Folder…"),
+            action: #selector(AppDelegate.renameFolder(_:)), keyEquivalent: "")
+        file.addItem(
+            withTitle: String(localized: "Delete Folder…"),
+            action: #selector(AppDelegate.deleteFolder(_:)), keyEquivalent: "")
         file.addItem(.separator())
         file.addItem(
             withTitle: String(localized: "Sync Vault"), action: #selector(AppDelegate.syncVault(_:)),
@@ -76,7 +87,12 @@ enum MainMenu {
             keyEquivalent: "f")
 
         let view = submenu(of: main, titled: String(localized: "View"))
-        for (index, scope) in Scope.allCases.enumerated() {
+        view.addItem(
+            withTitle: String(localized: "Show or Hide Sidebar"),
+            action: #selector(AppDelegate.toggleSidebar(_:)), keyEquivalent: "s"
+        ).keyEquivalentModifierMask = [.command, .control]
+        view.addItem(.separator())
+        for (index, scope) in AppDelegate.menuScopes.enumerated() {
             let item = view.addItem(
                 withTitle: scope.label, action: #selector(AppDelegate.showScope(_:)),
                 keyEquivalent: "\(index + 1)")
@@ -133,6 +149,20 @@ enum MainMenu {
         NSApp.windowsMenu = window
 
         return main
+    }
+
+    /// The commands that make a new item, one for each kind. The toolbar's button has them
+    /// too, without the shortcut, which is the menu bar's to show.
+    static func newItemMenu(withShortcuts: Bool) -> NSMenu {
+        let menu = NSMenu(title: String(localized: "New Item"))
+        for kind in ItemKind.creatable {
+            guard let action = AppDelegate.newItemAction(for: kind) else { continue }
+            let item = menu.addItem(
+                withTitle: String(localized: "New \(kind.label)"), action: action,
+                keyEquivalent: withShortcuts && kind == .login ? "n" : "")
+            item.image = kind.symbol
+        }
+        return menu
     }
 
     private static func submenu(of menu: NSMenu, titled title: String) -> NSMenu {

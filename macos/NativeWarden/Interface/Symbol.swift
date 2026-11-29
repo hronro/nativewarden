@@ -7,26 +7,55 @@ import AppKit
 /// symbols came with different versions of macOS, so a test checks every one of these against
 /// the oldest version the app runs on.
 enum Symbol: String, CaseIterable {
-    case login = "key"
+    // The kinds of item.
+    case login = "key.fill"
     case secureNote = "note.text"
-    case card = "creditcard"
-    case identity = "person.text.rectangle"
-    case sshKey = "terminal"
+    case card = "creditcard.fill"
+    case identity = "person.text.rectangle.fill"
+    case sshKey = "terminal.fill"
     case otherItem = "questionmark.square.dashed"
+
+    // The places in the sidebar.
+    case allItems = "square.grid.2x2"
+    case favorites = "star"
+    case folder = "folder"
+    case noFolder = "tray"
+    case trash = "trash"
+    case logins = "key"
+    case cards = "creditcard"
+    case identities = "person.text.rectangle"
+    case sshKeys = "terminal"
+
+    // The vault as a whole.
+    case vault = "lock.shield.fill"
     case locked = "lock.fill"
+    case unlocked = "lock.open"
+    case lock = "lock"
+    case sync = "arrow.triangle.2.circlepath"
+    case add = "plus"
+    case search = "magnifyingglass"
+    case nothingSelected = "rectangle.stack"
+    case nothingFound = "magnifyingglass.circle"
+
+    // What is done with an item and its fields.
     case favorite = "star.fill"
+    case edit = "pencil"
+    case restore = "arrow.uturn.backward"
     case show = "eye"
     case hide = "eye.slash"
     case openInBrowser = "safari"
     case copy = "doc.on.doc"
     case copied = "checkmark"
-    case sync = "arrow.triangle.2.circlepath"
-    case lock = "lock"
-    case add = "plus"
-    case notFavorite = "star"
-    case trash = "trash"
-    case remove = "minus.circle"
+    case website = "globe"
+    case attachment = "paperclip"
+    case download = "arrow.down.circle"
+
+    // The editor.
+    case addRow = "plus.circle.fill"
+    case removeRow = "minus.circle.fill"
     case generate = "dice"
+    case paste = "doc.on.clipboard"
+    case warning = "exclamationmark.triangle.fill"
 
     /// The symbol as an image, described in words for someone who cannot see it.
     func image(_ description: String) -> NSImage? {

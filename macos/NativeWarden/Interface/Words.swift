@@ -39,7 +39,7 @@ extension FieldRole {
         case .sshPublicKey: String(localized: "Public Key")
         case .sshFingerprint: String(localized: "Fingerprint")
         case .sshPrivateKey: String(localized: "Private Key")
-        case .custom: String(localized: "Custom Field")
+        case .custom, .customBoolean: String(localized: "Custom Field")
         }
     }
 
@@ -66,9 +66,57 @@ extension FieldRole {
     }
 }
 
+extension FieldRole {
+    /// The heading that fields of this kind are shown under, where an item is looked at.
+    /// Fields that follow one another under the same heading make one group. `nil` for
+    /// what an item is first of all, which needs no heading.
+    var groupTitle: String? {
+        switch self {
+        case .uri: String(localized: "Websites")
+        case .identitySSN, .identityPassportNumber, .identityLicenseNumber:
+            String(localized: "Identification")
+        case .identityEmail, .identityPhone: String(localized: "Contact")
+        case .identityAddress1, .identityAddress2, .identityAddress3, .identityCity,
+            .identityState, .identityPostalCode, .identityCountry:
+            String(localized: "Address")
+        case .custom, .customBoolean: String(localized: "Custom Fields")
+        case .notes: String(localized: "Notes")
+        default: nil
+        }
+    }
+
+    /// What one of the things a field of this kind can be is called, where it is chosen:
+    /// a month by its number and its name, anything else as it is.
+    func choiceLabel(_ choice: String) -> String {
+        guard self == .cardExpiryMonth, let month = Int(choice), (1...12).contains(month) else {
+            return choice
+        }
+        let name = DateFormatter().standaloneMonthSymbols[month - 1]
+        return String(format: "%02d – %@", month, name)
+    }
+}
+
+extension UriMatch {
+    /// What this way of matching an address is called.
+    var label: String {
+        switch self {
+        case .default: String(localized: "Default Match")
+        case .domain: String(localized: "Base Domain")
+        case .host: String(localized: "Host")
+        case .startsWith: String(localized: "Starts With")
+        case .exact: String(localized: "Exact")
+        case .regularExpression: String(localized: "Regular Expression")
+        case .never: String(localized: "Never")
+        }
+    }
+}
+
 extension ItemKind {
+    /// The kinds of item that can be made, in the order they are offered.
+    static let creatable: [ItemKind] = [.login, .card, .identity, .secureNote, .sshKey]
+
     /// The symbol that stands for this kind of item.
-    private var mark: Symbol {
+    var mark: Symbol {
         switch self {
         case .login: .login
         case .secureNote: .secureNote
@@ -90,6 +138,30 @@ extension ItemKind {
         }
     }
 
+    /// What all the items of this kind are called together.
+    var pluralLabel: String {
+        switch self {
+        case .login: String(localized: "Logins")
+        case .secureNote: String(localized: "Secure Notes")
+        case .card: String(localized: "Cards")
+        case .identity: String(localized: "Identities")
+        case .sshKey: String(localized: "SSH Keys")
+        case .other: String(localized: "Other Items")
+        }
+    }
+
+    /// The colour this kind of item is drawn in, where it has no picture of its own.
+    var tint: NSColor {
+        switch self {
+        case .login: .systemBlue
+        case .secureNote: .systemYellow
+        case .card: .systemGreen
+        case .identity: .systemOrange
+        case .sshKey: .systemPurple
+        case .other: .systemGray
+        }
+    }
+
     /// The symbol for this kind of item, described for VoiceOver by the kind's name.
     var symbol: NSImage? {
         mark.image(label)
@@ -103,6 +175,9 @@ extension Scope {
         case .all: String(localized: "All Items")
         case .favorites: String(localized: "Favorites")
         case .trash: String(localized: "Trash")
+        case .kind(let kind): kind.pluralLabel
+        case .folder(let name): name
+        case .noFolder: String(localized: "No Folder")
         }
     }
 
@@ -112,6 +187,39 @@ extension Scope {
         case .all: String(localized: "No Items")
         case .favorites: String(localized: "No Favorites")
         case .trash: String(localized: "The Trash Is Empty")
+        case .kind(let kind): String(localized: "No \(kind.pluralLabel)")
+        case .folder, .noFolder: String(localized: "No Items Here")
+        }
+    }
+
+    /// The symbol that stands for it in the sidebar.
+    var mark: Symbol {
+        switch self {
+        case .all: .allItems
+        case .favorites: .favorites
+        case .trash: .trash
+        case .kind(.login): .logins
+        case .kind(.card): .cards
+        case .kind(.identity): .identities
+        case .kind(.secureNote): .secureNote
+        case .kind(.sshKey): .sshKeys
+        case .kind(.other): .otherItem
+        case .folder: .folder
+        case .noFolder: .noFolder
+        }
+    }
+}
+
+extension Activity {
+    /// What to say the app is doing, while it is doing something that takes a moment.
+    var label: String? {
+        switch self {
+        case .idle: nil
+        case .loggingIn: String(localized: "Logging In…")
+        case .unlocking: String(localized: "Unlocking…")
+        case .syncing: String(localized: "Syncing…")
+        case .saving: String(localized: "Saving…")
+        case .downloading: String(localized: "Downloading…")
         }
     }
 }
@@ -125,6 +233,37 @@ extension NSAlert {
         alert.informativeText = String(
             localized: "It will be gone from the server and from every device. This cannot be undone.")
         alert.addButton(withTitle: String(localized: "Delete")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        return alert
+    }
+
+    /// The question asked before a folder is deleted.
+    static func deleteFolderConfirmation(folderName: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Delete the folder “\(folderName)”?")
+        alert.informativeText = String(
+            localized: "The items in it stay in your vault, in no folder.")
+        alert.addButton(withTitle: String(localized: "Delete")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        return alert
+    }
+
+    /// Asks for the name of a folder, to make one or to rename one. The field the name is
+    /// typed into is the alert's accessory view.
+    static func folderNamePrompt(renaming current: String?) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText =
+            current.map { String(localized: "Rename “\($0)”") } ?? String(localized: "New Folder")
+        alert.informativeText = String(localized: "Folders are yours alone, and are for sorting items.")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = current ?? ""
+        field.placeholderString = String(localized: "Folder Name")
+        field.named("folder.name")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(
+            withTitle: current == nil ? String(localized: "Create") : String(localized: "Rename"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         return alert
     }

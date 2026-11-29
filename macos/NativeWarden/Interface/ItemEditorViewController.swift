@@ -4,18 +4,20 @@ import AppKit
 ///
 /// What is being edited is a draft that the core keeps. This screen puts a control on each
 /// of its fields and passes on what is typed, as it is typed. Which fields there are, where a
-/// new one goes, whether anything has changed and whether it can be saved are the core's to
-/// say, and it says so in the snapshot.
+/// new one goes, what a field can be, whether anything has changed and whether it can be
+/// saved are the core's to say, and it says so in the draft and in the snapshot.
 ///
 /// The controls are built from the draft when the editor opens, and again whenever the core
 /// says the draft's rows have changed: a field was added or removed, or the core filled one
 /// in itself. Typing is not such a change, so nothing is rebuilt under the user's hands.
 final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NSTextViewDelegate {
     private let core: Core
+    private let clipboard: Clipboard
+    private let icons: IconStore
 
     private let scrollView = NSScrollView()
     private let form = NSStackView()
-    private let titleLabel = NSTextField.caption("")
+    private let titleLabel = NSTextField(labelWithString: "")
     private let nameField = NSTextField()
     private let problemView = ProblemView(named: "editor.problem")
     private let spinner = NSProgressIndicator()
@@ -28,14 +30,17 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     /// knows it.
     private var valueFields: [ObjectIdentifier: Int] = [:]
     private var labelFields: [ObjectIdentifier: Int] = [:]
-    private var notesField: (view: NSTextView, index: Int)?
+    /// The fields that are typed into over several lines: the notes, and a private key.
+    private var longFields: [(view: NSTextView, index: Int)] = []
     private var secretFields: [Int: SecretField] = [:]
-    /// The password and the authenticator key, if the user has asked to see them. Each is
-    /// one of a kind and keeps its place, so it can stay in sight when the rows are built
-    /// again. A custom field that was being looked at is concealed again.
+    private var secretAreas: [Int: SecretArea] = [:]
+    /// The secrets there is one of in an item, if the user has asked to see them. Each
+    /// keeps its place, so it can stay in sight when the rows are built again. A custom
+    /// field that was being looked at is concealed again.
     private var shownSecrets: Set<FieldRole> = []
     /// Everything that takes input, to be put out of reach while the item is being saved.
     private var inputs: [NSControl] = []
+    private var roles: [FieldRole] = []
     private var folders: [String] = []
 
     /// What to do once the rows have been built again after a change the user asked for.
@@ -46,8 +51,10 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     }
     private var afterwards: Afterwards?
 
-    init(core: Core) {
+    init(core: Core, clipboard: Clipboard, icons: IconStore) {
         self.core = core
+        self.clipboard = clipboard
+        self.icons = icons
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -59,14 +66,12 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     override func loadView() {
         form.orientation = .vertical
         form.alignment = .leading
-        form.spacing = 14
-        form.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
+        form.spacing = 8
         form.translatesAutoresizingMaskIntoConstraints = false
 
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(form)
-        form.pinEdges(to: document)
 
         scrollView.documentView = document
         scrollView.hasVerticalScroller = true
@@ -74,9 +79,16 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.named("editor")
 
+        titleLabel.font = .systemFont(ofSize: 11)
+        titleLabel.textColor = .secondaryLabelColor
         titleLabel.named("editor.title")
-        nameField.font = .preferredFont(forTextStyle: .title2)
+        nameField.font = .systemFont(ofSize: 20, weight: .semibold)
         nameField.placeholderString = String(localized: "Name")
+        nameField.isBordered = false
+        nameField.drawsBackground = false
+        nameField.focusRingType = .none
+        nameField.lineBreakMode = .byTruncatingTail
+        nameField.cell?.usesSingleLineMode = true
         nameField.delegate = self
         nameField.setAccessibilityLabel(String(localized: "Name"))
         nameField.named("editor.name")
@@ -111,6 +123,12 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         container.addSubview(scrollView)
         container.addSubview(separator)
         container.addSubview(buttons)
+        let fill = form.widthAnchor.constraint(
+            equalTo: document.widthAnchor, constant: -2 * Metrics.margin)
+        fill.priority = .defaultHigh
+        let barFill = buttons.widthAnchor.constraint(
+            equalTo: container.widthAnchor, constant: -2 * Metrics.margin)
+        barFill.priority = .defaultHigh
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: container.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
@@ -119,13 +137,19 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             separator.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -10),
-            buttons.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 24),
-            buttons.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -24),
+            buttons.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            buttons.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.contentWidth),
+            barFill,
             buttons.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
-            // The form is as wide as the pane and as tall as it needs to be.
+            // The form keeps to a column in the middle of the pane, as an item's fields do.
             document.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
             document.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
             document.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
+            form.topAnchor.constraint(equalTo: document.topAnchor, constant: 22),
+            form.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
+            form.centerXAnchor.constraint(equalTo: document.centerXAnchor),
+            form.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.contentWidth),
+            fill,
         ])
         view = container
     }
@@ -141,7 +165,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         super.viewDidAppear()
         // A new item starts with its name. An existing one is left for the user to say
         // which part of it is to change.
-        if core.snapshot.editing == .newLogin {
+        if core.snapshot.editing == .newItem {
             view.window?.makeFirstResponder(nameField)
         }
     }
@@ -170,7 +194,9 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         for input in inputs {
             input.isEnabled = !isSaving
         }
-        notesField?.view.isEditable = !isSaving
+        for long in longFields {
+            long.view.isEditable = !isSaving
+        }
         if isSaving {
             spinner.startAnimation(nil)
         } else {
@@ -184,82 +210,520 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
 
     // MARK: The form
 
+    /// The fields of a draft as the groups they are edited in: fields that follow one
+    /// another under the same heading, and a group for the addresses and one for the custom
+    /// fields even when there are none yet, if one could be added.
+    private struct Group {
+        var title: String?
+        var fields: [Int] = []
+        var adds: FieldRole?
+    }
+
+    private static func groups(of draft: Draft) -> [Group] {
+        var groups: [Group] = []
+        for (index, field) in draft.fields.enumerated() {
+            let title = field.role.groupTitle
+            if groups.isEmpty || groups[groups.count - 1].title != title {
+                groups.append(Group(title: title))
+            }
+            groups[groups.count - 1].fields.append(index)
+        }
+        let websites = FieldRole.uri.groupTitle
+        let custom = FieldRole.custom.groupTitle
+        let notes = FieldRole.notes.groupTitle
+        if draft.canAddWebsite {
+            if let index = groups.firstIndex(where: { $0.title == websites }) {
+                groups[index].adds = .uri
+            } else {
+                // After what else a login has, which comes first.
+                let position = groups.first?.title == nil ? 1 : 0
+                groups.insert(Group(title: websites, adds: .uri), at: min(position, groups.count))
+            }
+        }
+        if draft.canAddField {
+            if let index = groups.firstIndex(where: { $0.title == custom }) {
+                groups[index].adds = .custom
+            } else {
+                // Where the first one would go: before the notes.
+                let position = groups.firstIndex { $0.title == notes } ?? groups.count
+                groups.insert(Group(title: custom, adds: .custom), at: position)
+            }
+        }
+        return groups
+    }
+
     private func rebuild(from draft: Draft, editing: Editing?) {
+        // Where the cursor was, to put it back: the rows are about to be made anew.
+        let focused = focusedField()
+        for (index, secret) in secretFields where draft.fields.indices.contains(index) {
+            remember(whether: secret.isRevealed, for: draft.fields[index].role)
+        }
+        for (index, area) in secretAreas where draft.fields.indices.contains(index) {
+            remember(whether: area.isRevealed, for: draft.fields[index].role)
+        }
         for view in form.arrangedSubviews {
             form.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        for (index, secret) in secretFields where draft.fields.indices.contains(index) {
-            let role = draft.fields[index].role
-            if role == .password || role == .totp {
-                if secret.isRevealed {
-                    shownSecrets.insert(role)
-                } else {
-                    shownSecrets.remove(role)
-                }
-            }
-        }
         valueFields = [:]
         labelFields = [:]
-        notesField = nil
+        longFields = []
         secretFields = [:]
+        secretAreas = [:]
         inputs = [nameField]
+        roles = draft.fields.map(\.role)
         folders = draft.folders
 
+        let header = header(for: draft, editing: editing)
+        add(header)
+        form.setCustomSpacing(20, after: header)
+
+        for group in Self.groups(of: draft) {
+            if let title = group.title {
+                let heading = NSTextField.heading(title)
+                form.addArrangedSubview(heading)
+                heading.translatesAutoresizingMaskIntoConstraints = false
+                heading.leadingAnchor.constraint(
+                    equalTo: form.leadingAnchor, constant: Metrics.rowInset
+                ).isActive = true
+            }
+            // A group whose rows can be taken away keeps a place at the front of each row
+            // for the button that does it.
+            let card = CardView()
+            for index in group.fields {
+                card.add(fieldRow(for: draft.fields[index], at: index, removable: group.adds != nil))
+            }
+            switch group.adds {
+            case .uri:
+                card.add(
+                    addRow(
+                        String(localized: "Add Website"), named: "editor.addWebsite",
+                        #selector(addWebsite)))
+            case .custom:
+                card.add(
+                    addRow(
+                        String(localized: "Add Field"), named: "editor.addField",
+                        #selector(addField)))
+            default:
+                break
+            }
+            add(card)
+            form.setCustomSpacing(18, after: card)
+        }
+
+        let filing = CardView(rows: [folderRow(for: draft)])
+        add(filing)
+
+        let done = afterwards
+        afterwards = nil
+        switch done {
+        case .focusLastWebsite:
+            focusValue(ofFieldAt: draft.fields.lastIndex { $0.role == .uri })
+        case .focusLastCustomField:
+            if let last = draft.fields.lastIndex(where: { $0.role == .custom }),
+                let label = labelField(forFieldAt: last)
+            {
+                view.window?.makeFirstResponder(label)
+            }
+        case .showPassword:
+            // A password nobody typed is one the user has yet to see.
+            shownSecrets.insert(.password)
+        case nil:
+            if let focused, roles.indices.contains(focused.index),
+                roles[focused.index] == focused.role
+            {
+                restoreFocus(to: focused)
+            }
+        }
+        for (index, secret) in secretFields where shownSecrets.contains(draft.fields[index].role) {
+            secret.isRevealed = true
+        }
+        for (index, area) in secretAreas where shownSecrets.contains(draft.fields[index].role) {
+            area.isRevealed = true
+        }
+    }
+
+    private func remember(whether isRevealed: Bool, for role: FieldRole) {
+        guard role == .password || role == .totp || role == .sshPrivateKey else { return }
+        if isRevealed {
+            shownSecrets.insert(role)
+        } else {
+            shownSecrets.remove(role)
+        }
+    }
+
+    /// Adds a view to the form, as wide as the form.
+    private func add(_ view: NSView) {
+        form.addArrangedSubview(view)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
+    }
+
+    private func header(for draft: Draft, editing: Editing?) -> NSView {
         titleLabel.stringValue =
-            editing == .newLogin
-            ? String(localized: "New Login")
+            editing == .newItem
+            ? String(localized: "New \(draft.kind.label)")
             : String(localized: "Edit \(draft.kind.label)")
         // The name is typed here and kept there. It is only written back when the rows are
         // built again, and by then the core has every keystroke.
         nameField.stringValue = draft.name
-        let icon = NSImageView()
-        icon.image = draft.kind.symbol
-        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 26, weight: .regular)
-        icon.contentTintColor = .controlAccentColor
-        icon.setContentHuggingPriority(.required, for: .horizontal)
+
+        let tile = IconTile(side: 52)
+        let icon = editing == .item ? icons.image(forHost: core.snapshot.detail?.icon) : nil
+        tile.show(kind: draft.kind, icon: icon)
+
+        let marking = String(localized: "Favorite")
+        let favorite = NSButton(
+            image: Symbol.favorites.image(marking) ?? NSImage(), target: self,
+            action: #selector(favoriteToggled(_:)))
+        favorite.setButtonType(.toggle)
+        favorite.alternateImage = Symbol.favorite.image(marking)
+        favorite.isBordered = false
+        favorite.state = draft.isFavorite ? .on : .off
+        favorite.contentTintColor = draft.isFavorite ? .systemYellow : .secondaryLabelColor
+        favorite.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        favorite.toolTip = marking
+        favorite.setAccessibilityLabel(marking)
+        favorite.setContentHuggingPriority(.required, for: .horizontal)
+        favorite.named("editor.favorite")
+        inputs.append(favorite)
+
         let naming = NSStackView(views: [titleLabel, nameField])
         naming.orientation = .vertical
         naming.alignment = .leading
-        naming.spacing = 4
+        naming.spacing = 2
         nameField.widthAnchor.constraint(equalTo: naming.widthAnchor).isActive = true
-        let header = row([icon, naming], spacing: 12)
-        header.alignment = .centerY
-        add(header)
-        form.setCustomSpacing(20, after: header)
+        let line = row([tile, naming, favorite], spacing: 14)
+        line.alignment = .centerY
+        return line
+    }
 
-        // The rows, in the core's order, with a way to add another after the last of each
-        // kind there can be more of.
-        let lastWebsite = draft.fields.lastIndex { $0.role == .uri }
-        let lastCustom = draft.fields.lastIndex { $0.role == .custom }
-        // The addresses follow what else a login has, and so does the way to add one.
-        let lastOfTheLogin = draft.fields.lastIndex {
-            [.username, .password, .totp, .uri].contains($0.role)
+    /// A row of a group: a caption, a control, and whatever goes after the control.
+    private func formRow(
+        removeButton: NSButton?, reservesRemoveSlot: Bool, label: NSView, control: NSView,
+        trailing: [NSView], alignment: NSLayoutConstraint.Attribute = .firstBaseline
+    ) -> NSView {
+        var views: [NSView] = []
+        if reservesRemoveSlot {
+            let slot = removeButton ?? NSView()
+            slot.translatesAutoresizingMaskIntoConstraints = false
+            slot.widthAnchor.constraint(equalToConstant: 18).isActive = true
+            views.append(slot)
         }
-        let addWebsite = { [unowned self] in
-            self.addButton(
-                String(localized: "Add Website"), named: "editor.addWebsite",
-                #selector(self.addWebsite))
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.widthAnchor.constraint(equalToConstant: 132).isActive = true
+        views += [label, control] + trailing
+        for view in trailing {
+            view.setContentHuggingPriority(.required, for: .horizontal)
+            view.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
-        let addField = { [unowned self] in
-            self.addButton(
-                String(localized: "Add Field"), named: "editor.addField", #selector(self.addField))
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let line = row(views, spacing: 8)
+        line.alignment = alignment
+        let holder = NSView()
+        holder.addSubview(line)
+        line.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
+            line.trailingAnchor.constraint(
+                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
+            line.topAnchor.constraint(equalTo: holder.topAnchor, constant: 9),
+            line.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -9),
+        ])
+        return holder
+    }
+
+    private func caption(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        return label
+    }
+
+    /// A field to type into that looks like part of the row it is in.
+    private func plainField(_ value: String, placeholder: String = "") -> NSTextField {
+        let field = NSTextField()
+        field.stringValue = value
+        field.placeholderString = placeholder
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.lineBreakMode = .byTruncatingTail
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.delegate = self
+        return field
+    }
+
+    private func addRow(_ title: String, named name: String, _ action: Selector) -> NSView {
+        let button = NSButton(title: title, target: self, action: action)
+        button.isBordered = false
+        button.image = Symbol.addRow.image(title)
+        button.imagePosition = .imageLeading
+        button.imageHugsTitle = true
+        button.contentTintColor = .systemGreen
+        button.alignment = .left
+        button.named(name)
+        inputs.append(button)
+
+        let holder = NSView()
+        holder.addSubview(button)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
+            button.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
+            button.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -8),
+        ])
+        return holder
+    }
+
+    /// One field of the draft as controls.
+    private func fieldRow(for field: DraftField, at index: Int, removable: Bool) -> NSView {
+        let name = "editor.field.\(index)"
+        if field.role == .notes {
+            return notesRow(for: field, at: index, named: name)
         }
-        for (index, field) in draft.fields.enumerated() {
-            if field.role == .notes, lastCustom == nil, draft.canAddField {
-                // No custom field yet: the button goes where the first one would.
-                add(addField())
-            }
-            add(fieldRow(for: field, at: index))
-            if index == lastOfTheLogin, draft.canAddWebsite {
-                add(addWebsite())
-            }
-            if index == lastCustom, draft.canAddField {
-                add(addField())
-            }
+        if field.role == .sshPrivateKey {
+            return privateKeyRow(for: field, at: index, named: name)
         }
 
+        // What the row is called: its own name for a custom field, which is edited like
+        // its value, and the name of its kind for anything else.
+        let label: NSView
+        let described: String
+        if field.role == .custom {
+            let labelField = plainField(field.label, placeholder: String(localized: "Field Name"))
+            labelField.textColor = .secondaryLabelColor
+            labelField.setAccessibilityLabel(String(localized: "Field Name"))
+            labelField.named(name + ".label")
+            labelFields[ObjectIdentifier(labelField)] = index
+            inputs.append(labelField)
+            label = labelField
+            described = field.label.isEmpty ? String(localized: "Custom Field") : field.label
+        } else {
+            described = field.role.editingLabel
+            label = caption(described)
+        }
+
+        var trailing: [NSView] = []
+        let control: NSView
+        if field.isFixed {
+            // What follows from another field is shown, and can be copied from.
+            let shown = NSTextField(wrappingLabelWithString: field.value)
+            shown.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            shown.textColor = .secondaryLabelColor
+            shown.isSelectable = true
+            shown.lineBreakMode = .byCharWrapping
+            shown.setAccessibilityLabel(described)
+            shown.named(name)
+            control = shown
+        } else if !field.choices.isEmpty {
+            control = choiceControl(for: field, at: index, named: name, described: described)
+        } else if field.isConcealed {
+            let secret = SecretField(
+                value: field.value, named: name, described: described, delegate: self)
+            for inner in secret.fields {
+                valueFields[ObjectIdentifier(inner)] = index
+                inputs.append(inner)
+            }
+            secretFields[index] = secret
+            control = secret
+            let reveal = NSButton.symbol(
+                .show, described: String(localized: "Show"), target: secret,
+                action: #selector(SecretField.toggle))
+            reveal.named(name + ".reveal")
+            secret.revealButton = reveal
+            trailing.append(reveal)
+        } else {
+            let value = plainField(
+                field.value, placeholder: field.role == .custom ? String(localized: "Value") : "")
+            value.setAccessibilityLabel(described)
+            if field.role.prefersFixedWidth {
+                value.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            }
+            value.named(name)
+            valueFields[ObjectIdentifier(value)] = index
+            inputs.append(value)
+            control = value
+        }
+
+        if field.role == .password {
+            let generate = NSButton.symbol(
+                .generate, described: String(localized: "Generate Password"), target: self,
+                action: #selector(generatePassword))
+            generate.named("editor.generate")
+            inputs.append(generate)
+            trailing.append(generate)
+        }
+        if field.role == .uri {
+            trailing.append(matchingControl(for: field, at: index, named: name + ".matching"))
+        }
+        if field.role == .custom {
+            let conceal = String(localized: "Conceal the Value")
+            let concealed = NSButton(
+                image: Symbol.unlocked.image(conceal) ?? NSImage(), target: self,
+                action: #selector(concealedToggled(_:)))
+            concealed.setButtonType(.toggle)
+            concealed.alternateImage = Symbol.locked.image(conceal)
+            concealed.isBordered = false
+            concealed.state = field.isConcealed ? .on : .off
+            concealed.contentTintColor = field.isConcealed ? .controlAccentColor : .secondaryLabelColor
+            concealed.toolTip = conceal
+            concealed.setAccessibilityLabel(conceal)
+            concealed.tag = index
+            concealed.named(name + ".concealed")
+            inputs.append(concealed)
+            trailing.append(concealed)
+        }
+
+        var removeButton: NSButton?
+        if field.canRemove {
+            let remove = NSButton.symbol(
+                .removeRow, described: String(localized: "Remove"), target: self,
+                action: #selector(removeField(_:)))
+            remove.contentTintColor = .systemRed
+            remove.tag = index
+            remove.named(name + ".remove")
+            inputs.append(remove)
+            removeButton = remove
+        }
+        return formRow(
+            removeButton: removeButton, reservesRemoveSlot: removable, label: label,
+            control: control, trailing: trailing,
+            alignment: field.isFixed ? .top : .centerY)
+    }
+
+    /// A field that is one of a few things, as a menu of them.
+    private func choiceControl(
+        for field: DraftField, at index: Int, named name: String, described: String
+    ) -> NSView {
+        let popUp = NSPopUpButton()
+        popUp.isBordered = false
+        popUp.addItem(withTitle: String(localized: "None"))
+        popUp.menu?.addItem(.separator())
+        for choice in field.choices {
+            popUp.addItem(withTitle: field.role.choiceLabel(choice))
+            popUp.lastItem?.representedObject = choice
+        }
+        if let chosen = field.choices.firstIndex(of: field.value) {
+            // The choices come after "None" and the line under it.
+            popUp.selectItem(at: chosen + 2)
+        }
+        popUp.tag = index
+        popUp.target = self
+        popUp.action = #selector(choiceChosen(_:))
+        popUp.setAccessibilityLabel(described)
+        popUp.named(name)
+        inputs.append(popUp)
+        return row([popUp, spacer()])
+    }
+
+    /// How an address is matched, as a small menu at the end of its row.
+    private func matchingControl(for field: DraftField, at index: Int, named name: String) -> NSView {
+        let popUp = NSPopUpButton()
+        popUp.isBordered = false
+        popUp.controlSize = .small
+        popUp.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        popUp.addItems(withTitles: UriMatch.allCases.map(\.label))
+        popUp.selectItem(at: UriMatch.allCases.firstIndex(of: field.matching) ?? 0)
+        popUp.contentTintColor = .secondaryLabelColor
+        popUp.tag = index
+        popUp.target = self
+        popUp.action = #selector(matchingChosen(_:))
+        popUp.toolTip = String(localized: "How this address is matched when a login is filled in")
+        popUp.setAccessibilityLabel(String(localized: "Match"))
+        popUp.named(name)
+        inputs.append(popUp)
+        return popUp
+    }
+
+    private func textView(_ value: String, named name: String, described: String) -> NSTextView {
+        let text = NSTextView()
+        text.string = value
+        text.isRichText = false
+        text.allowsUndo = true
+        text.drawsBackground = false
+        text.font = .systemFont(ofSize: NSFont.systemFontSize)
+        text.textContainerInset = NSSize(width: 0, height: 2)
+        text.textContainer?.lineFragmentPadding = 0
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        text.autoresizingMask = [.width]
+        text.textContainer?.widthTracksTextView = true
+        // These hold codes, keys and addresses as often as prose, which are not to be improved.
+        text.isAutomaticQuoteSubstitutionEnabled = false
+        text.isAutomaticDashSubstitutionEnabled = false
+        text.isAutomaticTextReplacementEnabled = false
+        text.isAutomaticSpellingCorrectionEnabled = false
+        text.delegate = self
+        text.setAccessibilityLabel(described)
+        text.named(name)
+        return text
+    }
+
+    private func notesRow(for field: DraftField, at index: Int, named name: String) -> NSView {
+        let text = textView(field.value, named: name, described: field.role.editingLabel)
+        longFields.append((text, index))
+
+        let scroll = NSScrollView()
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        let holder = NSView()
+        holder.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
+            scroll.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -6),
+            scroll.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
+            scroll.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -8),
+            scroll.heightAnchor.constraint(equalToConstant: 96),
+        ])
+        return holder
+    }
+
+    /// The private key of an SSH key item: where one is pasted or typed, out of sight
+    /// until it is asked for, and under it a way to have one made and one to take what is
+    /// on the clipboard.
+    private func privateKeyRow(for field: DraftField, at index: Int, named name: String) -> NSView {
+        let described = field.role.editingLabel
+        let text = textView(field.value, named: name, described: described)
+        text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        longFields.append((text, index))
+        let area = SecretArea(textView: text)
+        secretAreas[index] = area
+
+        let reveal = NSButton.symbol(
+            .show, described: String(localized: "Show"), target: area,
+            action: #selector(SecretArea.toggle))
+        reveal.named(name + ".reveal")
+        area.revealButton = reveal
+
+        let generate = NSButton(
+            title: String(localized: "Generate New Key"), target: self,
+            action: #selector(generateKey))
+        generate.named("editor.generateKey")
+        let paste = NSButton(
+            title: String(localized: "Paste from Clipboard"), target: self,
+            action: #selector(pasteKey(_:)))
+        paste.tag = index
+        paste.named("editor.pasteKey")
+        for button in [generate, paste] {
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            inputs.append(button)
+        }
+        let control = column([area, row([generate, paste, spacer()], spacing: 6)], spacing: 8)
+        return formRow(
+            removeButton: nil, reservesRemoveSlot: false, label: caption(described),
+            control: control, trailing: [reveal], alignment: .top)
+    }
+
+    private func folderRow(for draft: Draft) -> NSView {
         let folder = NSPopUpButton()
+        folder.isBordered = false
         folder.addItem(withTitle: String(localized: "No Folder"))
         if !draft.folders.isEmpty {
             folder.menu?.addItem(.separator())
@@ -271,180 +735,58 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         }
         folder.target = self
         folder.action = #selector(folderChosen(_:))
+        folder.setAccessibilityLabel(String(localized: "Folder"))
         folder.named("editor.folder")
         inputs.append(folder)
-        let favorite = NSButton(
-            checkboxWithTitle: String(localized: "Favorite"), target: self,
-            action: #selector(favoriteToggled(_:)))
-        favorite.state = draft.isFavorite ? .on : .off
-        favorite.named("editor.favorite")
-        inputs.append(favorite)
-        let filing = captioned(String(localized: "Folder"), row([folder, spacer(), favorite]))
-        add(filing)
-
-        let done = afterwards
-        afterwards = nil
-        switch done {
-        case .focusLastWebsite:
-            focusValue(ofFieldAt: lastWebsite)
-        case .focusLastCustomField:
-            if let lastCustom, let label = labelField(forFieldAt: lastCustom) {
-                view.window?.makeFirstResponder(label)
-            }
-        case .showPassword:
-            // A password nobody typed is one the user has yet to see.
-            shownSecrets.insert(.password)
-        case nil:
-            break
-        }
-        for (index, secret) in secretFields where shownSecrets.contains(draft.fields[index].role) {
-            secret.isRevealed = true
-        }
+        return formRow(
+            removeButton: nil, reservesRemoveSlot: false,
+            label: caption(String(localized: "Folder")), control: row([folder, spacer()]),
+            trailing: [], alignment: .centerY)
     }
 
-    /// Adds a view to the form, as wide as the form.
-    private func add(_ view: NSView) {
-        form.addArrangedSubview(view)
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.widthAnchor.constraint(
-            equalTo: form.widthAnchor, constant: -(form.edgeInsets.left + form.edgeInsets.right)
-        ).isActive = true
+    // MARK: Where the cursor is
+
+    private struct Focus {
+        let index: Int
+        let role: FieldRole
+        let selection: NSRange
+        let isLabel: Bool
     }
 
-    private func addButton(_ title: String, named name: String, _ action: Selector) -> NSView {
-        let button = NSButton(title: title, target: self, action: action)
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.image = Symbol.add.image(title)
-        button.imagePosition = .imageLeading
-        button.named(name)
-        inputs.append(button)
-        return row([button, spacer()])
+    /// The field that is being typed into, if one is.
+    private func focusedField() -> Focus? {
+        guard let editor = view.window?.firstResponder as? NSTextView else { return nil }
+        if let long = longFields.first(where: { $0.view === editor }) {
+            guard roles.indices.contains(long.index) else { return nil }
+            return Focus(
+                index: long.index, role: roles[long.index], selection: editor.selectedRange(),
+                isLabel: false)
+        }
+        // A field is typed into through an editor the window lends it.
+        guard let field = editor.delegate as? NSTextField else { return nil }
+        let identifier = ObjectIdentifier(field)
+        let isLabel = labelFields[identifier] != nil
+        guard let index = valueFields[identifier] ?? labelFields[identifier],
+            roles.indices.contains(index)
+        else { return nil }
+        return Focus(
+            index: index, role: roles[index], selection: editor.selectedRange(), isLabel: isLabel)
     }
 
-    /// One field of the draft as controls.
-    private func fieldRow(for field: DraftField, at index: Int) -> NSView {
-        let name = "editor.field.\(index)"
-        if field.role == .notes {
-            return captioned(
-                field.role.editingLabel, notesControl(for: field, at: index, named: name))
+    private func restoreFocus(to focus: Focus) {
+        if let long = longFields.first(where: { $0.index == focus.index }) {
+            view.window?.makeFirstResponder(long.view)
+            let length = (long.view.string as NSString).length
+            long.view.setSelectedRange(
+                NSRange(location: min(focus.selection.location, length), length: 0))
+            return
         }
-
-        var controls: [NSView] = []
-        let caption: String
-        if field.role == .custom {
-            // A custom field has a name of its own, which is edited like its value.
-            let label = NSTextField()
-            label.stringValue = field.label
-            label.placeholderString = String(localized: "Field Name")
-            label.delegate = self
-            label.setAccessibilityLabel(String(localized: "Field Name"))
-            label.named(name + ".label")
-            label.widthAnchor.constraint(equalToConstant: 140).isActive = true
-            labelFields[ObjectIdentifier(label)] = index
-            inputs.append(label)
-            controls.append(label)
-            caption = field.label.isEmpty ? String(localized: "Custom Field") : field.label
-        } else {
-            caption = field.role.editingLabel
-        }
-
-        if field.isConcealed {
-            let secret = SecretField(
-                value: field.value, named: name, described: caption, delegate: self)
-            for inner in secret.fields {
-                valueFields[ObjectIdentifier(inner)] = index
-                inputs.append(inner)
-            }
-            secretFields[index] = secret
-            controls.append(secret)
-            let reveal = NSButton.symbol(
-                .show, described: String(localized: "Show"), target: secret,
-                action: #selector(SecretField.toggle))
-            reveal.named(name + ".reveal")
-            secret.revealButton = reveal
-            controls.append(reveal)
-        } else {
-            let value = NSTextField()
-            value.stringValue = field.value
-            value.delegate = self
-            value.setAccessibilityLabel(caption)
-            if field.role == .custom {
-                value.placeholderString = String(localized: "Value")
-            }
-            if field.role.prefersFixedWidth {
-                value.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-            }
-            value.named(name)
-            valueFields[ObjectIdentifier(value)] = index
-            inputs.append(value)
-            controls.append(value)
-        }
-
-        if field.role == .password {
-            let generate = NSButton.symbol(
-                .generate, described: String(localized: "Generate Password"), target: self,
-                action: #selector(generatePassword))
-            generate.named("editor.generate")
-            inputs.append(generate)
-            controls.append(generate)
-        }
-        if field.role == .custom {
-            let concealed = NSButton(
-                checkboxWithTitle: String(localized: "Concealed"), target: self,
-                action: #selector(concealedToggled(_:)))
-            concealed.state = field.isConcealed ? .on : .off
-            concealed.tag = index
-            concealed.named(name + ".concealed")
-            inputs.append(concealed)
-            controls.append(concealed)
-        }
-        if field.canRemove {
-            let remove = NSButton.symbol(
-                .remove, described: String(localized: "Remove"), target: self,
-                action: #selector(removeField(_:)))
-            remove.tag = index
-            remove.named(name + ".remove")
-            inputs.append(remove)
-            controls.append(remove)
-        }
-        for control in controls.dropFirst(field.role == .custom ? 2 : 1) {
-            control.setContentHuggingPriority(.required, for: .horizontal)
-        }
-
-        let line = row(controls, spacing: 6)
-        line.alignment = .centerY
-        // A custom field is captioned by its own name field.
-        return field.role == .custom ? line : captioned(field.role.editingLabel, line)
-    }
-
-    private func notesControl(for field: DraftField, at index: Int, named name: String) -> NSView {
-        let text = NSTextView()
-        text.string = field.value
-        text.isRichText = false
-        text.allowsUndo = true
-        text.font = .preferredFont(forTextStyle: .body)
-        text.textContainerInset = NSSize(width: 2, height: 5)
-        text.isVerticallyResizable = true
-        text.isHorizontallyResizable = false
-        text.autoresizingMask = [.width]
-        text.textContainer?.widthTracksTextView = true
-        // Notes hold codes and addresses as often as prose, and those are not to be improved.
-        text.isAutomaticQuoteSubstitutionEnabled = false
-        text.isAutomaticDashSubstitutionEnabled = false
-        text.isAutomaticTextReplacementEnabled = false
-        text.isAutomaticSpellingCorrectionEnabled = false
-        text.delegate = self
-        text.setAccessibilityLabel(field.role.editingLabel)
-        text.named(name)
-        notesField = (text, index)
-
-        let scroll = NSScrollView()
-        scroll.documentView = text
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        scroll.heightAnchor.constraint(equalToConstant: 96).isActive = true
-        return scroll
+        let field = focus.isLabel ? labelField(forFieldAt: focus.index) : valueField(forFieldAt: focus.index)
+        guard let field else { return }
+        view.window?.makeFirstResponder(field)
+        let length = (field.stringValue as NSString).length
+        field.currentEditor()?.selectedRange = NSRange(
+            location: min(focus.selection.location, length), length: 0)
     }
 
     private func labelField(forFieldAt index: Int) -> NSTextField? {
@@ -457,8 +799,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         return search(form)
     }
 
-    private func focusValue(ofFieldAt index: Int?) {
-        guard let index else { return }
+    private func valueField(forFieldAt index: Int) -> NSTextField? {
         func search(_ view: NSView) -> NSTextField? {
             if let field = view as? NSTextField, !field.isHidden,
                 valueFields[ObjectIdentifier(field)] == index
@@ -467,7 +808,11 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             }
             return view.subviews.lazy.compactMap(search).first
         }
-        if let field = search(form) {
+        return search(form)
+    }
+
+    private func focusValue(ofFieldAt index: Int?) {
+        if let index, let field = valueField(forFieldAt: index) {
             view.window?.makeFirstResponder(field)
         }
     }
@@ -486,8 +831,10 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     }
 
     func textDidChange(_ notification: Notification) {
-        guard let notesField, notification.object as? NSTextView === notesField.view else { return }
-        core.setDraftValue(notesField.view.string, ofField: notesField.index)
+        guard let text = notification.object as? NSTextView,
+            let long = longFields.first(where: { $0.view === text })
+        else { return }
+        core.setDraftValue(text.string, ofField: long.index)
     }
 
     @objc private func addWebsite() {
@@ -513,6 +860,32 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         core.generateDraftPassword()
     }
 
+    @objc private func generateKey() {
+        core.generateDraftSSHKey()
+    }
+
+    /// Takes what is on the clipboard as the private key. The core says what it makes of it.
+    @objc private func pasteKey(_ sender: NSButton) {
+        guard let pasted = clipboard.string,
+            let long = longFields.first(where: { $0.index == sender.tag })
+        else { return }
+        long.view.string = pasted
+        core.setDraftValue(pasted, ofField: sender.tag)
+    }
+
+    @objc private func choiceChosen(_ sender: NSPopUpButton) {
+        let choice = sender.selectedItem?.representedObject as? String
+        core.setDraftValue(choice ?? "", ofField: sender.tag)
+    }
+
+    @objc private func matchingChosen(_ sender: NSPopUpButton) {
+        let all = UriMatch.allCases
+        let index = sender.indexOfSelectedItem
+        if all.indices.contains(index) {
+            core.setDraftMatching(all[index], ofField: sender.tag)
+        }
+    }
+
     @objc private func folderChosen(_ sender: NSPopUpButton) {
         // "No Folder", a line, then the folders.
         let index = sender.indexOfSelectedItem - 2
@@ -520,7 +893,9 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     }
 
     @objc private func favoriteToggled(_ sender: NSButton) {
-        core.setDraftFavorite(sender.state == .on)
+        let isFavorite = sender.state == .on
+        sender.contentTintColor = isFavorite ? .systemYellow : .secondaryLabelColor
+        core.setDraftFavorite(isFavorite)
     }
 
     @objc func save() {
@@ -581,6 +956,12 @@ final class SecretField: NSView {
         showing.isHidden = true
         for field in fields {
             field.stringValue = value
+            field.isBordered = false
+            field.drawsBackground = false
+            field.focusRingType = .none
+            field.lineBreakMode = .byTruncatingTail
+            field.cell?.usesSingleLineMode = true
+            field.cell?.isScrollable = true
             field.delegate = delegate
             field.setAccessibilityLabel(description)
             // Only one of the two is ever showing, so the name finds the one that is.
@@ -593,6 +974,66 @@ final class SecretField: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("This view is made in code.")
+    }
+
+    @objc func toggle() {
+        isRevealed.toggle()
+    }
+}
+
+/// A place to type or paste a secret of several lines, which is out of sight until the user
+/// asks to see it. What stands in for it says so, rather than leaving an empty space.
+final class SecretArea: NSView {
+    private let scroll = NSScrollView()
+    private let cover = NSTextField(labelWithString: "")
+    private let textView: NSTextView
+    /// The button that toggles this area.
+    weak var revealButton: NSButton?
+
+    var isRevealed = false {
+        didSet {
+            guard isRevealed != oldValue else { return }
+            show()
+        }
+    }
+
+    init(textView: NSTextView) {
+        self.textView = textView
+        super.init(frame: .zero)
+        scroll.documentView = textView
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        cover.textColor = .tertiaryLabelColor
+        cover.named((textView.identifier?.rawValue ?? "secret") + ".cover")
+        addSubview(scroll)
+        addSubview(cover)
+        scroll.pinEdges(to: self)
+        cover.translatesAutoresizingMaskIntoConstraints = false
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            cover.leadingAnchor.constraint(equalTo: leadingAnchor),
+            cover.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            heightAnchor.constraint(equalToConstant: 84),
+        ])
+        show()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("This view is made in code.")
+    }
+
+    private func show() {
+        scroll.isHidden = !isRevealed
+        cover.isHidden = isRevealed
+        cover.stringValue =
+            textView.string.isEmpty
+            ? String(localized: "None. Show the field to paste or type a key.")
+            : String(repeating: "•", count: 24)
+        let description = isRevealed ? String(localized: "Hide") : String(localized: "Show")
+        revealButton?.image = (isRevealed ? Symbol.hide : Symbol.show).image(description)
+        revealButton?.toolTip = description
+        revealButton?.setAccessibilityLabel(description)
     }
 
     @objc func toggle() {
