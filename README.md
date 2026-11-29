@@ -25,6 +25,7 @@ nw lock
 nw add Mail --username me@example.com --generate --uri https://mail.example
 nw add Visa --type card --set cardholder="A. Holder" --set exp-year=2031 --number-stdin
 nw add Server --type ssh-key   # with a new key; --private-key-stdin takes one you have
+nw ssh-agent on                # let ssh and git use the vault's SSH keys; see below
 nw edit Mail --password-stdin --add-uri https://webmail.example
 nw rm Mail                     # to the trash; `nw restore Mail` brings it back
 nw attachment Papers           # lists an item's files; add a file name to save one
@@ -156,6 +157,93 @@ memory: `nw lock`, `nw agent stop`, a reboot, or an hour without use (by default
 them. A GUI app hosts the same agent itself, so the app and the command line share one unlocked
 vault: unlock in either and both are unlocked.
 
+### The SSH agent
+
+`ssh` and `git` can use the SSH keys that are in the vault, without the keys leaving it.
+Whatever holds the unlocked vault, the app or the agent `nw` started, also answers to `ssh` as
+an SSH agent: it is given the list of public keys and, each time it asks and is allowed, one
+signature.
+
+It is off until you turn it on: in the app's Settings, or with `nw ssh-agent on`. Either
+takes effect at once, and both say where the agent listens and print the lines that point
+`ssh` there:
+
+```sh
+nw ssh-agent                   # whether it is on, when it asks, where it listens, and how to use it
+nw ssh-agent on --ask never    # on, and never asking; see below for when that is the one to use
+nw ssh-agent off
+```
+
+`ssh` finds an agent through `SSH_AUTH_SOCK`, or through `IdentityAgent` in `~/.ssh/config`,
+which also reaches programs that are not started from a shell:
+
+```
+Host *
+    IdentityAgent "/Users/you/Library/Application Support/nativewarden/ssh-agent.sock"
+```
+
+**It lists and it signs, and that is all.** Keys are added, changed and removed as items in
+the vault, in the app or with `nw add --type ssh-key` and `nw rm`. Everything `ssh-add` can ask
+of an agent except the list is refused, on purpose and for good: `ssh` can be set to hand
+every key it uses to the agent, and people clear an agent out of habit, and neither should
+put a private key on a server or take an item out of a vault.
+
+**Before a key is used, you are asked**, unless you say otherwise. There are three settings:
+every time, which is how it starts out; the first time for each key after the vault was
+unlocked; and never. An item that asks for the master password again is asked about every
+time, whatever the setting.
+
+- The app does the asking. It comes forward and says which key is wanted, what for as far as
+  the request gives that away (logging in to a server as whom, signing a commit for git, or
+  signing something else), and which program asked and which one started it. A request that
+  reaches this Mac over a connection that forwards the agent says so, with a warning.
+- Where Touch ID or an Apple Watch unlocks the vault, the proof is the answer: giving it is
+  the yes and calling it off is the no. Otherwise, or if that fails, there are two buttons.
+- With only the command line running there is nothing to ask with. Anything but `--ask never`
+  then refuses every request, and `nw ssh-agent` says so. With `never`, a key is used
+  whenever something asks while the vault is unlocked, by any program that runs as you.
+- A request waits two minutes for an answer, and goes away sooner if the program that made
+  it gives up.
+
+**While the vault is locked the keys are still listed**, and nothing is signed. `ssh` asks
+which keys there are before it asks for anything, so this is what lets it get as far as
+asking. The app then says what is waiting and for what, and unlocking lets it go on: to the
+question, if one is due, or straight through with a fingerprint, which is taken for both.
+The list is the public halves, kept in memory only, so until the vault has been unlocked once
+since the app or the agent started there is nothing to list.
+
+**With more than a few keys, tell `ssh` which one to use.** It offers a server every key the
+agent lists, one after another, and a server gives up after a few. An SSH key item in the app
+has two buttons for this: one saves the public half to a file, and one copies the lines for
+`~/.ssh/config` that name that file, so that `ssh` asks the agent for that key and no other:
+
+```
+Host example.com
+    IdentityAgent "/Users/you/Library/Application Support/nativewarden/ssh-agent.sock"
+    IdentityFile ~/.ssh/deploy-key.pub
+    IdentitiesOnly yes
+```
+
+Ed25519 and RSA keys sign. RSA signs with SHA-256 or SHA-512, as asked; the original
+`ssh-rsa`, with SHA-1, is refused. Signing commits for git and forwarding the agent with
+`ssh -A` go through the same two requests and need nothing of their own.
+
+On Windows the agent listens on two named pipes: one of its own, which `nw ssh-agent` names,
+and the one Windows' own `ssh` looks under when it is told nothing, if no other program has
+it. The system's "OpenSSH Authentication Agent" service has it while that is running, so
+that service does not have to be turned off, and where it is off, as it is unless someone
+turned it on, `ssh` needs no setting up.
+
+What has been tried, and what has not: on macOS, OpenSSH's own programs against the real
+thing. `ssh-add` lists the keys, `ssh-keygen` has the agent sign and verifies the result,
+and `ssh` logs in to an `sshd` on the same machine with an Ed25519 and an RSA key from the
+vault. The automatic checks run the same on Linux, and log in where that machine's `sshd`
+lets its user in with a key at all. On Windows the code is built and its own tests pass, and
+it has never met Windows' `ssh`. A request over
+a forwarded connection has not been tried with a real one. The app's question has been
+answered in tests, by Touch ID's stand-in and through the code behind its buttons, and has
+not been seen on a screen.
+
 ### Files
 
 Everything is kept in one directory: `~/Library/Application Support/nativewarden` on macOS,
@@ -167,9 +255,12 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
 - `settings.json` is optional. `lock_timeout_secs` (default 3600, 0 for never),
   `sync_interval_secs` (default 3600, 0 for only on `nw sync`), `clear_clipboard_secs`
   (default 90, 0 for never; how long a secret copied in an app stays on the clipboard) and
-  `website_icons` (default true; see below) are the settings so far. An app changes them
-  in its Settings window, at once and in this file. An agent that `nw` started by itself
-  reads the file when it starts, and goes on with what it read until it is stopped.
+  `website_icons` (default true; see below) are the settings so far, with `ssh_agent`
+  (default false) and `ssh_agent_ask` (`always`, which is the default, `until_locked` or
+  `never`) for [the SSH agent](#the-ssh-agent). An app changes them in its Settings window,
+  at once and in this file, and `nw ssh-agent` changes those two the same way. Anything else
+  an agent that `nw` started by itself reads when it starts, and goes on with until it is
+  stopped.
 - `icons/` is where an app keeps the icons of websites, so that each is fetched once a month
   and not once a launch. It is encrypted with a key derived from your user key, and each file
   in it is named by a keyed hash of its site, so without the master password it says no more
@@ -236,9 +327,12 @@ What it does:
 - **Touch ID and Apple Watch**: once turned on in Settings, a locked vault is opened with a
   fingerprint, or by pressing the side button of your watch twice, and the master password
   goes on working beside them. See [Touch ID and Apple Watch](#touch-id-and-apple-watch).
+- **The SSH agent**: `ssh` and `git` use the vault's SSH keys, and the app asks you before
+  one is used. See [the SSH agent](#the-ssh-agent).
 - **Settings**, in a window: how long until the vault locks, how long a copied secret stays
-  on the clipboard, how often the vault is fetched again, whether icons are shown, and
-  whether Touch ID or an Apple Watch unlocks the vault.
+  on the clipboard, how often the vault is fetched again, whether icons are shown, whether
+  Touch ID or an Apple Watch unlocks the vault, and whether the app is an SSH agent and when
+  it asks.
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
   either unlocks both, and locking in either locks both.
 
@@ -447,7 +541,8 @@ The library covers everything the macOS app does, and nothing in it is particula
 logging in, with two-step and new-device codes, unlocking, the places and the searchable list,
 an item's detail, its attached files and its earlier passwords, making and editing items of
 every kind, folders, collections, the trash, Sends, icons, settings, unlocking with a secret
-that the device keeps, and hosting the agent.
+that the device keeps, hosting the agent, and being the face of the SSH agent: the request
+that waits for the user, the answer, and the lines that set `ssh` up.
 
 A program that links the static library must also link a few system libraries, which differ by
 platform and are listed by:
@@ -599,6 +694,10 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 
 ## What is missing
 
+- **Of the SSH agent:** ECDSA keys and keys with a passphrase, which a vault does not take
+  here either; choosing which keys are offered, short of `IdentityFile`; and listing keys
+  before the vault has been unlocked once. Managing keys with `ssh-add` is not missing: see
+  [the SSH agent](#the-ssh-agent).
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
   which it has. The core's side of unlocking with the device is there for Windows Hello and
