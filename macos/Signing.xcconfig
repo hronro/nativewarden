@@ -20,5 +20,32 @@ CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
 DEVELOPMENT_TEAM =
 
+// AutoFill, which is an extension inside the app that the system asks for logins.
+//
+// The system only loads it from an app that was signed for it: Apple's AutoFill capability
+// is one that a provisioning profile has to grant, to the app and to the extension each. No
+// profile can be kept here, since a profile names a team. So as it stands in the repository
+// the extension is built, to show that it still builds, and left out of the app, and the app
+// claims nothing: it runs anywhere, and says in its settings that it was not built with
+// AutoFill.
+//
+// To build with it, say so in Signing.local.xcconfig, and name the two profiles, which have
+// to be installed on this Mac:
+//
+//     NW_AUTOFILL = YES
+//     NW_APP_PROFILE = the name or UUID of the profile for app.nativewarden
+//     NW_AUTOFILL_PROFILE = the name or UUID of the profile for app.nativewarden.autofill
+//
+// The README says how the profiles are made.
+NW_AUTOFILL = NO
+NW_APP_PROFILE =
+NW_AUTOFILL_PROFILE =
+NW_APP_ENTITLEMENTS_NO =
+NW_APP_ENTITLEMENTS_YES = AutoFillExtension/NativeWarden.entitlements
+NW_APP_ENTITLEMENTS = $(NW_APP_ENTITLEMENTS_$(NW_AUTOFILL))
+NW_AUTOFILL_ENTITLEMENTS_NO = AutoFillExtension/AutoFill.sandbox.entitlements
+NW_AUTOFILL_ENTITLEMENTS_YES = AutoFillExtension/AutoFill.entitlements
+NW_AUTOFILL_ENTITLEMENTS = $(NW_AUTOFILL_ENTITLEMENTS_$(NW_AUTOFILL))
+
 #include? "Signing.detected.xcconfig"
 #include? "Signing.local.xcconfig"

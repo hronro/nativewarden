@@ -64,21 +64,6 @@ extension NSTextField {
     }
 }
 
-extension NSButton {
-    /// A borderless button that shows only a symbol, such as the ones beside a field.
-    static func symbol(
-        _ symbol: Symbol, described description: String, target: AnyObject?, action: Selector
-    ) -> NSButton {
-        let button = NSButton(
-            image: symbol.image(description) ?? NSImage(), target: target, action: action)
-        button.isBordered = false
-        button.toolTip = description
-        button.setAccessibilityLabel(description)
-        button.contentTintColor = .secondaryLabelColor
-        return button
-    }
-}
-
 /// A view whose origin is at the top, so that a scroll view starts at its beginning.
 final class FlippedView: NSView {
     override var isFlipped: Bool { true }

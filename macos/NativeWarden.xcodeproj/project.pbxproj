@@ -14,6 +14,13 @@
 			remoteGlobalIDString = A10000000000000000000030;
 			remoteInfo = NativeWarden;
 		};
+		A10000000000000000000053 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000032;
+			remoteInfo = NativeWardenAutoFill;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -23,6 +30,11 @@
 		A10000000000000000000023 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.module-map"; path = module.modulemap; sourceTree = "<group>"; };
 		A10000000000000000000024 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		A10000000000000000000025 /* detect-signing.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "detect-signing.sh"; sourceTree = "<group>"; };
+		A10000000000000000000026 /* NativeWardenAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NativeWardenAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000027 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000028 /* AutoFill.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AutoFill.entitlements; sourceTree = "<group>"; };
+		A10000000000000000000029 /* AutoFill.sandbox.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AutoFill.sandbox.entitlements; sourceTree = "<group>"; };
+		A1000000000000000000002A /* NativeWarden.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NativeWarden.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -34,6 +46,11 @@
 		A10000000000000000000011 /* NativeWardenTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = NativeWardenTests;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000012 /* AutoFill */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = AutoFill;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -53,6 +70,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000049 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -60,6 +84,8 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000010 /* NativeWarden */,
+				A10000000000000000000012 /* AutoFill */,
+				A10000000000000000000005 /* AutoFillExtension */,
 				A10000000000000000000011 /* NativeWardenTests */,
 				A10000000000000000000004 /* CNativeWarden */,
 				A10000000000000000000022 /* build-core.sh */,
@@ -74,6 +100,7 @@
 			children = (
 				A10000000000000000000020 /* NativeWarden.app */,
 				A10000000000000000000021 /* NativeWardenTests.xctest */,
+				A10000000000000000000026 /* NativeWardenAutoFill.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -84,6 +111,17 @@
 				A10000000000000000000023 /* module.modulemap */,
 			);
 			path = CNativeWarden;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000005 /* AutoFillExtension */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000027 /* Info.plist */,
+				A10000000000000000000028 /* AutoFill.entitlements */,
+				A10000000000000000000029 /* AutoFill.sandbox.entitlements */,
+				A1000000000000000000002A /* NativeWarden.entitlements */,
+			);
+			path = AutoFillExtension;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -97,13 +135,16 @@
 				A10000000000000000000041 /* Sources */,
 				A10000000000000000000042 /* Frameworks */,
 				A10000000000000000000043 /* Resources */,
+				A1000000000000000000004B /* Embed the AutoFill extension */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A10000000000000000000052 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000010 /* NativeWarden */,
+				A10000000000000000000012 /* AutoFill */,
 			);
 			name = NativeWarden;
 			packageProductDependencies = (
@@ -135,6 +176,29 @@
 			productReference = A10000000000000000000021 /* NativeWardenTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		A10000000000000000000032 /* NativeWardenAutoFill */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000063 /* Build configuration list for PBXNativeTarget "NativeWardenAutoFill" */;
+			buildPhases = (
+				A10000000000000000000047 /* Build the core */,
+				A10000000000000000000048 /* Sources */,
+				A10000000000000000000049 /* Frameworks */,
+				A1000000000000000000004A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000012 /* AutoFill */,
+			);
+			name = NativeWardenAutoFill;
+			packageProductDependencies = (
+			);
+			productName = NativeWardenAutoFill;
+			productReference = A10000000000000000000026 /* NativeWardenAutoFill.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -151,6 +215,9 @@
 					A10000000000000000000031 = {
 						CreatedOnToolsVersion = 16.0;
 						TestTargetID = A10000000000000000000030;
+					};
+					A10000000000000000000032 = {
+						CreatedOnToolsVersion = 16.0;
 					};
 				};
 			};
@@ -170,6 +237,7 @@
 			targets = (
 				A10000000000000000000030 /* NativeWarden */,
 				A10000000000000000000031 /* NativeWardenTests */,
+				A10000000000000000000032 /* NativeWardenAutoFill */,
 			);
 		};
 /* End PBXProject section */
@@ -183,6 +251,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A10000000000000000000046 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1000000000000000000004A /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -213,6 +288,47 @@
 			shellPath = /bin/sh;
 			shellScript = "# Cargo decides what is out of date, so this runs on every build.\nexec \"$SRCROOT/build-core.sh\"\n";
 		};
+		A10000000000000000000047 /* Build the core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build the core";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/libnativewarden.a",
+				"$(DERIVED_FILE_DIR)/nativewarden-system-libs.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Cargo decides what is out of date, so this runs on every build.\nexec \"$SRCROOT/build-core.sh\"\n";
+		};
+		A1000000000000000000004B /* Embed the AutoFill extension */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/NativeWardenAutoFill.appex",
+			);
+			name = "Embed the AutoFill extension";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Whether the extension goes into the app is a matter of how the app is signed.\nexec \"$SRCROOT/embed-autofill.sh\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -230,6 +346,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000048 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -237,6 +360,11 @@
 			isa = PBXTargetDependency;
 			target = A10000000000000000000030 /* NativeWarden */;
 			targetProxy = A10000000000000000000051 /* PBXContainerItemProxy */;
+		};
+		A10000000000000000000052 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000032 /* NativeWardenAutoFill */;
+			targetProxy = A10000000000000000000053 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -293,6 +421,7 @@
 		A10000000000000000000072 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "$(NW_APP_ENTITLEMENTS)";
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -313,6 +442,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.nativewarden;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(NW_APP_PROFILE)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Debug;
@@ -320,6 +450,7 @@
 		A10000000000000000000073 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "$(NW_APP_ENTITLEMENTS)";
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -340,6 +471,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.nativewarden;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(NW_APP_PROFILE)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Release;
@@ -372,6 +504,64 @@
 			};
 			name = Release;
 		};
+		A10000000000000000000076 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "$(NW_AUTOFILL_ENTITLEMENTS)";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AutoFillExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = NativeWarden;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 the nativewarden contributors. Licensed under the GNU General Public License, version 3 or later.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(DERIVED_FILE_DIR)/libnativewarden.a",
+					"@$(DERIVED_FILE_DIR)/nativewarden-system-libs.txt",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.nativewarden.autofill;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(NW_AUTOFILL_PROFILE)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		A10000000000000000000077 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "$(NW_AUTOFILL_ENTITLEMENTS)";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AutoFillExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = NativeWarden;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 the nativewarden contributors. Licensed under the GNU General Public License, version 3 or later.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(DERIVED_FILE_DIR)/libnativewarden.a",
+					"@$(DERIVED_FILE_DIR)/nativewarden-system-libs.txt",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.nativewarden.autofill;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(NW_AUTOFILL_PROFILE)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -398,6 +588,15 @@
 			buildConfigurations = (
 				A10000000000000000000074 /* Debug */,
 				A10000000000000000000075 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000063 /* Build configuration list for PBXNativeTarget "NativeWardenAutoFill" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000076 /* Debug */,
+				A10000000000000000000077 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
