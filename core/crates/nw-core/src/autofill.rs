@@ -13,6 +13,15 @@
 //! - by a regular expression, which the address is searched for, whatever its case;
 //! - never.
 //!
+//! In two places this is stricter than Bitwarden's rules as they are written, because what
+//! is decided here is where a password is offered:
+//!
+//! - By domain and by host, both addresses have to be a website's. Bitwarden's Android app
+//!   saves the app a login was used in as `androidapp://com.squareup.cash`, and read as a
+//!   host that is a name under `squareup.cash`, which is somebody's to register.
+//! - By its beginning, the two also have to be at the same host and port: as text,
+//!   `https://example.com.evil.net/` begins with `https://example.com`.
+//!
 //! What a shell does with the answer is its own business: on a Mac, the system's AutoFill
 //! asks an extension of the app, which asks here.
 
@@ -143,14 +152,37 @@ impl Equivalents {
 }
 
 /// An address read as one: with `http://` put in front where it names no scheme, which is
-/// how an address is saved by whoever types `example.com`.
+/// how an address is saved by whoever types `example.com`. What then turns out to have a
+/// name and an at sign before its host was not a website's address with its scheme left
+/// off: `mailto:user@example.com` and `user@example.com` are for writing to somebody.
 fn read(address: &str) -> Option<Url> {
     let address = address.trim();
     if address.contains("://") {
         Url::parse(address).ok()
     } else {
-        Url::parse(&format!("http://{address}")).ok()
+        Url::parse(&format!("http://{address}"))
+            .ok()
+            .filter(|url| url.username().is_empty() && url.password().is_none())
     }
+}
+
+/// Whether an address is a website's: `http` or `https`, which is also what one without a
+/// scheme is read as. Anything else that has a host in it, an app's name as Bitwarden's
+/// mobile apps save it, a `mailto:` or a `javascript:` address, is not compared as a
+/// website is.
+fn is_web(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+}
+
+/// Whether two addresses, as they are written, are at the same scheme, host and port.
+fn same_origin(address: &str, target: &str) -> bool {
+    let (Ok(saved), Ok(asked)) = (Url::parse(address), Url::parse(target)) else {
+        return false;
+    };
+    saved.host().is_some()
+        && saved.scheme() == asked.scheme()
+        && saved.host() == asked.host()
+        && saved.port_or_known_default() == asked.port_or_known_default()
 }
 
 /// The host of an address, in lower case and without a dot at its end.
@@ -200,6 +232,9 @@ pub(crate) fn is_for(
             let (Some(saved), Some(asked)) = (read(address), read(target)) else {
                 return false;
             };
+            if !is_web(&saved) || !is_web(&asked) {
+                return false;
+            }
             let (Some(saved_site), Some(asked_site), Some(asked_host)) =
                 (site_of(&saved), site_of(&asked), host_of(&asked))
             else {
@@ -213,11 +248,15 @@ pub(crate) fn is_for(
                 return false;
             };
             // A port that goes without saying for the scheme is no port.
-            host_of(&saved).is_some()
+            is_web(&saved)
+                && is_web(&asked)
+                && host_of(&saved).is_some()
                 && host_of(&saved) == host_of(&asked)
                 && saved.port() == asked.port()
         }
-        UriMatch::StartsWith => target.starts_with(address),
+        // The text begins the same, and it is the same place: a host that only begins the
+        // same is another host.
+        UriMatch::StartsWith => target.starts_with(address) && same_origin(address, target),
         // A slash at the end is neither here nor there.
         UriMatch::Exact => address.trim_end_matches('/') == target.trim_end_matches('/'),
         UriMatch::RegularExpression => regex_lite::RegexBuilder::new(address)
@@ -517,6 +556,22 @@ mod tests {
         ));
         assert!(!begins("https://example.com/app", "http://example.com/app"));
         assert!(!begins("example.com", "https://example.com"));
+        // A host that only begins the same is another host, though the text begins the same.
+        assert!(!begins(
+            "https://example.com",
+            "https://example.com.evil.net/login"
+        ));
+        assert!(!begins(
+            "https://example.com",
+            "https://example.com@evil.net/"
+        ));
+        assert!(!begins("https://example.com", "https://example.com:8443/"));
+        assert!(!begins("https://exam", "https://example.com/"));
+        assert!(begins("https://example.com", "https://example.com/login"));
+        assert!(begins(
+            "https://example.com:443/a",
+            "https://example.com:443/a/b"
+        ));
 
         let whole = |saved: &str, asked: &str| is_for(saved, UriMatch::Exact, asked, &none());
         assert!(whole(
@@ -534,6 +589,46 @@ mod tests {
         // But for a slash at the end, which a browser adds and people leave out.
         assert!(whole("https://example.com", "https://example.com/"));
         assert!(whole("https://example.com/", "https://example.com"));
+    }
+
+    #[test]
+    fn an_address_that_is_not_a_websites_is_not_compared_as_one() {
+        for matching in [UriMatch::Default, UriMatch::Domain, UriMatch::Host] {
+            let is = |saved: &str, asked: &str| is_for(saved, matching, asked, &none());
+            // The app a login was used in, as Bitwarden's Android and iOS apps save it. Read
+            // as a host, each of these is a name under a domain that anybody can register.
+            assert!(!is(
+                "androidapp://com.squareup.cash",
+                "https://squareup.cash/"
+            ));
+            assert!(!is(
+                "androidapp://com.valvesoftware.android.steam.community",
+                "https://steam.community/"
+            ));
+            assert!(!is(
+                "androidapp://com.google.android.apps.photos",
+                "https://apps.photos/"
+            ));
+            assert!(!is("iosapp://com.example.bank", "https://example.bank/"));
+            assert!(!is(
+                "androidapp://com.squareup.cash",
+                "https://com.squareup.cash/"
+            ));
+            // Nor is an address for writing to somebody a place to log in.
+            assert!(!is("mailto:user@example.com", "https://example.com/"));
+            assert!(!is("user@example.com", "https://example.com/"));
+            assert!(!is("ftp://example.com", "https://example.com/"));
+            // And what asks has to be a website too.
+            assert!(!is(
+                "https://example.com",
+                "javascript://example.com/%0Aalert(1)"
+            ));
+            assert!(!is("https://example.com", "ftp://example.com/"));
+            assert!(!is("https://example.com", "file://example.com/x"));
+            // A website's, with or without its scheme, still is.
+            assert!(is("https://example.com", "https://example.com/"));
+            assert!(is("example.com", "http://example.com/"));
+        }
     }
 
     #[test]
