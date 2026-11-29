@@ -325,6 +325,8 @@ extension Setting {
     var label: String {
         switch self {
         case .lockTimeout: String(localized: "Lock the vault after")
+        case .lockWhenAway:
+            String(localized: "Lock the vault when this Mac sleeps or its screen is locked")
         case .syncInterval: String(localized: "Fetch the vault again every")
         case .clearClipboard: String(localized: "Clear a copied secret after")
         case .websiteIcons: String(localized: "Show the icons of websites")
@@ -356,15 +358,15 @@ extension Setting {
             case .lockTimeout: String(localized: "Never")
             case .syncInterval: String(localized: "Only When Asked")
             case .clearClipboard: String(localized: "Never")
-            case .websiteIcons, .sshAgent, .sshAgentAsk, .generatorLength, .generatorLowercase,
-                .generatorUppercase, .generatorDigits, .generatorSymbols, .generatorAvoidAmbiguous,
-                .statusIcon:
+            case .lockWhenAway, .websiteIcons, .sshAgent, .sshAgentAsk, .generatorLength,
+                .generatorLowercase, .generatorUppercase, .generatorDigits, .generatorSymbols,
+                .generatorAvoidAmbiguous, .statusIcon:
                 String(localized: "No")
             }
         }
         switch self {
-        case .websiteIcons, .sshAgent, .generatorLowercase, .generatorUppercase, .generatorDigits,
-            .generatorSymbols, .generatorAvoidAmbiguous, .statusIcon:
+        case .lockWhenAway, .websiteIcons, .sshAgent, .generatorLowercase, .generatorUppercase,
+            .generatorDigits, .generatorSymbols, .generatorAvoidAmbiguous, .statusIcon:
             return String(localized: "Yes")
         case .generatorLength:
             return String(localized: "\(value) characters")

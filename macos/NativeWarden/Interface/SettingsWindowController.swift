@@ -46,6 +46,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private var popUps: [Setting: NSPopUpButton] = [:]
     private let iconsBox = NSButton()
     private let statusBox = NSButton()
+    private let awayBox = NSButton()
     private let loginBox = NSButton()
     private let loginNote = NSTextField.paragraph()
     private let sshBox = NSButton()
@@ -196,8 +197,17 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             proofNotes[proof] = note
             proofs.append(Self.padded(column([box, note], spacing: 6)))
         }
-        panes[.security] = column(
-            [CardView(rows: [chosen(.lockTimeout), chosen(.clearClipboard)] + proofs)], spacing: 14)
+        box(awayBox, for: .lockWhenAway, action: #selector(awayToggled))
+        let awayNote = note(
+            String(
+                localized:
+                    "Otherwise the vault stays open behind this Mac's own lock, for as long as it would have stayed open in use."
+            ))
+        let locking = CardView(rows: [
+            chosen(.lockTimeout), Self.padded(column([awayBox, awayNote], spacing: 6)),
+            chosen(.clearClipboard),
+        ])
+        panes[.security] = column([locking, CardView(rows: proofs)], spacing: 14)
 
         // MARK: The SSH agent: whether it is one, when it asks, and how `ssh` is told
         // where it is.
@@ -372,6 +382,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             popUp.selectItem(at: choices.firstIndex(of: value) ?? 0)
         }
         iconsBox.state = core.setting(.websiteIcons).value != 0 ? .on : .off
+        awayBox.state = core.setting(.lockWhenAway).value != 0 ? .on : .off
         let hasStatusIcon = core.setting(.statusIcon).value != 0
         statusBox.state = hasStatusIcon ? .on : .off
         refreshLoginItem()
@@ -507,6 +518,10 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 
     @objc private func statusToggled() {
         core.set(.statusIcon, to: statusBox.state == .on ? 1 : 0)
+    }
+
+    @objc private func awayToggled() {
+        core.set(.lockWhenAway, to: awayBox.state == .on ? 1 : 0)
     }
 
     // MARK: Opening at login

@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
                 name: NSWindow.willCloseNotification, object: nil)
             applyShellSettings()
             startAutoFill()
+            watchForBeingLeft()
             // Opened by the system at login, with an icon in the menu bar to be found by,
             // the app starts there and keeps its window to itself until it is asked for.
             // So it does when its own extension starts it, to have a login filled in
@@ -96,6 +97,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         }
         NotificationCenter.default.addObserver(
             self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+    }
+
+    /// What the system posts when this Mac is left, and where: when it is about to sleep
+    /// and when another user is switched to, to the workspace's observers; when its screen
+    /// is locked, to every program that listens for it.
+    static let awayNotifications: [(center: NotificationCenter, name: Notification.Name)] = [
+        (NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification),
+        (NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidResignActiveNotification),
+        (DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")),
+    ]
+
+    /// Tells the core whenever this Mac is left. What follows from that is the core's to
+    /// say: by a setting, it locks the vault, so that the Mac's own lock is never all that
+    /// stands in front of it.
+    private func watchForBeingLeft() {
+        for (center, name) in Self.awayNotifications {
+            center.addObserver(self, selector: #selector(wasLeft(_:)), name: name, object: nil)
+        }
+    }
+
+    @objc func wasLeft(_ notification: Notification) {
+        core?.noteAway()
     }
 
     /// Whether the system opened the app because the user logged in, and not the user

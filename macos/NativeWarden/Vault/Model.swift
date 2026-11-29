@@ -33,6 +33,9 @@ enum Activity: Equatable, Sendable {
 enum Setting: CaseIterable, Sendable {
     /// How long the vault stays open without being used.
     case lockTimeout
+    /// Whether the vault is locked when the Mac goes to sleep, its screen is locked, or
+    /// another user is switched to.
+    case lockWhenAway
     /// How old the copy of the vault may be before it is fetched again.
     case syncInterval
     /// How long a copied secret stays on the clipboard.

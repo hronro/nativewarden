@@ -511,6 +511,47 @@ final class KindsTests: XCTestCase {
         XCTAssertTrue(stage.offers(#selector(AppDelegate.showSettings(_:))))
     }
 
+    func testTheVaultIsLockedWhenTheMacIsLeftUnlessThatIsTurnedOff() throws {
+        try open()
+        let settings = SettingsWindowController(
+            core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard,
+            loginItem: FakeLoginItem(), autoFill: FakeAutoFill())
+        defer { settings.window?.close() }
+        func box() -> NSButton? {
+            func search(_ view: NSView) -> NSButton? {
+                if view.identifier?.rawValue == "settings.lockWhenAway" { return view as? NSButton }
+                return view.subviews.lazy.compactMap(search).first
+            }
+            return settings.window?.contentView.flatMap(search)
+        }
+
+        // The app listens for the Mac going to sleep, for another user being switched to,
+        // and for the screen being locked, which is told to everybody and not by AppKit.
+        XCTAssertEqual(
+            AppDelegate.awayNotifications.map(\.name.rawValue),
+            [
+                NSWorkspace.willSleepNotification.rawValue,
+                NSWorkspace.sessionDidResignActiveNotification.rawValue,
+                "com.apple.screenIsLocked",
+            ])
+        XCTAssertTrue(AppDelegate.awayNotifications[2].center === DistributedNotificationCenter.default())
+
+        // Turned off, the vault stays as it is when the Mac is left.
+        let away = try XCTUnwrap(box())
+        XCTAssertEqual(away.state, .on, "it is on unless it is turned off")
+        away.performClick(nil)
+        XCTAssertEqual(core.setting(.lockWhenAway).value, 0)
+        stage.delegate.wasLeft(Notification(name: NSWorkspace.willSleepNotification))
+        XCTAssertEqual(core.snapshot.screen, .unlocked)
+
+        // Turned on, which it is unless somebody says otherwise, the vault is locked there
+        // and then: what the app is told is passed on, and the core decides.
+        away.performClick(nil)
+        XCTAssertEqual(core.setting(.lockWhenAway).value, 1)
+        stage.delegate.wasLeft(Notification(name: Notification.Name("com.apple.screenIsLocked")))
+        XCTAssertEqual(core.snapshot.screen, .locked)
+    }
+
     func testFoldersAreNamedAndDeletedAfterAsking() throws {
         let new = NSAlert.folderNamePrompt(renaming: nil)
         XCTAssertEqual(new.messageText, "New Folder")

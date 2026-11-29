@@ -110,6 +110,14 @@ final class Core {
         refresh()
     }
 
+    /// Says that the Mac has been left: it is going to sleep, its screen was locked, or
+    /// another user was switched to. Whether the vault is then locked is the core's to
+    /// decide, by a setting.
+    func noteAway() {
+        nw_app_note_away(handle.app)
+        refresh()
+    }
+
     // MARK: Unlocking with the device
 
     /// Sets the vault up to be unlocked with a secret that only this device can produce.
@@ -836,6 +844,7 @@ extension Setting {
         let setting =
             switch self {
             case .lockTimeout: NW_SETTING_LOCK_TIMEOUT
+            case .lockWhenAway: NW_SETTING_LOCK_WHEN_AWAY
             case .syncInterval: NW_SETTING_SYNC_INTERVAL
             case .clearClipboard: NW_SETTING_CLEAR_CLIPBOARD
             case .websiteIcons: NW_SETTING_WEBSITE_ICONS
