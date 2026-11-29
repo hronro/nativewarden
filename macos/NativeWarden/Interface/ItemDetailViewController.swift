@@ -260,7 +260,25 @@ final class ItemDetailViewController: NSViewController {
         // What can be done with the item. In the trash that is to take it out again or to
         // delete it; anywhere else, to mark it, throw it away or change it.
         var buttons: [NSButton] = []
-        if detail.isTrashed {
+        if detail.kind.isSend {
+            // A Send is for handing its link to someone, so that comes first.
+            let copy = NSButton(
+                title: String(localized: "Copy Link"), target: self, action: #selector(copyLink))
+            copy.image = Symbol.link.image(String(localized: "Copy Link"))
+            copy.imagePosition = .imageLeading
+            copy.named("detail.copyLink")
+            let edit = NSButton(
+                title: String(localized: "Edit"), target: self, action: #selector(edit))
+            edit.named("detail.edit")
+            let delete = NSButton.symbol(
+                .trash, described: String(localized: "Delete…"), target: self,
+                action: #selector(askToDelete))
+            delete.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+            delete.named("detail.delete")
+            buttons = [delete, copy, edit]
+            changeButtons = [edit]
+            otherButtons = [copy, delete]
+        } else if detail.isTrashed {
             let restore = NSButton(
                 title: String(localized: "Restore"), target: self, action: #selector(restore))
             restore.named("detail.restore")
@@ -344,11 +362,21 @@ final class ItemDetailViewController: NSViewController {
         core.restoreSelected()
     }
 
-    /// Deleting cannot be undone, so it is asked about first.
+    /// Copies the link of the Send on screen, which is what a Send is for.
+    @objc func copyLink() {
+        copyField(withRole: .sendLink)
+    }
+
+    /// Deleting cannot be undone, so it is asked about first. An item is deleted from the
+    /// trash; a Send has none, and is deleted from where it is.
     @objc func askToDelete() {
-        guard let detail = core.snapshot.detail, detail.isTrashed, let window = view.window
+        guard let detail = core.snapshot.detail, detail.isTrashed || detail.kind.isSend,
+            let window = view.window
         else { return }
-        let alert = NSAlert.deleteConfirmation(itemName: detail.name)
+        let alert =
+            detail.kind.isSend
+            ? NSAlert.deleteSendConfirmation(sendName: detail.name)
+            : NSAlert.deleteConfirmation(itemName: detail.name)
         alert.beginSheetModal(for: window) { [core] response in
             if response == .alertFirstButtonReturn {
                 core.deleteSelected()
@@ -398,6 +426,15 @@ final class ItemDetailViewController: NSViewController {
         case .cardExpiryMonth: role.choiceLabel(value)
         case .customBoolean:
             value == "true" ? String(localized: "Yes") : String(localized: "No")
+        case .sendDeletion, .sendExpiration: FieldRole.momentLabel(value)
+        case .sendAccessCount:
+            value == "1" ? String(localized: "Once") : String(localized: "\(value) Times")
+        case .sendMaxAccessCount:
+            value == "1"
+                ? String(localized: "Once at Most") : String(localized: "\(value) Times at Most")
+        case .sendPassword: String(localized: "Needed to Open It")
+        case .sendHideEmail: String(localized: "Hidden from Whoever Opens It")
+        case .sendDisabled: String(localized: "Nobody Can Open It")
         default: value
         }
     }
@@ -412,7 +449,7 @@ final class ItemDetailViewController: NSViewController {
     }
 
     fileprivate func copyValue(of row: FieldRowView) {
-        guard let itemID = shownItemID else { return }
+        guard let itemID = shownItemID, row.field.role.isCopyable else { return }
         let value: String?
         if row.field.role == .totp {
             value = core.authenticatorCode(itemID: itemID)?.code
@@ -531,7 +568,7 @@ final class FieldRowView: NSView {
     /// Whether the value runs over several lines, as notes and keys do.
     private var isLong: Bool {
         switch field.role {
-        case .notes, .sshPublicKey, .sshPrivateKey: true
+        case .notes, .sshPublicKey, .sshPrivateKey, .sendText, .sendLink: true
         default: false
         }
     }
@@ -561,7 +598,7 @@ final class FieldRowView: NSView {
         valueLabel.isSelectable = field.role == .notes
         valueLabel.maximumNumberOfLines = isLong ? 0 : 1
         valueLabel.lineBreakMode = isLong ? .byCharWrapping : .byTruncatingMiddle
-        if field.role == .notes {
+        if field.role == .notes || field.role == .sendText {
             valueLabel.lineBreakMode = .byWordWrapping
         }
         valueLabel.font = Self.font(for: field)
@@ -591,12 +628,14 @@ final class FieldRowView: NSView {
             button.named("field.\(index).open")
             buttons.append(button)
         }
-        let copy = NSButton.symbol(
-            .copy, described: String(localized: "Copy"), target: self,
-            action: #selector(copyValue))
-        copy.named("field.\(index).copy")
-        copyButton = copy
-        buttons.append(copy)
+        if field.role.isCopyable {
+            let copy = NSButton.symbol(
+                .copy, described: String(localized: "Copy"), target: self,
+                action: #selector(copyValue))
+            copy.named("field.\(index).copy")
+            copyButton = copy
+            buttons.append(copy)
+        }
         for button in buttons {
             button.setContentHuggingPriority(.required, for: .horizontal)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -644,7 +683,14 @@ final class FieldRowView: NSView {
     /// Shows a value, or the dots that stand for one. `isRevealed` sets what the eye offers.
     fileprivate func show(value: String, isRevealed: Bool) {
         self.isRevealed = isRevealed
-        if isRevealed, field.isConcealed, field.role != .sshPrivateKey {
+        // A typed secret is told apart character by character. A code is all digits, and a
+        // key, a link and a text are read, not typed.
+        let isTyped: Bool =
+            switch field.role {
+            case .totp, .sshPrivateKey, .sendLink, .sendText: false
+            default: true
+            }
+        if isRevealed, field.isConcealed, isTyped {
             valueLabel.attributedStringValue = Self.colored(value, font: Self.font(for: field))
         } else {
             valueLabel.stringValue = value
@@ -717,6 +763,8 @@ final class FieldRowView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        // What is only read does not answer to the pointer.
+        guard field.role.isCopyable else { return }
         isHovered = true
         tintButtons(.secondaryLabelColor)
     }
@@ -735,7 +783,7 @@ final class FieldRowView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        isPressed = true
+        isPressed = field.role.isCopyable
     }
 
     override func mouseUp(with event: NSEvent) {

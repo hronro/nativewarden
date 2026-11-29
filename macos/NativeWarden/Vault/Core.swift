@@ -133,6 +133,7 @@ final class Core {
         case .favorites: nw_app_set_scope(handle.app, NW_SCOPE_FAVORITES.rawValue)
         case .trash: nw_app_set_scope(handle.app, NW_SCOPE_TRASH.rawValue)
         case .noFolder: nw_app_set_scope(handle.app, NW_SCOPE_NO_FOLDER.rawValue)
+        case .sends: nw_app_set_scope(handle.app, NW_SCOPE_SENDS.rawValue)
         case .kind(let kind): nw_app_set_scope_kind(handle.app, kind.wireValue)
         case .folder(let name): nw_app_set_scope_folder(handle.app, name)
         }
@@ -212,6 +213,18 @@ final class Core {
     /// Opens the editor on an item of this kind that does not exist yet.
     func newItem(_ kind: ItemKind) {
         nw_app_new_item(handle.app, kind.wireValue)
+        refresh()
+    }
+
+    /// Opens the editor on a Send that does not exist yet: `.textSend` or `.fileSend`.
+    func newSend(_ kind: ItemKind) {
+        nw_app_new_send(handle.app, kind.wireValue)
+        refresh()
+    }
+
+    /// Takes the password off the selected Send.
+    func removeSendPassword() {
+        nw_app_remove_send_password(handle.app)
         refresh()
     }
 
@@ -586,6 +599,7 @@ extension Scope {
             case NW_SCOPE_KIND: .kind(ItemKind(kind))
             case NW_SCOPE_FOLDER: .folder(folder ?? "")
             case NW_SCOPE_NO_FOLDER: .noFolder
+            case NW_SCOPE_SENDS: .sends
             default: .all
             }
     }
@@ -694,6 +708,9 @@ extension ItemKind {
             case NW_ITEM_KIND_CARD: .card
             case NW_ITEM_KIND_IDENTITY: .identity
             case NW_ITEM_KIND_SSH_KEY: .sshKey
+            case NW_ITEM_KIND_TEXT_SEND: .textSend
+            case NW_ITEM_KIND_FILE_SEND: .fileSend
+            case NW_ITEM_KIND_OTHER_SEND: .otherSend
             default: .other
             }
     }
@@ -708,6 +725,9 @@ extension ItemKind {
             case .identity: NW_ITEM_KIND_IDENTITY
             case .sshKey: NW_ITEM_KIND_SSH_KEY
             case .other: NW_ITEM_KIND_OTHER
+            case .textSend: NW_ITEM_KIND_TEXT_SEND
+            case .fileSend: NW_ITEM_KIND_FILE_SEND
+            case .otherSend: NW_ITEM_KIND_OTHER_SEND
             }
         return kind.rawValue
     }
@@ -750,6 +770,16 @@ extension FieldRole {
             case NW_FIELD_ROLE_SSH_FINGERPRINT: .sshFingerprint
             case NW_FIELD_ROLE_SSH_PRIVATE_KEY: .sshPrivateKey
             case NW_FIELD_ROLE_CUSTOM_BOOLEAN: .customBoolean
+            case NW_FIELD_ROLE_SEND_TEXT: .sendText
+            case NW_FIELD_ROLE_SEND_FILE: .sendFile
+            case NW_FIELD_ROLE_SEND_LINK: .sendLink
+            case NW_FIELD_ROLE_SEND_DELETION: .sendDeletion
+            case NW_FIELD_ROLE_SEND_EXPIRATION: .sendExpiration
+            case NW_FIELD_ROLE_SEND_ACCESS_COUNT: .sendAccessCount
+            case NW_FIELD_ROLE_SEND_MAX_ACCESS_COUNT: .sendMaxAccessCount
+            case NW_FIELD_ROLE_SEND_PASSWORD: .sendPassword
+            case NW_FIELD_ROLE_SEND_HIDE_EMAIL: .sendHideEmail
+            case NW_FIELD_ROLE_SEND_DISABLED: .sendDisabled
             default: .custom
             }
     }

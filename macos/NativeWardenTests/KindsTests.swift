@@ -45,7 +45,10 @@ final class KindsTests: XCTestCase {
         // The toolbar's button offers the same five, and so does the File menu.
         XCTAssertEqual(
             MainMenu.newItemMenu(withShortcuts: false).items.map(\.title),
-            ["New Login", "New Card", "New Identity", "New Secure Note", "New SSH Key"])
+            [
+                "New Login", "New Card", "New Identity", "New Secure Note", "New SSH Key", "",
+                "New Text Send", "New File Send",
+            ])
     }
 
     func testACardIsFilledInFieldByFieldAndSomeFieldsAreChosen() throws {
@@ -237,6 +240,96 @@ final class KindsTests: XCTestCase {
         XCTAssertEqual(ItemDetailViewController.displayed("true", as: .customBoolean), "Yes")
         XCTAssertEqual(ItemDetailViewController.displayed("false", as: .customBoolean), "No")
         XCTAssertEqual(ItemDetailViewController.displayed("x", as: .username), "x")
+    }
+
+    func testASendIsWrittenInAnEditorOfItsOwnKind() throws {
+        try open()
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.newTextSend(_:))))
+        stage.delegate.newTextSend(nil)
+        // The list goes to the Sends, which is where it will be.
+        XCTAssertEqual(core.snapshot.scope, .sends)
+        XCTAssertEqual(stage.placeChosen(), "Sends")
+        XCTAssertEqual(stage.window.title, "Sends")
+        XCTAssertEqual(stage.text("vault.empty"), "Nothing Shared")
+        XCTAssertEqual(core.draft()?.kind, .textSend)
+        XCTAssertEqual(stage.text("editor.title"), "New Text Send")
+        XCTAssertEqual(
+            core.draft()?.fields.map(\.role),
+            [
+                .sendText, .sendDeletion, .sendExpiration, .sendMaxAccessCount, .sendPassword,
+                .sendHideEmail, .sendDisabled, .notes,
+            ])
+        // A Send is neither filed nor a favourite, and has no fields of the user's own.
+        XCTAssertNil(stage.find("editor.folder"))
+        XCTAssertNil(stage.find("editor.favorite"))
+        XCTAssertNil(stage.find("editor.addField"))
+        XCTAssertEqual(stage.find("editor.save", as: NSButton.self)?.isEnabled, false)
+
+        stage.type("Wifi", into: "editor.name")
+        stage.type("the password is swordfish", intoNotes: "editor.field.0")
+        XCTAssertTrue(core.snapshot.draftCanSave)
+        stage.click("editor.field.0.concealed")
+        XCTAssertEqual(core.draft()?.fields[0].isConcealed, true)
+        XCTAssertEqual(
+            stage.find("editor.field.0", as: NSTextView.self)?.string, "the password is swordfish",
+            "saying that it is shared hidden does not hide it from who is typing it")
+
+        // When it goes is chosen as a time from now. Something has to be chosen for a Send
+        // that is not there yet, so nothing is not among the choices.
+        let deletion = try XCTUnwrap(stage.find("editor.field.1", as: NSPopUpButton.self))
+        XCTAssertEqual(deletion.titleOfSelectedItem, "7 days")
+        XCTAssertEqual(deletion.itemTitles.first, "1 hour")
+        XCTAssertEqual(deletion.numberOfItems, 7)
+        stage.choose("1 day", from: "editor.field.1")
+        XCTAssertEqual(core.draft()?.fields[1].value, "86400")
+        let expiration = try XCTUnwrap(stage.find("editor.field.2", as: NSPopUpButton.self))
+        XCTAssertEqual(expiration.titleOfSelectedItem, "Never")
+        stage.choose("1 hour", from: "editor.field.2")
+        XCTAssertEqual(core.draft()?.fields[2].value, "3600")
+
+        stage.type("3", into: "editor.field.3")
+        XCTAssertNotNil(stage.find("editor.field.4", as: NSSecureTextField.self))
+        stage.type("open sesame", into: "editor.field.4")
+        stage.click("editor.field.5")
+        XCTAssertEqual(core.draft()?.fields[5].value, "true")
+        stage.click("editor.field.5")
+        XCTAssertEqual(core.draft()?.fields[5].value, "false")
+        XCTAssertTrue(core.snapshot.draftCanSave)
+        stage.render(as: "editor-send")
+
+        // A number of times that is no number keeps it from being saved.
+        stage.type("many", into: "editor.field.3")
+        XCTAssertFalse(core.snapshot.draftCanSave)
+        core.cancelEdit()
+
+        // A file is chosen, and what the core is told is where it is.
+        stage.delegate.newFileSend(nil)
+        XCTAssertEqual(core.draft()?.kind, .fileSend)
+        XCTAssertEqual(stage.text("editor.field.0"), "No File Chosen")
+        let editor = try XCTUnwrap(stage.controller.root.vault?.editor)
+        var answer: URL?
+        editor.chooseFile = { _, reply in reply(answer) }
+        stage.click("editor.chooseFile")
+        XCTAssertEqual(core.draft()?.fields[0].value, "", "declining chooses nothing")
+        answer = URL(fileURLWithPath: "/tmp/quarterly report.pdf")
+        stage.click("editor.chooseFile")
+        XCTAssertEqual(core.draft()?.fields[0].value, "/tmp/quarterly report.pdf")
+        XCTAssertEqual(stage.text("editor.field.0"), "quarterly report.pdf")
+        stage.type("Report", into: "editor.name")
+        XCTAssertTrue(core.snapshot.draftCanSave)
+        stage.render(as: "editor-send-file")
+
+        // What a Send says about itself is put in words.
+        let show = ItemDetailViewController.displayed
+        XCTAssertEqual(show("1", .sendAccessCount), "Once")
+        XCTAssertEqual(show("4", .sendAccessCount), "4 Times")
+        XCTAssertEqual(show("10", .sendMaxAccessCount), "10 Times at Most")
+        XCTAssertEqual(show("true", .sendPassword), "Needed to Open It")
+        XCTAssertFalse(show("1800000000", .sendDeletion).contains("1800000000"))
+        XCTAssertEqual(FieldRole.lifetimeLabel("never"), "Never")
+        let question = NSAlert.deleteSendConfirmation(sendName: "Wifi")
+        XCTAssertEqual(question.messageText, "Delete the Send “Wifi”?")
+        XCTAssertTrue(question.buttons[0].hasDestructiveAction)
     }
 
     func testFoldersAreNamedAndDeletedAfterAsking() throws {

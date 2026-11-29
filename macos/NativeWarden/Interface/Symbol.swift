@@ -14,6 +14,7 @@ enum Symbol: String, CaseIterable {
     case identity = "person.text.rectangle.fill"
     case sshKey = "terminal.fill"
     case otherItem = "questionmark.square.dashed"
+    case send = "paperplane.fill"
 
     // The places in the sidebar.
     case allItems = "square.grid.2x2"
@@ -25,6 +26,7 @@ enum Symbol: String, CaseIterable {
     case cards = "creditcard"
     case identities = "person.text.rectangle"
     case sshKeys = "terminal"
+    case sends = "paperplane"
 
     // The vault as a whole.
     case vault = "lock.shield.fill"
@@ -49,6 +51,7 @@ enum Symbol: String, CaseIterable {
     case website = "globe"
     case attachment = "paperclip"
     case download = "arrow.down.circle"
+    case link = "link"
 
     // The editor.
     case addRow = "plus.circle.fill"

@@ -408,6 +408,156 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(stage.namesListed(), ["Example", "GitHub", "Wifi"], "nothing of it was saved")
     }
 
+    /// Every other kind of item, a folder, and a Send, with the app's own controls and a
+    /// real server: made, looked at, and in the Send's case handed out and deleted.
+    func testMakingACardAnSSHKeyAFolderAndASend() throws {
+        // An account of its own, so that what it leaves behind is in nobody's way.
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["NW_TEST_SERVER"],
+            let email = environment["NW_TEST_OTHER_EMAIL"],
+            let password = environment["NW_TEST_OTHER_PASSWORD"]
+        else {
+            throw XCTSkip("needs a test server and an account on it; see macos/live-tests.sh")
+        }
+        let stage = Stage(core: try makeCore(in: self))
+        defer { stage.close() }
+        let core = stage.core
+        func done(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+            wait(for: core, toShow: what, file: file, line: line) { $0.activity == .idle }
+            XCTAssertNil(core.snapshot.problem, what, file: file, line: line)
+            settle()
+        }
+        core.login(server: server, email: email, password: password)
+        wait(for: core, toShow: "the open vault", timeout: 60) { snapshot in
+            snapshot.screen == .unlocked && snapshot.activity == .idle
+        }
+        settle()
+
+        // MARK: a folder, and a card made while looking at it
+
+        core.createFolder(named: "Money")
+        done("the folder made")
+        XCTAssertTrue(stage.placesListed().contains("Money"))
+        stage.choosePlace("Money")
+        XCTAssertEqual(stage.text("vault.empty"), "No Items Here")
+        stage.delegate.newCard(nil)
+        stage.type("Visa", into: "editor.name")
+        stage.type("A. Holder", into: "editor.field.0")
+        stage.choose("Visa", from: "editor.field.1")
+        stage.type("4111111111111111", into: "editor.field.2")
+        stage.choose(FieldRole.cardExpiryMonth.choiceLabel("7"), from: "editor.field.3")
+        stage.type("2031", into: "editor.field.4")
+        stage.click("editor.save")
+        done("the card saved")
+        XCTAssertEqual(stage.namesListed(), ["Visa"], "it is in the folder that was being looked at")
+        XCTAssertEqual(stage.text("detail.name"), "Visa")
+        XCTAssertEqual(stage.text("detail.place"), "Card · Money")
+        XCTAssertEqual(stage.text("field.0.value"), "A. Holder")
+        XCTAssertEqual(stage.text("field.1.value"), "Visa")
+        let dots = String(repeating: "•", count: 10)
+        XCTAssertEqual(stage.text("field.2.value"), dots, "a card's number is a secret")
+        XCTAssertTrue(stage.text("field.3.value")?.hasPrefix("07") ?? false)
+        stage.render(as: "item-card")
+
+        // The folder under another name goes on being looked at; deleted, it leaves the
+        // card in the vault.
+        core.renameFolder("Money", to: "Cards and Money")
+        done("the folder renamed")
+        XCTAssertEqual(core.snapshot.scope, .folder("Cards and Money"))
+        XCTAssertEqual(stage.window.title, "Cards and Money")
+        core.deleteFolder("Cards and Money")
+        done("the folder deleted")
+        XCTAssertEqual(core.snapshot.scope, .all)
+        XCTAssertTrue(stage.namesListed().contains("Visa"))
+
+        // MARK: an SSH key
+
+        stage.delegate.newSSHKey(nil)
+        let publicKey = try XCTUnwrap(stage.text("editor.field.1"))
+        XCTAssertTrue(publicKey.hasPrefix("ssh-ed25519 "))
+        stage.type("Server", into: "editor.name")
+        stage.click("editor.save")
+        done("the key saved")
+        XCTAssertEqual(stage.text("detail.place"), "SSH Key")
+        XCTAssertEqual(stage.text("field.0.value"), publicKey)
+        XCTAssertTrue(stage.text("field.1.value")?.hasPrefix("SHA256:") ?? false)
+        stage.click("field.2.reveal")
+        XCTAssertTrue(
+            stage.text("field.2.value")?.hasPrefix("-----BEGIN OPENSSH PRIVATE KEY-----") ?? false)
+        stage.render(as: "item-ssh-key")
+
+        // MARK: how an address is matched
+
+        stage.selectItem(named: "GitHub")
+        stage.click("detail.edit")
+        stage.choose("Host", from: "editor.field.3.matching")
+        stage.click("editor.save")
+        done("the matching saved")
+        XCTAssertEqual(stage.text("field.3.caption"), "Website · Host")
+        // The website's icon was asked for when the item was listed, and has arrived: the
+        // server gives one for any site, if only a placeholder.
+        XCTAssertEqual(core.snapshot.detail?.icon, "github.com")
+        wait(for: core, toShow: "the icon") { $0.iconsRevision > 0 }
+        XCTAssertNotNil(core.icon(host: "github.com"))
+        XCTAssertNil(core.icon(host: "192.168.1.1"), "nothing is asked about a private address")
+        settle()
+        stage.render(as: "item-matching")
+
+        // MARK: a Send
+
+        stage.delegate.newTextSend(nil)
+        stage.type("Door code", into: "editor.name")
+        stage.type("1234 then the green button", intoNotes: "editor.field.0")
+        stage.type("open sesame", into: "editor.field.4")
+        stage.click("editor.save")
+        done("the Send saved")
+        XCTAssertEqual(core.snapshot.scope, .sends)
+        XCTAssertEqual(stage.namesListed(), ["Door code"])
+        XCTAssertEqual(stage.text("detail.name"), "Door code")
+        XCTAssertEqual(stage.text("detail.place"), "Text Send")
+        XCTAssertEqual(stage.text("field.0.value"), "1234 then the green button")
+        // The link is a secret until it is asked for, and copying it is what a Send is for.
+        XCTAssertEqual(stage.text("field.1.value"), dots)
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.copySendLink(_:))))
+        stage.click("detail.copyLink")
+        let link = try XCTUnwrap(stage.pasteboard.string(forType: .string))
+        XCTAssertTrue(link.hasPrefix(server + "/#/send/"), link)
+        XCTAssertNotNil(stage.pasteboard.string(forType: .concealed))
+        XCTAssertEqual(stage.text("field.1.value"), dots, "copying does not reveal")
+        // What it says about itself is read, not copied.
+        XCTAssertNil(stage.find("field.2.copy"))
+        XCTAssertEqual(stage.find("field.2.caption", as: NSTextField.self)?.stringValue, "Deleted")
+        XCTAssertEqual(stage.text("field.3.value"), "0 Times")
+        XCTAssertEqual(stage.text("field.4.value"), "Needed to Open It")
+        // A Send is no favourite and has no trash, and can lose its password.
+        XCTAssertFalse(stage.offers(#selector(AppDelegate.toggleFavorite(_:))))
+        XCTAssertFalse(stage.offers(#selector(AppDelegate.moveToTrash(_:))))
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.deleteItem(_:))))
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.removeSendPassword(_:))))
+        stage.render(as: "item-send")
+        stage.delegate.removeSendPassword(nil)
+        done("the password taken off")
+        XCTAssertFalse(stage.offers(#selector(AppDelegate.removeSendPassword(_:))))
+
+        // Changed: it goes sooner, and is switched off.
+        stage.click("detail.edit")
+        XCTAssertEqual(stage.text("editor.title"), "Edit Text Send")
+        let deletion = try XCTUnwrap(stage.find("editor.field.1", as: NSPopUpButton.self))
+        XCTAssertEqual(deletion.titleOfSelectedItem, "Leave as It Is")
+        stage.choose("1 hour", from: "editor.field.1")
+        let disabled = try XCTUnwrap(core.draft()?.fields.firstIndex { $0.role == .sendDisabled })
+        stage.click("editor.field.\(disabled)")
+        stage.click("editor.save")
+        done("the Send changed")
+        XCTAssertEqual(core.snapshot.detail?.fields.last?.role, .sendDisabled)
+
+        // And deleted, which is for good.
+        core.deleteSelected()
+        done("the Send deleted")
+        XCTAssertEqual(stage.namesListed(), [])
+        XCTAssertEqual(stage.text("vault.empty"), "Nothing Shared")
+    }
+
     /// The names in the list, read from the cells the table shows.
     private func namesShown(in table: NSTableView) -> [String] {
         settle()

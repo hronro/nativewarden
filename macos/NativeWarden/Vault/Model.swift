@@ -38,6 +38,8 @@ enum Scope: Hashable, Sendable {
     case folder(String)
     /// The items that are in no folder.
     case noFolder
+    /// The account's Sends: what has been shared by a link.
+    case sends
 }
 
 /// One of the places there are to look in, which the sidebar lists.
@@ -118,6 +120,21 @@ enum ItemKind: Hashable, Sendable {
     case identity
     case sshKey
     case other
+    /// Not an item of the vault but a Send, of some text.
+    case textSend
+    /// A Send of a file.
+    case fileSend
+    /// A Send of a kind this app does not know.
+    case otherSend
+
+    /// Whether this is a Send. A Send is listed, shown and edited the way an item is, and
+    /// differs in what can be done with it: it is not a favourite and has no trash.
+    var isSend: Bool {
+        switch self {
+        case .textSend, .fileSend, .otherSend: true
+        default: false
+        }
+    }
 }
 
 /// One line of the item list.
@@ -185,6 +202,23 @@ enum FieldRole: Equatable, Sendable {
     case custom
     /// A field the user defined that is a checkbox. Its value is `true` or `false`.
     case customBoolean
+    /// The text a Send shares. Where it is edited, "concealed" says whether whoever opens
+    /// the Send sees the text at once or has to ask.
+    case sendText
+    /// The file a Send shares: its name, and for a new Send the path of the file chosen.
+    case sendFile
+    /// The link a Send is opened with. Always concealed: revealing it gives the link.
+    case sendLink
+    /// When a Send is deleted: shown as seconds since 1970, edited as a time from now.
+    case sendDeletion
+    /// When a Send stops working, the same way.
+    case sendExpiration
+    case sendAccessCount
+    case sendMaxAccessCount
+    /// Shown for a Send that needs a password; edited as the password to give it.
+    case sendPassword
+    case sendHideEmail
+    case sendDisabled
 }
 
 /// One field of the item being looked at.

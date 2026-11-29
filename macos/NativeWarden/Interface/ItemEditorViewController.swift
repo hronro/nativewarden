@@ -43,6 +43,22 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     private var roles: [FieldRole] = []
     private var folders: [String] = []
 
+    /// Asks which file is to be shared: the window to ask in, and what to call with the
+    /// answer. The tests answer for themselves.
+    var chooseFile: (NSWindow, @escaping (URL?) -> Void) -> Void = { window, answer in
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.beginSheetModal(for: window) { response in
+            answer(response == .OK ? panel.url : nil)
+        }
+    }
+
+    /// Whether the editor is on something that exists, where a field that is chosen from
+    /// can be left as it is.
+    private var isEditingExisting = false
+
     /// What to do once the rows have been built again after a change the user asked for.
     private enum Afterwards {
         case focusLastWebsite
@@ -273,6 +289,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         inputs = [nameField]
         roles = draft.fields.map(\.role)
         folders = draft.folders
+        isEditingExisting = editing == .item
 
         let header = header(for: draft, editing: editing)
         add(header)
@@ -311,8 +328,10 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             form.setCustomSpacing(18, after: card)
         }
 
-        let filing = CardView(rows: [folderRow(for: draft)])
-        add(filing)
+        // A Send is not filed: folders are for the items of the vault.
+        if !draft.kind.isSend {
+            add(CardView(rows: [folderRow(for: draft)]))
+        }
 
         let done = afterwards
         afterwards = nil
@@ -386,6 +405,8 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         favorite.setAccessibilityLabel(marking)
         favorite.setContentHuggingPriority(.required, for: .horizontal)
         favorite.named("editor.favorite")
+        // Nor is a Send a favourite.
+        favorite.isHidden = draft.kind.isSend
         inputs.append(favorite)
 
         let naming = NSStackView(views: [titleLabel, nameField])
@@ -488,6 +509,15 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         if field.role == .sshPrivateKey {
             return privateKeyRow(for: field, at: index, named: name)
         }
+        if field.role == .sendText {
+            return sharedTextRow(for: field, at: index, named: name)
+        }
+        if field.role == .sendFile, !field.isFixed {
+            return fileRow(for: field, at: index, named: name)
+        }
+        if field.role.isYesOrNo {
+            return yesOrNoRow(for: field, at: index, named: name)
+        }
 
         // What the row is called: its own name for a custom field, which is edited like
         // its value, and the name of its kind for anything else.
@@ -512,7 +542,9 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         if field.isFixed {
             // What follows from another field is shown, and can be copied from.
             let shown = NSTextField(wrappingLabelWithString: field.value)
-            shown.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            if field.role != .sendFile {
+                shown.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            }
             shown.textColor = .secondaryLabelColor
             shown.isSelectable = true
             shown.lineBreakMode = .byCharWrapping
@@ -601,15 +633,19 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     ) -> NSView {
         let popUp = NSPopUpButton()
         popUp.isBordered = false
-        popUp.addItem(withTitle: String(localized: "None"))
-        popUp.menu?.addItem(.separator())
+        // Nothing can be chosen too, except where something has to be: when a Send that is
+        // not there yet is to go.
+        let isLifetime = field.role == .sendDeletion || field.role == .sendExpiration
+        if !isLifetime || isEditingExisting {
+            popUp.addItem(withTitle: field.role.noChoiceLabel)
+            popUp.menu?.addItem(.separator())
+        }
         for choice in field.choices {
             popUp.addItem(withTitle: field.role.choiceLabel(choice))
             popUp.lastItem?.representedObject = choice
         }
         if let chosen = field.choices.firstIndex(of: field.value) {
-            // The choices come after "None" and the line under it.
-            popUp.selectItem(at: chosen + 2)
+            popUp.selectItem(at: popUp.numberOfItems - field.choices.count + chosen)
         }
         popUp.tag = index
         popUp.target = self
@@ -680,6 +716,89 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             scroll.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
             scroll.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -8),
             scroll.heightAnchor.constraint(equalToConstant: 96),
+        ])
+        return holder
+    }
+
+    /// The text a Send shares, and under it whether whoever opens the Send sees the text
+    /// at once or has to ask for it.
+    private func sharedTextRow(for field: DraftField, at index: Int, named name: String) -> NSView {
+        let text = textView(field.value, named: name, described: field.role.editingLabel)
+        longFields.append((text, index))
+        let scroll = NSScrollView()
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.heightAnchor.constraint(equalToConstant: 96).isActive = true
+
+        let hidden = NSButton(
+            checkboxWithTitle: String(localized: "Show the text only when it is asked for"),
+            target: self, action: #selector(concealedToggled(_:)))
+        hidden.state = field.isConcealed ? .on : .off
+        hidden.tag = index
+        hidden.named(name + ".concealed")
+        inputs.append(hidden)
+
+        let stack = column([scroll, hidden], spacing: 8)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let holder = NSView()
+        holder.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
+            stack.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -6),
+            stack.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
+            stack.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -10),
+        ])
+        return holder
+    }
+
+    /// The file a new Send shares: its name once one has been chosen, and the button that
+    /// asks for one. What the core is told is the file's path.
+    private func fileRow(for field: DraftField, at index: Int, named name: String) -> NSView {
+        let chosen = NSTextField(labelWithString: "")
+        chosen.lineBreakMode = .byTruncatingMiddle
+        chosen.named(name)
+        show(file: field.value, in: chosen)
+        let choose = NSButton(
+            title: String(localized: "Choose…"), target: self, action: #selector(chooseFileClicked(_:)))
+        choose.bezelStyle = .rounded
+        choose.controlSize = .small
+        choose.tag = index
+        choose.named("editor.chooseFile")
+        inputs.append(choose)
+        return formRow(
+            removeButton: nil, reservesRemoveSlot: false,
+            label: caption(field.role.editingLabel), control: chosen, trailing: [choose],
+            alignment: .centerY)
+    }
+
+    private func show(file path: String, in label: NSTextField) {
+        label.stringValue =
+            path.isEmpty
+            ? String(localized: "No File Chosen") : (path as NSString).lastPathComponent
+        label.textColor = path.isEmpty ? .tertiaryLabelColor : .labelColor
+        label.toolTip = path.isEmpty ? nil : path
+    }
+
+    /// A yes or a no, as a checkbox that says what yes means.
+    private func yesOrNoRow(for field: DraftField, at index: Int, named name: String) -> NSView {
+        let box = NSButton(
+            checkboxWithTitle: field.role.editingLabel, target: self,
+            action: #selector(yesOrNoToggled(_:)))
+        box.state = field.value == "true" ? .on : .off
+        box.tag = index
+        box.named(name)
+        inputs.append(box)
+        let holder = NSView()
+        holder.addSubview(box)
+        box.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            box.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
+            box.trailingAnchor.constraint(
+                lessThanOrEqualTo: holder.trailingAnchor, constant: -Metrics.rowInset),
+            box.topAnchor.constraint(equalTo: holder.topAnchor, constant: 9),
+            box.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -9),
         ])
         return holder
     }
@@ -871,6 +990,30 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         else { return }
         long.view.string = pasted
         core.setDraftValue(pasted, ofField: sender.tag)
+    }
+
+    @objc private func yesOrNoToggled(_ sender: NSButton) {
+        core.setDraftValue(sender.state == .on ? "true" : "false", ofField: sender.tag)
+    }
+
+    /// Asks for the file to share, and tells the core where it is.
+    @objc private func chooseFileClicked(_ sender: NSButton) {
+        guard let window = view.window else { return }
+        let index = sender.tag
+        chooseFile(window) { [weak self] file in
+            guard let self, let file else { return }
+            self.core.setDraftValue(file.path, ofField: index)
+            // Telling the core is like typing: it rebuilds nothing, so the name is put up here.
+            func search(_ view: NSView) -> NSTextField? {
+                if view.identifier?.rawValue == "editor.field.\(index)", let label = view as? NSTextField {
+                    return label
+                }
+                return view.subviews.lazy.compactMap(search).first
+            }
+            if let label = search(self.form) {
+                self.show(file: file.path, in: label)
+            }
+        }
     }
 
     @objc private func choiceChosen(_ sender: NSPopUpButton) {

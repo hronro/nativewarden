@@ -320,7 +320,7 @@ final class EditorTests: XCTestCase {
             stage.placesListed(),
             [
                 "All Items", "Favorites", "Logins", "Cards", "Identities", "Secure Notes",
-                "SSH Keys", "Test Folder", "No Folder", "Trash",
+                "SSH Keys", "Test Folder", "No Folder", "Sends", "Trash",
             ])
         XCTAssertEqual(stage.placeChosen(), "All Items")
         XCTAssertEqual(stage.window.title, "All Items")

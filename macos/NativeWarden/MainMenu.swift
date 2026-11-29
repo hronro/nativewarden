@@ -131,6 +131,13 @@ enum MainMenu {
         item.addItem(
             withTitle: String(localized: "Copy Verification Code"),
             action: #selector(AppDelegate.copyVerificationCode(_:)), keyEquivalent: "t")
+        item.addItem(.separator())
+        item.addItem(
+            withTitle: String(localized: "Copy Send Link"),
+            action: #selector(AppDelegate.copySendLink(_:)), keyEquivalent: "C")
+        item.addItem(
+            withTitle: String(localized: "Remove Send Password"),
+            action: #selector(AppDelegate.removeSendPassword(_:)), keyEquivalent: "")
 
         let window = submenu(of: main, titled: String(localized: "Window"))
         window.addItem(
@@ -160,6 +167,15 @@ enum MainMenu {
             let item = menu.addItem(
                 withTitle: String(localized: "New \(kind.label)"), action: action,
                 keyEquivalent: withShortcuts && kind == .login ? "n" : "")
+            item.image = kind.symbol
+        }
+        menu.addItem(.separator())
+        for (kind, action) in [
+            (ItemKind.textSend, #selector(AppDelegate.newTextSend(_:))),
+            (.fileSend, #selector(AppDelegate.newFileSend(_:))),
+        ] {
+            let item = menu.addItem(
+                withTitle: String(localized: "New \(kind.label)"), action: action, keyEquivalent: "")
             item.image = kind.symbol
         }
         return menu

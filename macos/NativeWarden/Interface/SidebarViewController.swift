@@ -158,7 +158,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
             case .all, .favorites: first.append(.place(place))
             case .kind: kinds.append(.place(place))
             case .folder, .noFolder: folders.append(.place(place))
-            case .trash: last.append(.place(place))
+            case .sends, .trash: last.append(.place(place))
             }
         }
         var lines = first
@@ -169,7 +169,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
             lines += [.heading(String(localized: "Folders"))] + folders
         }
         if !last.isEmpty {
-            // The trash stands apart from what is kept.
+            // What is shared, and the trash, stand apart from what is kept.
             lines += [.heading("")] + last
         }
         return lines

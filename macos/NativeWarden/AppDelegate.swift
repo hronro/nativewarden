@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     /// The places that have a command, and a shortcut, of their own in the View menu, in
     /// the order of the menu. A menu item says which it is for by its tag.
     static let menuScopes: [Scope] =
-        [.all, .favorites] + ItemKind.creatable.map(Scope.kind) + [.trash]
+        [.all, .favorites] + ItemKind.creatable.map(Scope.kind) + [.sends, .trash]
 
     @objc func showScope(_ sender: NSMenuItem) {
         guard Self.menuScopes.indices.contains(sender.tag) else { return }
@@ -137,8 +137,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         case .identity: #selector(newIdentity(_:))
         case .secureNote: #selector(newSecureNote(_:))
         case .sshKey: #selector(newSSHKey(_:))
-        case .other: nil
+        case .textSend: #selector(newTextSend(_:))
+        case .fileSend: #selector(newFileSend(_:))
+        case .other, .otherSend: nil
         }
+    }
+
+    @objc func newTextSend(_ sender: Any?) {
+        mainWindow?.showWindow(nil)
+        core?.newSend(.textSend)
+    }
+
+    @objc func newFileSend(_ sender: Any?) {
+        mainWindow?.showWindow(nil)
+        core?.newSend(.fileSend)
+    }
+
+    @objc func copySendLink(_ sender: Any?) {
+        mainWindow?.root.vault?.detail.copyLink()
+    }
+
+    @objc func removeSendPassword(_ sender: Any?) {
+        core?.removeSendPassword()
     }
 
     @objc func newFolder(_ sender: Any?) {
@@ -227,8 +247,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         case #selector(toggleSidebar(_:)):
             return isUnlocked
         case #selector(newLogin(_:)), #selector(newCard(_:)), #selector(newIdentity(_:)),
-            #selector(newSecureNote(_:)), #selector(newSSHKey(_:)), #selector(newFolder(_:)):
+            #selector(newSecureNote(_:)), #selector(newSSHKey(_:)), #selector(newFolder(_:)),
+            #selector(newTextSend(_:)), #selector(newFileSend(_:)):
             return isFree && snapshot.canChange
+        case #selector(copySendLink(_:)):
+            return snapshot.editing == nil && detail?.hasField(withRole: .sendLink) ?? false
+        case #selector(removeSendPassword(_:)):
+            return selected != nil && detail?.hasField(withRole: .sendPassword) ?? false
         case #selector(renameFolder(_:)), #selector(deleteFolder(_:)):
             return isFree && snapshot.canChange && shownFolder != nil
         case #selector(editItem(_:)):
@@ -239,14 +264,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
             menuItem?.title =
                 snapshot.detail?.isFavorite == true
                 ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
-            return selected?.isTrashed == false && snapshot.canChange
+            return selected?.isTrashed == false && selected?.kind.isSend == false
+                && snapshot.canChange
         case #selector(moveToTrash(_:)):
             // Its shortcut is also how the text up to the cursor is deleted. While something
             // is being typed, in the search field for one, that is what the keys are for.
             let isTyping = mainWindow?.window?.firstResponder is NSText
-            return selected?.isTrashed == false && !isTyping
-        case #selector(restoreItem(_:)), #selector(deleteItem(_:)):
+            return selected?.isTrashed == false && selected?.kind.isSend == false && !isTyping
+        case #selector(restoreItem(_:)):
             return selected?.isTrashed == true
+        case #selector(deleteItem(_:)):
+            // An item is deleted from the trash. A Send has none.
+            return selected?.isTrashed == true || selected?.kind.isSend == true
         case #selector(copyUsername(_:)):
             return snapshot.editing == nil && detail?.hasField(withRole: .username) ?? false
         case #selector(copyPassword(_:)):

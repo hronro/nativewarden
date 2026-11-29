@@ -40,6 +40,16 @@ extension FieldRole {
         case .sshFingerprint: String(localized: "Fingerprint")
         case .sshPrivateKey: String(localized: "Private Key")
         case .custom, .customBoolean: String(localized: "Custom Field")
+        case .sendText: String(localized: "Text")
+        case .sendFile: String(localized: "File")
+        case .sendLink: String(localized: "Link")
+        case .sendDeletion: String(localized: "Deleted")
+        case .sendExpiration: String(localized: "Stops Working")
+        case .sendAccessCount: String(localized: "Times Opened")
+        case .sendMaxAccessCount: String(localized: "Can Be Opened")
+        case .sendPassword: String(localized: "Password")
+        case .sendHideEmail: String(localized: "Your Email Address")
+        case .sendDisabled: String(localized: "Switched Off")
         }
     }
 
@@ -49,6 +59,12 @@ extension FieldRole {
         switch self {
         case .totp: String(localized: "Authenticator Key")
         case .custom: String(localized: "Value")
+        case .sendDeletion: String(localized: "Delete After")
+        case .sendExpiration: String(localized: "Stop Working After")
+        case .sendMaxAccessCount: String(localized: "Opens Allowed")
+        case .sendPassword: String(localized: "Password to Open It")
+        case .sendHideEmail: String(localized: "Hide my email address from whoever opens it")
+        case .sendDisabled: String(localized: "Switch it off, so that nobody can open it")
         default: label
         }
     }
@@ -81,18 +97,73 @@ extension FieldRole {
             String(localized: "Address")
         case .custom, .customBoolean: String(localized: "Custom Fields")
         case .notes: String(localized: "Notes")
+        case .sendLink, .sendDeletion, .sendExpiration, .sendAccessCount, .sendMaxAccessCount,
+            .sendPassword, .sendHideEmail, .sendDisabled:
+            String(localized: "Sharing")
         default: nil
+        }
+    }
+
+    /// Whether a field of this kind is something to copy. What a Send says about itself,
+    /// when it goes and how often it was opened, is only read.
+    var isCopyable: Bool {
+        switch self {
+        case .sendDeletion, .sendExpiration, .sendAccessCount, .sendMaxAccessCount,
+            .sendPassword, .sendHideEmail, .sendDisabled:
+            false
+        default: true
+        }
+    }
+
+    /// Whether a field of this kind is a yes or a no, which is edited as a checkbox.
+    var isYesOrNo: Bool {
+        self == .sendHideEmail || self == .sendDisabled
+    }
+
+    /// What choosing nothing is called for a field of this kind, where it is one of a few
+    /// things: for when a Send goes, it means to leave that as it is.
+    var noChoiceLabel: String {
+        switch self {
+        case .sendDeletion, .sendExpiration: String(localized: "Leave as It Is")
+        default: String(localized: "None")
         }
     }
 
     /// What one of the things a field of this kind can be is called, where it is chosen:
     /// a month by its number and its name, anything else as it is.
     func choiceLabel(_ choice: String) -> String {
+        if self == .sendDeletion || self == .sendExpiration {
+            return Self.lifetimeLabel(choice)
+        }
         guard self == .cardExpiryMonth, let month = Int(choice), (1...12).contains(month) else {
             return choice
         }
         let name = DateFormatter().standaloneMonthSymbols[month - 1]
         return String(format: "%02d – %@", month, name)
+    }
+}
+
+extension FieldRole {
+    /// A length of time a Send can last, which the core gives in seconds, in words: an
+    /// hour, a day, a week. `never` is the one that is no length of time.
+    static func lifetimeLabel(_ choice: String) -> String {
+        guard let seconds = TimeInterval(choice) else {
+            return choice == "never" ? String(localized: "Never") : choice
+        }
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        formatter.allowedUnits = seconds < 86_400 ? [.hour] : [.day]
+        return formatter.string(from: seconds) ?? choice
+    }
+
+    /// A moment the core gave as seconds since 1970, as a date and a time of day.
+    static func momentLabel(_ seconds: String) -> String {
+        guard let seconds = TimeInterval(seconds) else { return seconds }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting = true
+        return formatter.string(from: Date(timeIntervalSince1970: seconds))
     }
 }
 
@@ -124,6 +195,7 @@ extension ItemKind {
         case .identity: .identity
         case .sshKey: .sshKey
         case .other: .otherItem
+        case .textSend, .fileSend, .otherSend: .send
         }
     }
 
@@ -135,6 +207,9 @@ extension ItemKind {
         case .identity: String(localized: "Identity")
         case .sshKey: String(localized: "SSH Key")
         case .other: String(localized: "Item")
+        case .textSend: String(localized: "Text Send")
+        case .fileSend: String(localized: "File Send")
+        case .otherSend: String(localized: "Send")
         }
     }
 
@@ -147,6 +222,7 @@ extension ItemKind {
         case .identity: String(localized: "Identities")
         case .sshKey: String(localized: "SSH Keys")
         case .other: String(localized: "Other Items")
+        case .textSend, .fileSend, .otherSend: String(localized: "Sends")
         }
     }
 
@@ -159,6 +235,7 @@ extension ItemKind {
         case .identity: .systemOrange
         case .sshKey: .systemPurple
         case .other: .systemGray
+        case .textSend, .fileSend, .otherSend: .systemTeal
         }
     }
 
@@ -178,6 +255,7 @@ extension Scope {
         case .kind(let kind): kind.pluralLabel
         case .folder(let name): name
         case .noFolder: String(localized: "No Folder")
+        case .sends: String(localized: "Sends")
         }
     }
 
@@ -189,6 +267,7 @@ extension Scope {
         case .trash: String(localized: "The Trash Is Empty")
         case .kind(let kind): String(localized: "No \(kind.pluralLabel)")
         case .folder, .noFolder: String(localized: "No Items Here")
+        case .sends: String(localized: "Nothing Shared")
         }
     }
 
@@ -203,7 +282,8 @@ extension Scope {
         case .kind(.identity): .identities
         case .kind(.secureNote): .secureNote
         case .kind(.sshKey): .sshKeys
-        case .kind(.other): .otherItem
+        case .kind(.other), .kind(.textSend), .kind(.fileSend), .kind(.otherSend): .otherItem
+        case .sends: .sends
         case .folder: .folder
         case .noFolder: .noFolder
         }
@@ -232,6 +312,18 @@ extension NSAlert {
         alert.messageText = String(localized: "Delete “\(itemName)” permanently?")
         alert.informativeText = String(
             localized: "It will be gone from the server and from every device. This cannot be undone.")
+        alert.addButton(withTitle: String(localized: "Delete")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        return alert
+    }
+
+    /// The question asked before a Send is deleted, which is at once and for good.
+    static func deleteSendConfirmation(sendName: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Delete the Send “\(sendName)”?")
+        alert.informativeText = String(
+            localized: "Its link stops working at once. This cannot be undone.")
         alert.addButton(withTitle: String(localized: "Delete")).hasDestructiveAction = true
         alert.addButton(withTitle: String(localized: "Cancel"))
         return alert
