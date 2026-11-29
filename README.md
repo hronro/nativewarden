@@ -470,27 +470,67 @@ The system only loads the extension from an app that was signed for it. Apple's 
 capability is one that a provisioning profile has to grant, to the app and to the extension
 each, and a profile names a team, so none can be kept in this repository. As it stands here
 the extension is built, to show that it still builds, and left out of the app, which then
-says in its Settings that it was built without AutoFill. A build from CI is such a one today.
+says in its Settings that it was built without AutoFill.
 
-To build a copy that has it, with an Apple Developer account:
+What it takes is an Apple Developer account, and in it, under Certificates, Identifiers &
+Profiles, two App IDs and a profile for each. The Account Holder or an Admin can make them.
 
-1. In the account's Certificates, Identifiers & Profiles, register two App IDs, `app.nativewarden`
-   and `app.nativewarden.autofill`, each with the **AutoFill Credential Provider** capability.
-2. Make a provisioning profile for each: of the kind "macOS App Development" to run on your
-   own Mac, which has to be registered as a device there, or "Developer ID" for a copy to hand
-   out. Download both and open them, which installs them.
-3. In `macos/Signing.local.xcconfig`, which is never committed, say:
+**The two App IDs.** For each of `app.nativewarden` and `app.nativewarden.autofill`:
 
-   ```
-   NW_AUTOFILL = YES
-   NW_APP_PROFILE = the name of the profile for app.nativewarden
-   NW_AUTOFILL_PROFILE = the name of the profile for app.nativewarden.autofill
-   ```
+1. Click Identifiers in the sidebar, then the add button (+).
+2. Select App IDs and continue, and continue again with the type App.
+3. Enter a description, select Explicit App ID, and enter the bundle ID exactly as above.
+4. Under Capabilities, check **AutoFill Credential Provider**. Check **App Groups** as well:
+   the app and its extension share a directory, and no group has to be made or assigned for
+   it, since theirs is named after the team.
+5. Continue, then Register.
 
-   together with the team, as `DEVELOPMENT_TEAM`, if it is not found by itself.
-4. Build and run the app from Xcode, and turn it on in System Settings.
+An App ID that exists already is given the capabilities by selecting it there and clicking
+Edit. Profiles made before that stop being valid and have to be made again.
 
-`codesign -d --entitlements - NativeWarden.app` should then list
+**The two profiles**, one for each App ID. Click Profiles in the sidebar, then the add
+button (+), and choose the kind:
+
+- **Developer ID**, under Distribution, for a copy to hand out, which is also what a build
+  machine makes. It asks for the App ID and for the Developer ID Application certificate.
+- **Mac App Development**, under Development, to run the app from Xcode on your own Mac. It
+  asks for the App ID, a development certificate, and the Macs it is for, which have to be
+  registered under Devices first: an Apple silicon Mac by its Provisioning UDID, which System
+  Information shows under Hardware.
+
+Give each a name, generate it and download it.
+
+**On a build machine**, the signed builds have AutoFill once the repository has two more
+secrets, each the contents of one of the Developer ID profiles in base64:
+
+```
+base64 -i the-app-profile.provisionprofile | gh secret set PROVISIONING_PROFILE_APP
+base64 -i the-extension-profile.provisionprofile | gh secret set PROVISIONING_PROFILE_AUTOFILL
+```
+
+The first is the profile for `app.nativewarden`, the second the one for
+`app.nativewarden.autofill`. A release, and "Build on push" when it is run by hand, then
+build with AutoFill, and say so. Before a profile is used the build checks that it is for
+the right App ID and the right team, grants the capability, is of the Developer ID kind and
+has not expired, and says which of these is wrong. Afterwards it checks that the extension
+is in the app and that both were signed for AutoFill. With neither secret set, a signed
+build is made as before, without AutoFill. A build on a push is never signed and never has
+it.
+
+**On your own Mac**, open the two development profiles, which installs them, and say in
+`macos/Signing.local.xcconfig`, which is never committed:
+
+```
+NW_AUTOFILL = YES
+NW_APP_PROFILE = the name of the profile for app.nativewarden
+NW_AUTOFILL_PROFILE = the name of the profile for app.nativewarden.autofill
+```
+
+together with the team, as `DEVELOPMENT_TEAM`, if it is not found by itself. Then build and
+run the app from Xcode.
+
+Either way, turn NativeWarden on in System Settings, under General, AutoFill & Passwords.
+`codesign -d --entitlements - NativeWarden.app` should list
 `com.apple.developer.authentication-services.autofill-credential-provider` and an app group
 that begins with the team's identifier, and so should the extension inside it, at
 `Contents/PlugIns/NativeWardenAutoFill.appex`, together with the sandbox.
@@ -829,9 +869,9 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 
 ## What is missing
 
-- **Of AutoFill:** passkeys; a copy of the app from CI that has it, which takes provisioning
-  profiles there; unlocking with Touch ID or the watch from the extension, which asks for the
-  master password; and browsers that do not use the system's AutoFill. See
+- **Of AutoFill:** passkeys; unlocking with Touch ID or the watch from the extension, which
+  asks for the master password; and browsers that do not use the system's AutoFill. A copy of
+  the app has it only if it was signed with the provisioning profiles for it. See
   [AutoFill](#autofill).
 - **Of the SSH agent:** ECDSA keys and keys with a passphrase, which a vault does not take
   here either; choosing which keys are offered, short of `IdentityFile`; and listing keys
