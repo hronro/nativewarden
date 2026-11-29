@@ -317,10 +317,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
                         String(localized: "Add Website"), named: "editor.addWebsite",
                         #selector(addWebsite)))
             case .custom:
-                card.add(
-                    addRow(
-                        String(localized: "Add Field"), named: "editor.addField",
-                        #selector(addField)))
+                card.add(addFieldRow(for: draft))
             default:
                 break
             }
@@ -328,9 +325,10 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             form.setCustomSpacing(18, after: card)
         }
 
-        // A Send is not filed: folders are for the items of the vault.
+        // A Send is not filed: folders are for the items of the vault. Nor does it ask
+        // for the master password: whoever has its link has it.
         if !draft.kind.isSend {
-            add(CardView(rows: [folderRow(for: draft)]))
+            add(CardView(rows: [folderRow(for: draft), askAgainRow(for: draft)]))
         }
 
         let done = afterwards
@@ -339,7 +337,10 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         case .focusLastWebsite:
             focusValue(ofFieldAt: draft.fields.lastIndex { $0.role == .uri })
         case .focusLastCustomField:
-            if let last = draft.fields.lastIndex(where: { $0.role == .custom }),
+            let isCustom = { (role: FieldRole) in
+                role == .custom || role == .customBoolean || role == .customLinked
+            }
+            if let last = draft.fields.lastIndex(where: { isCustom($0.role) }),
                 let label = labelField(forFieldAt: last)
             {
                 view.window?.makeFirstResponder(label)
@@ -478,7 +479,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         return field
     }
 
-    private func addRow(_ title: String, named name: String, _ action: Selector) -> NSView {
+    private func addButton(_ title: String, named name: String, _ action: Selector) -> NSButton {
         let button = NSButton(title: title, target: self, action: action)
         button.isBordered = false
         button.image = Symbol.addRow.image(title)
@@ -488,14 +489,65 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         button.alignment = .left
         button.named(name)
         inputs.append(button)
+        return button
+    }
 
+    private func addRow(_ title: String, named name: String, _ action: Selector) -> NSView {
+        addRow([addButton(title, named: name, action)])
+    }
+
+    private func addRow(_ buttons: [NSButton]) -> NSView {
+        let line = row(buttons + [spacer()], spacing: 16)
         let holder = NSView()
-        holder.addSubview(button)
-        button.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(line)
+        line.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            button.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
-            button.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
-            button.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -8),
+            line.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
+            line.trailingAnchor.constraint(
+                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
+            line.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
+            line.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -8),
+        ])
+        return holder
+    }
+
+    /// The ways to add a field of the user's own: one for text, one that is a checkbox,
+    /// and, where the item has fields of its own to stand for, one that stands for one.
+    private func addFieldRow(for draft: Draft) -> NSView {
+        var buttons = [
+            addButton(String(localized: "Add Field"), named: "editor.addField", #selector(addField)),
+            addButton(
+                String(localized: "Add Checkbox"), named: "editor.addCheckbox",
+                #selector(addCheckbox)),
+        ]
+        if draft.canAddLinkedField {
+            buttons.append(
+                addButton(
+                    String(localized: "Add Linked Field"), named: "editor.addLinkedField",
+                    #selector(addLinkedField)))
+        }
+        return addRow(buttons)
+    }
+
+    /// Whether the item is to ask for the master password again before its secrets are
+    /// shown.
+    private func askAgainRow(for draft: Draft) -> NSView {
+        let box = NSButton(
+            checkboxWithTitle: String(
+                localized: "Ask for the master password before showing this item's secrets"),
+            target: self, action: #selector(askAgainToggled(_:)))
+        box.state = draft.asksForPassword ? .on : .off
+        box.named("editor.askAgain")
+        inputs.append(box)
+        let holder = NSView()
+        holder.addSubview(box)
+        box.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            box.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
+            box.trailingAnchor.constraint(
+                lessThanOrEqualTo: holder.trailingAnchor, constant: -Metrics.rowInset),
+            box.topAnchor.constraint(equalTo: holder.topAnchor, constant: 9),
+            box.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -9),
         ])
         return holder
     }
@@ -523,7 +575,9 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         // its value, and the name of its kind for anything else.
         let label: NSView
         let described: String
-        if field.role == .custom {
+        let isCustom =
+            field.role == .custom || field.role == .customBoolean || field.role == .customLinked
+        if isCustom {
             let labelField = plainField(field.label, placeholder: String(localized: "Field Name"))
             labelField.textColor = .secondaryLabelColor
             labelField.setAccessibilityLabel(String(localized: "Field Name"))
@@ -539,7 +593,17 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
 
         var trailing: [NSView] = []
         let control: NSView
-        if field.isFixed {
+        if field.role == .customBoolean {
+            // A checkbox of the user's own: ticked or not, under the name beside it.
+            let box = NSButton(
+                checkboxWithTitle: "", target: self, action: #selector(yesOrNoToggled(_:)))
+            box.state = field.value == "true" ? .on : .off
+            box.tag = index
+            box.setAccessibilityLabel(described)
+            box.named(name)
+            inputs.append(box)
+            control = row([box, spacer()])
+        } else if field.isFixed {
             // What follows from another field is shown, and can be copied from.
             let shown = NSTextField(wrappingLabelWithString: field.value)
             if field.role != .sendFile {
@@ -964,6 +1028,20 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     @objc private func addField() {
         afterwards = .focusLastCustomField
         core.addDraftField()
+    }
+
+    @objc private func addCheckbox() {
+        afterwards = .focusLastCustomField
+        core.addDraftCheckbox()
+    }
+
+    @objc private func addLinkedField() {
+        afterwards = .focusLastCustomField
+        core.addDraftLinkedField()
+    }
+
+    @objc private func askAgainToggled(_ sender: NSButton) {
+        core.setDraftAsksForPassword(sender.state == .on)
     }
 
     @objc private func removeField(_ sender: NSButton) {

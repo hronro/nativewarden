@@ -134,6 +134,7 @@ final class Core {
         case .trash: nw_app_set_scope(handle.app, NW_SCOPE_TRASH.rawValue)
         case .noFolder: nw_app_set_scope(handle.app, NW_SCOPE_NO_FOLDER.rawValue)
         case .sends: nw_app_set_scope(handle.app, NW_SCOPE_SENDS.rawValue)
+        case .collection(let id): nw_app_set_scope_collection(handle.app, id)
         case .kind(let kind): nw_app_set_scope_kind(handle.app, kind.wireValue)
         case .folder(let name): nw_app_set_scope_folder(handle.app, name)
         }
@@ -156,6 +157,48 @@ final class Core {
     func deleteFolder(_ name: String) {
         nw_app_delete_folder(handle.app, name)
         refresh()
+    }
+
+    // MARK: Settings
+
+    /// What a setting is, and what there is to choose from for it, in the order to offer it.
+    func setting(_ setting: Setting) -> (value: UInt64, choices: [UInt64]) {
+        let number = setting.wireValue
+        let choices = (0..<nw_app_setting_choice_count(handle.app, number)).map { index in
+            nw_app_setting_choice(handle.app, number, index)
+        }
+        return (nw_app_setting(handle.app, number), choices)
+    }
+
+    /// Changes a setting, at once and for good.
+    func set(_ setting: Setting, to value: UInt64) {
+        nw_app_set_setting(handle.app, setting.wireValue, value)
+        refresh()
+    }
+
+    // MARK: Asking for the master password again
+
+    /// Checks the master password for the selected item, which asks for it again before its
+    /// secrets are shown. Right, the item's `needsPassword` goes; wrong, that is a problem.
+    func confirmPassword(_ password: String) {
+        nw_app_confirm_password(handle.app, password)
+        refresh()
+    }
+
+    /// One of the passwords an item had before, by its position in
+    /// `ItemDetail.pastPasswords`.
+    func pastPassword(itemID: String, index: Int) -> String? {
+        guard let value = nw_app_past_password(handle.app, itemID, index) else { return nil }
+        defer { nw_string_free(value) }
+        return String(cString: value)
+    }
+
+    /// Which of an item's own fields a custom field stands for, by the number that is the
+    /// field's value. `nil` for a number the core has no field for.
+    nonisolated static func linkedRole(_ number: String) -> FieldRole? {
+        guard let id = UInt32(number) else { return nil }
+        let role = FieldRole(nw_linked_field_role(id))
+        return role == .custom ? nil : role
     }
 
     // MARK: Icons and files
@@ -291,6 +334,25 @@ final class Core {
         refresh()
     }
 
+    /// Adds a custom field that is a checkbox.
+    func addDraftCheckbox() {
+        nw_app_draft_add_field(handle.app, NW_FIELD_ROLE_CUSTOM_BOOLEAN.rawValue)
+        refresh()
+    }
+
+    /// Adds a custom field that stands for one of the item's own.
+    func addDraftLinkedField() {
+        nw_app_draft_add_field(handle.app, NW_FIELD_ROLE_CUSTOM_LINKED.rawValue)
+        refresh()
+    }
+
+    /// Says whether the item is to ask for the master password again before its secrets
+    /// are shown.
+    func setDraftAsksForPassword(_ asks: Bool) {
+        nw_app_draft_set_reprompt(handle.app, asks)
+        refresh()
+    }
+
     /// Takes away a field that `DraftField.canRemove` says can go.
     func removeDraftField(_ field: Int) {
         nw_app_draft_remove_field(handle.app, field)
@@ -329,7 +391,7 @@ final class Core {
     // MARK: Secrets, on request
 
     /// How long a copied secret may stay on the clipboard, or `nil` if it is to be left there.
-    /// It is the user's setting, and the same for as long as the app runs.
+    /// It is the user's setting, and is asked for each time something is copied.
     var clearsClipboardAfter: TimeInterval? {
         let seconds = nw_app_clear_clipboard_seconds(handle.app)
         return seconds == 0 ? nil : TimeInterval(seconds)
@@ -459,6 +521,7 @@ extension Snapshot {
             case NW_ACTIVITY_SYNCING: .syncing
             case NW_ACTIVITY_SAVING: .saving
             case NW_ACTIVITY_DOWNLOADING: .downloading
+            case NW_ACTIVITY_VERIFYING: .verifying
             default: .idle
             }
         problem = Problem.Kind(nw_snapshot_problem(raw)).map { kind in
@@ -484,7 +547,9 @@ extension Snapshot {
         search = string(nw_snapshot_search(raw)) ?? ""
         scope = Scope(
             nw_snapshot_scope(raw), kind: nw_snapshot_scope_kind(raw),
-            folder: string(nw_snapshot_scope_folder(raw)))
+            folder: string(nw_snapshot_scope_folder(raw)),
+            collection: string(nw_snapshot_scope_collection(raw)))
+        settingsRevision = nw_snapshot_settings_revision(raw)
         placesRevision = nw_snapshot_places_revision(raw)
         if let previous, previous.placesRevision == placesRevision {
             places = previous.places
@@ -494,8 +559,10 @@ extension Snapshot {
                     scope: Scope(
                         nw_snapshot_place_scope(raw, index),
                         kind: nw_snapshot_place_kind(raw, index),
-                        folder: string(nw_snapshot_place_folder(raw, index))),
-                    count: nw_snapshot_place_items(raw, index))
+                        folder: string(nw_snapshot_place_folder(raw, index)),
+                        collection: string(nw_snapshot_place_collection(raw, index))),
+                    count: nw_snapshot_place_items(raw, index),
+                    name: string(nw_snapshot_place_name(raw, index)))
             }
         }
         iconsRevision = nw_snapshot_icons_revision(raw)
@@ -553,7 +620,14 @@ extension Snapshot {
                         size: size < 0 ? nil : Int(size))
                 },
                 created: date(nw_snapshot_detail_created(raw)),
-                revised: date(nw_snapshot_detail_revised(raw)))
+                revised: date(nw_snapshot_detail_revised(raw)),
+                collections: (0..<nw_snapshot_detail_collection_count(raw)).compactMap { index in
+                    string(nw_snapshot_detail_collection_name(raw, index))
+                },
+                needsPassword: nw_snapshot_detail_needs_password(raw),
+                pastPasswords: (0..<nw_snapshot_detail_past_password_count(raw)).map { index in
+                    date(nw_snapshot_detail_past_password_date(raw, index))
+                })
         } else {
             detail = nil
         }
@@ -585,13 +659,15 @@ extension Draft {
         }
         canAddWebsite = nw_draft_can_add(raw, NW_FIELD_ROLE_URI.rawValue)
         canAddField = nw_draft_can_add(raw, NW_FIELD_ROLE_CUSTOM.rawValue)
+        canAddLinkedField = nw_draft_can_add(raw, NW_FIELD_ROLE_CUSTOM_LINKED.rawValue)
+        asksForPassword = nw_draft_reprompt(raw)
     }
 }
 
 extension Scope {
     /// The scope the core named: by its number, and by the kind or the folder that goes
     /// with it.
-    fileprivate init(_ scope: NwScope, kind: NwItemKind, folder: String?) {
+    fileprivate init(_ scope: NwScope, kind: NwItemKind, folder: String?, collection: String?) {
         self =
             switch scope {
             case NW_SCOPE_FAVORITES: .favorites
@@ -600,8 +676,23 @@ extension Scope {
             case NW_SCOPE_FOLDER: .folder(folder ?? "")
             case NW_SCOPE_NO_FOLDER: .noFolder
             case NW_SCOPE_SENDS: .sends
+            case NW_SCOPE_COLLECTION: .collection(collection ?? "")
             default: .all
             }
+    }
+}
+
+extension Setting {
+    /// The number the core knows the setting by.
+    fileprivate var wireValue: UInt32 {
+        let setting =
+            switch self {
+            case .lockTimeout: NW_SETTING_LOCK_TIMEOUT
+            case .syncInterval: NW_SETTING_SYNC_INTERVAL
+            case .clearClipboard: NW_SETTING_CLEAR_CLIPBOARD
+            case .websiteIcons: NW_SETTING_WEBSITE_ICONS
+            }
+        return setting.rawValue
     }
 }
 
@@ -780,6 +871,7 @@ extension FieldRole {
             case NW_FIELD_ROLE_SEND_PASSWORD: .sendPassword
             case NW_FIELD_ROLE_SEND_HIDE_EMAIL: .sendHideEmail
             case NW_FIELD_ROLE_SEND_DISABLED: .sendDisabled
+            case NW_FIELD_ROLE_CUSTOM_LINKED: .customLinked
             default: .custom
             }
     }

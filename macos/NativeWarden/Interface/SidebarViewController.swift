@@ -152,12 +152,14 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         var first: [Line] = []
         var kinds: [Line] = []
         var folders: [Line] = []
+        var collections: [Line] = []
         var last: [Line] = []
         for place in places {
             switch place.scope {
             case .all, .favorites: first.append(.place(place))
             case .kind: kinds.append(.place(place))
             case .folder, .noFolder: folders.append(.place(place))
+            case .collection: collections.append(.place(place))
             case .sends, .trash: last.append(.place(place))
             }
         }
@@ -167,6 +169,9 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         }
         if !folders.isEmpty {
             lines += [.heading(String(localized: "Folders"))] + folders
+        }
+        if !collections.isEmpty {
+            lines += [.heading(String(localized: "Collections"))] + collections
         }
         if !last.isEmpty {
             // What is shared, and the trash, stand apart from what is kept.
@@ -205,7 +210,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
     /// The names of the places listed, in order, for the tests to read.
     var placeLabels: [String] {
         lines.compactMap { line in
-            if case .place(let place) = line { place.scope.label } else { nil }
+            if case .place(let place) = line { place.label } else { nil }
         }
     }
 
@@ -213,7 +218,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
     @discardableResult
     func choosePlace(labelled label: String) -> Bool {
         let index = lines.firstIndex { line in
-            if case .place(let place) = line { place.scope.label == label } else { false }
+            if case .place(let place) = line { place.label == label } else { false }
         }
         guard let index, tableView.isEnabled else { return false }
         tableView.selectRowIndexes([index], byExtendingSelection: false)
@@ -397,7 +402,7 @@ private final class PlaceCellView: NSTableCellView {
     }
 
     func show(_ place: Place) {
-        let label = place.scope.label
+        let label = place.label
         icon.image = place.scope.mark.image(label)
         nameLabel.stringValue = label
         // Nothing is said about a place with nothing in it.

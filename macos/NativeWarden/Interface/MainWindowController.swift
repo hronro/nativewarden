@@ -95,7 +95,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
 
         if isUnlocked {
             // The window is called what is being looked at, and says how much of it there is.
-            window.title = snapshot.scope.label
+            window.title = snapshot.scopeLabel
             let count = snapshot.items.count
             window.subtitle =
                 switch (snapshot.scope, count) {

@@ -24,6 +24,21 @@ enum Activity: Equatable, Sendable {
     case saving
     /// A file is being fetched from the server and written to disk.
     case downloading
+    /// The master password is being checked, for an item that asks for it again.
+    case verifying
+}
+
+/// Something about how the app behaves that the user decides. Each is a number: of seconds,
+/// where zero means never, or for a yes or a no, one or zero.
+enum Setting: CaseIterable, Sendable {
+    /// How long the vault stays open without being used.
+    case lockTimeout
+    /// How old the copy of the vault may be before it is fetched again.
+    case syncInterval
+    /// How long a copied secret stays on the clipboard.
+    case clearClipboard
+    /// Whether the icons of websites are fetched and shown.
+    case websiteIcons
 }
 
 /// Which of the vault's items the list shows.
@@ -40,6 +55,8 @@ enum Scope: Hashable, Sendable {
     case noFolder
     /// The account's Sends: what has been shared by a link.
     case sends
+    /// The items in one of an organisation's collections, by the collection's id.
+    case collection(String)
 }
 
 /// One of the places there are to look in, which the sidebar lists.
@@ -48,6 +65,11 @@ struct Place: Equatable, Sendable {
     let scope: Scope
     /// How many items are there, whatever is being searched for.
     let count: Int
+    /// For a collection, its name. The other places are named by the app.
+    let name: String?
+
+    /// What the place is called.
+    var label: String { name ?? scope.label }
 }
 
 /// What the editor is open on.
@@ -219,6 +241,9 @@ enum FieldRole: Equatable, Sendable {
     case sendPassword
     case sendHideEmail
     case sendDisabled
+    /// A field the user defined that stands for one of the item's own, such as its
+    /// username. Its value is the number the core knows that field by.
+    case customLinked
 }
 
 /// One field of the item being looked at.
@@ -263,6 +288,14 @@ struct ItemDetail: Equatable, Sendable {
     /// When the item was made and when it was last changed, if the server said.
     let created: Date?
     let revised: Date?
+    /// The names of the collections the item is in, for one an organisation owns.
+    let collections: [String]
+    /// Whether the item asks for the master password before anything concealed in it is
+    /// shown, copied or edited, and has not been given it yet.
+    let needsPassword: Bool
+    /// When each of the passwords the item had before was replaced, newest first. A
+    /// password's position here is what `Core.pastPassword` takes.
+    let pastPasswords: [Date?]
 }
 
 /// One field of an item that is being edited.
@@ -306,6 +339,11 @@ struct Draft: Equatable {
     let canAddWebsite: Bool
     /// Whether another custom field can be added.
     let canAddField: Bool
+    /// Whether a custom field can be added that stands for one of the item's own, which
+    /// takes an item that has fields to stand for.
+    let canAddLinkedField: Bool
+    /// Whether the item asks for the master password again before its secrets are shown.
+    let asksForPassword: Bool
 }
 
 /// The account that is logged in.
@@ -335,6 +373,8 @@ struct Snapshot: Equatable, Sendable {
     var places: [Place]
     /// Goes up whenever an icon has arrived that `Core.icon` did not have when it was asked.
     var iconsRevision: UInt64
+    /// Goes up whenever a setting has been changed.
+    var settingsRevision: UInt64
     /// Goes up whenever `items` changes.
     var itemsRevision: UInt64
     var items: [ItemRow]

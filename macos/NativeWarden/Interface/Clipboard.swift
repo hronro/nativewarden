@@ -9,7 +9,8 @@ import AppKit
 @MainActor
 final class Clipboard {
     private let pasteboard: NSPasteboard
-    private let clearsAfter: TimeInterval?
+    /// How long a secret stays, asked each time one is copied, since the user can change it.
+    private let clearsAfter: () -> TimeInterval?
 
     /// What the pasteboard's change count was once the last secret had been put on it, for as
     /// long as that secret is waiting to be taken off again.
@@ -20,9 +21,14 @@ final class Clipboard {
     ///   - pasteboard: The tests give it one of their own. Never the general one: that is the
     ///     user's.
     ///   - clearsAfter: How long a secret stays, or `nil` to leave it.
-    init(pasteboard: NSPasteboard = .general, clearsAfter: TimeInterval?) {
+    init(pasteboard: NSPasteboard = .general, clearsAfter: @escaping () -> TimeInterval?) {
         self.pasteboard = pasteboard
         self.clearsAfter = clearsAfter
+    }
+
+    /// A clipboard on which a secret always stays the same length of time.
+    convenience init(pasteboard: NSPasteboard = .general, clearsAfter: TimeInterval?) {
+        self.init(pasteboard: pasteboard, clearsAfter: { clearsAfter })
     }
 
     /// The text that is on the clipboard, if what is on it is text. Read only when the user
@@ -38,7 +44,7 @@ final class Clipboard {
         guard isSecret else { return }
         // The convention by which clipboard managers know not to keep a copy.
         pasteboard.setString("", forType: .concealed)
-        guard let clearsAfter else { return }
+        guard let clearsAfter = clearsAfter() else { return }
         secretChangeCount = pasteboard.changeCount
         timer = Timer.scheduledTimer(withTimeInterval: clearsAfter, repeats: false) {
             [weak self] _ in

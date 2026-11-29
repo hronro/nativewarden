@@ -39,7 +39,7 @@ extension FieldRole {
         case .sshPublicKey: String(localized: "Public Key")
         case .sshFingerprint: String(localized: "Fingerprint")
         case .sshPrivateKey: String(localized: "Private Key")
-        case .custom, .customBoolean: String(localized: "Custom Field")
+        case .custom, .customBoolean, .customLinked: String(localized: "Custom Field")
         case .sendText: String(localized: "Text")
         case .sendFile: String(localized: "File")
         case .sendLink: String(localized: "Link")
@@ -95,7 +95,7 @@ extension FieldRole {
         case .identityAddress1, .identityAddress2, .identityAddress3, .identityCity,
             .identityState, .identityPostalCode, .identityCountry:
             String(localized: "Address")
-        case .custom, .customBoolean: String(localized: "Custom Fields")
+        case .custom, .customBoolean, .customLinked: String(localized: "Custom Fields")
         case .notes: String(localized: "Notes")
         case .sendLink, .sendDeletion, .sendExpiration, .sendAccessCount, .sendMaxAccessCount,
             .sendPassword, .sendHideEmail, .sendDisabled:
@@ -134,6 +134,10 @@ extension FieldRole {
     func choiceLabel(_ choice: String) -> String {
         if self == .sendDeletion || self == .sendExpiration {
             return Self.lifetimeLabel(choice)
+        }
+        if self == .customLinked {
+            // One of the item's own fields, by the number the core knows it by.
+            return Core.linkedRole(choice)?.label ?? String(localized: "Field \(choice)")
         }
         guard self == .cardExpiryMonth, let month = Int(choice), (1...12).contains(month) else {
             return choice
@@ -256,6 +260,8 @@ extension Scope {
         case .folder(let name): name
         case .noFolder: String(localized: "No Folder")
         case .sends: String(localized: "Sends")
+        // A collection's name is the organisation's, and comes with its place.
+        case .collection: String(localized: "Collection")
         }
     }
 
@@ -266,7 +272,7 @@ extension Scope {
         case .favorites: String(localized: "No Favorites")
         case .trash: String(localized: "The Trash Is Empty")
         case .kind(let kind): String(localized: "No \(kind.pluralLabel)")
-        case .folder, .noFolder: String(localized: "No Items Here")
+        case .folder, .noFolder, .collection: String(localized: "No Items Here")
         case .sends: String(localized: "Nothing Shared")
         }
     }
@@ -284,6 +290,7 @@ extension Scope {
         case .kind(.sshKey): .sshKeys
         case .kind(.other), .kind(.textSend), .kind(.fileSend), .kind(.otherSend): .otherItem
         case .sends: .sends
+        case .collection: .collection
         case .folder: .folder
         case .noFolder: .noFolder
         }
@@ -300,11 +307,75 @@ extension Activity {
         case .syncing: String(localized: "Syncing…")
         case .saving: String(localized: "Saving…")
         case .downloading: String(localized: "Downloading…")
+        case .verifying: String(localized: "Checking…")
         }
     }
 }
 
+extension Snapshot {
+    /// What the place being looked at is called: for a collection the name the
+    /// organisation gave it, and for anything else the app's own word.
+    var scopeLabel: String {
+        places.first { $0.scope == scope }?.label ?? scope.label
+    }
+}
+
+extension Setting {
+    /// What the setting is called, where it is chosen.
+    var label: String {
+        switch self {
+        case .lockTimeout: String(localized: "Lock the vault after")
+        case .syncInterval: String(localized: "Fetch the vault again every")
+        case .clearClipboard: String(localized: "Clear a copied secret after")
+        case .websiteIcons: String(localized: "Show the icons of websites")
+        }
+    }
+
+    /// What one of its values is called: a length of time in words, and for never, what
+    /// never means for this setting.
+    func valueLabel(_ value: UInt64) -> String {
+        guard value > 0 else {
+            return switch self {
+            case .lockTimeout: String(localized: "Never")
+            case .syncInterval: String(localized: "Only When Asked")
+            case .clearClipboard: String(localized: "Never")
+            case .websiteIcons: String(localized: "No")
+            }
+        }
+        if self == .websiteIcons {
+            return String(localized: "Yes")
+        }
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        // In the largest unit it is a whole number of, so that a minute and a half is ninety
+        // seconds and not two minutes.
+        formatter.allowedUnits =
+            value.isMultiple(of: 86_400)
+            ? [.day] : value.isMultiple(of: 3_600) ? [.hour] : value.isMultiple(of: 60) ? [.minute] : [.second]
+        return formatter.string(from: TimeInterval(value)) ?? "\(value)"
+    }
+}
+
 extension NSAlert {
+    /// Asks for the master password, for an item that wants it given again before its
+    /// secrets are shown. The field it is typed into is the alert's accessory view.
+    static func masterPasswordPrompt(itemName: String, wasWrong: Bool) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Enter your master password for “\(itemName)”")
+        alert.informativeText =
+            wasWrong
+            ? String(localized: "That is not the master password. Try again.")
+            : String(localized: "This item asks for it again before its secrets are shown.")
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = String(localized: "Master Password")
+        field.named("item.password")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: String(localized: "Continue"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        return alert
+    }
+
     /// The question asked before an item is deleted for good.
     static func deleteConfirmation(itemName: String) -> NSAlert {
         let alert = NSAlert()

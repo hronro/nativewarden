@@ -503,6 +503,61 @@ final class VaultTests: XCTestCase {
         settle()
         stage.render(as: "item-matching")
 
+        // MARK: earlier passwords, and an item that asks for the master password again
+
+        stage.click("detail.edit")
+        stage.type("hunter3", into: "editor.field.1")
+        stage.click("editor.askAgain")
+        stage.click("editor.save")
+        done("the password changed")
+        XCTAssertEqual(core.snapshot.detail?.pastPasswords.count, 1)
+        XCTAssertEqual(core.snapshot.detail?.needsPassword, true)
+        XCTAssertTrue(stage.text("history.0.caption")?.hasPrefix("Until ") ?? false)
+        XCTAssertEqual(stage.text("history.0.value"), dots)
+        // No code is made for it, and the menu still offers to copy what it has.
+        XCTAssertEqual(stage.text("field.2.value"), "••• •••")
+
+        // Asked to show the password, the app asks for the master password first, says so
+        // when it is wrong, and goes on with what was asked once it is right.
+        let view = try XCTUnwrap(stage.controller.root.vault?.detail)
+        var asked: [Bool] = []
+        var answers = ["not the password", password]
+        view.askForPassword = { name, wasWrong, _, reply in
+            XCTAssertEqual(name, "GitHub")
+            asked.append(wasWrong)
+            reply(answers.isEmpty ? nil : answers.removeFirst())
+        }
+        stage.click("field.1.reveal")
+        wait(for: core, toShow: "the password accepted", timeout: 60) { snapshot in
+            snapshot.activity == .idle && snapshot.detail?.needsPassword == false
+        }
+        settle()
+        XCTAssertEqual(asked, [false, true])
+        XCTAssertEqual(stage.text("field.1.value"), "hunter3", "what was asked for is done")
+        XCTAssertNotEqual(stage.text("field.2.value"), "••• •••")
+        stage.click("history.0.reveal")
+        XCTAssertEqual(stage.text("history.0.value"), "correct horse battery staple")
+        stage.click("history.0.copy")
+        XCTAssertEqual(stage.pasteboard.string(forType: .string), "correct horse battery staple")
+        XCTAssertNotNil(stage.pasteboard.string(forType: .concealed))
+        stage.render(as: "item-history")
+
+        // Looked away from and back at, it asks again, and declining leaves it closed.
+        stage.selectItem(named: "Visa")
+        stage.selectItem(named: "GitHub")
+        XCTAssertEqual(core.snapshot.detail?.needsPassword, true)
+        asked = []
+        stage.click("detail.edit")
+        XCTAssertEqual(asked, [false])
+        XCTAssertNil(core.snapshot.editing, "declined, so nothing is edited")
+        stage.click("field.1.copy")
+        XCTAssertEqual(asked, [false, false])
+        XCTAssertNotEqual(stage.pasteboard.string(forType: .string), "hunter3")
+        // What is not a secret is copied without asking.
+        stage.click("field.0.copy")
+        XCTAssertEqual(stage.pasteboard.string(forType: .string), "octocat")
+        XCTAssertEqual(asked, [false, false])
+
         // MARK: a Send
 
         stage.delegate.newTextSend(nil)

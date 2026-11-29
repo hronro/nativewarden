@@ -12,6 +12,10 @@ enum MainMenu {
             withTitle: String(localized: "About \(name)"),
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
+        app.addItem(
+            withTitle: String(localized: "Settings…"),
+            action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
+        app.addItem(.separator())
         let services = NSMenuItem(
             title: String(localized: "Services"), action: nil, keyEquivalent: "")
         services.submenu = NSMenu()

@@ -6,6 +6,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     private var core: Core?
     private var clipboard: Clipboard?
     private(set) var mainWindow: MainWindowController?
+    /// The settings window, once it has been asked for.
+    private(set) var settingsWindow: SettingsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The app has one window, and nothing to put in a tab. Said before the menu bar is
@@ -34,7 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
 
     /// Makes the window for `core`, without showing it.
     func start(with core: Core, pasteboard: NSPasteboard = .general) {
-        let clipboard = Clipboard(pasteboard: pasteboard, clearsAfter: core.clearsClipboardAfter)
+        // How long a secret stays is the user's setting, which can change while the app runs.
+        let clipboard = Clipboard(
+            pasteboard: pasteboard, clearsAfter: { [weak core] in core?.clearsClipboardAfter })
         self.core = core
         self.clipboard = clipboard
         mainWindow = MainWindowController(core: core, clipboard: clipboard)
@@ -66,6 +70,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
 
     @objc func showMainWindow(_ sender: Any?) {
         mainWindow?.showWindow(nil)
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        guard let core else { return }
+        let settings = settingsWindow ?? SettingsWindowController(core: core)
+        settingsWindow = settings
+        settings.showWindow(nil)
     }
 
     @objc func syncVault(_ sender: Any?) {
@@ -187,7 +198,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     }
 
     @objc func editItem(_ sender: Any?) {
-        core?.editSelected()
+        // Through the item on screen, which asks for the master password first if the
+        // item wants it.
+        mainWindow?.root.vault?.detail.edit()
     }
 
     @objc func saveItem(_ sender: Any?) {

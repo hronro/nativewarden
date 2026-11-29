@@ -333,6 +333,117 @@ final class KindsTests: XCTestCase {
         XCTAssertTrue(question.buttons[0].hasDestructiveAction)
     }
 
+    func testACustomFieldCanBeACheckboxOrStandForOneOfTheItemsOwn() throws {
+        try open()
+        stage.selectItem(named: "Keyed Login")
+        stage.click("detail.edit")
+        XCTAssertNotNil(stage.find("editor.addField"))
+        XCTAssertNotNil(stage.find("editor.addCheckbox"))
+        XCTAssertNotNil(stage.find("editor.addLinkedField"), "a login has fields to stand for")
+
+        // A checkbox: a name, and a box that is ticked or not.
+        stage.click("editor.addCheckbox")
+        let box = try XCTUnwrap(core.draft()?.fields.firstIndex { $0.role == .customBoolean })
+        XCTAssertEqual(core.draft()?.fields[box].value, "false")
+        stage.type("Agreed", into: "editor.field.\(box).label")
+        stage.click("editor.field.\(box)")
+        XCTAssertEqual(core.draft()?.fields[box].value, "true")
+        XCTAssertNotNil(stage.find("editor.field.\(box).remove"))
+
+        // A field that stands for one of the login's own: which one is chosen by name, and
+        // until it has been, the item cannot be saved.
+        stage.click("editor.addLinkedField")
+        let link = try XCTUnwrap(core.draft()?.fields.firstIndex { $0.role == .customLinked })
+        stage.type("User", into: "editor.field.\(link).label")
+        XCTAssertFalse(core.snapshot.draftCanSave)
+        let stands = try XCTUnwrap(stage.find("editor.field.\(link)", as: NSPopUpButton.self))
+        XCTAssertEqual(stands.itemTitles.filter { !$0.isEmpty }, ["None", "Username", "Password"])
+        stage.choose("Password", from: "editor.field.\(link)")
+        XCTAssertEqual(core.draft()?.fields[link].value, "101")
+        XCTAssertTrue(core.snapshot.draftCanSave)
+        stage.render(as: "editor-field-kinds")
+
+        // What such fields say where an item is shown.
+        let show = ItemDetailViewController.displayed
+        XCTAssertEqual(show("101", .customLinked), "Same as Password")
+        XCTAssertEqual(show("100", .customLinked), "Same as Username")
+        XCTAssertEqual(show("7", .customLinked), "Same as Another Field")
+
+        // Whether the item asks for the master password again is the item's own to say.
+        XCTAssertEqual(core.draft()?.asksForPassword, false)
+        stage.click("editor.askAgain")
+        XCTAssertEqual(core.draft()?.asksForPassword, true)
+        core.cancelEdit()
+
+        // A note has no field for another to stand for.
+        stage.delegate.newSecureNote(nil)
+        XCTAssertNotNil(stage.find("editor.addCheckbox"))
+        XCTAssertNil(stage.find("editor.addLinkedField"))
+        // Asking for the master password is put to the user in these words.
+        let prompt = NSAlert.masterPasswordPrompt(itemName: "GitHub", wasWrong: false)
+        XCTAssertEqual(prompt.messageText, "Enter your master password for “GitHub”")
+        XCTAssertEqual(prompt.buttons.map(\.title), ["Continue", "Cancel"])
+        XCTAssertTrue(prompt.accessoryView is NSSecureTextField)
+        let again = NSAlert.masterPasswordPrompt(itemName: "GitHub", wasWrong: true)
+        XCTAssertTrue(again.informativeText.contains("not the master password"))
+    }
+
+    func testTheSettingsAreChosenInAWindowAndHoldAtOnce() throws {
+        try open()
+        let settings = SettingsWindowController(core: core)
+        defer { settings.window?.close() }
+        func find<View: NSView>(_ name: String, as type: View.Type) -> View? {
+            func search(_ view: NSView) -> View? {
+                if view.identifier?.rawValue == name, let match = view as? View { return match }
+                return view.subviews.lazy.compactMap(search).first
+            }
+            return settings.window?.contentView.flatMap(search)
+        }
+
+        // Each as it is, with what there is to choose from, in words.
+        let lock = try XCTUnwrap(find("settings.lockTimeout", as: NSPopUpButton.self))
+        XCTAssertEqual(lock.titleOfSelectedItem, "1 hour")
+        XCTAssertEqual(
+            lock.itemTitles,
+            ["1 minute", "5 minutes", "15 minutes", "30 minutes", "1 hour", "4 hours", "Never"])
+        let clipboard = try XCTUnwrap(find("settings.clearClipboard", as: NSPopUpButton.self))
+        XCTAssertEqual(clipboard.titleOfSelectedItem, "90 seconds")
+        let sync = try XCTUnwrap(find("settings.syncInterval", as: NSPopUpButton.self))
+        XCTAssertEqual(sync.itemTitles.last, "Only When Asked")
+        let icons = try XCTUnwrap(find("settings.websiteIcons", as: NSButton.self))
+        XCTAssertEqual(icons.state, .on)
+
+        // A choice holds at once: here, how long a copied secret stays, which the clipboard
+        // asks about each time something is copied.
+        XCTAssertEqual(core.clearsClipboardAfter, 90)
+        clipboard.selectItem(withTitle: "30 seconds")
+        _ = clipboard.sendAction(clipboard.action, to: clipboard.target)
+        XCTAssertEqual(core.setting(.clearClipboard).value, 30)
+        XCTAssertEqual(core.clearsClipboardAfter, 30)
+        clipboard.selectItem(withTitle: "Never")
+        _ = clipboard.sendAction(clipboard.action, to: clipboard.target)
+        XCTAssertNil(core.clearsClipboardAfter)
+
+        lock.selectItem(withTitle: "5 minutes")
+        _ = lock.sendAction(lock.action, to: lock.target)
+        XCTAssertEqual(core.setting(.lockTimeout).value, 300)
+
+        // Without icons, no item names a site to ask about.
+        icons.performClick(nil)
+        XCTAssertEqual(core.setting(.websiteIcons).value, 0)
+        XCTAssertTrue(core.snapshot.items.allSatisfy { $0.icon == nil })
+        // The window follows what the core says, whoever changed it.
+        core.set(.lockTimeout, to: 0)
+        XCTAssertEqual(lock.titleOfSelectedItem, "Never")
+        core.set(.websiteIcons, to: 1)
+        XCTAssertEqual(icons.state, .on)
+
+        XCTAssertEqual(Setting.syncInterval.valueLabel(86_400), "1 day")
+        XCTAssertEqual(Setting.lockTimeout.valueLabel(42), "42 seconds")
+        // The command is there whether or not a vault is open.
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.showSettings(_:))))
+    }
+
     func testFoldersAreNamedAndDeletedAfterAsking() throws {
         let new = NSAlert.folderNamePrompt(renaming: nil)
         XCTAssertEqual(new.messageText, "New Folder")

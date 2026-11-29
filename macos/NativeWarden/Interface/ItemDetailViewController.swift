@@ -21,6 +21,7 @@ final class ItemDetailViewController: NSViewController {
     /// The positions of the concealed fields the user has asked to see.
     private var revealedFields: Set<Int> = []
     private var fieldRows: [FieldRowView] = []
+    private var historyRows: [PastPasswordRowView] = []
     private var headerTile: IconTile?
     /// The buttons that come and go with the item and are available or not with what the
     /// core is doing.
@@ -31,6 +32,23 @@ final class ItemDetailViewController: NSViewController {
     private var codeTimer: Timer?
     private var codeExpiry: Date?
     private var codePeriod = 30
+
+    /// What was asked for of an item that wants the master password first, to be done once
+    /// the password has been given.
+    private var afterPassword: (() -> Void)?
+    private var isAskingForPassword = false
+
+    /// Asks for the master password: the item's name, whether the last answer was wrong,
+    /// the window to ask in, and what to call with the answer. The tests answer for
+    /// themselves.
+    var askForPassword: (String, Bool, NSWindow, @escaping (String?) -> Void) -> Void = {
+        name, wasWrong, window, answer in
+        let alert = NSAlert.masterPasswordPrompt(itemName: name, wasWrong: wasWrong)
+        alert.beginSheetModal(for: window) { response in
+            let typed = (alert.accessoryView as? NSTextField)?.stringValue
+            answer(response == .alertFirstButtonReturn ? typed : nil)
+        }
+    }
 
     /// Asks where a file is to be saved: the name to suggest, the window to ask in, and what
     /// to call with the answer. The tests answer for themselves.
@@ -139,6 +157,8 @@ final class ItemDetailViewController: NSViewController {
             }
         }
 
+        continueAfterPassword(snapshot)
+
         // One thing at a time, and nothing that would add to a vault that is only read.
         let isFree = snapshot.activity == .idle && snapshot.editing == nil
         for button in changeButtons {
@@ -156,6 +176,7 @@ final class ItemDetailViewController: NSViewController {
             view.removeFromSuperview()
         }
         fieldRows = []
+        historyRows = []
         changeButtons = []
         otherButtons = []
         headerTile = nil
@@ -189,6 +210,18 @@ final class ItemDetailViewController: NSViewController {
         }
         if let last = group?.card {
             content.setCustomSpacing(18, after: last)
+        }
+
+        if !detail.pastPasswords.isEmpty {
+            add(NSTextField.heading(String(localized: "Earlier Passwords")), indented: true)
+            let card = CardView()
+            for (index, replaced) in detail.pastPasswords.enumerated() {
+                let row = PastPasswordRowView(replaced: replaced, index: index, owner: self)
+                historyRows.append(row)
+                card.add(row)
+            }
+            add(card)
+            content.setCustomSpacing(18, after: card)
         }
 
         if !detail.attachments.isEmpty {
@@ -244,6 +277,7 @@ final class ItemDetailViewController: NSViewController {
         var places: [String] = []
         if let folder = detail.folder { places.append(folder) }
         if let organization = detail.organization { places.append(organization) }
+        places += detail.collections
         if detail.isTrashed { places.append(String(localized: "In Trash")) }
         let place = NSTextField(
             labelWithString: ([detail.kind.label] + places).joined(separator: " · "))
@@ -344,8 +378,73 @@ final class ItemDetailViewController: NSViewController {
 
     // MARK: The item as a whole
 
-    @objc private func edit() {
-        core.editSelected()
+    /// Opens the editor on the item, which shows every secret it has.
+    @objc func edit() {
+        withPassword { [core] in core.editSelected() }
+    }
+
+    // MARK: An item that asks for the master password again
+
+    /// Does something that shows a secret of the item. If the item asks for the master
+    /// password first and has not been given it, the user is asked, and it is done once
+    /// the core has found the password right.
+    fileprivate func withPassword(_ action: @escaping () -> Void) {
+        guard core.snapshot.detail?.needsPassword == true else { return action() }
+        afterPassword = action
+        promptForPassword(wasWrong: false)
+    }
+
+    private func promptForPassword(wasWrong: Bool) {
+        guard !isAskingForPassword, let window = view.window, let detail = core.snapshot.detail
+        else { return }
+        isAskingForPassword = true
+        askForPassword(detail.name, wasWrong, window) { [weak self] password in
+            guard let self else { return }
+            self.isAskingForPassword = false
+            if let password {
+                self.core.confirmPassword(password)
+            } else {
+                self.afterPassword = nil
+            }
+        }
+    }
+
+    /// Goes on with what was asked for once the password has been found right, and asks
+    /// again when it was wrong.
+    private func continueAfterPassword(_ snapshot: Snapshot) {
+        guard let action = afterPassword, !isAskingForPassword, snapshot.activity == .idle
+        else { return }
+        guard let detail = snapshot.detail else {
+            afterPassword = nil
+            return
+        }
+        if !detail.needsPassword {
+            afterPassword = nil
+            action()
+        } else if snapshot.problem?.kind == .wrongPassword {
+            promptForPassword(wasWrong: true)
+        }
+    }
+
+    /// Shows one of the passwords the item had before, in the row for it. Once the master
+    /// password has been given the item is drawn again, so the row is found by its place.
+    fileprivate func revealPastPassword(at index: Int) {
+        withPassword { [weak self] in
+            guard let self, let itemID = self.shownItemID,
+                self.historyRows.indices.contains(index),
+                let password = self.core.pastPassword(itemID: itemID, index: index)
+            else { return }
+            self.historyRows[index].show(password)
+        }
+    }
+
+    fileprivate func copyPastPassword(at index: Int) {
+        withPassword { [weak self] in
+            guard let self, let itemID = self.shownItemID,
+                let password = self.core.pastPassword(itemID: itemID, index: index)
+            else { return }
+            self.clipboard.copy(password, isSecret: true)
+        }
     }
 
     /// Marks the item as a favourite, or no longer one.
@@ -426,6 +525,11 @@ final class ItemDetailViewController: NSViewController {
         case .cardExpiryMonth: role.choiceLabel(value)
         case .customBoolean:
             value == "true" ? String(localized: "Yes") : String(localized: "No")
+        case .customLinked:
+            // It stands for one of the item's own fields, and says which.
+            String(
+                localized:
+                    "Same as \(Core.linkedRole(value)?.label ?? String(localized: "Another Field"))")
         case .sendDeletion, .sendExpiration: FieldRole.momentLabel(value)
         case .sendAccessCount:
             value == "1" ? String(localized: "Once") : String(localized: "\(value) Times")
@@ -442,13 +546,29 @@ final class ItemDetailViewController: NSViewController {
     fileprivate func toggleReveal(of row: FieldRowView) {
         if revealedFields.contains(row.index) {
             revealedFields.remove(row.index)
-        } else {
-            revealedFields.insert(row.index)
+            return showValue(of: row)
         }
-        showValue(of: row)
+        // Once the password has been given the item is drawn again, so the field is
+        // found by where it is, not by the row that was clicked.
+        let index = row.index
+        withPassword { [weak self] in
+            guard let self, self.fieldRows.indices.contains(index) else { return }
+            self.revealedFields.insert(index)
+            self.showValue(of: self.fieldRows[index])
+        }
     }
 
     fileprivate func copyValue(of row: FieldRowView) {
+        // What is concealed, and a code, are not handed out before the password has been.
+        if core.snapshot.detail?.needsPassword == true,
+            row.field.isConcealed || row.field.role == .totp
+        {
+            let index = row.index
+            return withPassword { [weak self] in
+                guard let self, self.fieldRows.indices.contains(index) else { return }
+                self.copyValue(of: self.fieldRows[index])
+            }
+        }
         guard let itemID = shownItemID, row.field.role.isCopyable else { return }
         let value: String?
         if row.field.role == .totp {
@@ -500,7 +620,9 @@ final class ItemDetailViewController: NSViewController {
     /// doing it every half minute does not keep an unattended vault open.
     private func showCode(in row: FieldRowView) {
         guard let itemID = shownItemID, let code = core.authenticatorCode(itemID: itemID) else {
-            row.show(value: "", isRevealed: true)
+            // No code is made for an item that still wants the master password.
+            let isWithheld = core.snapshot.detail?.needsPassword == true
+            row.show(value: isWithheld ? "••• •••" : "", isRevealed: !isWithheld)
             codeExpiry = nil
             return
         }
@@ -810,6 +932,97 @@ final class FieldRowView: NSView {
 
     @objc private func openAddress() {
         owner?.openAddress(of: self)
+    }
+}
+
+/// One of the passwords an item had before: when it was replaced, and the password, which is
+/// shown and copied like any other.
+private final class PastPasswordRowView: NSView {
+    private let index: Int
+    private weak var owner: ItemDetailViewController?
+    private let valueLabel = NSTextField(labelWithString: String(repeating: "•", count: 10))
+    private let revealButton: NSButton
+    private var isRevealed = false
+
+    init(replaced: Date?, index: Int, owner: ItemDetailViewController) {
+        self.index = index
+        self.owner = owner
+        revealButton = NSButton()
+        super.init(frame: .zero)
+
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting = true
+        let when =
+            replaced.map { String(localized: "Until \(formatter.string(from: $0))") }
+            ?? String(localized: "Earlier")
+        let caption = NSTextField(labelWithString: when)
+        caption.font = .systemFont(ofSize: 11)
+        caption.textColor = .secondaryLabelColor
+        caption.named("history.\(index).caption")
+        valueLabel.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        valueLabel.textColor = .secondaryLabelColor
+        valueLabel.lineBreakMode = .byTruncatingMiddle
+        valueLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        valueLabel.named("history.\(index).value")
+
+        let show = String(localized: "Show")
+        revealButton.image = Symbol.show.image(show)
+        revealButton.isBordered = false
+        revealButton.toolTip = show
+        revealButton.setAccessibilityLabel(show)
+        revealButton.target = self
+        revealButton.action = #selector(toggleReveal)
+        revealButton.named("history.\(index).reveal")
+        let copy = NSButton.symbol(
+            .copy, described: String(localized: "Copy"), target: self, action: #selector(copyValue))
+        copy.named("history.\(index).copy")
+        for button in [revealButton, copy] {
+            button.contentTintColor = .tertiaryLabelColor
+            button.setContentHuggingPriority(.required, for: .horizontal)
+        }
+
+        let text = NSStackView(views: [caption, valueLabel])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        let line = row([text, spacer(), revealButton, copy], spacing: 8)
+        line.alignment = .centerY
+        addSubview(line)
+        line.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.rowInset),
+            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.rowInset),
+            line.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+            line.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("This view is made in code.")
+    }
+
+    @objc private func toggleReveal() {
+        if isRevealed {
+            isRevealed = false
+            valueLabel.stringValue = String(repeating: "•", count: 10)
+            valueLabel.textColor = .secondaryLabelColor
+            return
+        }
+        owner?.revealPastPassword(at: index)
+    }
+
+    /// Shows the password this row is for.
+    func show(_ password: String) {
+        isRevealed = true
+        valueLabel.attributedStringValue = FieldRowView.colored(
+            password, font: .monospacedSystemFont(ofSize: 13, weight: .regular))
+    }
+
+    @objc private func copyValue() {
+        owner?.copyPastPassword(at: index)
     }
 }
 
