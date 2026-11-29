@@ -5,10 +5,10 @@ An unofficial client for [Bitwarden](https://bitwarden.com) and
 toolkit. It is not affiliated with or endorsed by Bitwarden.
 
 What exists today is the core, the command line `nw`, [the C library](#the-c-library) the apps
-are built on, and a first slice of [the macOS app](#the-macos-app). `nw` runs on macOS, Linux
-and Windows and can log in, sync, read a vault and make changes to it. The macOS app can log
-in, unlock, search and show items, make a login, edit an item and take one through the trash.
-The Windows and Linux apps have not been started. See [what is missing](#what-is-missing).
+are built on, and [the macOS app](#the-macos-app). `nw` runs on macOS, Linux and Windows and
+can log in, sync, read a vault, make changes to it and share by Send. The macOS app shows a
+vault by kind and by folder, makes and edits items of every kind, and shares by Send. The
+Windows and Linux apps have not been started. See [what is missing](#what-is-missing).
 
 ## The command line
 
@@ -149,11 +149,23 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
 - `account.json` holds the session tokens and your keys, still wrapped with the master key.
 - `vault.json` is the last copy of the vault, still encrypted exactly as the server sent it.
 - `settings.json` is optional. `lock_timeout_secs` (default 3600, 0 for never),
-  `sync_interval_secs` (default 3600, 0 for only on `nw sync`) and `clear_clipboard_secs`
-  (default 90, 0 for never; how long a secret copied in an app stays on the clipboard) are the
-  settings so far.
+  `sync_interval_secs` (default 3600, 0 for only on `nw sync`), `clear_clipboard_secs`
+  (default 90, 0 for never; how long a secret copied in an app stays on the clipboard) and
+  `website_icons` (default true; see below) are the settings so far.
+- `icons/` is where an app keeps the icons of websites, so that each is fetched once a month
+  and not once a launch. It is encrypted with a key derived from your user key, and each file
+  in it is named by a keyed hash of its site, so without the master password it says no more
+  than how many icons there are. Logging out removes it.
 
 Nothing on disk can be decrypted without the master password, which is never stored.
+
+An app shows the icon of the website a login is for. The icons come from the server's icon
+service, as they do in Bitwarden's own apps: for bitwarden.com that is `icons.bitwarden.net`,
+and for a server of your own it is that server. Asking tells that service which sites your
+vault has logins for, by host name and nothing else. `"website_icons": false` switches it
+off, and then nothing is asked. Nothing is ever asked about an address that is plainly not on
+the public internet: an IP address, a name without a dot, a name under `.local` and the like.
+The command line never fetches icons.
 
 ## The macOS app
 
@@ -162,26 +174,38 @@ building the app builds the core: the first build takes a minute or two for that
 later ones only as long as what changed. It is built and tested with Xcode 26 and 27. It is
 built for macOS 12 and later, but has only ever been run on macOS 26 and 27.
 
-What it does so far:
+What it does:
 
 - **Logging in**, to Bitwarden's service or a server of your own, with a two-step code from an
   authenticator app, by email or from a YubiKey when the account asks for one, and with the
   code a server emails to verify a new device.
 - **Unlocking and locking**, and logging out.
-- **The items**, searched as you type by name, username and address: all of them, the
-  favourites, or what is in the trash.
-- **One item**, with every field it has. Passwords and other secrets show as dots until you
-  ask to see one, and can be copied without being shown. A copied secret is marked so that
-  clipboard managers leave it alone, and is taken off the clipboard again after a minute and a
-  half if it is still there. Verification codes are shown live with the time each has left.
-- **Making a login and editing an item**: its name, username, password, authenticator key,
-  addresses, custom fields, notes, folder, and whether it is a favourite. A password can be
-  generated. Nothing is sent until you save, and closing an editor with changes in it asks
-  first.
+- **A sidebar of places to look in**: everything, the favourites, each kind of item, each
+  folder and what is in none, the Sends, and the trash, each with how many items it has.
+  Folders are made, renamed and deleted there. The list beside it is searched as you type, by
+  name, username and address.
+- **One item**, with its fields in groups. Passwords and other secrets show as dots until you
+  ask to see one; a password that is shown has its digits and its punctuation in colours of
+  their own. A click on a field copies it. A copied secret is marked so that clipboard
+  managers leave it alone, and is taken off the clipboard again after a minute and a half if
+  it is still there. Verification codes are shown live with the time each has left. Attached
+  files are listed and can be saved.
+- **Making and editing items of every kind**: logins, cards, identities, secure notes and SSH
+  keys, with custom fields, notes, a folder, and whether it is a favourite. A password can be
+  generated. Each address of a login says how it is matched. An SSH key item starts with a new
+  Ed25519 key, which can be made again or replaced with one you already have, from the
+  clipboard: Ed25519 or RSA, in OpenSSH's own format, without a passphrase. Nothing is sent
+  until you save, and closing an editor with changes in it asks first.
 - **The trash**: an item is moved there, taken back out, or deleted for good from there, which
   asks first.
+- **Sends**: some text or a file, shared by a link. The link is copied with one click, and is
+  a secret until then. A Send can be given a password, a limit on how often it is opened, and
+  a time after which it stops working; it is deleted after a time you choose, a week unless
+  you say otherwise. See [Sends](#sends) for what is and is not supported.
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
   either unlocks both, and locking in either locks both.
+
+What it does not do yet is under [what is missing](#what-is-missing).
 
 The app is AppKit, written in Swift, with its interface made in code. It holds no logic: it
 draws what the core's snapshot says and passes on what the user does. That goes for editing
@@ -292,21 +316,33 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   part to redraw.
 - **Snapshots hold no secrets.** A password in a snapshot has no value. `nw_app_reveal` returns
   one when the user asks to see or copy it, and `nw_app_totp` the current authenticator code.
-- **An item is edited in the core.** `nw_app_edit_selected` or `nw_app_new_login` opens an
+- **An item is edited in the core.** `nw_app_edit_selected` or `nw_app_new_item` opens an
   editor, and the snapshot says that one is open, whether what is in it has changed, and
   whether it can be saved. What is in it is the draft, which holds the item's secrets and so
   is not in the snapshot: `nw_app_draft` returns a copy to build controls from. A shell passes
   on what is typed with `nw_app_draft_set_value` and the like, asks for rows to be added and
   removed, and calls `nw_app_save`. It builds its controls again only when the snapshot's
-  draft revision has gone up, which typing does not cause.
+  draft revision has gone up, which typing does not cause. The draft says what a control is
+  to be: a field has a role, may be concealed, may be one of a few choices, and may follow
+  from another field and only be shown.
+- **The places to look in are the core's.** A snapshot lists them, for a sidebar: everything,
+  the favourites, each kind of item, each folder, the Sends, the trash, each with a count.
+  A shell gives them names and pictures and says which was chosen.
+- **A Send is listed, shown and edited through the same functions as an item.** It says what
+  it is by its kind, and its fields have roles of their own. Its link is a concealed field:
+  `nw_app_reveal` makes it.
+- **Icons are handed over as files.** `nw_app_icon` returns the bytes of an image for a host
+  a snapshot named, or null if there is none yet, and never waits: when one arrives, a
+  revision number in the snapshot goes up and the shell asks again.
 - **After `nw_app_free` returns, the shell is not called again**, so it can let go of what
   `context` points to.
 - **Nothing crashes on bad input.** A null pointer, an index past the end or text that is not
   UTF-8 gets a null or zero answer.
 
-The library covers what the macOS app does so far: logging in, with two-step and new-device
-codes, unlocking, a searchable item list with its scopes, an item's detail, making a login,
-editing an item, the trash, and hosting the agent.
+The library covers everything the macOS app does, and nothing in it is particular to the Mac:
+logging in, with two-step and new-device codes, unlocking, the places and the searchable list,
+an item's detail and its attached files, making and editing items of every kind, folders, the
+trash, Sends, icons, and hosting the agent.
 
 A program that links the static library must also link a few system libraries, which differ by
 platform and are listed by:
@@ -470,8 +506,14 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 - **An account whose key is still in the oldest format**, the one without authentication,
   cannot be opened, and logging in to one says so. Bitwarden's own apps ask to have such a
   key updated in the web vault.
-- **Creating anything but a login**, and creating items in an organisation. Any item can be
-  edited or removed. Folders cannot be created yet.
+- **`nw add` makes logins only**, and `nw` has no command for folders. The app makes every
+  kind of item and manages folders. Neither creates items in an organisation, or moves one
+  there.
+- **In the app**: custom fields that are checkboxes or links to another field are shown and
+  cannot be edited; an item's password history is kept and not shown; an item that asks for
+  the master password again before it is shown is shown without asking; collections are not
+  listed; and the settings are a file, not a window. Filling logins into a browser is not
+  there at all, so how an address is matched is kept for the clients that do.
 - **Uploading attachments.** They can be listed and downloaded.
 - **Accounts without a master password**: single sign-on with trusted devices, and key connector.
 - **Two-step login by passkey, security key or Duo.** Authenticator apps and email codes work
