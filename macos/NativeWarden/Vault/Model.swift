@@ -55,6 +55,30 @@ enum Setting: CaseIterable, Sendable {
     /// Whether a generated password leaves out the characters that are taken for one
     /// another: l, I, O, 1 and 0.
     case generatorAvoidAmbiguous
+    /// Whether the app keeps an icon in the menu bar, from which the vault is looked into
+    /// quickly.
+    case statusIcon
+    /// Which key brings up the quick look into the vault from anywhere: zero for none, and
+    /// from one up, one of `QuickAccessKey.offered`.
+    case quickAccessKey
+}
+
+/// One answer to a quick search of the vault.
+struct QuickRow: Equatable, Sendable {
+    let id: String
+    let name: String
+    /// A second line: the username, for a login that has one.
+    let subtitle: String
+    let kind: ItemKind
+    /// The host whose icon stands for the item. See `ItemRow.icon`.
+    let icon: String?
+    /// What it has to hand over.
+    let hasUsername: Bool
+    let hasPassword: Bool
+    let hasCode: Bool
+    /// Whether it asks for the master password first. Then nothing is handed over from the
+    /// quick look: it is opened in the main window, which asks.
+    let needsPassword: Bool
 }
 
 /// What a signature the SSH agent was asked for is wanted for, as far as the request says.

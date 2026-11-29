@@ -217,6 +217,46 @@ final class Core {
         refresh()
     }
 
+    // MARK: A quick look into the vault
+
+    /// The items that best answer what was typed, from the whole vault, whatever the main
+    /// window is showing. None while the vault is locked.
+    func quickSearch(_ text: String, limit: Int = 8) -> [QuickRow] {
+        guard let list = nw_app_quick_search(handle.app, text, limit) else { return [] }
+        defer { nw_quick_list_free(list) }
+        return (0..<nw_quick_list_count(list)).map { index in
+            QuickRow(
+                id: string(nw_quick_list_id(list, index)) ?? "",
+                name: string(nw_quick_list_name(list, index)) ?? "",
+                subtitle: string(nw_quick_list_subtitle(list, index)) ?? "",
+                kind: ItemKind(nw_quick_list_kind(list, index)),
+                icon: string(nw_quick_list_icon(list, index)),
+                hasUsername: nw_quick_list_has(list, index, NW_FIELD_ROLE_USERNAME.rawValue),
+                hasPassword: nw_quick_list_has(list, index, NW_FIELD_ROLE_PASSWORD.rawValue),
+                hasCode: nw_quick_list_has(list, index, NW_FIELD_ROLE_TOTP.rawValue),
+                needsPassword: nw_quick_list_needs_password(list, index))
+        }
+    }
+
+    /// What a quick look hands over.
+    enum QuickValue {
+        case username, password, code
+    }
+
+    /// One thing out of an item, to copy. `nil` if the item has no such thing, asks for the
+    /// master password first, or the vault is locked.
+    func quickValue(_ value: QuickValue, ofItem itemID: String) -> String? {
+        let role =
+            switch value {
+            case .username: NW_FIELD_ROLE_USERNAME
+            case .password: NW_FIELD_ROLE_PASSWORD
+            case .code: NW_FIELD_ROLE_TOTP
+            }
+        guard let text = nw_app_quick_value(handle.app, itemID, role.rawValue) else { return nil }
+        defer { nw_string_free(text) }
+        return String(cString: text)
+    }
+
     // MARK: The password generator
 
     /// A password made as the settings say one is made, to show and to copy. Another each
@@ -824,6 +864,8 @@ extension Setting {
             case .generatorDigits: NW_SETTING_GENERATOR_DIGITS
             case .generatorSymbols: NW_SETTING_GENERATOR_SYMBOLS
             case .generatorAvoidAmbiguous: NW_SETTING_GENERATOR_AVOID_AMBIGUOUS
+            case .statusIcon: NW_SETTING_STATUS_ICON
+            case .quickAccessKey: NW_SETTING_QUICK_ACCESS_KEY
             }
         return setting.rawValue
     }

@@ -5,12 +5,45 @@ import AppKit
 /// Which settings there are, what each is set to and what there is to choose from are the
 /// core's to say. This window puts a control on each, and tells the core what was chosen,
 /// which takes effect at once and is written down for the next time.
-final class SettingsWindowController: NSWindowController {
+///
+/// The settings are on three pages, chosen from the window's toolbar as the system's own
+/// settings windows have it: what the app does in general, what guards the vault, and the
+/// SSH agent.
+final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
+    /// A page of settings.
+    enum Pane: String, CaseIterable {
+        case general, security, ssh
+
+        var label: String {
+            switch self {
+            case .general: String(localized: "General")
+            case .security: String(localized: "Security")
+            case .ssh: String(localized: "SSH Agent")
+            }
+        }
+
+        fileprivate var symbol: Symbol {
+            switch self {
+            case .general: .settings
+            case .security: .lock
+            case .ssh: .sshKeys
+            }
+        }
+
+        fileprivate var identifier: NSToolbarItem.Identifier {
+            NSToolbarItem.Identifier("settings.pane.\(rawValue)")
+        }
+    }
+
     private let core: Core
     private let deviceUnlocker: any DeviceUnlocker
     private let clipboard: Clipboard
+    private let loginItem: any LoginItem
     private var popUps: [Setting: NSPopUpButton] = [:]
     private let iconsBox = NSButton()
+    private let statusBox = NSButton()
+    private let loginBox = NSButton()
+    private let loginNote = NSTextField.paragraph()
     private let sshBox = NSButton()
     private let sshAddress = NSTextField(labelWithString: "")
     /// A box for each way the device has of knowing its owner is there, and under each
@@ -21,11 +54,18 @@ final class SettingsWindowController: NSWindowController {
     private var shownDevice: DeviceState?
     private let problemView = ProblemView(named: "settings.problem")
     private var shownRevision: UInt64?
+    private var panes: [Pane: NSView] = [:]
+    /// The page that is showing.
+    private(set) var pane = Pane.general
 
-    init(core: Core, deviceUnlocker: any DeviceUnlocker, clipboard: Clipboard) {
+    init(
+        core: Core, deviceUnlocker: any DeviceUnlocker, clipboard: Clipboard,
+        loginItem: any LoginItem
+    ) {
         self.core = core
         self.deviceUnlocker = deviceUnlocker
         self.clipboard = clipboard
+        self.loginItem = loginItem
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -34,8 +74,11 @@ final class SettingsWindowController: NSWindowController {
         window.tabbingMode = .disallowed
         super.init(window: window)
 
-        var rows: [NSView] = []
-        for setting in [Setting.lockTimeout, .clearClipboard, .syncInterval, .sshAgentAsk] {
+        // A control for each setting that is one of a few values.
+        var rows: [Setting: NSView] = [:]
+        for setting in [
+            Setting.lockTimeout, .clearClipboard, .syncInterval, .sshAgentAsk, .quickAccessKey,
+        ] {
             let popUp = NSPopUpButton()
             popUp.target = self
             popUp.action = #selector(valueChosen(_:))
@@ -44,8 +87,71 @@ final class SettingsWindowController: NSWindowController {
             popUp.named("settings.\(setting)")
             popUps[setting] = popUp
             let label = NSTextField(labelWithString: setting.label)
-            rows.append(row([label, spacer(), popUp]))
+            rows[setting] = row([label, spacer(), popUp])
         }
+        func chosen(_ setting: Setting) -> NSView {
+            Self.padded(rows[setting] ?? NSView())
+        }
+        func note(_ text: String) -> NSTextField {
+            let note = NSTextField.paragraph(text)
+            note.font = .systemFont(ofSize: 11)
+            note.textColor = .secondaryLabelColor
+            return note
+        }
+        func box(_ box: NSButton, for setting: Setting, action: Selector) {
+            box.setButtonType(.switch)
+            box.title = setting.label
+            box.target = self
+            box.action = action
+            box.named("settings.\(setting)")
+        }
+
+        // MARK: General
+
+        box(statusBox, for: .statusIcon, action: #selector(statusToggled))
+        let statusNote = note(
+            String(
+                localized:
+                    "A click on it brings up Quick Access, from any app: a few letters find a login, and Return copies its password."
+            ))
+        loginBox.setButtonType(.switch)
+        loginBox.title = String(localized: "Open NativeWarden at login")
+        loginBox.target = self
+        loginBox.action = #selector(loginToggled)
+        loginBox.named("settings.openAtLogin")
+        loginNote.font = .systemFont(ofSize: 11)
+        loginNote.textColor = .secondaryLabelColor
+        loginNote.named("settings.openAtLogin.note")
+        let presence = CardView(rows: [
+            Self.padded(column([statusBox, statusNote], spacing: 6)),
+            chosen(.quickAccessKey),
+            Self.padded(column([loginBox, loginNote], spacing: 6)),
+        ])
+
+        box(iconsBox, for: .websiteIcons, action: #selector(iconsToggled))
+        let icons = CardView(rows: [
+            Self.padded(
+                column(
+                    [
+                        iconsBox,
+                        note(
+                            String(
+                                localized:
+                                    "The icons come from your server's icon service, which is told the host names of the sites you have logins for. Nothing is asked about addresses that are not on the public internet."
+                            )),
+                    ], spacing: 6))
+        ])
+        let syncing = CardView(rows: [chosen(.syncInterval)])
+        let kept = note(
+            String(
+                localized:
+                    "These are kept in settings.json, next to the vault. The nw command line reads them when it starts."
+            ))
+        kept.textColor = .tertiaryLabelColor
+        panes[.general] = column([presence, icons, syncing, kept], spacing: 14)
+
+        // MARK: Security
+
         // Unlocking with the device is not a setting like the others: it is set up for the
         // account whose vault is open, and what it keeps is the core's.
         var proofs: [NSView] = []
@@ -65,50 +171,20 @@ final class SettingsWindowController: NSWindowController {
             proofNotes[proof] = note
             proofs.append(Self.padded(column([box, note], spacing: 6)))
         }
+        panes[.security] = column(
+            [CardView(rows: [chosen(.lockTimeout), chosen(.clearClipboard)] + proofs)], spacing: 14)
 
-        let security = CardView(rows: rows.prefix(2).map(Self.padded) + proofs)
-        let syncing = CardView(rows: [Self.padded(rows[2])])
+        // MARK: The SSH agent: whether it is one, when it asks, and how `ssh` is told
+        // where it is.
 
-        iconsBox.setButtonType(.switch)
-        iconsBox.title = Setting.websiteIcons.label
-        iconsBox.target = self
-        iconsBox.action = #selector(iconsToggled)
-        iconsBox.named("settings.websiteIcons")
-        let explanation = NSTextField.paragraph(
-            String(
-                localized:
-                    "The icons come from your server's icon service, which is told the host names of the sites you have logins for. Nothing is asked about addresses that are not on the public internet."
-            ))
-        explanation.font = .systemFont(ofSize: 11)
-        explanation.textColor = .secondaryLabelColor
-        let icons = CardView(rows: [Self.padded(column([iconsBox, explanation], spacing: 6))])
-
-        let note = NSTextField.paragraph(
-            String(
-                localized:
-                    "These are kept in settings.json, next to the vault. The nw command line reads them when it starts."
-            ))
-        note.font = .systemFont(ofSize: 11)
-        note.textColor = .tertiaryLabelColor
-
-        // The SSH agent: whether it is one, when it asks, and how `ssh` is told where it is.
-        sshBox.setButtonType(.switch)
-        sshBox.title = Setting.sshAgent.label
-        sshBox.target = self
-        sshBox.action = #selector(sshToggled)
-        sshBox.named("settings.sshAgent")
-        let sshExplanation = NSTextField.paragraph(
+        box(sshBox, for: .sshAgent, action: #selector(sshToggled))
+        let sshExplanation = note(
             String(
                 localized:
                     "The keys stay in the vault. ssh is given the list of public keys and, each time it asks and is allowed, a signature. Keys are added and removed as items here, not with ssh-add."
             ))
-        sshExplanation.font = .systemFont(ofSize: 11)
-        sshExplanation.textColor = .secondaryLabelColor
-
-        let sshSetup = NSTextField.paragraph(
+        let sshSetup = note(
             String(localized: "ssh looks for the agent where it is told to. It listens at:"))
-        sshSetup.font = .systemFont(ofSize: 11)
-        sshSetup.textColor = .secondaryLabelColor
         sshAddress.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         sshAddress.textColor = .secondaryLabelColor
         sshAddress.isSelectable = true
@@ -129,15 +205,25 @@ final class SettingsWindowController: NSWindowController {
         copyConfig.toolTip = String(
             localized: "Lines that make ssh use the agent for every server, from every program")
         copyConfig.named("settings.ssh.copyConfig")
-        let ssh = CardView(rows: [
-            Self.padded(column([sshBox, sshExplanation], spacing: 6)),
-            Self.padded(rows[3]),
-            Self.padded(
-                column([sshSetup, sshAddress, row([copyShell, copyConfig, spacer()])], spacing: 6)),
-        ])
+        panes[.ssh] = column(
+            [
+                CardView(rows: [
+                    Self.padded(column([sshBox, sshExplanation], spacing: 6)),
+                    chosen(.sshAgentAsk),
+                    Self.padded(
+                        column(
+                            [sshSetup, sshAddress, row([copyShell, copyConfig, spacer()])],
+                            spacing: 6)),
+                ])
+            ], spacing: 14)
 
-        let form = column([security, icons, ssh, syncing, problemView, note], spacing: 14)
+        // The pages are all there, one under the other, and all but one are hidden, which
+        // takes them out of the layout: the window is as tall as the page that shows.
+        let form = column(Pane.allCases.compactMap { panes[$0] } + [problemView], spacing: 14)
         form.translatesAutoresizingMaskIntoConstraints = false
+        for view in form.arrangedSubviews {
+            view.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
+        }
         let content = NSView()
         content.addSubview(form)
         NSLayoutConstraint.activate([
@@ -148,6 +234,14 @@ final class SettingsWindowController: NSWindowController {
             content.widthAnchor.constraint(equalToConstant: 460),
         ])
         window.contentView = content
+
+        let toolbar = NSToolbar(identifier: "SettingsToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconAndLabel
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .preference
+        show(.general)
         window.center()
 
         NotificationCenter.default.addObserver(
@@ -178,6 +272,57 @@ final class SettingsWindowController: NSWindowController {
         return holder
     }
 
+    // MARK: The pages
+
+    /// Shows one page of settings, and makes the window as tall as it.
+    func show(_ pane: Pane) {
+        self.pane = pane
+        for (other, view) in panes {
+            view.isHidden = other != pane
+        }
+        guard let window, let content = window.contentView else { return }
+        window.toolbar?.selectedItemIdentifier = pane.identifier
+        window.title = pane.label
+        content.layoutSubtreeIfNeeded()
+        // The top of the window stays where it is, and the bottom moves.
+        let top = window.frame.maxY
+        window.setContentSize(content.fittingSize)
+        window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: top))
+    }
+
+    @objc private func paneChosen(_ sender: NSToolbarItem) {
+        if let pane = Pane.allCases.first(where: { $0.identifier == sender.itemIdentifier }) {
+            show(pane)
+        }
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        Pane.allCases.map(\.identifier)
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        Pane.allCases.map(\.identifier)
+    }
+
+    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        Pane.allCases.map(\.identifier)
+    }
+
+    func toolbar(
+        _ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+        willBeInsertedIntoToolbar flag: Bool
+    ) -> NSToolbarItem? {
+        guard let pane = Pane.allCases.first(where: { $0.identifier == itemIdentifier }) else {
+            return nil
+        }
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        item.label = pane.label
+        item.image = pane.symbol.image(pane.label)
+        item.target = self
+        item.action = #selector(paneChosen(_:))
+        return item
+    }
+
     @objc private func coreDidChange() {
         update()
     }
@@ -202,6 +347,9 @@ final class SettingsWindowController: NSWindowController {
             popUp.selectItem(at: choices.firstIndex(of: value) ?? 0)
         }
         iconsBox.state = core.setting(.websiteIcons).value != 0 ? .on : .off
+        let hasStatusIcon = core.setting(.statusIcon).value != 0
+        statusBox.state = hasStatusIcon ? .on : .off
+        refreshLoginItem()
         let isAgent = core.setting(.sshAgent).value != 0
         sshBox.state = isAgent ? .on : .off
         // When it asks is a question only while it is one.
@@ -239,6 +387,7 @@ final class SettingsWindowController: NSWindowController {
 
     @objc private func windowBecameKey() {
         refreshDevice()
+        refreshLoginItem()
     }
 
     /// Draws the boxes for the device again: which proofs unlock the vault, whether each
@@ -327,6 +476,41 @@ final class SettingsWindowController: NSWindowController {
 
     @objc private func iconsToggled() {
         core.set(.websiteIcons, to: iconsBox.state == .on ? 1 : 0)
+    }
+
+    @objc private func statusToggled() {
+        core.set(.statusIcon, to: statusBox.state == .on ? 1 : 0)
+    }
+
+    // MARK: Opening at login
+
+    /// Whether the app is opened at login is the system's to keep, so it is asked of the
+    /// system, here and whenever the window comes to the front: the user can change it in
+    /// the system's own settings as well.
+    func refreshLoginItem() {
+        let unavailability = loginItem.unavailability
+        loginBox.state = loginItem.isEnabled ? .on : .off
+        loginBox.isEnabled = unavailability == nil
+        let quiet =
+            core.setting(.statusIcon).value != 0
+            ? String(localized: "It then starts in the menu bar, without a window.") : ""
+        loginNote.stringValue = unavailability ?? loginItem.note ?? quiet
+        loginNote.isHidden = loginNote.stringValue.isEmpty
+    }
+
+    @objc private func loginToggled() {
+        var failure: String?
+        do {
+            try loginItem.setEnabled(loginBox.state == .on)
+        } catch {
+            failure = error.localizedDescription
+        }
+        // The box says what is so, not what was clicked.
+        refreshLoginItem()
+        if let failure {
+            loginNote.stringValue = failure
+            loginNote.isHidden = false
+        }
     }
 
     @objc private func sshToggled() {

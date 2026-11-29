@@ -62,6 +62,7 @@ enum Symbol: String, CaseIterable {
     case removeRow = "minus.circle.fill"
     case generate = "dice"
     case generatorOptions = "slider.horizontal.3"
+    case settings = "gearshape"
     case paste = "doc.on.clipboard"
     case warning = "exclamationmark.triangle.fill"
 

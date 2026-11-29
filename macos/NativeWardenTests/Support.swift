@@ -472,6 +472,27 @@ final class FakeDeviceUnlocker: DeviceUnlocker {
     }
 }
 
+/// A stand-in for the system's list of what is opened at login. A test must not add to
+/// what the user's Mac opens.
+@MainActor
+final class FakeLoginItem: LoginItem {
+    var unavailability: String?
+    var isEnabled = false
+    var note: String?
+    /// What turning it on or off meets, instead of doing it.
+    var nextFailure: (any Error)?
+    private(set) var changes: [Bool] = []
+
+    func setEnabled(_ enabled: Bool) throws {
+        if let failure = nextFailure {
+            nextFailure = nil
+            throw failure
+        }
+        changes.append(enabled)
+        isEnabled = enabled
+    }
+}
+
 // MARK: Asking the SSH agent, as ssh does
 
 /// A connection to the SSH agent's socket that speaks its protocol, for tests that ask as

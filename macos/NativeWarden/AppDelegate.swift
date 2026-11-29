@@ -10,6 +10,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     private(set) var settingsWindow: SettingsWindowController?
     /// The password generator's window, once it has been asked for.
     private(set) var generatorWindow: GeneratorWindowController?
+    /// The quick look into the vault, which the menu bar's icon and a key bring up.
+    private(set) var quickAccess: QuickAccessController?
+    private let statusItem = StatusItemController()
+    /// The key that brings up the quick look, and which one it is, while one is registered.
+    private var quickAccessKey: (key: QuickAccessKey, registration: HotKey)?
+    /// Whether the app is opened at login, which the system keeps. A test brings its own.
+    var loginItem: any LoginItem = SystemLoginItem()
+    /// What the settings were when the menu bar and the key were last brought in line.
+    private var appliedSettings: UInt64?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The app has one window, and nothing to put in a tab. Said before the menu bar is
@@ -19,13 +28,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         do {
             // The app answers the `nw` command line while it runs, so that both use one
             // unlocked vault: unlocking in either unlocks the other.
-            start(with: try Core(hostsAgent: true))
-            mainWindow?.showWindow(nil)
-            if #available(macOS 14.0, *) {
-                NSApp.activate()
-            } else {
-                NSApp.activate(ignoringOtherApps: true)
+            let core = try Core(hostsAgent: true)
+            start(with: core)
+            applyShellSettings()
+            // Opened by the system at login, with an icon in the menu bar to be found by,
+            // the app starts there and keeps its window to itself until it is asked for.
+            if Self.wasOpenedAtLogin, core.setting(.statusIcon).value != 0 {
+                return
             }
+            showMainWindow(nil)
         } catch {
             let alert = NSAlert()
             alert.alertStyle = .critical
@@ -54,6 +65,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         self.clipboard = clipboard
         mainWindow = MainWindowController(
             core: core, clipboard: clipboard, deviceUnlocker: self.deviceUnlocker)
+        let quickAccess = QuickAccessController(core: core, clipboard: clipboard)
+        quickAccess.openMainWindow = { [weak self] itemID in self?.showItem(itemID) }
+        self.quickAccess = quickAccess
+        statusItem.clicked = { [weak self] in self?.quickAccess?.toggle() }
+        statusItem.menu = { [weak core] in
+            StatusItemController.menu(for: core?.snapshot.screen ?? .loggedOut)
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+    }
+
+    /// Whether the system opened the app because the user logged in, and not the user
+    /// themselves. The system says so in the event it opens the app with.
+    private static var wasOpenedAtLogin: Bool {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        return event?.eventID == kAEOpenApplication
+            && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
+                == keyAELaunchedAsLogInItem
+    }
+
+    @objc private func coreDidChange() {
+        // A test's app has no place in the user's menu bar, and takes none of their keys.
+        if !isHostingTests {
+            applyShellSettings()
+        }
+    }
+
+    /// Brings the menu bar and the key in line with the settings: the icon is there or not,
+    /// and the key that is chosen, and no other, brings up the quick look.
+    private func applyShellSettings() {
+        guard let core, appliedSettings != core.snapshot.settingsRevision else { return }
+        appliedSettings = core.snapshot.settingsRevision
+        statusItem.setVisible(core.setting(.statusIcon).value != 0)
+        let wanted = QuickAccessKey(setting: core.setting(.quickAccessKey).value)
+        if wanted != quickAccessKey?.key {
+            // The old one is let go before the new one is asked for.
+            quickAccessKey?.registration.release()
+            quickAccessKey = nil
+            if let wanted,
+                let registration = HotKey(wanted, pressed: { [weak self] in
+                    self?.quickAccess?.toggle()
+                })
+            {
+                quickAccessKey = (wanted, registration)
+            }
+        }
+    }
+
+    /// Shows the main window, in front, with an item selected in it if one is named:
+    /// everything, searched for nothing, so that the item is there to be selected.
+    private func showItem(_ itemID: String?) {
+        showMainWindow(nil)
+        guard let core, let itemID, core.snapshot.screen == .unlocked else { return }
+        core.setSearch("")
+        core.setScope(.all)
+        core.select(itemID: itemID)
     }
 
     /// A secret that is still on the clipboard does not outlive the app that was going to
@@ -81,7 +148,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     // MARK: Commands
 
     @objc func showMainWindow(_ sender: Any?) {
+        // A test's window is never put on the user's screen.
+        guard !isHostingTests else { return }
         mainWindow?.showWindow(nil)
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    @objc func showQuickAccess(_ sender: Any?) {
+        quickAccess?.show()
     }
 
     @objc func showSettings(_ sender: Any?) {
@@ -89,7 +167,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         let settings =
             settingsWindow
             ?? SettingsWindowController(
-                core: core, deviceUnlocker: deviceUnlocker, clipboard: clipboard)
+                core: core, deviceUnlocker: deviceUnlocker, clipboard: clipboard,
+                loginItem: loginItem)
         settingsWindow = settings
         settings.showWindow(nil)
     }

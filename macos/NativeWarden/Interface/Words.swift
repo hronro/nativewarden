@@ -337,12 +337,17 @@ extension Setting {
         case .generatorSymbols: String(localized: "Symbols")
         case .generatorAvoidAmbiguous:
             String(localized: "Leave out characters that look alike: l, I, O, 1 and 0")
+        case .statusIcon: String(localized: "Show NativeWarden in the menu bar")
+        case .quickAccessKey: String(localized: "Open Quick Access with")
         }
     }
 
     /// What one of its values is called: a length of time in words, and for never, what
     /// never means for this setting.
     func valueLabel(_ value: UInt64) -> String {
+        if self == .quickAccessKey {
+            return QuickAccessKey(setting: value)?.label ?? String(localized: "No Shortcut")
+        }
         if self == .sshAgentAsk {
             return switch value {
             case 1: String(localized: "The First Time After Unlocking")
@@ -356,13 +361,14 @@ extension Setting {
             case .syncInterval: String(localized: "Only When Asked")
             case .clearClipboard: String(localized: "Never")
             case .websiteIcons, .sshAgent, .sshAgentAsk, .generatorLength, .generatorLowercase,
-                .generatorUppercase, .generatorDigits, .generatorSymbols, .generatorAvoidAmbiguous:
+                .generatorUppercase, .generatorDigits, .generatorSymbols, .generatorAvoidAmbiguous,
+                .statusIcon, .quickAccessKey:
                 String(localized: "No")
             }
         }
         switch self {
         case .websiteIcons, .sshAgent, .generatorLowercase, .generatorUppercase, .generatorDigits,
-            .generatorSymbols, .generatorAvoidAmbiguous:
+            .generatorSymbols, .generatorAvoidAmbiguous, .statusIcon:
             return String(localized: "Yes")
         case .generatorLength:
             return String(localized: "\(value) characters")
