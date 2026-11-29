@@ -175,13 +175,14 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
   in it is named by a keyed hash of its site, so without the master password it says no more
   than how many icons there are. Logging out removes it.
 - `device-unlock.json` is only there once an app has been told to unlock with the device,
-  which on a Mac is Touch ID. It holds your user key, wrapped with a key that is made from a
-  secret only that device can produce, and what the device needs to produce it again.
-  Turning that off, or logging out, removes it.
+  which on a Mac is Touch ID or an Apple Watch. It holds your user key, wrapped with a key
+  that is made from a secret only that device can produce, and what the device needs to
+  produce it again. Turning that off, or logging out, removes it.
 
 The master password is never stored, and without it nothing on disk can be decrypted, with
-the one exception you can make yourself: [unlocking with Touch ID](#touch-id) lets this Mac's
-Secure Enclave, after a fingerprint, stand in for it.
+the one exception you can make yourself:
+[unlocking with Touch ID or an Apple Watch](#touch-id-and-apple-watch) lets this Mac's Secure
+Enclave, after a fingerprint or a press on the watch, stand in for it.
 
 An app shows the icon of the website a login is for. The icons come from the server's icon
 service, as they do in Bitwarden's own apps: for bitwarden.com that is `icons.bitwarden.net`,
@@ -232,11 +233,12 @@ What it does:
   a secret until then. A Send can be given a password, a limit on how often it is opened, and
   a time after which it stops working; it is deleted after a time you choose, a week unless
   you say otherwise. See [Sends](#sends) for what is and is not supported.
-- **Touch ID**: once turned on in Settings, a locked vault is opened with a fingerprint, and
-  the master password goes on working beside it. See [Touch ID](#touch-id).
+- **Touch ID and Apple Watch**: once turned on in Settings, a locked vault is opened with a
+  fingerprint, or by pressing the side button of your watch twice, and the master password
+  goes on working beside them. See [Touch ID and Apple Watch](#touch-id-and-apple-watch).
 - **Settings**, in a window: how long until the vault locks, how long a copied secret stays
   on the clipboard, how often the vault is fetched again, whether icons are shown, and
-  whether Touch ID unlocks the vault.
+  whether Touch ID or an Apple Watch unlocks the vault.
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
   either unlocks both, and locking in either locks both.
 
@@ -269,50 +271,66 @@ one is there, and no version has been tagged yet. An account on Bitwarden's newe
 is read and not changed, here as in `nw`. The app is not sandboxed, because it shares its
 files and its socket with `nw`.
 
-### Touch ID
+### Touch ID and Apple Watch
 
-Turned on in Settings, with the vault open, Touch ID unlocks the vault from then on. The
-master password still does, and is what everything falls back to.
+Two switches in Settings, each turned on with the vault open: a fingerprint unlocks the
+vault from then on, or an Apple Watch does, or either. The master password always does, and
+is what everything falls back to.
+
+The Mac's own password is not offered as a third, and will not be. It is often short and
+sometimes shared, and it would be all that stood between whoever knows it and the vault.
 
 How it works: the app has the Secure Enclave make a key that can only be used after a
-fingerprint has been recognised, and that never leaves the enclave. That key and a second,
-ordinary one agree on a secret, in the way two parties to a key exchange do. When Touch ID
-is turned on, the secret is worked out from the ordinary key's side, the core wraps your user
-key with a key derived from it, and the ordinary key's private half is thrown away. After
-that the only way to the secret is from the enclave's side, with a finger on the sensor. On
-disk are the wrapped user key, the enclave's key in a form only this Mac's enclave can use,
-and the ordinary key's public half. None of it opens anything on another machine, or on this
-one without the fingerprint.
+fingerprint has been recognised, or a watch has approved, and that never leaves the enclave.
+That key and a second, ordinary one agree on a secret, in the way two parties to a key
+exchange do. When a switch is turned on, the secret is worked out from the ordinary key's
+side, the core wraps your user key with a key derived from it, and the ordinary key's private
+half is thrown away. After that the only way to the secret is from the enclave's side, with a
+finger on the sensor or a press on the watch. On disk are the wrapped user key, the enclave's
+key in a form only this Mac's enclave can use, and the ordinary key's public half. None of it
+opens anything on another machine, or on this one without the proof.
+
+There is one key, whose rule is "a fingerprint", "a watch" or "either", so changing what is
+turned on makes a new key and throws the old one away. That takes the open vault and asks
+nothing of you.
 
 What follows from that:
 
-- **It is tied to the fingerprints there were.** Add or remove one and the key stops working,
-  so that a fingerprint enrolled by somebody who knows the Mac's password does not open the
-  vault. Unlock with the master password and turn Touch ID on again.
+- **A fingerprint is tied to the fingerprints there were.** Add or remove one and it stops
+  working, so that a fingerprint enrolled by somebody who knows the Mac's password does not
+  open the vault. Unlock with the master password and turn Touch ID on again.
+- **A watch is not tied in that way.** The key answers to whichever Apple Watch macOS lets
+  approve for this Mac: one that is unlocked, on your wrist, signed in to your Apple Account,
+  and allowed to in System Settings. There is no saying "this watch and no other". That is
+  looser than a fingerprint, which is why it is a switch of its own and off until you turn it
+  on, and much tighter than the Mac's password.
 - **It is tied to the account's keys.** If they change, as when the master password's
   encryption key is rotated, what was kept is thrown away and the master password is asked
   for.
-- **There is no fallback to the Mac's password or to an Apple Watch.** A fingerprint, or the
-  master password.
 - **`nw` does not use it.** `nw unlock` asks for the master password. A vault unlocked in the
   app is unlocked for `nw` too, as always.
 - **An item that asks for the master password again** still asks for the master password.
 - It needs nothing from Apple beyond what an ordinary build has: no entitlement and no
   provisioning profile.
+- It needs a Mac with a Secure Enclave, which every Mac with Apple silicon has and the
+  later Intel Macs do. An Apple Watch does not make up for a Mac without one, since the
+  enclave is what keeps the key.
 
-Where the fingerprint is asked for: when the app is opened on a locked vault, when you come
-back to the app and find it locked, and when you press the button. If you call it off, or it
-fails, it does not ask again by itself.
+When you are asked: when the app is opened on a locked vault, when you come back to the app
+and find it locked, and when you press the button. If you call it off, or it fails, it does
+not ask again by itself. The button stays where it is while what you set up cannot be used,
+as when the watch is not on your wrist, and pressing it says why.
 
-The split is the usual one. The core does not know what Touch ID is: it is given a secret and
-something to keep, and decides what is stored, what it is bound to and when it stops being
-good. The app knows nothing of vaults: it comes by the secret. A Windows or Linux app would
-bring Windows Hello or a hardware key to the same few functions.
+The split is the usual one. The core does not know what Touch ID or a watch is: it is given a
+secret and something to keep, and decides what is stored, what it is bound to and when it
+stops being good. The app knows nothing of vaults: it comes by the secret. A Windows or Linux
+app would bring Windows Hello or a hardware key to the same few functions.
 
-**Not tried with a finger yet.** The Mac this was written on had no usable sensor, so the
-moment of the fingerprint itself is the one part that has not been run. Everything around it
-has: the tests use a key in the real Secure Enclave that is the same but for asking, and a
-stand-in for the sensor.
+**Not tried with a finger or a watch yet.** The Mac this was written on had no usable sensor
+and no watch in reach, so the moment of the proof itself is the one part that has not been
+run. Everything around it has: the tests use keys in the real Secure Enclave, one that is
+the same but for asking and one for a watch that is made and never used, and a stand-in for
+the sensor and the watch.
 
 ## Layout
 
@@ -582,8 +600,9 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 ## What is missing
 
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
-  [the macOS app](#the-macos-app) for what it lacks, and for Touch ID, which it has. The
-  core's side of unlocking with the device is there for Windows Hello and the like to use.
+  [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
+  which it has. The core's side of unlocking with the device is there for Windows Hello and
+  the like to use.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the
