@@ -834,6 +834,69 @@ mod tests {
         assert!(core.ssh_requests().is_empty());
     }
 
+    /// An SSH key item for the vault of the vector these tests use, kept as a file. The apps
+    /// test against a vault that is written to disk and never meets a server, and they have
+    /// no way to encrypt an item for it; this is the one they add. The key was made for
+    /// this and guards nothing.
+    ///
+    /// Run with `NW_UPDATE_VECTORS=1` to make the file anew, with a new key.
+    #[tokio::test]
+    async fn the_ssh_key_item_kept_for_the_apps_tests_is_one_the_vault_reads() {
+        const NAME: &str = "Deploy key";
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/vectors/ssh-key-item.json");
+        if std::env::var_os("NW_UPDATE_VECTORS").is_some() {
+            let key = crate::generate_ssh_key().unwrap();
+            let keys = keys_of(CLASSIC);
+            let crypto = keys.for_item(None, None).unwrap();
+            let mut new = NewItem::named(ItemKind::SshKey, NAME);
+            new.ssh_key = Some(key.clone());
+            let mut cipher = write::new_item(&new, &crypto, None, "user").unwrap();
+            cipher["id"] = json!("5f0e5d3c-7a3b-4c1d-9e2f-000000000005");
+            cipher["revisionDate"] = json!("2026-01-02T03:04:05.000Z");
+            let kept = json!({
+                "about": "An SSH key item for the vault of v1-pbkdf2-password.json, \
+                          for tests. The key guards nothing.",
+                "name": NAME,
+                "public_key": key.public_key,
+                "fingerprint": key.fingerprint,
+                "encrypted": cipher,
+            });
+            let mut text = serde_json::to_string_pretty(&kept).unwrap();
+            text.push('\n');
+            std::fs::write(&file, text).unwrap();
+        }
+        let kept: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+
+        // Into the vector's vault, as the apps' tests put it there.
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+        let password = account_on_disk(CLASSIC, &paths);
+        let mut cache = store::load_vault(&paths).unwrap().unwrap();
+        let ciphers = cache.data["ciphers"].as_array_mut().unwrap();
+        ciphers.push(kept["encrypted"].clone());
+        store::save_vault(&paths, &cache).unwrap();
+        let core = Core::open(paths).unwrap();
+        core.set_settings(Settings {
+            ssh_agent: true,
+            ssh_agent_ask: SshAsk::Never,
+            ..Settings::default()
+        })
+        .unwrap();
+        core.unlock(&password).await.unwrap();
+
+        let listed = core.ssh_identities();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, kept["name"].as_str().unwrap());
+        assert_eq!(listed[0].fingerprint, kept["fingerprint"].as_str().unwrap());
+        let item = core.peek_item(&listed[0].item_id).unwrap();
+        let key = item.ssh_key.unwrap();
+        assert_eq!(key.public_key.as_deref(), kept["public_key"].as_str());
+        let signature = core.ssh_sign(someone(), &listed[0].blob, b"data", 0).await;
+        assert!(signature.is_ok(), "{signature:?}");
+    }
+
     #[tokio::test]
     async fn an_item_that_asks_for_the_master_password_again_is_asked_about_every_time() {
         let key = crate::generate_ssh_key().unwrap();

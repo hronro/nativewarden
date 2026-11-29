@@ -1730,8 +1730,12 @@ async fn openssh_uses_the_keys_in_the_vault() {
 }
 
 /// Starts an `sshd` of this user's own on a port of this machine and logs in to it with each
-/// key, through the agent at `socket`. Where there is no `sshd`, or it will not run without
-/// being root, this says so and tries nothing.
+/// key, through the agent at `socket`.
+///
+/// Whether a machine lets that happen at all is not this program's affair: there may be no
+/// `sshd`, it may not run without being root, or it may not let this user in. So a key in a
+/// file, with no agent anywhere, is tried first. Where that does not get in, this says so
+/// and tries nothing more. Where it does, the vault's keys have to.
 #[cfg(unix)]
 fn log_in_over_ssh(dir: &std::path::Path, socket: &str, keys: &[(&str, &String)]) {
     struct Server(std::process::Child);
@@ -1765,7 +1769,14 @@ fn log_in_over_ssh(dir: &std::path::Path, socket: &str, keys: &[(&str, &String)]
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
-    let authorized: String = keys.iter().map(|(_, key)| format!("{key}\n")).collect();
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f", &file("control_key")])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let mut authorized: String = keys.iter().map(|(_, key)| format!("{key}\n")).collect();
+    authorized.push_str(&std::fs::read_to_string(file("control_key.pub")).unwrap());
     std::fs::write(file("authorized_keys"), authorized).unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -1809,8 +1820,8 @@ fn log_in_over_ssh(dir: &std::path::Path, socket: &str, keys: &[(&str, &String)]
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    for (key_file, _) in keys {
-        let login = openssh(
+    let log_in = |agent: &str, key_file: &str| {
+        openssh(
             "ssh",
             socket,
             &[
@@ -1819,7 +1830,7 @@ fn log_in_over_ssh(dir: &std::path::Path, socket: &str, keys: &[(&str, &String)]
                 "-p",
                 &port.to_string(),
                 "-o",
-                &format!("IdentityAgent={socket}"),
+                &format!("IdentityAgent={agent}"),
                 "-o",
                 &format!("IdentityFile={}", file(key_file)),
                 "-o",
@@ -1836,14 +1847,30 @@ fn log_in_over_ssh(dir: &std::path::Path, socket: &str, keys: &[(&str, &String)]
                 "ConnectTimeout=10",
                 &format!("{user}@127.0.0.1"),
                 "echo",
-                "logged-in-with-the-vaults-key",
+                "logged-in-with-the-key",
             ],
         )
         .output()
-        .unwrap();
+        .unwrap()
+    };
+    let got_in = |login: &Output| {
+        login.status.success()
+            && String::from_utf8_lossy(&login.stdout).contains("logged-in-with-the-key")
+    };
+
+    let control = log_in("none", "control_key");
+    if !got_in(&control) {
+        eprintln!(
+            "this machine's sshd does not let this user in with a key in a file, so logging \
+             in over ssh was not tried: {control:?}\n{}",
+            std::fs::read_to_string(file("sshd.log")).unwrap_or_default()
+        );
+        return;
+    }
+    for (key_file, _) in keys {
+        let login = log_in(socket, key_file);
         assert!(
-            login.status.success()
-                && String::from_utf8_lossy(&login.stdout).contains("logged-in-with-the-vaults-key"),
+            got_in(&login),
             "{key_file}: {login:?}\n{}",
             std::fs::read_to_string(file("sshd.log")).unwrap_or_default()
         );
