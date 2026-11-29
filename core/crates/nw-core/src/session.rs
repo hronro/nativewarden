@@ -953,6 +953,14 @@ impl Core {
                     "changing an item stored in the newer sealed format".into(),
                 ));
             }
+            // What is written is encrypted under the keys the fresh copy names, so they
+            // have to be the ones the item was read with. See `Cipher::check_same_keys`.
+            state
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.ciphers.iter().find(|synced| synced.id == id))
+                .ok_or_else(|| Error::NotFound(id.to_owned()))?
+                .check_same_keys(&cipher)?;
             let crypto = cipher.crypto(&unlocked.keys)?;
             let folder_id = |name: &str| unlocked.directory.folder_id(name);
             let now = iso_timestamp(unix_now());

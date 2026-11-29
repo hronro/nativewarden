@@ -166,6 +166,11 @@ pub struct SendView {
 }
 
 impl SendRecord {
+    /// The Send's secret as the server keeps it: encrypted with the user key.
+    pub(crate) fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+
     /// Decrypts the Send.
     pub(crate) fn view(&self, keys: &KeyRing) -> Result<SendView> {
         let crypto = self.crypto(keys)?;

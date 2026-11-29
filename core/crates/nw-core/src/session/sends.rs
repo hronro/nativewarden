@@ -224,6 +224,29 @@ impl Core {
             let record: SendRecord = serde_json::from_value(current.clone()).map_err(|error| {
                 Error::Server(format!("the Send the server sent cannot be read: {error}"))
             })?;
+            // What is written is encrypted under the secret the fresh copy carries, and
+            // whoever has a Send's link has its secret. So it has to be the secret of the
+            // Send that was read here: with another Send's in its place, whoever was given
+            // that one's link could read what is written to this one.
+            let synced_key =
+                state
+                    .vault
+                    .as_ref()
+                    .and_then(|vault| {
+                        vault.data.sends.iter().find(|send| {
+                            send.get("id").and_then(Value::as_str) == Some(id.as_str())
+                        })
+                    })
+                    .ok_or_else(|| Error::NotFound(id.clone()))?
+                    .get("key")
+                    .and_then(Value::as_str);
+            if synced_key.is_none() || synced_key != record.key() {
+                return Err(Error::Server(
+                    "the Send it sent is not kept under the key it was read with, so nothing \
+                     was changed; sync, look at the Send again, and then change it"
+                        .into(),
+                ));
+            }
             let crypto = record.crypto(&unlocked.keys)?;
             send::edited_request(current, &changes, &crypto, unix_now())?
         };

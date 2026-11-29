@@ -778,6 +778,35 @@ impl Cipher {
         keys.for_item(self.organization()?, self.key.as_deref())
     }
 
+    /// Checks that `fresh`, a copy of this item that the server has only just sent, is kept
+    /// under the same keys as this one, which is the copy that was read and shown.
+    ///
+    /// What a change adds to an item is encrypted under the keys the fresh copy names: its
+    /// organisation's, or its own. Nobody has read that copy, and an organisation's key is
+    /// whatever was encrypted to this account's public key, which the server has. So a
+    /// server could answer with a copy that names an organisation whose key it made itself,
+    /// and read whatever is then written. The copy that was shown is another matter: it
+    /// decrypted, so whoever wrote it knew its keys and what was in it. A change is
+    /// therefore only made to a fresh copy that says the same about its keys as that one.
+    /// An item that really was moved or re-keyed elsewhere in the meantime is refused too,
+    /// and is as it should be again after a sync.
+    pub(crate) fn check_same_keys(&self, fresh: &Cipher) -> Result<()> {
+        let same_owner = match (&self.organization_id, &fresh.organization_id) {
+            (None, None) => true,
+            (Some(one), Some(other)) => one.eq_ignore_ascii_case(other),
+            _ => false,
+        };
+        if self.id.eq_ignore_ascii_case(&fresh.id) && same_owner && self.key == fresh.key {
+            Ok(())
+        } else {
+            Err(Error::Server(
+                "the item it sent is not kept under the keys it was read with, so nothing \
+                 was changed; sync, look at the item again, and then change it"
+                    .into(),
+            ))
+        }
+    }
+
     /// Whether the item is in the newer format, with its contents sealed as one blob.
     pub(crate) fn is_sealed(&self) -> bool {
         self.sealed_blob().is_some()
@@ -1434,5 +1463,50 @@ mod tests {
             FieldSelector::parse("API key"),
             FieldSelector::Named("API key".into())
         );
+    }
+
+    #[test]
+    fn a_change_is_only_made_to_a_copy_under_the_keys_the_item_was_read_with() {
+        let cipher = |owner: Option<&str>, key: Option<&str>, id: &str| -> Cipher {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "type": 1, "organizationId": owner, "key": key,
+            }))
+            .unwrap()
+        };
+        const ORGANIZATION: &str = "0e8f7a8c-5c0b-4d4e-9a44-b1a700c2a1f0";
+        let own = cipher(None, Some("2.one|two|three"), "a1");
+        let shared = cipher(Some(ORGANIZATION), None, "a1");
+
+        // The same item, as it was read. Ids are written in either case.
+        own.check_same_keys(&cipher(None, Some("2.one|two|three"), "A1"))
+            .unwrap();
+        shared
+            .check_same_keys(&cipher(Some(&ORGANIZATION.to_uppercase()), None, "a1"))
+            .unwrap();
+
+        // A copy that names an organisation the item was not in, which is how a server would
+        // have what is written encrypted under a key of its own making.
+        let refused = |read: &Cipher, fresh: Cipher| match read.check_same_keys(&fresh) {
+            Err(Error::Server(why)) => assert!(why.contains("nothing was changed"), "{why}"),
+            _ => panic!("a copy under other keys was accepted"),
+        };
+        refused(
+            &own,
+            cipher(Some(ORGANIZATION), Some("2.one|two|three"), "a1"),
+        );
+        refused(&shared, cipher(None, None, "a1"));
+        refused(
+            &shared,
+            cipher(Some("11111111-2222-4333-8444-555555555555"), None, "a1"),
+        );
+        // Another key of its own, one where there was none, none where there was one.
+        refused(&own, cipher(None, Some("2.other|two|three"), "a1"));
+        refused(
+            &shared,
+            cipher(Some(ORGANIZATION), Some("2.one|two|three"), "a1"),
+        );
+        refused(&own, cipher(None, None, "a1"));
+        // Another item altogether.
+        refused(&own, cipher(None, Some("2.one|two|three"), "b2"));
     }
 }
