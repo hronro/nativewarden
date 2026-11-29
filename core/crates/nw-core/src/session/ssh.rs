@@ -35,6 +35,11 @@ use crate::{
 /// password and read what is being asked; `ssh` itself would wait for ever.
 const ASK_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How many requests may wait for the user at once. Each one is a question put to a person,
+/// and whatever can reach the agent can ask as often as it likes: beyond this many, a
+/// request is refused without being put.
+const MOST_WAITING: usize = 8;
+
 /// A key the agent lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshIdentity {
@@ -321,6 +326,7 @@ impl Core {
             return Err(Error::InvalidInput("the SSH agent is turned off".into()));
         }
 
+        let peer_forwarded = peer.forwarded;
         let (identity, waiting) = {
             let mut state = self.state();
             refresh_identities(&mut state);
@@ -332,7 +338,12 @@ impl Core {
                 .cloned()
                 .ok_or_else(|| Error::NotFound("the SSH key that was asked for".into()))?;
             let locked = state.unlocked.is_none();
+            // A request that another machine sends over a forwarded connection is asked
+            // about every time, whatever the setting says and whatever was allowed before:
+            // the setting is about this machine's programs, and whoever is in charge of the
+            // other one can ask as often as they like for as long as the connection is up.
             let needs_approval = identity.asks_again
+                || peer.forwarded
                 || match settings.ssh_agent_ask {
                     SshAsk::Always => true,
                     SshAsk::UntilLocked => !state.ssh.allowed.contains(&identity.item_id),
@@ -350,6 +361,10 @@ impl Core {
                             .into(),
                     )
                 });
+            } else if state.ssh.waiting.len() >= MOST_WAITING {
+                return Err(Error::InvalidInput(
+                    "too many requests to use an SSH key are waiting to be answered".into(),
+                ));
             } else {
                 state.ssh.last_id += 1;
                 let id = state.ssh.last_id;
@@ -366,11 +381,14 @@ impl Core {
                     },
                     answer: Some(answer),
                 });
-                (identity, Some((id, answered, needs_approval)))
+                (
+                    identity,
+                    Some((id, answered, needs_approval && !peer_forwarded)),
+                )
             }
         };
 
-        if let Some((id, answered, needs_approval)) = waiting {
+        if let Some((id, answered, remembered)) = waiting {
             let wait = Wait { core: self, id };
             self.announce_change();
             let allowed = matches!(
@@ -383,10 +401,10 @@ impl Core {
                     "the use of the SSH key was not allowed".into(),
                 ));
             }
-            if needs_approval
-                && settings.ssh_agent_ask == SshAsk::UntilLocked
-                && !identity.asks_again
-            {
+            // What was allowed to a program on this machine is allowed until the vault
+            // locks, if that is the setting. What was allowed to another machine was allowed
+            // that once.
+            if remembered && settings.ssh_agent_ask == SshAsk::UntilLocked && !identity.asks_again {
                 let mut state = self.state();
                 // Allowed until the vault locks, so not if it has locked since.
                 if state.unlocked.is_some() {
@@ -783,6 +801,112 @@ mod tests {
             request.await.unwrap().unwrap(),
             signed_by(&one, b"fifth", 0)
         );
+    }
+
+    #[tokio::test]
+    async fn what_another_machine_asks_is_asked_about_every_time_whatever_was_set() {
+        let key = crate::generate_ssh_key().unwrap();
+        let from_afar = || SshPeer {
+            forwarded: true,
+            ..someone()
+        };
+        let ask_from_afar = |core: &Arc<Core>, data: &'static [u8]| {
+            let (core, blob) = (core.clone(), blob_of(&key));
+            tokio::spawn(async move { core.ssh_sign(from_afar(), &blob, data, 0).await })
+        };
+
+        // Set never to ask: a program on this machine is not asked about, and a request
+        // that comes over a forwarded connection is, each time.
+        let (_directory, core, _password) = core_with(&[kept("deploy", &key)], SshAsk::Never).await;
+        core.set_ssh_can_ask(true);
+        let signature = core.ssh_sign(someone(), &blob_of(&key), b"here", 0).await;
+        assert_eq!(signature.unwrap(), signed_by(&key, b"here", 0));
+        for data in [b"one".as_slice(), b"two".as_slice()] {
+            let request = ask_from_afar(&core, data);
+            let shown = waiting(&core).await;
+            assert!(shown.needs_approval);
+            assert!(shown.peer.forwarded);
+            assert!(core.answer_ssh_request(shown.id, true));
+            assert_eq!(request.await.unwrap().unwrap(), signed_by(&key, data, 0));
+        }
+        // With nothing here to ask, it is refused, not signed.
+        core.set_ssh_can_ask(false);
+        let refused = core
+            .ssh_sign(from_afar(), &blob_of(&key), b"three", 0)
+            .await;
+        assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+
+        // Set to ask once until the vault locks: what was allowed to a program here does
+        // not cover the other machine, and what was allowed to the other machine covers
+        // nothing afterwards, not even this one.
+        let (_directory, core, _password) =
+            core_with(&[kept("deploy", &key)], SshAsk::UntilLocked).await;
+        core.set_ssh_can_ask(true);
+        let request = ask_from_afar(&core, b"four");
+        let shown = waiting(&core).await;
+        assert!(core.answer_ssh_request(shown.id, true));
+        assert_eq!(request.await.unwrap().unwrap(), signed_by(&key, b"four", 0));
+        let request = ask(&core, &key, b"five");
+        let shown = waiting(&core).await;
+        assert!(
+            shown.needs_approval,
+            "the local program is still asked about"
+        );
+        assert!(core.answer_ssh_request(shown.id, true));
+        assert_eq!(request.await.unwrap().unwrap(), signed_by(&key, b"five", 0));
+        let request = ask_from_afar(&core, b"six");
+        let shown = waiting(&core).await;
+        assert!(
+            shown.needs_approval,
+            "the other machine is asked about again"
+        );
+        assert!(core.answer_ssh_request(shown.id, false));
+        assert!(request.await.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn only_so_many_requests_wait_for_the_user_at_once() {
+        let key = crate::generate_ssh_key().unwrap();
+        let (_directory, core, _password) =
+            core_with(&[kept("deploy", &key)], SshAsk::Always).await;
+        core.set_ssh_can_ask(true);
+        let asked: Vec<_> = (0..MOST_WAITING)
+            .map(|_| ask(&core, &key, b"data"))
+            .collect();
+        for _ in 0..10_000 {
+            if core.ssh_requests().len() == MOST_WAITING {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(core.ssh_requests().len(), MOST_WAITING);
+        // One more is not put to anybody.
+        let refused = core.ssh_sign(someone(), &blob_of(&key), b"data", 0).await;
+        assert!(
+            matches!(&refused, Err(Error::InvalidInput(why)) if why.contains("too many")),
+            "{refused:?}"
+        );
+        assert_eq!(core.ssh_requests().len(), MOST_WAITING);
+        // Once one is answered there is room again.
+        let first = core.ssh_requests()[0].id;
+        assert!(core.answer_ssh_request(first, false));
+        for _ in 0..10_000 {
+            if core.ssh_requests().len() < MOST_WAITING {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let again = ask(&core, &key, b"data");
+        for _ in 0..10_000 {
+            if core.ssh_requests().len() == MOST_WAITING {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(core.ssh_requests().len(), MOST_WAITING);
+        for request in asked.into_iter().chain([again]) {
+            request.abort();
+        }
     }
 
     #[tokio::test]
