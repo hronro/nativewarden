@@ -287,9 +287,9 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
   (default false) and `ssh_agent_ask` (`always`, which is the default, `until_locked` or
   `never`) for [the SSH agent](#the-ssh-agent). `generator` says what a password an app
   generates is made of: `length`, `lowercase`, `uppercase`, `digits`, `symbols` and
-  `avoid_ambiguous`. `status_icon` (default true) and `quick_access_key` (default 1; 0 for
-  none) are whether an app is in the menu bar and which of its keys brings up the quick look
-  into the vault. An app changes them in its Settings window,
+  `avoid_ambiguous`. `status_icon` (default true) is whether an app keeps an icon in the menu
+  bar or the tray, to be found by while it has no window open. An app changes them in its
+  Settings window,
   at once and in this file, and `nw ssh-agent` changes those two the same way. Anything else
   an agent that `nw` started by itself reads when it starts, and goes on with until it is
   stopped.
@@ -364,24 +364,25 @@ What it does:
   goes on working beside them. See [Touch ID and Apple Watch](#touch-id-and-apple-watch).
 - **The SSH agent**: `ssh` and `git` use the vault's SSH keys, and the app asks you before
   one is used. See [the SSH agent](#the-ssh-agent).
-- **A password generator**, in a window of its own (File, Password Generator, or the button
-  next to the die in an editor): how long, which of upper-case letters, lower-case letters,
-  digits and symbols, and whether to leave out the characters that are taken for one another.
-  It shows a password made that way, makes another on request, and copies it.
-- **Quick Access, from the menu bar or a key.** A click on the app's icon in the menu bar, or
-  a key pressed in any app (⌃⌥Space unless you choose another, or none), brings up a small
-  panel over whatever is on screen. A few letters find a login, Return copies its password
-  and the panel is gone; ⌘U copies the username, ⌘T the verification code, and ⌘O opens the
-  item in the main window. It searches everything, whatever the main window is showing. An
-  item that asks for the master password again is opened in the main window, which asks.
-  A right click on the icon has a short menu. The icon can be turned off in Settings.
+- **A password generator**, in a window of its own (File, Password Generator): it shows a
+  password, makes another on request, and copies it. What a password is made of is chosen
+  under it: how long, which of upper-case letters, lower-case letters, digits and symbols,
+  and whether to leave out the characters that are taken for one another. The same choices,
+  and only they, come up next to the password field of an item's editor, whose own button
+  generates a password by them.
+- **In the menu bar when its window is closed.** Closing the window does not quit the app,
+  which still holds the vault for `nw` and for `ssh`: it leaves the Dock and stays as an icon
+  in the menu bar. A click on the icon brings the window back, and the Dock's icon with it. A
+  right click has a short menu, with Quit NativeWarden in it, which ends the app as the
+  command of that name in the app's own menu does. The icon can be turned off in Settings,
+  and then the app stays in the Dock.
 - **Opening at login**, if you turn it on in Settings (macOS 13 or later). Opened that way,
   with the icon in the menu bar, the app starts there without a window.
 - **What is changed elsewhere arrives by itself.** The server says when another device has
   changed the vault, and the app fetches it again, a moment later. See
   [staying up to date](#staying-up-to-date).
-- **Settings**, in a window with three pages: General (the menu bar, the Quick Access key,
-  opening at login, icons, how often the vault is fetched), Security (how long until the
+- **Settings**, in a window with three pages: General (the menu bar, opening at login,
+  icons, how often the vault is fetched), Security (how long until the
   vault locks, how long a copied secret stays on the clipboard, Touch ID and Apple Watch),
   and SSH Agent.
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
@@ -413,11 +414,12 @@ says what it decided and why. `macos/Signing.xcconfig` has the details.
 Not there yet: an icon, and a first release to download. The workflow that signs and
 notarises one is there, and no version has been tagged yet.
 
-Not yet tried on a real screen: the icon in the menu bar, the key that brings up Quick Access
-from another app, and opening at login. Their tests drive the panel, the menu and the
-settings without putting anything in the menu bar, taking a key, or adding to what the Mac
-opens at login, since doing any of those to the machine the tests run on would be doing it
-to whoever sits at it. An account on Bitwarden's newer encryption
+Not yet tried on a real screen: the icon in the menu bar, leaving the Dock and coming back to
+it, and opening at login. Their tests go as far as the menu, the settings and the rule that
+says when the app belongs in the Dock, without putting anything in the menu bar, moving the
+app in or out of the Dock, or adding to what the Mac opens at login, since doing any of those
+to the machine the tests run on would be doing it to whoever sits at it. An account on
+Bitwarden's newer encryption
 is read and not changed, here as in `nw`. The app is not sandboxed, because it shares its
 files and its socket with `nw`.
 
@@ -597,8 +599,8 @@ The library covers everything the macOS app does, and nothing in it is particula
 logging in, with two-step and new-device codes, unlocking, the places and the searchable list,
 an item's detail, its attached files and its earlier passwords, making and editing items of
 every kind, attaching files and removing them, folders, collections, the trash, Sends, icons,
-settings, generating passwords, a quick search of the whole vault for a menu bar or a tray,
-unlocking with a secret that the device keeps, hosting the agent, and being the face of the
+settings, generating passwords, unlocking with a secret that the device keeps, hosting the
+agent, and being the face of the
 SSH agent: the request that waits for the user, the answer, and the lines that set `ssh` up.
 
 A program that links the static library must also link a few system libraries, which differ by
