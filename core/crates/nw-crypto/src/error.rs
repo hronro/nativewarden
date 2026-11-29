@@ -54,6 +54,10 @@ pub enum Error {
     #[error("the {0} key is not a usable RSA key")]
     RsaKey(&'static str),
 
+    /// A private SSH key that is not one a vault takes, or that contradicts itself.
+    #[error("the SSH key cannot be used: {0}")]
+    SshKey(&'static str),
+
     /// A decrypted value that was meant to be text and is not UTF-8.
     #[error("the decrypted value is not text")]
     NotText,

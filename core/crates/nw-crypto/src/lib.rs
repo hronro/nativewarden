@@ -73,6 +73,7 @@ mod cose;
 mod error;
 mod format;
 mod kdf;
+pub mod ssh;
 mod symmetric;
 
 pub use asymmetric::{PrivateKey, PublicKey};
