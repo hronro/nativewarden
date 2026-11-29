@@ -369,7 +369,8 @@ On GitHub there are three workflows:
   Windows, the server-backed tests on Linux, and the macOS app's own tests that need no server.
 - **A push to `master`** is checked the same way, and the macOS app is built as it would be
   handed out: optimised, for both kinds of Mac, in a disk image, which is kept with the run.
-  It is signed ad hoc, and is given none of the secrets.
+  It is signed ad hoc. Started by hand, the same workflow signs and notarises instead, which is
+  how to try that without releasing anything.
 - **A tag such as `v1.2.0`** makes a release: the checks again, the app built from nothing but
   the sources, signed with a Developer ID certificate and notarised by Apple, and the disk
   image published as a GitHub release. A tag with more after its three numbers, such as

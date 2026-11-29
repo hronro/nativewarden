@@ -3,10 +3,13 @@ name: Build on push
 on:
   push:
     branches: [master]
+  # Run by hand to get a signed and notarised build without making a release of it, for
+  # instance to try the signing before a release depends on it.
+  workflow_dispatch:
 
 # A newer push to the same branch makes the older run pointless.
 concurrency:
-  group: build-on-push-${{ github.ref }}
+  group: build-on-push-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions:
@@ -16,11 +19,11 @@ jobs:
   # Changes go to master directly as often as through a pull request, so this is where most
   # of them are checked.
   checks:
+    if: github.event_name == 'push'
     uses: ./.github/workflows/checks.yml
 
-  # Signed ad hoc, and given no secrets. Only a release is signed with the certificate and
-  # notarised.
   build:
     uses: ./.github/workflows/build.yml
     with:
-      sign: false
+      sign: ${{ github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
