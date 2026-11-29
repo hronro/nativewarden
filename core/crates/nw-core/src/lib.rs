@@ -18,6 +18,8 @@
 //! - `app`: the presentation layer a graphical shell draws from.
 
 #![warn(missing_docs)]
+// Nothing here needs it, and nothing here is to start needing it unnoticed.
+#![forbid(unsafe_code)]
 
 mod api;
 mod app;

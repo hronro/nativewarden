@@ -10,19 +10,21 @@ publish.workspace = true
 # together the way Bitwarden's formats say to.
 aes = { version = "0.9", features = ["zeroize"] }
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
-argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
-cbc = { version = "0.2", features = ["alloc"] }
+# `zeroize` here and on the next ones has each wipe what it worked with: Argon2 its memory,
+# the others the state they hold a key in.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+cbc = { version = "0.2", features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 data-encoding = "2"
 ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
 getrandom = { version = "0.4", features = ["sys_rng"] }
 hkdf = "0.13"
-hmac = "0.13"
+hmac = { version = "0.13", features = ["zeroize"] }
 pbkdf2 = "0.13"
 # `pkcs1v15` is for signing as an SSH agent does with an RSA key. Nothing is encrypted that way.
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 sha1 = "0.11"
-sha2 = "0.11"
+sha2 = { version = "0.11", features = ["zeroize"] }
 thiserror = { workspace = true }
 zeroize = "1"
 
