@@ -174,8 +174,14 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
   and not once a launch. It is encrypted with a key derived from your user key, and each file
   in it is named by a keyed hash of its site, so without the master password it says no more
   than how many icons there are. Logging out removes it.
+- `device-unlock.json` is only there once an app has been told to unlock with the device,
+  which on a Mac is Touch ID. It holds your user key, wrapped with a key that is made from a
+  secret only that device can produce, and what the device needs to produce it again.
+  Turning that off, or logging out, removes it.
 
-Nothing on disk can be decrypted without the master password, which is never stored.
+The master password is never stored, and without it nothing on disk can be decrypted, with
+the one exception you can make yourself: [unlocking with Touch ID](#touch-id) lets this Mac's
+Secure Enclave, after a fingerprint, stand in for it.
 
 An app shows the icon of the website a login is for. The icons come from the server's icon
 service, as they do in Bitwarden's own apps: for bitwarden.com that is `icons.bitwarden.net`,
@@ -226,8 +232,11 @@ What it does:
   a secret until then. A Send can be given a password, a limit on how often it is opened, and
   a time after which it stops working; it is deleted after a time you choose, a week unless
   you say otherwise. See [Sends](#sends) for what is and is not supported.
+- **Touch ID**: once turned on in Settings, a locked vault is opened with a fingerprint, and
+  the master password goes on working beside it. See [Touch ID](#touch-id).
 - **Settings**, in a window: how long until the vault locks, how long a copied secret stays
-  on the clipboard, how often the vault is fetched again, and whether icons are shown.
+  on the clipboard, how often the vault is fetched again, whether icons are shown, and
+  whether Touch ID unlocks the vault.
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
   either unlocks both, and locking in either locks both.
 
@@ -254,12 +263,56 @@ DEVELOPMENT_TEAM = ABCDE12345
 A build machine says the same in the environment, as `NW_SIGNING_TEAM`. Run by hand, the script
 says what it decided and why. `macos/Signing.xcconfig` has the details.
 
-Not there yet: editing what a card, an identity or an SSH key is made of, and making anything
-but a login, neither of which the core does yet; attachments; creating folders; choosing how
-a password is generated; Touch ID; an icon; and a first release to download. The workflow
-that signs and notarises one is there, and no version has been tagged yet. An account on
-Bitwarden's newer encryption is read and not changed, here as in `nw`. The app is not
-sandboxed, because it shares its files and its socket with `nw`.
+Not there yet: attaching files, which can only be saved; choosing how a password is
+generated; an icon; and a first release to download. The workflow that signs and notarises
+one is there, and no version has been tagged yet. An account on Bitwarden's newer encryption
+is read and not changed, here as in `nw`. The app is not sandboxed, because it shares its
+files and its socket with `nw`.
+
+### Touch ID
+
+Turned on in Settings, with the vault open, Touch ID unlocks the vault from then on. The
+master password still does, and is what everything falls back to.
+
+How it works: the app has the Secure Enclave make a key that can only be used after a
+fingerprint has been recognised, and that never leaves the enclave. That key and a second,
+ordinary one agree on a secret, in the way two parties to a key exchange do. When Touch ID
+is turned on, the secret is worked out from the ordinary key's side, the core wraps your user
+key with a key derived from it, and the ordinary key's private half is thrown away. After
+that the only way to the secret is from the enclave's side, with a finger on the sensor. On
+disk are the wrapped user key, the enclave's key in a form only this Mac's enclave can use,
+and the ordinary key's public half. None of it opens anything on another machine, or on this
+one without the fingerprint.
+
+What follows from that:
+
+- **It is tied to the fingerprints there were.** Add or remove one and the key stops working,
+  so that a fingerprint enrolled by somebody who knows the Mac's password does not open the
+  vault. Unlock with the master password and turn Touch ID on again.
+- **It is tied to the account's keys.** If they change, as when the master password's
+  encryption key is rotated, what was kept is thrown away and the master password is asked
+  for.
+- **There is no fallback to the Mac's password or to an Apple Watch.** A fingerprint, or the
+  master password.
+- **`nw` does not use it.** `nw unlock` asks for the master password. A vault unlocked in the
+  app is unlocked for `nw` too, as always.
+- **An item that asks for the master password again** still asks for the master password.
+- It needs nothing from Apple beyond what an ordinary build has: no entitlement and no
+  provisioning profile.
+
+Where the fingerprint is asked for: when the app is opened on a locked vault, when you come
+back to the app and find it locked, and when you press the button. If you call it off, or it
+fails, it does not ask again by itself.
+
+The split is the usual one. The core does not know what Touch ID is: it is given a secret and
+something to keep, and decides what is stored, what it is bound to and when it stops being
+good. The app knows nothing of vaults: it comes by the secret. A Windows or Linux app would
+bring Windows Hello or a hardware key to the same few functions.
+
+**Not tried with a finger yet.** The Mac this was written on had no usable sensor, so the
+moment of the fingerprint itself is the one part that has not been run. Everything around it
+has: the tests use a key in the real Secure Enclave that is the same but for asking, and a
+stand-in for the sensor.
 
 ## Layout
 
@@ -375,7 +428,8 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
 The library covers everything the macOS app does, and nothing in it is particular to the Mac:
 logging in, with two-step and new-device codes, unlocking, the places and the searchable list,
 an item's detail, its attached files and its earlier passwords, making and editing items of
-every kind, folders, collections, the trash, Sends, icons, settings, and hosting the agent.
+every kind, folders, collections, the trash, Sends, icons, settings, unlocking with a secret
+that the device keeps, and hosting the agent.
 
 A program that links the static library must also link a few system libraries, which differ by
 platform and are listed by:
@@ -528,8 +582,8 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 ## What is missing
 
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
-  [the macOS app](#the-macos-app) for what it lacks. Unlocking by Touch ID, Windows Hello and
-  the like is not there for any of them.
+  [the macOS app](#the-macos-app) for what it lacks, and for Touch ID, which it has. The
+  core's side of unlocking with the device is there for Windows Hello and the like to use.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the
