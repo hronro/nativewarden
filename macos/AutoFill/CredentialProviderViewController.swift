@@ -166,16 +166,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     /// Starts the app this extension is inside of: three directories up from its own bundle.
     /// It is asked to start without a window, since the user is somewhere else and wants
-    /// only to have their login.
+    /// only to have their login, and the place to unlock the vault is right here.
     static func openApp() {
         let app = Bundle.main.bundleURL
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        FillPlace.askForQuietStart()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
-        configuration.arguments = [backgroundArgument]
         NSWorkspace.shared.openApplication(at: app, configuration: configuration)
     }
-
-    /// What the app is started with when it is to start without a window.
-    static let backgroundArgument = "--background"
 }

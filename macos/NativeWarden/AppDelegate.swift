@@ -24,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     /// What keeps the system's suggestions in step with the vault, in a copy of the app
     /// that provides logins.
     private(set) var fillSuggestions: FillSuggestions?
+    /// What unlocks the vault with the device when the AutoFill extension asks for it.
+    private(set) var fillUnlocker: FillUnlocker?
     /// What the settings were when the menu bar was last brought in line with them.
     private var appliedSettings: UInt64?
 
@@ -47,14 +49,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
             // Opened by the system at login, with an icon in the menu bar to be found by,
             // the app starts there and keeps its window to itself until it is asked for.
             // So it does when its own extension starts it, to have a login filled in
-            // somewhere else.
-            if Self.wasOpenedAtLogin || Self.wasOpenedInBackground,
-                core.setting(.statusIcon).value != 0
-            {
+            // somewhere else: the vault is unlocked there, where the user is looking.
+            let forAFill = FillPlace.takeQuietStart()
+            if Self.wasOpenedAtLogin || forAFill, core.setting(.statusIcon).value != 0 {
                 settleInDock()
                 return
             }
-            showMainWindow(nil)
+            if forAFill {
+                // With no icon to be found by, the window is there, and stays behind.
+                mainWindow?.showWindow(nil)
+            } else {
+                showMainWindow(nil)
+            }
         } catch {
             let alert = NSAlert()
             alert.alertStyle = .critical
@@ -83,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         self.clipboard = clipboard
         mainWindow = MainWindowController(
             core: core, clipboard: clipboard, deviceUnlocker: self.deviceUnlocker)
+        fillUnlocker = FillUnlocker(core: core, deviceUnlocker: self.deviceUnlocker)
         statusItem.clicked = { [weak self] in self?.showMainWindow(nil) }
         statusItem.menu = { [weak core] in
             StatusItemController.menu(for: core?.snapshot.screen ?? .loggedOut)
@@ -98,12 +105,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         return event?.eventID == kAEOpenApplication
             && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue
                 == keyAELaunchedAsLogInItem
-    }
-
-    /// Whether whoever started the app asked for it to start without a window.
-    private static var wasOpenedInBackground: Bool {
-        ProcessInfo.processInfo.arguments.contains(
-            CredentialProviderViewController.backgroundArgument)
     }
 
     /// In a copy of the app that provides logins to the system's AutoFill: listens for

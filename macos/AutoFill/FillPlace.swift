@@ -25,14 +25,48 @@ enum FillPlace {
         (entitlement("com.apple.security.application-groups") as? [String])?.first
     }
 
+    /// The directory the app and its extension share. Nil in a build that has none.
+    static var directory: URL? {
+        group.flatMap {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
+        }
+    }
+
     /// The socket the app listens at for its extension, in the directory the two share.
     /// Nil in a build that has no such directory.
     static var socket: URL? {
-        guard let group,
-            let directory = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: group)
-        else { return nil }
         // A short name: the whole path has to fit in what a socket's address can hold.
-        return directory.appendingPathComponent("fill.sock")
+        directory?.appendingPathComponent("fill.sock")
+    }
+
+    // MARK: Starting the app without a window
+
+    /// For how long a mark the extension left counts. An app takes a moment to start.
+    private static let quietStartLasts: TimeInterval = 60
+
+    private static func quietStartMark(in directory: URL) -> URL {
+        directory.appendingPathComponent("start-quietly")
+    }
+
+    /// Leaves word for the app that it is being started to have a login filled in
+    /// somewhere else, and is to start without a window. The extension does this just
+    /// before it starts the app. Word has to be left like this: a program in a sandbox
+    /// cannot hand another one arguments when it starts it.
+    static func askForQuietStart(in directory: URL? = FillPlace.directory) {
+        guard let directory else { return }
+        try? Data().write(to: quietStartMark(in: directory))
+    }
+
+    /// Whether the extension left word, a moment ago, that the app is to start without a
+    /// window. The word is taken: it is for one start.
+    static func takeQuietStart(in directory: URL? = FillPlace.directory, now: Date = Date()) -> Bool {
+        guard let directory else { return false }
+        let mark = quietStartMark(in: directory)
+        guard
+            let left = (try? FileManager.default.attributesOfItem(atPath: mark.path))?[
+                .modificationDate] as? Date
+        else { return false }
+        try? FileManager.default.removeItem(at: mark)
+        return abs(now.timeIntervalSince(left)) <= quietStartLasts
     }
 }

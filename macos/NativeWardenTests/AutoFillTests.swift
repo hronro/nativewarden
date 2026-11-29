@@ -222,6 +222,8 @@ final class AutoFillTests: XCTestCase {
             "Unlock the vault of \(core.snapshot.account?.email ?? "nobody").")
         XCTAssertNil(find("fill.list"))
         XCTAssertNil(find("fill.search"))
+        // This vault is not set up to be unlocked with the device, so that is not offered.
+        XCTAssertNil(find("fill.device"))
         if let window { render(window, as: "autofill-locked") }
 
         try type("not the password", into: "fill.password")
@@ -236,6 +238,94 @@ final class AutoFillTests: XCTestCase {
         XCTAssertNil(find("fill.problem"))
         XCTAssertEqual(fill.rows.map(\.name), ["Example"])
         waitUntil("the app's vault is open") { self.core.snapshot.screen == .unlocked }
+    }
+
+    func testAVaultThatOpensWithTheDeviceIsUnlockedByTheAppWhenTheSheetAsks() throws {
+        try open()
+        serve()
+        // Set up as it is in Settings, with a device of the test's own, and with the part
+        // of the app that answers the extension.
+        let device = FakeDeviceUnlocker()
+        var (secret, handle) = try device.enroll(for: [.fingerprint])
+        core.enableDeviceUnlock(secret: secret, handle: handle)
+        secret.resetBytes(in: 0..<secret.count)
+        XCTAssertTrue(core.snapshot.deviceUnlock)
+        let unlocker = FillUnlocker(core: core, deviceUnlocker: device)
+        core.lock()
+
+        // The sheet asks for the device once without being told to, as the app's own lock
+        // screen does. The owner calls it off: the vault stays locked, and the master
+        // password is still asked for.
+        device.nextFailure = .cancelled
+        let fill = show(try filler())
+        waitUntil("the device was asked") { device.reasons.count == 1 && !unlocker.isAsking }
+        XCTAssertEqual(device.reasons, ["unlock your vault to fill in a login"])
+        settled(on: .locked, fill)
+        XCTAssertNotNil(find("fill.password"))
+        XCTAssertEqual(
+            find("fill.device", as: NSButton.self)?.title, "Use Touch ID or Apple Watch")
+        if let window { render(window, as: "autofill-locked-device") }
+        settle(1.5)
+        XCTAssertEqual(device.reasons.count, 1, "it is not asked for again by itself")
+        XCTAssertEqual(core.snapshot.screen, .locked)
+
+        // Asked for with the button, the app has the device prove its owner is there and
+        // opens the vault, and the sheet goes on without another word.
+        try click("fill.device")
+        settled(on: .list, fill)
+        XCTAssertEqual(device.reasons.count, 2)
+        XCTAssertEqual(fill.rows.map(\.name), ["Example"])
+        XCTAssertEqual(core.snapshot.screen, .unlocked)
+
+        // A login that asks for the master password again is not opened by the device.
+        try type("guard", into: "fill.search")
+        waitUntil("the search is answered") { fill.rows.map(\.name) == ["Guarded"] }
+        try click("fill.primary")
+        settled(on: .asksAgain(FillLogins.guarded), fill)
+        XCTAssertNil(find("fill.device"))
+        XCTAssertEqual(device.reasons.count, 2)
+    }
+
+    func testTheSheetGoesOnByItselfWhenTheVaultIsUnlockedOrTheAppOpenedSomewhereElse() throws {
+        try open()
+        // Nothing listens: the app is not running, and the sheet says so.
+        let fill = show(try filler())
+        settled(on: .unreachable, fill)
+        // The user opens the app themselves, and not with the sheet's button. It is
+        // locked, and the sheet asks for the password, as the app's window would.
+        core.lock()
+        serve()
+        settled(on: .locked, fill)
+        XCTAssertNotNil(find("fill.password"))
+        // They unlock it there, in the app. The sheet does not go on asking.
+        core.unlock(password: password)
+        settled(on: .list, fill)
+        XCTAssertNil(find("fill.password"))
+        XCTAssertEqual(fill.rows.map(\.name), ["Example"])
+        XCTAssertTrue(outcomes.isEmpty)
+    }
+
+    func testTheAppIsToldToStartWithoutAWindowByWordThatIsGoodForOneStart() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nwq-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+
+        // No word was left: the app starts as it does when the user opens it.
+        XCTAssertFalse(FillPlace.takeQuietStart(in: directory))
+        // The extension leaves word and starts the app, which takes it, once.
+        FillPlace.askForQuietStart(in: directory)
+        XCTAssertTrue(FillPlace.takeQuietStart(in: directory))
+        XCTAssertFalse(FillPlace.takeQuietStart(in: directory))
+        // Word that was left long ago, for a start that never came, is not for this one,
+        // and is cleared away.
+        FillPlace.askForQuietStart(in: directory)
+        XCTAssertFalse(
+            FillPlace.takeQuietStart(in: directory, now: Date().addingTimeInterval(600)))
+        XCTAssertFalse(FillPlace.takeQuietStart(in: directory))
+        // A build with no place to leave word in leaves none.
+        FillPlace.askForQuietStart(in: nil)
+        XCTAssertFalse(FillPlace.takeQuietStart(in: nil))
     }
 
     func testALoginThatAsksForTheMasterPasswordAgainGivesNothingWithoutIt() throws {

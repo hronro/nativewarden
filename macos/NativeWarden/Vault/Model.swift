@@ -451,6 +451,9 @@ struct Snapshot: Equatable, Sendable {
     /// Whether the account's vault can be unlocked with this device, by Touch ID, instead
     /// of the master password.
     var deviceUnlock: Bool
+    /// How often the AutoFill extension has asked for the vault to be unlocked with the
+    /// device, which it cannot do itself. See `FillUnlocker`.
+    var deviceUnlockAsked: UInt64
     /// Goes up whenever `items` changes.
     var itemsRevision: UInt64
     var items: [ItemRow]

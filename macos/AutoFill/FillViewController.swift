@@ -67,11 +67,19 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     private(set) var rows: [FillCandidate] = []
     private(set) var isBusy = false
     private var account: String?
+    /// Whether the vault can be unlocked with the device, which is then offered.
+    private var offersDevice = false
+    /// Whether the device was asked for without the user having to: once, when the lock
+    /// screen first shows, as the app's own lock screen does.
+    private var askedDeviceUnprompted = false
+    /// What follows how things stand while the user is asked to do something about it.
+    private var watcher: Task<Void, Never>?
 
     private let titleLabel = NSTextField(labelWithString: "NativeWarden")
     private let messageLabel = NSTextField.paragraph()
     private let problemLabel = NSTextField.paragraph()
     private let passwordField = NSSecureTextField()
+    private let deviceButton = NSButton()
     private let searchField = NSSearchField()
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
@@ -126,6 +134,14 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         passwordField.action = #selector(primaryClicked)
         passwordField.setAccessibilityLabel(String(localized: "Master Password"))
         passwordField.named("fill.password")
+
+        deviceButton.title = String(localized: "Use Touch ID or Apple Watch")
+        deviceButton.image = NSImage(systemSymbolName: "touchid", accessibilityDescription: nil)
+        deviceButton.imagePosition = .imageLeading
+        deviceButton.bezelStyle = .rounded
+        deviceButton.target = self
+        deviceButton.action = #selector(deviceClicked)
+        deviceButton.named("fill.device")
 
         searchField.placeholderString = String(localized: "Search the Vault")
         searchField.sendsSearchStringImmediately = true
@@ -186,7 +202,10 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         list.setContentHuggingPriority(.init(1), for: .vertical)
         self.list = list
 
-        let stack = column([header, passwordField, searchField, list, footer], spacing: 12)
+        // A button is as wide as what it says, and not as the sheet.
+        let device = row([deviceButton, spacer()])
+        self.device = device
+        let stack = column([header, passwordField, device, searchField, list, footer], spacing: 12)
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 440))
         root.addSubview(stack)
         stack.pinEdges(to: root, inset: 18)
@@ -196,6 +215,7 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     private var list = NSView()
+    private var device = NSView()
 
     /// Starts: asks the app how things stand, and goes on from there.
     func start() {
@@ -213,6 +233,9 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         default: asksPassword = false
         }
         passwordField.isHidden = !asksPassword
+        // The device opens a locked vault. A login that asks for the master password again
+        // asks for that, and nothing else will do.
+        device.isHidden = !(screen == .locked && offersDevice)
         searchField.isHidden = screen != .list
         list.isHidden = false
         scrollView.isHidden = screen != .list
@@ -279,12 +302,52 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         } else if screen == .list {
             view.window?.makeFirstResponder(searchField)
         }
+        watch()
+    }
+
+    /// While the user is asked to do something about how things stand, to unlock the vault
+    /// or to open the app, they may do it somewhere else: in the app's own window, from
+    /// the command line, or with a fingerprint that the app asks for. So how things stand
+    /// is asked again every moment, and when it is no longer what is showing, this goes on
+    /// from there by itself.
+    private func watch() {
+        watcher?.cancel()
+        watcher = nil
+        let watched = screen
+        let shown: FillerState
+        switch watched {
+        case .locked: shown = .locked
+        case .loggedOut: shown = .loggedOut
+        case .unreachable: shown = .unreachable
+        case .incompatible: shown = .incompatible
+        case .waiting, .list, .asksAgain: return
+        }
+        watcher = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard let self, !Task.isCancelled, self.screen == watched else { return }
+                // Not while something is under way here: that has an answer of its own.
+                if self.isBusy { continue }
+                let state = await self.filler.state()
+                guard !Task.isCancelled, self.screen == watched else { return }
+                if state != shown, !self.isBusy {
+                    await self.refresh()
+                    return
+                }
+            }
+        }
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        watcher?.cancel()
+        watcher = nil
     }
 
     private func setBusy(_ busy: Bool) {
         isBusy = busy
         if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
-        for control in [passwordField, searchField, primaryButton] as [NSControl] {
+        for control in [passwordField, searchField, primaryButton, deviceButton] as [NSControl] {
             control.isEnabled = !busy
         }
         tableView.isEnabled = !busy
@@ -303,8 +366,25 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         case .loggedOut: show(.loggedOut)
         case .locked:
             account = await filler.account()
+            offersDevice = await filler.offersDeviceUnlock()
             show(.locked)
+            if offersDevice, !askedDeviceUnprompted {
+                askedDeviceUnprompted = true
+                await askDevice()
+            }
         case .unlocked: await proceed()
+        }
+    }
+
+    /// Asks the app to unlock the vault with Touch ID or the watch. The app does that and
+    /// holds what comes of it. Here it is only seen, a moment later, that the vault is
+    /// open. The password field stays as it is: the user may say no to the device.
+    private func askDevice() async {
+        guard screen == .locked, offersDevice else { return }
+        if await filler.askDeviceUnlock() != nil {
+            // The app cannot do it after all, and it is not offered again.
+            offersDevice = false
+            device.isHidden = true
         }
     }
 
@@ -469,6 +549,11 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
 
     @objc func cancelClicked() {
         finish(.cancelled)
+    }
+
+    @objc func deviceClicked() {
+        guard !isBusy else { return }
+        Task { await askDevice() }
     }
 
     @objc private func searchChanged() {

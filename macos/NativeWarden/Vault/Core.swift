@@ -676,6 +676,7 @@ extension Snapshot {
             collection: string(nw_snapshot_scope_collection(raw)))
         settingsRevision = nw_snapshot_settings_revision(raw)
         deviceUnlock = nw_snapshot_device_unlock(raw)
+        deviceUnlockAsked = nw_snapshot_device_unlock_asked(raw)
         let waiting = nw_snapshot_ssh_request(raw)
         if waiting != 0, let itemID = string(nw_snapshot_ssh_request_item_id(raw)) {
             let detail = string(nw_snapshot_ssh_request_use_detail(raw)) ?? ""

@@ -115,6 +115,22 @@ final class Filler: @unchecked Sendable {
         await run { Self.taken(nw_filler_account($0)) }
     }
 
+    /// Whether the vault can be unlocked with the device, with Touch ID for one, as the
+    /// app said when it was last asked how things stand.
+    func offersDeviceUnlock() async -> Bool {
+        await run { nw_filler_device_unlock($0) }
+    }
+
+    /// Asks the app to unlock the vault with the device. It is the app that has the
+    /// device prove its owner is there: nothing of that comes through here. Nil if the app
+    /// was asked, which is not yet the vault being open.
+    func askDeviceUnlock() async -> FillProblem? {
+        await run { pointer in
+            let problem = nw_filler_ask_device_unlock(pointer)
+            return problem == NW_PROBLEM_NONE ? nil : Self.problem(problem, on: pointer)
+        }
+    }
+
     /// Unlocks the app's vault with the master password. Nil if it is open now.
     func unlock(password: String) async -> FillProblem? {
         await run { pointer in
