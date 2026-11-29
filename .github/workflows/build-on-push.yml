@@ -22,8 +22,17 @@ jobs:
     if: github.event_name == 'push'
     uses: ./.github/workflows/checks.yml
 
+  # A push is built without a signature, and so without any of the secrets a signature
+  # takes: they are handed to the build only where it is asked to sign.
   build:
+    if: github.event_name == 'push'
     uses: ./.github/workflows/build.yml
     with:
-      sign: ${{ github.event_name == 'workflow_dispatch' }}
+      sign: false
+
+  signed-build:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/build.yml
+    with:
+      sign: true
     secrets: inherit

@@ -11,6 +11,10 @@ on:
         description: Sign the app with the Developer ID certificate and have Apple notarise it.
         type: boolean
         required: true
+    outputs:
+      sha256:
+        description: The SHA-256 of the disk image that was left as an artifact.
+        value: ${{ jobs.build.outputs.sha256 }}
     # Only a signed build needs these, and it says which are missing. The team is a secret
     # too: the repository names none.
     secrets:
@@ -45,6 +49,8 @@ jobs:
   build:
     name: macOS app${{ inputs.sign && ', signed and notarised' || '' }}
     runs-on: xcode-27
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v7
 
@@ -467,12 +473,27 @@ jobs:
           xcrun stapler staple NativeWarden.dmg
           spctl --assess --type open --context context:primary-signature --verbose NativeWarden.dmg
 
-      - name: Forget the signing keychain
+      - name: Forget the signing keychain and the profiles
         if: ${{ always() && inputs.sign }}
         run: |
           if [ -n "${KEYCHAIN_PATH:-}" ]; then
             security delete-keychain "$KEYCHAIN_PATH" || true
           fi
+          for uuid in "${APP_PROFILE:-}" "${AUTOFILL_PROFILE:-}"; do
+            [ -n "$uuid" ] || continue
+            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$uuid.provisionprofile" \
+              "$HOME/Library/MobileDevice/Provisioning Profiles/$uuid.provisionprofile"
+          done
+
+      # What a later job publishes has to be this file and no other. Its digest goes out as
+      # an output of this job, which only this job can set, for that job to hold the file
+      # it downloads against.
+      - name: Say what the disk image is
+        id: digest
+        run: |
+          sha256=$(shasum -a 256 NativeWarden.dmg | cut -d ' ' -f 1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "NativeWarden.dmg is $sha256."
 
       - uses: actions/upload-artifact@v7
         with:

@@ -30,6 +30,19 @@ jobs:
         with:
           name: NativeWarden
 
+      # The artifact is fetched by its name, and a name is all that says it is the one the
+      # build made. The build job also said what its file's digest is, so the file is held
+      # against that before it is published.
+      - name: Check that this is the disk image the build made
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
+        run: |
+          if [ -z "$EXPECTED" ]; then
+            echo "::error::The build did not say what its disk image is."
+            exit 1
+          fi
+          echo "$EXPECTED  NativeWarden.dmg" | sha256sum --check --strict
+
       # A tag with something after its three numbers, such as v1.2.0-beta.1, is a pre-release.
       - name: Publish
         env:
