@@ -26,6 +26,13 @@ on:
         required: false
       APPLE_API_ISSUER_ID:
         required: false
+      # With these two, a signed build has AutoFill in it: the provisioning profiles that
+      # grant Apple's AutoFill capability, to the app and to its extension, each as the
+      # file's contents in base64. Without them it is built as before, without AutoFill.
+      PROVISIONING_PROFILE_APP:
+        required: false
+      PROVISIONING_PROFILE_AUTOFILL:
+        required: false
 
 permissions:
   contents: read
@@ -87,6 +94,8 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          PROVISIONING_PROFILE_APP: ${{ secrets.PROVISIONING_PROFILE_APP }}
+          PROVISIONING_PROFILE_AUTOFILL: ${{ secrets.PROVISIONING_PROFILE_AUTOFILL }}
         run: |
           missing=0
           for name in APPLE_TEAM_ID DEVELOPER_ID_CERTIFICATE_P12 DEVELOPER_ID_CERTIFICATE_PASSWORD \
@@ -96,6 +105,18 @@ jobs:
               missing=1
             fi
           done
+          # AutoFill takes both profiles or neither: the app's without the extension's, or
+          # the other way round, is a mistake and not a choice.
+          if [ -n "$PROVISIONING_PROFILE_APP" ] && [ -n "$PROVISIONING_PROFILE_AUTOFILL" ]; then
+            echo "AUTOFILL=YES" >> "$GITHUB_ENV"
+            echo "Both provisioning profiles are set: this build is to have AutoFill."
+          elif [ -z "$PROVISIONING_PROFILE_APP" ] && [ -z "$PROVISIONING_PROFILE_AUTOFILL" ]; then
+            echo "AUTOFILL=NO" >> "$GITHUB_ENV"
+            echo "::notice::No provisioning profiles are set, so this build is without AutoFill. The README says how to make them."
+          else
+            echo "::error::Only one of PROVISIONING_PROFILE_APP and PROVISIONING_PROFILE_AUTOFILL is set. AutoFill needs both."
+            missing=1
+          fi
           exit "$missing"
 
       # The certificate goes into a keychain made for this run, with a password nobody
@@ -136,6 +157,70 @@ jobs:
             --issuer "$APPLE_API_ISSUER_ID" \
             --keychain "$KEYCHAIN_PATH"
           rm "$RUNNER_TEMP/api-key.p8"
+
+      # A profile is looked at before it is used, so that one that cannot work is said to be
+      # that here, in words, and not by the signing failing somewhere further on. What is
+      # printed says nothing of the team: a profile's name and its number are no secret.
+      - name: Install the provisioning profiles
+        if: ${{ inputs.sign && env.AUTOFILL == 'YES' }}
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          PROVISIONING_PROFILE_APP: ${{ secrets.PROVISIONING_PROFILE_APP }}
+          PROVISIONING_PROFILE_AUTOFILL: ${{ secrets.PROVISIONING_PROFILE_AUTOFILL }}
+        run: |
+          capability=com.apple.developer.authentication-services.autofill-credential-provider
+          read_profile() {
+            /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2> /dev/null || true
+          }
+          # install <the secret's name> <the bundle identifier it has to be for> <where its number goes>
+          install() {
+            secret=$1 bundle=$2 variable=$3
+            file="$RUNNER_TEMP/$bundle.provisionprofile"
+            plist="$RUNNER_TEMP/$bundle.profile.plist"
+            if ! echo "${!secret}" | base64 --decode > "$file" 2> /dev/null ||
+              ! security cms -D -i "$file" -o "$plist" 2> /dev/null; then
+              echo "::error::$secret is not a provisioning profile in base64. Make it with: base64 -i the-profile.provisionprofile"
+              exit 1
+            fi
+            uuid=$(read_profile "$plist" UUID)
+            echo "$secret is the profile \"$(read_profile "$plist" Name)\", $uuid."
+
+            problems=0
+            if [ "$(read_profile "$plist" TeamIdentifier:0)" != "$APPLE_TEAM_ID" ]; then
+              echo "::error::$secret belongs to another team than APPLE_TEAM_ID says."
+              problems=1
+            fi
+            if [ "$(read_profile "$plist" Entitlements:com.apple.application-identifier)" != "$APPLE_TEAM_ID.$bundle" ]; then
+              echo "::error::$secret is not for the App ID $bundle. Each of the two has a profile of its own."
+              problems=1
+            fi
+            if [ "$(read_profile "$plist" "Entitlements:$capability")" != true ]; then
+              echo "::error::$secret does not grant the AutoFill Credential Provider capability. Turn it on for the App ID $bundle and make the profile again."
+              problems=1
+            fi
+            if [ "$(read_profile "$plist" ProvisionsAllDevices)" != true ]; then
+              echo "::error::$secret is not a Developer ID profile. A copy that is handed out needs one of that kind; a development profile only works on the Macs it names."
+              problems=1
+            fi
+            expires=$(plutil -extract ExpirationDate raw -o - "$plist" 2> /dev/null || true)
+            if [ -n "$expires" ] && [[ "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$expires" ]]; then
+              echo "::error::$secret expired on $expires. Make the profile again."
+              problems=1
+            fi
+            [ "$problems" = 0 ] || exit 1
+
+            # Where Xcode looks for profiles, which is one place in newer versions and
+            # another in older ones.
+            for directory in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+              "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+              mkdir -p "$directory"
+              cp "$file" "$directory/$uuid.provisionprofile"
+            done
+            echo "$variable=$uuid" >> "$GITHUB_ENV"
+            rm "$file" "$plist"
+          }
+          install PROVISIONING_PROFILE_APP app.nativewarden APP_PROFILE
+          install PROVISIONING_PROFILE_AUTOFILL app.nativewarden.autofill AUTOFILL_PROFILE
 
       - name: Build
         if: ${{ !inputs.sign }}
@@ -179,11 +264,31 @@ jobs:
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="Developer ID Application" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            NW_AUTOFILL="$AUTOFILL" \
+            NW_APP_PROFILE="${APP_PROFILE:-}" \
+            NW_AUTOFILL_PROFILE="${AUTOFILL_PROFILE:-}"
+
+          # With AutoFill there are two things to sign, each with its profile, and the
+          # export has to be told which is whose. That is written here and not into the
+          # repository's file, since it names the team.
+          options=ExportOptions.plist
+          if [ "$AUTOFILL" = YES ]; then
+            options="$RUNNER_TEMP/ExportOptions.plist"
+            cp ExportOptions.plist "$options"
+            /usr/libexec/PlistBuddy \
+              -c "Add :signingStyle string manual" \
+              -c "Add :signingCertificate string Developer ID Application" \
+              -c "Add :teamID string $APPLE_TEAM_ID" \
+              -c "Add :provisioningProfiles dict" \
+              -c "Add :provisioningProfiles:app.nativewarden string $APP_PROFILE" \
+              -c "Add :provisioningProfiles:app.nativewarden.autofill string $AUTOFILL_PROFILE" \
+              "$options"
+          fi
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/NativeWarden.xcarchive" \
             -exportPath "$RUNNER_TEMP/export" \
-            -exportOptionsPlist ExportOptions.plist
+            -exportOptionsPlist "$options"
 
       # What a download has to be: for both kinds of Mac, for every system the app says it
       # runs on, and with a signature that holds. A signed build also has to be one that
@@ -237,6 +342,57 @@ jobs:
               esac
             done
             echo "Signed with the Developer ID certificate, with the hardened runtime and a time stamp."
+
+            # AutoFill is in the app or it is not, whole: the extension inside it, both
+            # signed for the capability with their profiles beside them, and the extension
+            # in a sandbox, which the system insists on. What is looked at is not printed,
+            # since it names the team.
+            extension="$app/Contents/PlugIns/NativeWardenAutoFill.appex"
+            capability=com.apple.developer.authentication-services.autofill-credential-provider
+            claims() {
+              claimed=$(codesign --display --entitlements - --xml "$1" 2> /dev/null || true)
+              case "$claimed" in
+                *"<key>$2</key>"*) return 0 ;;
+                *) return 1 ;;
+              esac
+            }
+            if [ "$AUTOFILL" = YES ]; then
+              if [ ! -d "$extension" ]; then
+                echo "::error::The AutoFill extension is not in the app."
+                exit 1
+              fi
+              for part in "$app" "$extension"; do
+                if ! claims "$part" "$capability"; then
+                  echo "::error::$(basename "$part") was not signed for AutoFill."
+                  exit 1
+                fi
+                if ! claims "$part" com.apple.security.application-groups; then
+                  echo "::error::$(basename "$part") was not signed into the app group it shares."
+                  exit 1
+                fi
+                if [ ! -f "$part/Contents/embedded.provisionprofile" ]; then
+                  echo "::error::$(basename "$part") has no provisioning profile in it."
+                  exit 1
+                fi
+              done
+              if ! claims "$extension" com.apple.security.app-sandbox; then
+                echo "::error::The AutoFill extension is not in a sandbox."
+                exit 1
+              fi
+              extension_signature=$(codesign --display --verbose=4 "$extension" 2>&1)
+              for wanted in 'Authority=Developer ID Application' 'flags=0x10000(runtime)' 'Timestamp='; do
+                case "$extension_signature" in
+                  *"$wanted"*) ;;
+                  *) echo "::error::The AutoFill extension's signature has no \"$wanted\"."; exit 1 ;;
+                esac
+              done
+              echo "AutoFill is in the app: the extension is there, and both are signed for it."
+            elif [ -e "$extension" ] || claims "$app" "$capability"; then
+              echo "::error::A build without the profiles has AutoFill in it, which the system would refuse."
+              exit 1
+            else
+              echo "Without AutoFill."
+            fi
           else
             case "$signature" in
               *'Signature=adhoc'*) echo "Signed ad hoc." ;;
