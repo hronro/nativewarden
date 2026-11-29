@@ -3,9 +3,11 @@
 //! [`Core`] is the whole API a shell needs. It owns the account, the cached vault and, while
 //! unlocked, the keys. Shells never see a key or an encrypted value.
 
+mod attachments;
 mod sends;
 mod ssh;
 
+pub use attachments::MAX_ATTACHMENT_BYTES;
 pub use ssh::{SshAgentStatus, SshIdentity, SshPeer, SshRequest};
 
 use std::{

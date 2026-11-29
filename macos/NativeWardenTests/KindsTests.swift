@@ -198,6 +198,71 @@ final class KindsTests: XCTestCase {
         XCTAssertEqual(core.draft()?.fields[3].matching, .default)
     }
 
+    func testAFileIsAttachedAndAnAttachmentRemovedOnceTheUserHasSaidWhichAndThatTheyMeanIt() throws {
+        try open()
+        stage.selectItem(named: "Attachment v1")
+        let detail = try XCTUnwrap(core.snapshot.detail)
+        let view = try XCTUnwrap(stage.controller.root.vault?.detail)
+        XCTAssertNotNil(stage.find("detail.attach"))
+        XCTAssertNotNil(stage.find("attachment.0.remove"))
+        XCTAssertTrue(view.canAttach)
+        XCTAssertTrue(stage.offers(#selector(AppDelegate.attachFile(_:))))
+
+        // Asked which file, and told none: nothing is attached, and nothing is asked of
+        // the server.
+        var asked = 0
+        var chosen: URL?
+        view.chooseFileToAttach = { _, reply in
+            asked += 1
+            reply(chosen)
+        }
+        stage.click("detail.attach")
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(core.snapshot.activity, .idle)
+        XCTAssertNil(core.snapshot.problem)
+
+        // Removing asks first, by the file's name, and no means no.
+        var named: [String] = []
+        var meansIt = false
+        view.confirmRemovingAttachment = { name, _, reply in
+            named.append(name)
+            reply(meansIt)
+        }
+        stage.click("attachment.0.remove")
+        XCTAssertEqual(named, [detail.attachments[0].name])
+        XCTAssertEqual(core.snapshot.activity, .idle)
+        XCTAssertNil(core.snapshot.problem)
+
+        // Yes goes to the server, which is not there, and that is said.
+        meansIt = true
+        stage.click("attachment.0.remove")
+        wait(for: core, toShow: "that the attachment could not be removed") { snapshot in
+            snapshot.activity == .idle && snapshot.problem != nil
+        }
+        XCTAssertEqual(stage.text("vault.status"), "The server could not be reached.")
+        XCTAssertEqual(core.snapshot.detail?.attachments.count, detail.attachments.count)
+
+        // So does a file that was chosen. It is read and encrypted first, so a file that
+        // is not there is said to be that, and one that is gets as far as the server.
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nw-attach-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        chosen = folder.appendingPathComponent("not there.txt")
+        stage.click("detail.attach")
+        wait(for: core, toShow: "that there is no such file") { snapshot in
+            snapshot.activity == .idle && snapshot.problem?.kind == .invalidInput
+        }
+        XCTAssertTrue(core.snapshot.problem?.message.contains("there is no such file") ?? false)
+        chosen = folder.appendingPathComponent("letter.txt")
+        try Data("Dear reader,\n".utf8).write(to: try XCTUnwrap(chosen))
+        stage.click("detail.attach")
+        wait(for: core, toShow: "that the file could not be sent") { snapshot in
+            snapshot.activity == .idle && snapshot.problem?.kind == .network
+        }
+        XCTAssertEqual(asked, 3)
+    }
+
     func testAttachedFilesAreListedAndSavedWhereTheUserSays() throws {
         try open()
         stage.selectItem(named: "Attachment v1")

@@ -1980,6 +1980,121 @@ async fn attachments_from_the_command_line() {
     profile
         .nw(&["attachment", "Papers", "missing.txt"])
         .failed_with(3);
+
+    // A file is attached under its own name, from wherever the command is run, and what
+    // comes back when it is saved again is what went up.
+    let contents: Vec<u8> = (0..70_000u32).map(|n| (n * 31 % 253) as u8).collect();
+    std::fs::write(downloads.path().join("scan of a page.bin"), &contents).unwrap();
+    let attached = Run::from(
+        profile
+            .command(&[
+                "--no-prompt",
+                "attachment",
+                "Papers",
+                "--add",
+                "scan of a page.bin",
+            ])
+            .current_dir(downloads.path())
+            .output()
+            .expect("run nw"),
+    )
+    .ok();
+    assert!(
+        attached.stdout.starts_with("Attached to Papers"),
+        "{}",
+        attached.stdout
+    );
+    let listed = profile.nw(&["get", "Papers", "--json"]).ok().json();
+    let names: Vec<&str> = listed["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|attachment| attachment["file_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 2);
+    assert!(
+        names.contains(&"letter.txt") && names.contains(&"scan of a page.bin"),
+        "{names:?}"
+    );
+    let back = downloads.path().join("back.bin");
+    profile
+        .nw(&[
+            "attachment",
+            "Papers",
+            "scan of a page.bin",
+            "-o",
+            back.to_str().unwrap(),
+        ])
+        .ok();
+    assert_eq!(std::fs::read(&back).unwrap(), contents);
+    // The one that was there is as it was.
+    profile
+        .nw(&[
+            "attachment",
+            "Papers",
+            "letter.txt",
+            "-o",
+            target,
+            "--force",
+        ])
+        .ok();
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "Dear reader,\n");
+
+    // What cannot be attached is said to be that, and nothing is attached.
+    let nowhere = downloads.path().join("not there.txt");
+    let run = profile
+        .nw(&["attachment", "Papers", "--add", nowhere.to_str().unwrap()])
+        .failed_with(2);
+    assert!(
+        run.stderr.contains("there is no such file"),
+        "{}",
+        run.stderr
+    );
+    let run = profile
+        .nw(&[
+            "attachment",
+            "Papers",
+            "--add",
+            downloads.path().to_str().unwrap(),
+        ])
+        .failed_with(2);
+    assert!(run.stderr.contains("only a single file"), "{}", run.stderr);
+    profile
+        .nw(&["attachment", "Nobody", "--add", back.to_str().unwrap()])
+        .failed_with(3);
+    // Adding and saving, or adding and removing, at once is not a thing to ask for.
+    profile
+        .nw(&[
+            "attachment",
+            "Papers",
+            "letter.txt",
+            "--add",
+            back.to_str().unwrap(),
+        ])
+        .failed_with(2);
+
+    // Taken off again, by name, for good.
+    let removed = profile
+        .nw(&["attachment", "Papers", "--remove", "letter.txt"])
+        .ok();
+    assert!(
+        removed.stdout.starts_with("Removed from Papers"),
+        "{}",
+        removed.stdout
+    );
+    let listing = profile.nw(&["attachment", "Papers"]).ok().stdout;
+    assert!(listing.starts_with("scan of a page.bin\t"), "{listing}");
+    assert_eq!(listing.lines().count(), 1);
+    profile
+        .nw(&["attachment", "Papers", "--remove", "letter.txt"])
+        .failed_with(3);
+
+    // An item in the trash is not changed.
+    profile.nw(&["rm", "Papers"]).ok();
+    let run = profile
+        .nw(&["attachment", "Papers", "--add", back.to_str().unwrap()])
+        .failed_with(3);
+    assert!(run.stderr.contains("Papers"), "{}", run.stderr);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2229,6 +2344,45 @@ async fn the_official_client_reads_what_this_one_writes() {
         ]
     );
     assert_eq!(official.run(&["get", "totp", "Made by nw"]).trim().len(), 6);
+
+    // A file this client attaches, as the official client downloads it: the same bytes,
+    // under the same name.
+    let files = tempfile::tempdir().unwrap();
+    let attached = files.path().join("from-nw.bin");
+    let contents: Vec<u8> = (0..40_000u32).map(|n| (n * 17 % 251) as u8).collect();
+    std::fs::write(&attached, &contents).unwrap();
+    profile
+        .nw(&[
+            "attachment",
+            "Made by nw",
+            "--add",
+            attached.to_str().unwrap(),
+        ])
+        .ok();
+    let item = official.item("Made by nw", false);
+    assert_eq!(item["attachments"].as_array().map(Vec::len), Some(1));
+    assert_eq!(item["attachments"][0]["fileName"], "from-nw.bin");
+    let downloaded = files.path().join("downloaded.bin");
+    official.run(&[
+        "get",
+        "attachment",
+        "from-nw.bin",
+        "--itemid",
+        item["id"].as_str().unwrap(),
+        "--output",
+        downloaded.to_str().unwrap(),
+    ]);
+    assert_eq!(std::fs::read(&downloaded).unwrap(), contents);
+    // And taken off again, which the official client sees.
+    profile
+        .nw(&["attachment", "Made by nw", "--remove", "from-nw.bin"])
+        .ok();
+    let item = official.item("Made by nw", false);
+    assert!(
+        item["attachments"].as_array().is_none_or(Vec::is_empty),
+        "{}",
+        item["attachments"]
+    );
 
     // The same item after this client has changed it.
     profile

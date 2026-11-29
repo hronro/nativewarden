@@ -230,6 +230,14 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
             )
             .await
             .map(Reply::Saved),
+        Request::Attach { query, path } => core
+            .attach(&query, std::path::Path::new(&path))
+            .await
+            .map(Reply::Summary),
+        Request::RemoveAttachment { query, attachment } => core
+            .remove_attachment(&query, &attachment)
+            .await
+            .map(Reply::Summary),
         Request::Sends => core.sends().map(Reply::Sends),
         Request::GetSend(which) => core.get_send(&which).map(one_send),
         Request::SendLink(which) => core.send_link(&which).map(Reply::Value),

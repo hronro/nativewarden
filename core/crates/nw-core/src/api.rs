@@ -157,6 +157,20 @@ pub(crate) enum Call<'a> {
     DeleteItem(&'a str),
     /// Ask where the contents of an item's attachment can be downloaded from.
     Attachment(&'a str, &'a str),
+    /// Announce a file that is to be attached to the item with this id. The file itself is
+    /// uploaded afterwards, to wherever the answer says.
+    CreateAttachment(&'a str, &'a Value),
+    /// Upload a file that has just been announced, to the server itself.
+    UploadAttachment {
+        /// The item's id.
+        item: &'a str,
+        /// The id the server gave the attachment.
+        attachment: &'a str,
+        /// The encrypted file, as a form.
+        form: &'a FileForm,
+    },
+    /// Remove an attachment from an item.
+    DeleteAttachment(&'a str, &'a str),
     /// Make a folder.
     CreateFolder(&'a Value),
     /// Rename the folder with this id.
@@ -374,6 +388,24 @@ impl Api {
                 self.http
                     .get(self.item_url(item, &format!("/attachment/{attachment}")))
             }
+            Call::CreateAttachment(item, attachment) => self
+                .http
+                .post(self.item_url(item, "/attachment/v2"))
+                .json(attachment),
+            Call::UploadAttachment {
+                item,
+                attachment,
+                form,
+            } => self
+                .http
+                .post(self.item_url(item, &format!("/attachment/{}", id_only(attachment))))
+                .header(reqwest::header::CONTENT_TYPE, &form.content_type)
+                .timeout(UPLOAD_TIMEOUT)
+                // Shared, not copied: the same bytes go out again if the token had expired.
+                .body(form.body.clone()),
+            Call::DeleteAttachment(item, attachment) => self
+                .http
+                .delete(self.item_url(item, &format!("/attachment/{}", id_only(attachment)))),
             Call::CreateFolder(folder) => self
                 .http
                 .post(format!("{}/folders", self.urls.api))
@@ -403,8 +435,9 @@ impl Api {
         self.authorized(request, access_token).await
     }
 
-    /// Uploads the file of a Send to the storage service the server named for it, which
-    /// Bitwarden's hosted service does in place of taking the file itself. The address
+    /// Uploads the file of a Send, or one attached to an item, to the storage service the
+    /// server named for it, which Bitwarden's hosted service does in place of taking the
+    /// file itself. The address
     /// carries its own short-lived authorisation, so no token is sent.
     ///
     /// The storage is Azure's, and this is the one request of its API that is needed: the

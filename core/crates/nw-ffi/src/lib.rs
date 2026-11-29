@@ -1185,6 +1185,36 @@ pub unsafe extern "C" fn nw_app_save_attachment(
     });
 }
 
+/// Attaches the file at `path`, which has to be its full path, to the selected item, under
+/// the file's own name. The file is encrypted before any of it leaves. While it is on its
+/// way the activity is `NW_ACTIVITY_SAVING`; afterwards the item's detail lists it, or there
+/// is a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `path` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_attach_file(app: *const NwApp, path: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `path` is null or NUL-terminated.
+        if let Some(path) = unsafe { str_from(path) } {
+            app.attach_file(std::path::Path::new(path));
+        }
+    });
+}
+
+/// Takes one of the selected item's attached files off it, for good, by its position among
+/// them. The shell has asked the user first. The activity is `NW_ACTIVITY_SAVING` meanwhile;
+/// a failure is a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_remove_attachment(app: *const NwApp, attachment: usize) {
+    with_app(app, |app| app.remove_attachment(attachment));
+}
+
 /// Returns the icon of a website, by the host that `nw_snapshot_item_icon` or
 /// `nw_snapshot_detail_icon` named, as the bytes of an image file: a PNG, an ICO, or another
 /// format a toolkit reads. Stores how many bytes there are in `length`.

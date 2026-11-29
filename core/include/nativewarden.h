@@ -985,6 +985,29 @@ void nw_app_delete_folder(const struct NwApp *app, const char *name);
 void nw_app_save_attachment(const struct NwApp *app, size_t attachment, const char *path);
 
 /**
+ * Attaches the file at `path`, which has to be its full path, to the selected item, under
+ * the file's own name. The file is encrypted before any of it leaves. While it is on its
+ * way the activity is `NW_ACTIVITY_SAVING`; afterwards the item's detail lists it, or there
+ * is a problem.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `path` must be null or NUL-terminated.
+ */
+void nw_app_attach_file(const struct NwApp *app, const char *path);
+
+/**
+ * Takes one of the selected item's attached files off it, for good, by its position among
+ * them. The shell has asked the user first. The activity is `NW_ACTIVITY_SAVING` meanwhile;
+ * a failure is a problem.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_remove_attachment(const struct NwApp *app, size_t attachment);
+
+/**
  * Returns the icon of a website, by the host that `nw_snapshot_item_icon` or
  * `nw_snapshot_detail_icon` named, as the bytes of an image file: a PNG, an ICO, or another
  * format a toolkit reads. Stores how many bytes there are in `length`.

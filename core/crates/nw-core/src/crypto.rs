@@ -298,6 +298,19 @@ impl ItemCrypto<'_> {
             .map_err(crypto_error("could not decrypt the attachment"))
     }
 
+    /// What a new attachment is encrypted with: a key of its own, as current clients give
+    /// one, wrapped with the item's key for the server to keep, and what encrypts the file
+    /// with it.
+    pub(crate) fn new_attachment(&self) -> Result<(String, FileSealer)> {
+        let key = SymmetricKey::generate()
+            .map_err(crypto_error("could not make a key for the attachment"))?;
+        let wrapped = self
+            .key
+            .wrap_key(&key)
+            .map_err(crypto_error("could not encrypt the attachment's key"))?;
+        Ok((wrapped, FileSealer(Arc::new(key))))
+    }
+
     /// Encrypts a text field with the item's key.
     pub(crate) fn encrypt(&self, text: &str) -> Result<String> {
         self.key
@@ -396,7 +409,8 @@ impl<'a> SendCrypto<'a> {
     }
 }
 
-/// Encrypts the file of one Send. See [`SendCrypto::file_sealer`].
+/// Encrypts one file: that of a Send, or one attached to an item. See
+/// [`SendCrypto::file_sealer`] and [`ItemCrypto::new_attachment`].
 pub(crate) struct FileSealer(Arc<SymmetricKey>);
 
 impl FileSealer {

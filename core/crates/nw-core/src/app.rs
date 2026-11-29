@@ -1576,6 +1576,43 @@ impl App {
         });
     }
 
+    /// Attaches the file at `path`, which has to be its full path, to the selected item,
+    /// under the file's own name. It is encrypted here before any of it leaves. The
+    /// activity is [`Activity::Saving`] until it is done, and the item's detail then lists
+    /// the new attachment.
+    pub fn attach_file(self: &Arc<Self>, path: &Path) {
+        let selected = self.ui().view.detail.clone();
+        let Some(detail) = selected.filter(|detail| detail.send.is_none()) else {
+            return self.fail(&Error::NotFound("the item to attach the file to".into()));
+        };
+        let path = path.to_owned();
+        self.run(Activity::Saving, move |app: Arc<App>| async move {
+            app.core
+                .attach(&by_id(&detail.id, detail.trashed), &path)
+                .await
+                .map(|_| ())
+        });
+    }
+
+    /// Takes an attachment off the selected item, for good, by its position in
+    /// [`Detail::attachments`].
+    pub fn remove_attachment(self: &Arc<Self>, attachment: usize) {
+        let detail = self.ui().view.detail.clone();
+        let chosen = detail.as_ref().and_then(|detail| {
+            let attachment = detail.attachments.get(attachment)?;
+            Some((detail.id.clone(), detail.trashed, attachment.id.clone()))
+        });
+        let Some((item, trashed, attachment)) = chosen else {
+            return self.fail(&Error::NoSuchField("that attachment".into()));
+        };
+        self.run(Activity::Saving, move |app: Arc<App>| async move {
+            app.core
+                .remove_attachment(&by_id(&item, trashed), &attachment)
+                .await
+                .map(|_| ())
+        });
+    }
+
     /// Chooses which of the vault's items the list shows. Nothing stays selected that is
     /// not among them. Ignored while the editor is open.
     pub fn set_scope(&self, scope: Scope) {

@@ -15,7 +15,7 @@ use nw_core::{
 use serde::{Deserialize, Serialize};
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,6 +102,21 @@ pub enum Request {
         destination: String,
         /// Replace a file that is already there.
         overwrite: bool,
+    },
+    /// Attach a file to an item. The agent reads and encrypts the file, so its contents never
+    /// travel over this connection. Answered with the item's outline.
+    Attach {
+        /// Which item.
+        query: ItemQuery,
+        /// The file's full path.
+        path: String,
+    },
+    /// Take an attachment off an item, for good. Answered with the item's outline.
+    RemoveAttachment {
+        /// Which item.
+        query: ItemQuery,
+        /// The attachment's file name or id.
+        attachment: String,
     },
     /// List the account's Sends.
     Sends,

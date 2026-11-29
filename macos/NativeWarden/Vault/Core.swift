@@ -310,6 +310,20 @@ final class Core {
         refresh()
     }
 
+    /// Attaches a file to the selected item, under the file's own name. It is encrypted
+    /// before any of it leaves.
+    func attachFile(at file: URL) {
+        nw_app_attach_file(handle.app, file.path)
+        refresh()
+    }
+
+    /// Takes one of the selected item's attached files off it, for good, by its position
+    /// in `ItemDetail.attachments`.
+    func removeAttachment(_ attachment: Int) {
+        nw_app_remove_attachment(handle.app, attachment)
+        refresh()
+    }
+
     /// Selects the item to show in detail, or none.
     func select(itemID: String?) {
         nw_app_select(handle.app, itemID)

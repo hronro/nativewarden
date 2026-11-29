@@ -121,6 +121,9 @@ enum MainMenu {
             withTitle: String(localized: "Add to Favorites"),
             action: #selector(AppDelegate.toggleFavorite(_:)), keyEquivalent: "")
         item.addItem(
+            withTitle: String(localized: "Attach File…"),
+            action: #selector(AppDelegate.attachFile(_:)), keyEquivalent: "")
+        item.addItem(
             withTitle: String(localized: "Move to Trash"),
             action: #selector(AppDelegate.moveToTrash(_:)), keyEquivalent: "\u{8}")
         item.addItem(

@@ -233,6 +233,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         mainWindow?.root.vault?.detail.toggleFavorite()
     }
 
+    @objc func attachFile(_ sender: Any?) {
+        mainWindow?.root.vault?.detail.attachFile()
+    }
+
     @objc func moveToTrash(_ sender: Any?) {
         core?.trashSelected()
     }
@@ -304,6 +308,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
                 ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
             return selected?.isTrashed == false && selected?.kind.isSend == false
                 && snapshot.canChange
+        case #selector(attachFile(_:)):
+            return detail?.canAttach ?? false
         case #selector(moveToTrash(_:)):
             // Its shortcut is also how the text up to the cursor is deleted. While something
             // is being typed, in the search field for one, that is what the keys are for.

@@ -283,12 +283,19 @@ enum Command {
         /// The name or id of an item in the trash
         item: String,
     },
-    /// List an item's attachments, or save one of them to a file
+    /// List an item's attachments, save one of them to a file, attach a file, or remove one
     Attachment {
         /// The item's name, id, or the host of one of its addresses
         item: String,
         /// The attachment to save, by file name or id; without it, the attachments are listed
         file: Option<String>,
+        /// Attach this file to the item, under the file's own name. It is encrypted on this
+        /// machine before any of it leaves
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["file", "output", "force", "remove"])]
+        add: Option<std::path::PathBuf>,
+        /// Take this attachment off the item for good, by file name or id
+        #[arg(long, value_name = "ATTACHMENT", conflicts_with_all = ["file", "output", "force"])]
+        remove: Option<String>,
         /// Where to save it: a file, or a directory to save it into under its own name
         /// [default: the current directory]
         #[arg(long, short)]
@@ -645,6 +652,8 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
         Command::Attachment {
             item,
             file,
+            add,
+            remove,
             output,
             force,
         } => {
@@ -653,6 +662,25 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 ..ItemQuery::default()
             };
             let mut client = agent::connect(&Paths::from_env()?)?;
+            if let Some(path) = add {
+                // The agent reads the file and has its own working directory, so it is
+                // given an absolute path.
+                let path = std::path::absolute(&path).map_err(|error| {
+                    invalid(format!("cannot work out where the file is: {error}"))
+                })?;
+                let reply = call_unlocked(&mut client, prompting, || Request::Attach {
+                    query: query.clone(),
+                    path: path.to_string_lossy().into_owned(),
+                })?;
+                return changed("Attached to", reply);
+            }
+            if let Some(attachment) = remove {
+                let reply = call_unlocked(&mut client, prompting, || Request::RemoveAttachment {
+                    query: query.clone(),
+                    attachment: attachment.clone(),
+                })?;
+                return changed("Removed from", reply);
+            }
             let Some(file) = file else {
                 let reply = call_unlocked(&mut client, prompting, || Request::Get(query.clone()))?;
                 let Reply::Item(item) = reply else {

@@ -235,6 +235,70 @@ final class VaultTests: XCTestCase {
     /// Making a login, changing it, marking it, and taking it through the trash, with the
     /// app's own controls and a real server. It uses an account without two-step login, so
     /// as not to need a second code.
+    func testAttachingAFileSavingItBackAndRemovingIt() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["NW_TEST_SERVER"],
+            let email = environment["NW_TEST_PLAIN_EMAIL"],
+            let password = environment["NW_TEST_PLAIN_PASSWORD"]
+        else {
+            throw XCTSkip("needs a test server and an account on it; see macos/live-tests.sh")
+        }
+        let stage = Stage(core: try makeCore(in: self))
+        defer { stage.close() }
+        let core = stage.core
+        func done(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+            wait(for: core, toShow: what, timeout: 60, file: file, line: line) {
+                $0.activity == .idle
+            }
+            XCTAssertNil(core.snapshot.problem, what, file: file, line: line)
+            settle()
+        }
+        core.login(server: server, email: email, password: password)
+        wait(for: core, toShow: "the open vault", timeout: 60) { snapshot in
+            snapshot.screen == .unlocked && snapshot.activity == .idle
+        }
+
+        stage.selectItem(named: "Wifi")
+        let view = try XCTUnwrap(stage.controller.root.vault?.detail)
+        XCTAssertEqual(core.snapshot.detail?.attachments.count, 0)
+        XCTAssertNil(stage.find("attachment.0.name"))
+
+        // A file with something in it that no text is, under a name with a space in it.
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nw-attach-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("router label.bin")
+        let contents = Data((0..<50_000).map { UInt8(truncatingIfNeeded: $0 &* 31 % 253) })
+        try contents.write(to: file)
+
+        view.chooseFileToAttach = { _, reply in reply(file) }
+        stage.click("detail.attach")
+        done("the file attached")
+        XCTAssertEqual(core.snapshot.detail?.attachments.map(\.name), ["router label.bin"])
+        XCTAssertEqual(stage.text("attachment.0.name"), "router label.bin")
+        stage.render(as: "item-attached")
+
+        // Saved back, it is what went up.
+        let saved = folder.appendingPathComponent("saved.bin")
+        view.chooseDestination = { _, _, reply in reply(saved) }
+        stage.click("attachment.0.save")
+        done("the file saved")
+        XCTAssertEqual(try Data(contentsOf: saved), contents)
+
+        // Removed, once the user has said so.
+        var named: [String] = []
+        view.confirmRemovingAttachment = { name, _, reply in
+            named.append(name)
+            reply(true)
+        }
+        stage.click("attachment.0.remove")
+        done("the attachment removed")
+        XCTAssertEqual(named, ["router label.bin"])
+        XCTAssertEqual(core.snapshot.detail?.attachments.count, 0)
+        XCTAssertNil(stage.find("attachment.0.name"))
+    }
+
     func testMakingChangingAndThrowingAwayAnItem() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let server = environment["NW_TEST_SERVER"],

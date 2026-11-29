@@ -62,6 +62,35 @@ final class ItemDetailViewController: NSViewController {
         }
     }
 
+    /// Asks which file is to be attached: the window to ask in, and what to call with the
+    /// answer. The tests answer for themselves.
+    var chooseFileToAttach: (NSWindow, @escaping (URL?) -> Void) -> Void = { window, answer in
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = String(localized: "Attach")
+        panel.beginSheetModal(for: window) { response in
+            answer(response == .OK ? panel.url : nil)
+        }
+    }
+
+    /// Asks whether an attachment is really to be removed: its name, the window to ask in,
+    /// and what to call with the answer. The tests answer for themselves.
+    var confirmRemovingAttachment: (String, NSWindow, @escaping (Bool) -> Void) -> Void = {
+        name, window, answer in
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Remove “\(name)” from this item?")
+        alert.informativeText = String(
+            localized: "The file is deleted from your vault. This cannot be undone.")
+        alert.addButton(withTitle: String(localized: "Remove"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.buttons.first?.hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { response in
+            answer(response == .alertFirstButtonReturn)
+        }
+    }
+
     /// Asks where the public half of an SSH key is to be saved, which is where `ssh` looks
     /// for such files unless it is told otherwise: the name to suggest, the window to ask
     /// in, and what to call with the answer. The tests answer for themselves.
@@ -108,7 +137,10 @@ final class ItemDetailViewController: NSViewController {
         scrollView.drawsBackground = false
         scrollView.named("vault.detail")
 
-        let container = NSView()
+        // A file dropped on an item is attached to it.
+        let container = FileDropView()
+        container.accepts = { [weak self] in self?.canAttach ?? false }
+        container.dropped = { [weak self] file in self?.core.attachFile(at: file) }
         container.addSubview(scrollView)
         container.addSubview(emptyView)
         scrollView.pinEdges(to: container)
@@ -254,8 +286,13 @@ final class ItemDetailViewController: NSViewController {
             add(NSTextField.heading(String(localized: "Attachments")), indented: true)
             let card = CardView()
             for (index, attachment) in detail.attachments.enumerated() {
-                let row = AttachmentRowView(attachment: attachment, index: index, owner: self)
+                let row = AttachmentRowView(
+                    attachment: attachment, index: index, owner: self,
+                    canBeRemoved: !detail.isTrashed)
                 otherButtons.append(row.saveButton)
+                if let remove = row.removeButton {
+                    changeButtons.append(remove)
+                }
                 card.add(row)
             }
             add(card)
@@ -422,15 +459,19 @@ final class ItemDetailViewController: NSViewController {
                 .trash, described: String(localized: "Move to Trash"), target: self,
                 action: #selector(moveToTrash))
             trash.named("detail.trash")
+            let attach = NSButton.symbol(
+                .attachment, described: String(localized: "Attach a File…"), target: self,
+                action: #selector(attachFile))
+            attach.named("detail.attach")
             let edit = NSButton(
                 title: String(localized: "Edit"), target: self, action: #selector(edit))
             edit.named("detail.edit")
-            for button in [favorite, trash] {
+            for button in [favorite, attach, trash] {
                 button.symbolConfiguration = NSImage.SymbolConfiguration(
                     pointSize: 14, weight: .regular)
             }
-            buttons = [favorite, trash, edit]
-            changeButtons = [favorite, edit]
+            buttons = [favorite, attach, trash, edit]
+            changeButtons = [favorite, attach, edit]
             otherButtons = [trash]
         }
         for button in buttons {
@@ -567,6 +608,37 @@ final class ItemDetailViewController: NSViewController {
             if response == .alertFirstButtonReturn {
                 core.deleteSelected()
             }
+        }
+    }
+
+    /// Whether a file can be attached to what is showing just now: an item that is not in
+    /// the trash, in a vault that can be changed, with nothing else going on.
+    var canAttach: Bool {
+        let snapshot = core.snapshot
+        guard let detail = snapshot.detail else { return false }
+        return !detail.isTrashed && !detail.kind.isSend && snapshot.canChange
+            && snapshot.activity == .idle && snapshot.editing == nil
+    }
+
+    /// Asks for a file and attaches it to the item.
+    @objc func attachFile() {
+        guard canAttach, let window = view.window else { return }
+        chooseFileToAttach(window) { [weak self] file in
+            guard let self, let file, self.canAttach else { return }
+            self.core.attachFile(at: file)
+        }
+    }
+
+    /// Takes one of the item's attached files off it, once the user has said so.
+    fileprivate func removeAttachment(at index: Int) {
+        guard let detail = core.snapshot.detail, detail.attachments.indices.contains(index),
+            let window = view.window
+        else { return }
+        let itemID = detail.id
+        confirmRemovingAttachment(detail.attachments[index].name, window) { [weak self] remove in
+            // The item that is showing now is still the one that was asked about.
+            guard remove, let self, self.core.snapshot.detail?.id == itemID else { return }
+            self.core.removeAttachment(index)
         }
     }
 
@@ -1113,16 +1185,21 @@ private final class PastPasswordRowView: NSView {
     }
 }
 
-/// One file attached to an item: its name, its size, and a button that saves it.
+/// One file attached to an item: its name, its size, a button that saves it and, where the
+/// item can be changed, one that removes it.
 private final class AttachmentRowView: NSView {
     let saveButton: NSButton
+    let removeButton: NSButton?
     private let index: Int
     private weak var owner: ItemDetailViewController?
 
-    init(attachment: Attachment, index: Int, owner: ItemDetailViewController) {
+    init(
+        attachment: Attachment, index: Int, owner: ItemDetailViewController, canBeRemoved: Bool
+    ) {
         self.index = index
         self.owner = owner
         saveButton = NSButton()
+        removeButton = canBeRemoved ? NSButton() : nil
         super.init(frame: .zero)
 
         let clip = NSImageView()
@@ -1154,7 +1231,22 @@ private final class AttachmentRowView: NSView {
         saveButton.setContentHuggingPriority(.required, for: .horizontal)
         saveButton.named("attachment.\(index).save")
 
-        let line = row([clip, name, spacer(), size, saveButton], spacing: 8)
+        if let removeButton {
+            let description = String(localized: "Remove…")
+            removeButton.image = Symbol.trash.image(description)
+            removeButton.isBordered = false
+            removeButton.contentTintColor = .secondaryLabelColor
+            removeButton.toolTip = description
+            removeButton.setAccessibilityLabel(description)
+            removeButton.target = self
+            removeButton.action = #selector(remove)
+            removeButton.setContentHuggingPriority(.required, for: .horizontal)
+            removeButton.named("attachment.\(index).remove")
+        }
+
+        let line = row(
+            [clip, name, spacer(), size, saveButton] + (removeButton.map { [$0] } ?? []),
+            spacing: 8)
         line.alignment = .centerY
         addSubview(line)
         line.translatesAutoresizingMaskIntoConstraints = false
@@ -1173,5 +1265,48 @@ private final class AttachmentRowView: NSView {
 
     @objc private func save() {
         owner?.saveAttachment(at: index)
+    }
+
+    @objc private func remove() {
+        owner?.removeAttachment(at: index)
+    }
+}
+
+/// A view that takes one file dropped on it, where its owner says a file is wanted.
+private final class FileDropView: NSView {
+    /// Whether a file is wanted just now.
+    var accepts: () -> Bool = { false }
+    /// What to do with the file that was dropped.
+    var dropped: (URL) -> Void = { _ in }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("This view is made in code.")
+    }
+
+    /// The one file that is being dragged, if it is one file and not a folder or several.
+    private func file(in dragging: any NSDraggingInfo) -> URL? {
+        let files =
+            dragging.draggingPasteboard.readObjects(
+                forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard files.count == 1, let file = files.first else { return nil }
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory)
+        return exists && !isDirectory.boolValue ? file : nil
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        accepts() && file(in: sender) != nil ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard accepts(), let file = file(in: sender) else { return false }
+        dropped(file)
+        return true
     }
 }
