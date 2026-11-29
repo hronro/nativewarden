@@ -10,6 +10,11 @@ final class UnlockViewController: NSViewController {
     private let asksAtOnce: Bool
     private let deviceButton = NSButton()
     private let deviceProblem = NSTextField.paragraph()
+    /// Says that `ssh` is waiting to use a key, when it is.
+    private let sshNote = NSTextField.paragraph()
+    /// The request to use an SSH key that the device was last asked about, so that it is
+    /// asked once for each.
+    private var deviceAskedAbout: UInt64?
     /// Whether the device is being asked for its secret right now.
     private(set) var isAskingDevice = false
     /// Whether the device is still asked without the user saying so; see `askUnprompted`.
@@ -83,17 +88,21 @@ final class UnlockViewController: NSViewController {
         deviceProblem.font = .preferredFont(forTextStyle: .subheadline)
         deviceProblem.isHidden = true
         deviceProblem.named("unlock.deviceProblem")
+        sshNote.font = .preferredFont(forTextStyle: .subheadline)
+        sshNote.isHidden = true
+        sshNote.named("unlock.sshRequest")
 
         let buttons = row([logOutButton, spacer(), spinner, deviceButton, unlockButton])
         let form = column(
             [
-                lock, accountLabel, serverLabel,
+                lock, accountLabel, serverLabel, sshNote,
                 captioned(String(localized: "Master Password"), passwordField), problemView,
                 deviceProblem, buttons,
             ], spacing: 12)
         form.setCustomSpacing(18, after: lock)
         form.setCustomSpacing(4, after: accountLabel)
         form.setCustomSpacing(26, after: serverLabel)
+        form.setCustomSpacing(18, after: sshNote)
         form.setCustomSpacing(18, after: problemView)
         form.translatesAutoresizingMaskIntoConstraints = false
 
@@ -182,7 +191,11 @@ final class UnlockViewController: NSViewController {
         asksUnprompted = false
         deviceProblem.isHidden = true
         update()
-        let reason = String(localized: "unlock your vault")
+        // What is waiting for the vault to be unlocked, if anything is. Then the proof is
+        // asked for in so many words, and giving it is also the yes to the request.
+        let waiting = core.snapshot.sshRequest
+        deviceAskedAbout = waiting?.id
+        let reason = waiting?.proofReason ?? String(localized: "unlock your vault")
         Task { @MainActor [weak self, core, deviceUnlocker] in
             var failure: String?
             do {
@@ -192,6 +205,11 @@ final class UnlockViewController: NSViewController {
                     core.unlock(withDeviceSecret: secret)
                 }
                 secret.resetBytes(in: 0..<secret.count)
+                if let waiting, core.snapshot.screen == .unlocked,
+                    core.snapshot.sshRequest?.id == waiting.id
+                {
+                    core.answer(sshRequest: waiting.id, allow: true)
+                }
             } catch DeviceUnlockError.cancelled {
             } catch DeviceUnlockError.failed(let why) {
                 failure = why
@@ -257,6 +275,18 @@ final class UnlockViewController: NSViewController {
         let shown = offered.first { deviceUnlocker.unavailability(of: $0) == nil } ?? offered.first
         deviceButton.isHidden = shown == nil
         deviceButton.isEnabled = !isBusy && !isAskingDevice
+
+        // `ssh` waiting to use a key is a reason to unlock that the user should be told,
+        // and one to ask the device for, once: it is why the app came forward.
+        let waiting = snapshot.sshRequest
+        sshNote.stringValue = waiting?.waitingNote ?? ""
+        sshNote.isHidden = waiting == nil
+        if let waiting, waiting.id != deviceAskedAbout, !isAskingDevice, !isBusy,
+            !usableProofs.isEmpty
+        {
+            deviceAskedAbout = waiting.id
+            useDevice()
+        }
         if let shown, deviceButton.title != shown.name {
             deviceButton.title = shown.name
             deviceButton.image = shown.symbol.image(shown.name)

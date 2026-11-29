@@ -38,12 +38,50 @@ struct Vector {
     var password: String { account["password"] as? String ?? "" }
 }
 
+/// The SSH key item that is kept for tests: encrypted for the vault of `Vector.classic`,
+/// where a test has no way to encrypt one itself. The core's own tests make the file and
+/// check that it still reads. Its key guards nothing.
+struct SshKeyFixture {
+    let name: String
+    let publicKey: String
+    let fingerprint: String
+    /// The item as a server would send it.
+    let encrypted: Any
+
+    init() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("core/crates/nw-core/tests/vectors/ssh-key-item.json")
+        let parsed = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+        let contents = try XCTUnwrap(parsed as? [String: Any])
+        name = try XCTUnwrap(contents["name"] as? String)
+        publicKey = try XCTUnwrap(contents["public_key"] as? String)
+        fingerprint = try XCTUnwrap(contents["fingerprint"] as? String)
+        encrypted = try XCTUnwrap(contents["encrypted"])
+    }
+
+    /// The public key as SSH sends it: what follows the type's name, out of base64.
+    var blob: Data {
+        let encoded = publicKey.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+        return Data(base64Encoded: encoded) ?? Data()
+    }
+}
+
 /// A core whose vault is already there, and unlocked, with no server anywhere: one of
 /// Bitwarden's test accounts, written into the data directory the way a login and a sync
 /// would have left it. Unlocking and reading work from what is on disk. Anything that needs
 /// the server finds that it is not there, which is worth testing too.
 @MainActor
-func makeUnlockedCore(in test: XCTestCase, vector name: String = Vector.classic) throws -> Core {
+///
+/// - Parameters:
+///   - withSshKey: Whether the vault also holds the SSH key item that is kept for tests:
+///     see `SshKeyFixture`.
+///   - hostsAgent: Whether the core answers `nw` and, where the settings say so, `ssh`. Off
+///     unless a test is about that, since it means sockets in the data directory.
+func makeUnlockedCore(
+    in test: XCTestCase, vector name: String = Vector.classic, withSshKey: Bool = false,
+    hostsAgent: Bool = false
+) throws -> Core {
     let vector = try Vector(named: name)
     let account = vector.account
     let unlock = try XCTUnwrap(
@@ -91,12 +129,14 @@ func makeUnlockedCore(in test: XCTestCase, vector name: String = Vector.classic)
                 "key": userKey, "privateKey": privateKey, "organizations": [Any](),
             ] as [String: Any],
             "folders": encrypted("folders"),
-            "ciphers": encrypted("ciphers"),
+            "ciphers": encrypted("ciphers") + (withSshKey ? [try SshKeyFixture().encrypted] : []),
         ] as [String: Any],
     ]
 
+    // A socket's path may not be long, and the system's temporary directory already is, so
+    // the directory's own name is kept short.
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("nativewarden-tests-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("nw-\(UUID().uuidString.prefix(8))", isDirectory: true)
     test.addTeardownBlock {
         try? FileManager.default.removeItem(at: directory)
     }
@@ -108,7 +148,7 @@ func makeUnlockedCore(in test: XCTestCase, vector name: String = Vector.classic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 
-    let core = try Core(dataDirectory: directory, hostsAgent: false)
+    let core = try Core(dataDirectory: directory, hostsAgent: hostsAgent)
     XCTAssertEqual(core.snapshot.screen, .locked)
     core.unlock(password: vector.password)
     test.wait(for: core, toShow: "the open vault") { snapshot in
@@ -172,6 +212,8 @@ final class Stage {
 
     /// What stands in for Touch ID: a test has no finger, and must not ask the user for one.
     let device: FakeDeviceUnlocker
+    /// The app's clipboard, which is on the test's own pasteboard.
+    var clipboard: Clipboard { delegate.clipboard! }
 
     init(core: Core, device: FakeDeviceUnlocker = FakeDeviceUnlocker()) {
         self.core = core
@@ -427,5 +469,214 @@ final class FakeDeviceUnlocker: DeviceUnlocker {
             throw DeviceUnlockError.failed("Authentication failure.")
         }
         return kept.secret
+    }
+}
+
+// MARK: Asking the SSH agent, as ssh does
+
+/// A connection to the SSH agent's socket that speaks its protocol, for tests that ask as
+/// `ssh` does. What it sends and reads are messages without the length that frames them.
+final class SshAgentClient: @unchecked Sendable {
+    private let descriptor: Int32
+
+    /// Connects to the socket at `path`, or throws if nothing listens there.
+    init(path: String) throws {
+        descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        let room = MemoryLayout.size(ofValue: address.sun_path)
+        guard descriptor >= 0, bytes.count < room else {
+            throw POSIXError(.ENAMETOOLONG)
+        }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        let length = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let connected = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, length)
+            }
+        }
+        guard connected == 0 else {
+            let code = POSIXErrorCode(rawValue: errno) ?? .ECONNREFUSED
+            Darwin.close(descriptor)
+            throw POSIXError(code)
+        }
+    }
+
+    deinit {
+        Darwin.close(descriptor)
+    }
+
+    /// Sends a message without waiting for the answer.
+    func send(_ message: Data) {
+        var framed = Self.length(message.count)
+        framed.append(message)
+        framed.withUnsafeBytes { _ = write(descriptor, $0.baseAddress, $0.count) }
+    }
+
+    /// Reads the answer to what was sent. Waits for it, so not on the main thread while the
+    /// answer depends on something the main thread has yet to do. `nil` if the agent hung up.
+    func receive() -> Data? {
+        guard let length = read(count: 4) else { return nil }
+        let count = length.reduce(0) { $0 << 8 | Int($1) }
+        return read(count: count)
+    }
+
+    /// Sends a message and waits for its answer.
+    func ask(_ message: Data) -> Data? {
+        send(message)
+        return receive()
+    }
+
+    /// Hangs up, as a program does that has given up waiting.
+    func hangUp() {
+        shutdown(descriptor, SHUT_RDWR)
+    }
+
+    private func read(count: Int) -> Data? {
+        var data = Data(count: count)
+        var filled = 0
+        while filled < count {
+            let got = data.withUnsafeMutableBytes {
+                Darwin.read(descriptor, $0.baseAddress! + filled, count - filled)
+            }
+            guard got > 0 else { return nil }
+            filled += got
+        }
+        return data
+    }
+
+    private static func length(_ count: Int) -> Data {
+        Data([UInt8(count >> 24 & 0xff), UInt8(count >> 16 & 0xff), UInt8(count >> 8 & 0xff), UInt8(count & 0xff)])
+    }
+
+    /// A string as SSH writes one: its length in four bytes, then its bytes.
+    static func string(_ bytes: Data) -> Data {
+        var string = length(bytes.count)
+        string.append(bytes)
+        return string
+    }
+
+    static func string(_ text: String) -> Data {
+        string(Data(text.utf8))
+    }
+
+    /// The request for the list of keys.
+    static let list = Data([11])
+
+    /// A request for a signature over `data` with the key whose public half is `blob`.
+    static func sign(with blob: Data, _ data: Data) -> Data {
+        var message = Data([13])
+        message.append(string(blob))
+        message.append(string(data))
+        message.append(length(0))
+        return message
+    }
+
+    /// What `ssh` asks to have signed in order to log in as `user` with the key `blob`.
+    static func login(as user: String, with blob: Data) -> Data {
+        var data = string("what names the connection")
+        data.append(50)
+        for part in [user, "ssh-connection", "publickey"] {
+            data.append(string(part))
+        }
+        data.append(1)
+        data.append(string("ssh-ed25519"))
+        data.append(string(blob))
+        return data
+    }
+
+    /// What `ssh-keygen -Y sign` asks to have signed, for something of the kind `namespace`.
+    static func sshsig(namespace: String) -> Data {
+        var data = Data("SSHSIG".utf8)
+        data.append(string(namespace))
+        data.append(string(""))
+        data.append(string("sha512"))
+        data.append(string(Data(repeating: 7, count: 64)))
+        return data
+    }
+
+    /// Whether an answer is a signature by an Ed25519 key.
+    static func isSignature(_ answer: Data?) -> Bool {
+        guard let answer, answer.first == 14 else { return false }
+        var expected = Data([14])
+        expected.append(length(4 + 11 + 4 + 64))
+        expected.append(string("ssh-ed25519"))
+        expected.append(length(64))
+        return answer.count == expected.count + 64 && answer.starts(with: expected)
+    }
+
+    /// The answer that says no.
+    static let failure = Data([5])
+}
+
+/// An answer from the SSH agent that is being waited for on another thread.
+final class SshAnswer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answer: Data??
+
+    fileprivate func arrived(_ data: Data?) {
+        lock.lock()
+        answer = .some(data)
+        lock.unlock()
+    }
+
+    /// The answer, if it has come: `.some(nil)` if the agent hung up instead.
+    var value: Data?? {
+        lock.lock()
+        defer { lock.unlock() }
+        return answer
+    }
+}
+
+extension SshAgentClient {
+    /// Sends a message and reads the answer on another thread, as `ssh` waits while the
+    /// user is asked.
+    func askInBackground(_ message: Data) -> SshAnswer {
+        let answer = SshAnswer()
+        send(message)
+        Thread.detachNewThread { [self] in
+            answer.arrived(receive())
+        }
+        return answer
+    }
+}
+
+extension XCTestCase {
+    /// Connects to the SSH agent of a core that hosts one, once it listens.
+    @MainActor
+    func sshClient(for core: Core, file: StaticString = #filePath, line: UInt = #line) throws
+        -> SshAgentClient
+    {
+        let path = core.sshSetup.address
+        let deadline = Date().addingTimeInterval(20)
+        while true {
+            do {
+                return try SshAgentClient(path: path)
+            } catch {
+                if Date() > deadline {
+                    XCTFail("the SSH agent never started listening: \(error)", file: file, line: line)
+                    throw error
+                }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
+    }
+
+    /// Waits, with the main thread free to do its work, for an answer from the SSH agent.
+    @MainActor
+    func value(
+        of answer: SshAnswer, timeout: TimeInterval = 30, file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> Data? {
+        let deadline = Date().addingTimeInterval(timeout)
+        while answer.value == nil {
+            if Date() > deadline {
+                XCTFail("the SSH agent never answered", file: file, line: line)
+                return nil
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        return answer.value ?? nil
     }
 }

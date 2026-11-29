@@ -328,21 +328,30 @@ extension Setting {
         case .syncInterval: String(localized: "Fetch the vault again every")
         case .clearClipboard: String(localized: "Clear a copied secret after")
         case .websiteIcons: String(localized: "Show the icons of websites")
+        case .sshAgent: String(localized: "Let ssh and git use the SSH keys in the vault")
+        case .sshAgentAsk: String(localized: "Ask before a key is used")
         }
     }
 
     /// What one of its values is called: a length of time in words, and for never, what
     /// never means for this setting.
     func valueLabel(_ value: UInt64) -> String {
+        if self == .sshAgentAsk {
+            return switch value {
+            case 1: String(localized: "The First Time After Unlocking")
+            case 2: String(localized: "Never")
+            default: String(localized: "Every Time")
+            }
+        }
         guard value > 0 else {
             return switch self {
             case .lockTimeout: String(localized: "Never")
             case .syncInterval: String(localized: "Only When Asked")
             case .clearClipboard: String(localized: "Never")
-            case .websiteIcons: String(localized: "No")
+            case .websiteIcons, .sshAgent, .sshAgentAsk: String(localized: "No")
             }
         }
-        if self == .websiteIcons {
+        if self == .websiteIcons || self == .sshAgent {
             return String(localized: "Yes")
         }
         let formatter = DateComponentsFormatter()
@@ -356,7 +365,77 @@ extension Setting {
     }
 }
 
+extension SshRequest {
+    /// Who is asking, in a few words: the program, and the one that started it if that says
+    /// more.
+    var asker: String {
+        switch (process, parent) {
+        case (let process?, let parent?) where parent != process:
+            String(localized: "“\(process)”, started by “\(parent)”,")
+        case (let process?, _):
+            "“\(process)”"
+        default:
+            String(localized: "A program on this Mac")
+        }
+    }
+
+    /// What the key is wanted for, as a sentence that begins with who is asking.
+    var purpose: String {
+        switch use {
+        case .login(let user) where !user.isEmpty:
+            String(localized: "\(asker) wants to log in to a server as “\(user)”.")
+        case .login:
+            String(localized: "\(asker) wants to log in to a server.")
+        case .git:
+            String(localized: "\(asker) wants to sign a commit or a tag for git.")
+        case .signature(let namespace) where !namespace.isEmpty:
+            String(localized: "\(asker) wants to sign something of the kind “\(namespace)”.")
+        case .signature, .unknown:
+            String(localized: "\(asker) wants a signature, and does not say what for.")
+        }
+    }
+
+    /// What is said where the vault is locked and the request waits for that to change.
+    var waitingNote: String {
+        String(
+            localized:
+                "\(purpose) Unlock the vault to let it use the SSH key “\(keyName)”, or leave it locked to refuse."
+        )
+    }
+
+    /// What the system is told a fingerprint, or a press on the watch, is for: it finishes
+    /// the system's sentence "NativeWarden is trying to…".
+    var proofReason: String {
+        String(localized: "use the SSH key “\(keyName)”")
+    }
+
+    /// The warning that goes with a request from another machine.
+    var forwardedWarning: String? {
+        guard isForwarded else { return nil }
+        return String(
+            localized:
+                "This comes from another computer, over a connection that forwards your SSH agent. Whoever is in charge of that computer can ask this."
+        )
+    }
+}
+
 extension NSAlert {
+    /// Asks whether an SSH key may be used.
+    static func sshRequestPrompt(_ request: SshRequest) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Allow the SSH key “\(request.keyName)” to be used?")
+        alert.informativeText = [request.purpose, request.forwardedWarning, request.fingerprint]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        alert.addButton(withTitle: String(localized: "Allow"))
+        alert.addButton(withTitle: String(localized: "Deny"))
+        if request.isForwarded {
+            alert.alertStyle = .critical
+        }
+        return alert
+    }
+
     /// Asks for the master password, for an item that wants it given again before its
     /// secrets are shown. The field it is typed into is the alert's accessory view.
     static func masterPasswordPrompt(itemName: String, wasWrong: Bool) -> NSAlert {

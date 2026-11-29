@@ -21,7 +21,8 @@ final class DeviceUnlockTests: XCTestCase {
     private func open() throws {
         password = try Vector(named: Vector.classic).password
         stage = Stage(core: try makeUnlockedCore(in: self))
-        settings = SettingsWindowController(core: core, deviceUnlocker: stage.device)
+        settings = SettingsWindowController(
+            core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard)
     }
 
     override func tearDown() async throws {

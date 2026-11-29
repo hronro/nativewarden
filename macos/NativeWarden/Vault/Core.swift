@@ -217,6 +217,44 @@ final class Core {
         refresh()
     }
 
+    // MARK: The SSH agent
+
+    /// Answers the request to use an SSH key that the snapshot is showing. Yes is taken
+    /// only while the vault is open.
+    func answer(sshRequest id: UInt64, allow: Bool) {
+        nw_app_answer_ssh_request(handle.app, id, allow)
+        refresh()
+    }
+
+    /// How to point `ssh` at the SSH agent, for showing and copying.
+    var sshSetup: SshSetup {
+        func part(_ part: NwSshSetup) -> String {
+            guard let text = nw_app_ssh_setup(handle.app, part.rawValue) else { return "" }
+            defer { nw_string_free(text) }
+            return String(cString: text)
+        }
+        return SshSetup(
+            address: part(NW_SSH_SETUP_ADDRESS), shell: part(NW_SSH_SETUP_SHELL),
+            config: part(NW_SSH_SETUP_CONFIG))
+    }
+
+    /// How to make `ssh` use the key of this SSH key item, and no other, for one server.
+    /// `nil` if the item has no key to set up, or the vault is locked.
+    func sshHostSetup(itemID: String) -> SshHostSetup? {
+        func part(_ part: NwSshHostSetup) -> String? {
+            guard let text = nw_app_ssh_host_setup(handle.app, itemID, part.rawValue) else {
+                return nil
+            }
+            defer { nw_string_free(text) }
+            return String(cString: text)
+        }
+        guard let fileName = part(NW_SSH_HOST_SETUP_FILE_NAME),
+            let publicKey = part(NW_SSH_HOST_SETUP_PUBLIC_KEY),
+            let config = part(NW_SSH_HOST_SETUP_CONFIG)
+        else { return nil }
+        return SshHostSetup(fileName: fileName, publicKey: publicKey, config: config)
+    }
+
     // MARK: Asking for the master password again
 
     /// Checks the master password for the selected item, which asks for it again before its
@@ -592,6 +630,27 @@ extension Snapshot {
             collection: string(nw_snapshot_scope_collection(raw)))
         settingsRevision = nw_snapshot_settings_revision(raw)
         deviceUnlock = nw_snapshot_device_unlock(raw)
+        let waiting = nw_snapshot_ssh_request(raw)
+        if waiting != 0, let itemID = string(nw_snapshot_ssh_request_item_id(raw)) {
+            let detail = string(nw_snapshot_ssh_request_use_detail(raw)) ?? ""
+            let use: SshUse =
+                switch nw_snapshot_ssh_request_use(raw) {
+                case NW_SSH_USE_LOGIN: .login(user: detail)
+                case NW_SSH_USE_GIT: .git
+                case NW_SSH_USE_SIGNATURE: .signature(namespace: detail)
+                default: .unknown
+                }
+            sshRequest = SshRequest(
+                id: waiting, itemID: itemID,
+                keyName: string(nw_snapshot_ssh_request_key_name(raw)) ?? "",
+                fingerprint: string(nw_snapshot_ssh_request_fingerprint(raw)) ?? "",
+                use: use, process: string(nw_snapshot_ssh_request_process(raw)),
+                parent: string(nw_snapshot_ssh_request_parent(raw)),
+                isForwarded: nw_snapshot_ssh_request_forwarded(raw),
+                needsApproval: nw_snapshot_ssh_request_needs_approval(raw))
+        } else {
+            sshRequest = nil
+        }
         placesRevision = nw_snapshot_places_revision(raw)
         if let previous, previous.placesRevision == placesRevision {
             places = previous.places
@@ -733,6 +792,8 @@ extension Setting {
             case .syncInterval: NW_SETTING_SYNC_INTERVAL
             case .clearClipboard: NW_SETTING_CLEAR_CLIPBOARD
             case .websiteIcons: NW_SETTING_WEBSITE_ICONS
+            case .sshAgent: NW_SETTING_SSH_AGENT
+            case .sshAgentAsk: NW_SETTING_SSH_AGENT_ASK
             }
         return setting.rawValue
     }

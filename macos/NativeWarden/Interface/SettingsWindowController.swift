@@ -8,8 +8,11 @@ import AppKit
 final class SettingsWindowController: NSWindowController {
     private let core: Core
     private let deviceUnlocker: any DeviceUnlocker
+    private let clipboard: Clipboard
     private var popUps: [Setting: NSPopUpButton] = [:]
     private let iconsBox = NSButton()
+    private let sshBox = NSButton()
+    private let sshAddress = NSTextField(labelWithString: "")
     /// A box for each way the device has of knowing its owner is there, and under each
     /// what it does, or why it cannot be changed.
     private var proofBoxes: [DeviceProof: NSButton] = [:]
@@ -19,9 +22,10 @@ final class SettingsWindowController: NSWindowController {
     private let problemView = ProblemView(named: "settings.problem")
     private var shownRevision: UInt64?
 
-    init(core: Core, deviceUnlocker: any DeviceUnlocker) {
+    init(core: Core, deviceUnlocker: any DeviceUnlocker, clipboard: Clipboard) {
         self.core = core
         self.deviceUnlocker = deviceUnlocker
+        self.clipboard = clipboard
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -31,7 +35,7 @@ final class SettingsWindowController: NSWindowController {
         super.init(window: window)
 
         var rows: [NSView] = []
-        for setting in [Setting.lockTimeout, .clearClipboard, .syncInterval] {
+        for setting in [Setting.lockTimeout, .clearClipboard, .syncInterval, .sshAgentAsk] {
             let popUp = NSPopUpButton()
             popUp.target = self
             popUp.action = #selector(valueChosen(_:))
@@ -87,7 +91,52 @@ final class SettingsWindowController: NSWindowController {
         note.font = .systemFont(ofSize: 11)
         note.textColor = .tertiaryLabelColor
 
-        let form = column([security, icons, syncing, problemView, note], spacing: 14)
+        // The SSH agent: whether it is one, when it asks, and how `ssh` is told where it is.
+        sshBox.setButtonType(.switch)
+        sshBox.title = Setting.sshAgent.label
+        sshBox.target = self
+        sshBox.action = #selector(sshToggled)
+        sshBox.named("settings.sshAgent")
+        let sshExplanation = NSTextField.paragraph(
+            String(
+                localized:
+                    "The keys stay in the vault. ssh is given the list of public keys and, each time it asks and is allowed, a signature. Keys are added and removed as items here, not with ssh-add."
+            ))
+        sshExplanation.font = .systemFont(ofSize: 11)
+        sshExplanation.textColor = .secondaryLabelColor
+
+        let sshSetup = NSTextField.paragraph(
+            String(localized: "ssh looks for the agent where it is told to. It listens at:"))
+        sshSetup.font = .systemFont(ofSize: 11)
+        sshSetup.textColor = .secondaryLabelColor
+        sshAddress.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        sshAddress.textColor = .secondaryLabelColor
+        sshAddress.isSelectable = true
+        sshAddress.lineBreakMode = .byTruncatingMiddle
+        sshAddress.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        sshAddress.named("settings.ssh.address")
+        let copyShell = NSButton(
+            title: String(localized: "Copy Line for a Shell"), target: self,
+            action: #selector(copySshShell))
+        copyShell.controlSize = .small
+        copyShell.toolTip = String(
+            localized: "A line that makes every program started from a shell use the agent")
+        copyShell.named("settings.ssh.copyShell")
+        let copyConfig = NSButton(
+            title: String(localized: "Copy Lines for ~/.ssh/config"), target: self,
+            action: #selector(copySshConfig))
+        copyConfig.controlSize = .small
+        copyConfig.toolTip = String(
+            localized: "Lines that make ssh use the agent for every server, from every program")
+        copyConfig.named("settings.ssh.copyConfig")
+        let ssh = CardView(rows: [
+            Self.padded(column([sshBox, sshExplanation], spacing: 6)),
+            Self.padded(rows[3]),
+            Self.padded(
+                column([sshSetup, sshAddress, row([copyShell, copyConfig, spacer()])], spacing: 6)),
+        ])
+
+        let form = column([security, icons, ssh, syncing, problemView, note], spacing: 14)
         form.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(form)
@@ -153,6 +202,11 @@ final class SettingsWindowController: NSWindowController {
             popUp.selectItem(at: choices.firstIndex(of: value) ?? 0)
         }
         iconsBox.state = core.setting(.websiteIcons).value != 0 ? .on : .off
+        let isAgent = core.setting(.sshAgent).value != 0
+        sshBox.state = isAgent ? .on : .off
+        // When it asks is a question only while it is one.
+        popUps[.sshAgentAsk]?.isEnabled = isAgent
+        sshAddress.stringValue = core.sshSetup.address
     }
 
     @objc private func valueChosen(_ sender: NSPopUpButton) {
@@ -273,6 +327,18 @@ final class SettingsWindowController: NSWindowController {
 
     @objc private func iconsToggled() {
         core.set(.websiteIcons, to: iconsBox.state == .on ? 1 : 0)
+    }
+
+    @objc private func sshToggled() {
+        core.set(.sshAgent, to: sshBox.state == .on ? 1 : 0)
+    }
+
+    @objc private func copySshShell() {
+        clipboard.copy(core.sshSetup.shell, isSecret: false)
+    }
+
+    @objc private func copySshConfig() {
+        clipboard.copy(core.sshSetup.config, isSecret: false)
     }
 }
 

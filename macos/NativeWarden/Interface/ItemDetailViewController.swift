@@ -62,6 +62,25 @@ final class ItemDetailViewController: NSViewController {
         }
     }
 
+    /// Asks where the public half of an SSH key is to be saved, which is where `ssh` looks
+    /// for such files unless it is told otherwise: the name to suggest, the window to ask
+    /// in, and what to call with the answer. The tests answer for themselves.
+    var choosePublicKeyDestination: (String, NSWindow, @escaping (URL?) -> Void) -> Void = {
+        name, window, answer in
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.canCreateDirectories = true
+        // The folder's name begins with a dot, which a panel leaves out unless it is told.
+        panel.showsHiddenFiles = true
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
+        if FileManager.default.fileExists(atPath: folder.path) {
+            panel.directoryURL = folder
+        }
+        panel.beginSheetModal(for: window) { response in
+            answer(response == .OK ? panel.url : nil)
+        }
+    }
+
     init(core: Core, clipboard: Clipboard, icons: IconStore) {
         self.core = core
         self.clipboard = clipboard
@@ -212,6 +231,13 @@ final class ItemDetailViewController: NSViewController {
             content.setCustomSpacing(18, after: last)
         }
 
+        if detail.kind == .sshKey, !detail.isTrashed {
+            add(NSTextField.heading(String(localized: "With ssh")), indented: true)
+            let card = sshSetupCard()
+            add(card)
+            content.setCustomSpacing(18, after: card)
+        }
+
         if !detail.pastPasswords.isEmpty {
             add(NSTextField.heading(String(localized: "Earlier Passwords")), indented: true)
             let card = CardView()
@@ -245,6 +271,67 @@ final class ItemDetailViewController: NSViewController {
         if detail.fields.contains(where: { $0.role == .totp }) {
             startCodeTimer()
         }
+    }
+
+    /// What helps to have `ssh` use this item's key for one server and offer it no other.
+    ///
+    /// `ssh` offers a server every key an agent lists, one after another, and a server
+    /// gives up after a few. It is told which one to use by a file that holds the public
+    /// half, which is no secret, and by a few lines in its configuration that are easy to
+    /// get wrong. Both are made here.
+    private func sshSetupCard() -> CardView {
+        let note = NSTextField.paragraph(
+            String(
+                localized:
+                    "To have ssh use this key for one server and offer no other, save the public key and paste the lines into ~/.ssh/config, with the server's name in place of example.com. The private key stays in the vault: the SSH agent, turned on in Settings, signs with it."
+            ))
+        note.font = .systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+        let save = NSButton(
+            title: String(localized: "Save Public Key…"), target: self,
+            action: #selector(saveSshPublicKey))
+        save.named("detail.ssh.savePublicKey")
+        let copy = NSButton(
+            title: String(localized: "Copy Lines for ~/.ssh/config"), target: self,
+            action: #selector(copySshConfig))
+        copy.named("detail.ssh.copyConfig")
+        otherButtons += [save, copy]
+
+        let body = column([note, row([save, copy, spacer()])], spacing: 8)
+        let holder = NSView()
+        holder.addSubview(body)
+        body.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            body.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
+            body.trailingAnchor.constraint(
+                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
+            body.topAnchor.constraint(equalTo: holder.topAnchor, constant: 10),
+            body.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -10),
+        ])
+        return CardView(rows: [holder])
+    }
+
+    /// Saves the public half of the selected SSH key to a file, for `ssh` to be pointed at.
+    @objc func saveSshPublicKey() {
+        guard let detail = core.snapshot.detail, let window = view.window,
+            let setup = core.sshHostSetup(itemID: detail.id)
+        else { return }
+        choosePublicKeyDestination(setup.fileName, window) { [weak window] destination in
+            guard let destination else { return }
+            do {
+                try setup.publicKey.write(to: destination, atomically: true, encoding: .utf8)
+            } catch {
+                window?.presentError(error)
+            }
+        }
+    }
+
+    /// Copies the lines that make `ssh` use the selected SSH key for one server.
+    @objc func copySshConfig() {
+        guard let detail = core.snapshot.detail,
+            let setup = core.sshHostSetup(itemID: detail.id)
+        else { return }
+        clipboard.copy(setup.config, isSecret: false)
     }
 
     /// Adds a view under the ones there are, as wide as the column.

@@ -4,7 +4,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidations {
     private var core: Core?
-    private var clipboard: Clipboard?
+    private(set) var clipboard: Clipboard?
     private(set) var mainWindow: MainWindowController?
     /// The settings window, once it has been asked for.
     private(set) var settingsWindow: SettingsWindowController?
@@ -83,9 +83,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     }
 
     @objc func showSettings(_ sender: Any?) {
-        guard let core else { return }
+        guard let core, let clipboard else { return }
         let settings =
-            settingsWindow ?? SettingsWindowController(core: core, deviceUnlocker: deviceUnlocker)
+            settingsWindow
+            ?? SettingsWindowController(
+                core: core, deviceUnlocker: deviceUnlocker, clipboard: clipboard)
         settingsWindow = settings
         settings.showWindow(nil)
     }

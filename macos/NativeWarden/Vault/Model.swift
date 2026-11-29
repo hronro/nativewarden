@@ -39,6 +39,65 @@ enum Setting: CaseIterable, Sendable {
     case clearClipboard
     /// Whether the icons of websites are fetched and shown.
     case websiteIcons
+    /// Whether the app is an SSH agent, which lets `ssh` and `git` use the vault's SSH keys.
+    case sshAgent
+    /// When the SSH agent asks before it uses a key: zero for every time, one for the first
+    /// time for each key after the vault is unlocked, two for never.
+    case sshAgentAsk
+}
+
+/// What a signature the SSH agent was asked for is wanted for, as far as the request says.
+/// It is what a well-behaved `ssh` or `git` is doing, read from what it sent, and no proof.
+enum SshUse: Equatable, Sendable {
+    /// Logging in to a server, as this user there.
+    case login(user: String)
+    /// Signing a commit or a tag, for git.
+    case git
+    /// Signing something else, of the kind whoever asked gave this name.
+    case signature(namespace: String)
+    /// Nothing the agent recognises.
+    case unknown
+}
+
+/// A request to use one of the vault's SSH keys that is waiting for the user.
+struct SshRequest: Equatable, Sendable {
+    /// What it is answered by.
+    let id: UInt64
+    /// The item whose key is wanted, and its name.
+    let itemID: String
+    let keyName: String
+    /// The key's fingerprint, as `ssh-keygen -l` prints it.
+    let fingerprint: String
+    let use: SshUse
+    /// The program that asked, and the one that started it, where the system said. A hint:
+    /// a program can call itself what it likes.
+    let process: String?
+    let parent: String?
+    /// Whether it comes from another machine, over a connection that forwards the agent.
+    let isForwarded: Bool
+    /// Whether the user is to say yes or no. If not, it waits only for the vault to be
+    /// unlocked, and goes ahead when it is.
+    let needsApproval: Bool
+}
+
+/// How to point `ssh` at the SSH agent.
+struct SshSetup: Equatable, Sendable {
+    /// Where the agent listens.
+    let address: String
+    /// A line for a shell that makes every program started from it use the agent.
+    let shell: String
+    /// Lines for `~/.ssh/config` that make `ssh` use the agent for every server.
+    let config: String
+}
+
+/// How to make `ssh` use one key of the vault for one server, and that key only.
+struct SshHostSetup: Equatable, Sendable {
+    /// A name for the file the public key goes in, in `~/.ssh`.
+    let fileName: String
+    /// What goes in that file.
+    let publicKey: String
+    /// Lines for `~/.ssh/config`, in which `example.com` stands for the server.
+    let config: String
 }
 
 /// Which of the vault's items the list shows.
@@ -396,4 +455,7 @@ struct Snapshot: Equatable, Sendable {
     var draftChanged: Bool
     /// Whether there is something to save, and nothing missing from it.
     var draftCanSave: Bool
+    /// The request to use an SSH key that is waiting for the user, the oldest if there are
+    /// several. While the vault is locked it waits for that to change.
+    var sshRequest: SshRequest?
 }

@@ -11,6 +11,9 @@ extension NSToolbarItem.Identifier {
 final class MainWindowController: NSWindowController, NSToolbarDelegate {
     private let core: Core
     let root: RootViewController
+    /// What asks the user whether an SSH key may be used. It needs the window to ask in,
+    /// so it is made once the window is.
+    private(set) var sshRequests: SshRequestController?
 
     private let searchItem = NSSearchToolbarItem(itemIdentifier: .search)
     private var shownScreen: Screen?
@@ -45,6 +48,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
         searchField.named("vault.search")
 
         window.toolbarStyle = .unified
+        sshRequests = SshRequestController(
+            core: core, deviceUnlocker: deviceUnlocker, window: window)
+        if isHostingTests {
+            // A test has no front to come to, and must not take the user's.
+            sshRequests?.comeForward = {}
+        }
         NotificationCenter.default.addObserver(
             self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
         update()
