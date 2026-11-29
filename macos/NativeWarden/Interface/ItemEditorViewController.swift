@@ -141,34 +141,29 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         container.addSubview(scrollView)
         container.addSubview(separator)
         container.addSubview(buttons)
-        let fill = form.widthAnchor.constraint(
-            equalTo: document.widthAnchor, constant: -2 * Metrics.margin)
-        fill.priority = .defaultHigh
-        let barFill = buttons.widthAnchor.constraint(
-            equalTo: container.widthAnchor, constant: -2 * Metrics.margin)
-        barFill.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: container.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: separator.topAnchor),
-            separator.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            separator.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -10),
-            buttons.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            buttons.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.contentWidth),
-            barFill,
-            buttons.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
-            // The form keeps to a column in the middle of the pane, as an item's fields do.
-            document.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
-            document.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
-            document.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
-            form.topAnchor.constraint(equalTo: document.topAnchor, constant: 22),
-            form.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
-            form.centerXAnchor.constraint(equalTo: document.centerXAnchor),
-            form.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.contentWidth),
-            fill,
-        ])
+        NSLayoutConstraint.activate(
+            [
+                scrollView.topAnchor.constraint(equalTo: container.topAnchor),
+                scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                scrollView.bottomAnchor.constraint(equalTo: separator.topAnchor),
+                separator.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                separator.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                separator.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -10),
+                buttons.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+                document.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
+                document.trailingAnchor.constraint(
+                    equalTo: scrollView.contentView.trailingAnchor),
+                document.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
+                form.topAnchor.constraint(equalTo: document.topAnchor, constant: 22),
+                form.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
+            ]
+                // The form keeps to a column in the middle of the pane, as an item's fields
+                // do, and the buttons under it keep to the same one.
+                + form.columnConstraints(
+                    in: document, margin: Metrics.margin, upTo: Metrics.contentWidth)
+                + buttons.columnConstraints(
+                    in: container, margin: Metrics.margin, upTo: Metrics.contentWidth))
         view = container
     }
 

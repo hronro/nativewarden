@@ -12,6 +12,31 @@ extension NSView {
         ])
     }
 
+    /// The constraints that keep this view to a column in the middle of `other`: as wide as
+    /// `other` less a margin on each side, and never wider than `limit`.
+    ///
+    /// How strongly the column asks to be as wide as the pane is the point. Asked for more
+    /// strongly than a window holds on to its own size, "as wide as the pane" and "no wider
+    /// than this" add up to "the pane is no wider than this", and the window gets a greatest
+    /// width that nobody chose: it could not be dragged past it, and in full screen it did
+    /// not fill the screen, with a toolbar above it that did. So the column asks strongly to
+    /// stay inside the pane, and to fill it only as strongly as something that may not
+    /// resize the window.
+    func columnConstraints(
+        in other: NSView, margin: CGFloat, upTo limit: CGFloat
+    ) -> [NSLayoutConstraint] {
+        let inside = widthAnchor.constraint(
+            lessThanOrEqualTo: other.widthAnchor, constant: -2 * margin)
+        inside.priority = .defaultHigh
+        let fill = widthAnchor.constraint(equalTo: other.widthAnchor, constant: -2 * margin)
+        fill.priority = .dragThatCannotResizeWindow
+        return [
+            centerXAnchor.constraint(equalTo: other.centerXAnchor),
+            widthAnchor.constraint(lessThanOrEqualToConstant: limit),
+            inside, fill,
+        ]
+    }
+
     /// Gives the view a name that tests and assistive tools can find it by.
     @discardableResult
     func named(_ name: String) -> Self {

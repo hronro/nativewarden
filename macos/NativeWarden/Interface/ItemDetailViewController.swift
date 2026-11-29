@@ -149,20 +149,18 @@ final class ItemDetailViewController: NSViewController {
             .nothingSelected, title: String(localized: "No Item Selected"),
             message: String(localized: "Choose an item to see what is in it."))
 
-        // The fields keep to a column in the middle of the pane, however wide that is.
-        let fill = content.widthAnchor.constraint(
-            equalTo: document.widthAnchor, constant: -2 * Metrics.margin)
-        fill.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            document.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
-            document.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
-            document.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
-            content.topAnchor.constraint(equalTo: document.topAnchor, constant: 22),
-            content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
-            content.centerXAnchor.constraint(equalTo: document.centerXAnchor),
-            content.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.contentWidth),
-            fill,
-        ])
+        NSLayoutConstraint.activate(
+            [
+                document.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
+                document.trailingAnchor.constraint(
+                    equalTo: scrollView.contentView.trailingAnchor),
+                document.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
+                content.topAnchor.constraint(equalTo: document.topAnchor, constant: 22),
+                content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
+            ]
+                // The fields keep to a column in the middle of the pane, however wide that is.
+                + content.columnConstraints(
+                    in: document, margin: Metrics.margin, upTo: Metrics.contentWidth))
         view = container
     }
 
