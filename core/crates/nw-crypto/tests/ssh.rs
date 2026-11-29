@@ -185,3 +185,155 @@ fn a_file_that_contradicts_itself_is_refused() {
         assert!(SshKey::read(&whole[..keep]).is_err(), "cut to {keep} bytes");
     }
 }
+
+/// The strings of an SSH message, in order.
+fn strings(mut bytes: &[u8]) -> Vec<&[u8]> {
+    let mut strings = Vec::new();
+    while !bytes.is_empty() {
+        let (length, rest) = bytes.split_at(4);
+        let length = u32::from_be_bytes(length.try_into().unwrap()) as usize;
+        let (string, rest) = rest.split_at(length);
+        strings.push(string);
+        bytes = rest;
+    }
+    strings
+}
+
+/// What follows the type's name in a public key line, out of base64.
+fn blob_of(public: &str) -> Vec<u8> {
+    let encoded = public.split_whitespace().nth(1).unwrap();
+    data_encoding::BASE64.decode(encoded.as_bytes()).unwrap()
+}
+
+#[test]
+fn an_ed25519_key_signs_what_its_public_key_verifies() {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    use nw_crypto::ssh::SshSigner;
+
+    let signer = SshSigner::read(ED25519).unwrap();
+    let blob = blob_of(include_str!("vectors/ssh/ed25519.pub"));
+    assert_eq!(signer.public_blob(), blob);
+    assert_eq!(nw_crypto::ssh::public_blob_of(ED25519).unwrap(), blob);
+    assert_eq!(
+        nw_crypto::ssh::public_blob_of(RSA).unwrap(),
+        blob_of(include_str!("vectors/ssh/rsa.pub"))
+    );
+    assert!(nw_crypto::ssh::public_blob_of(include_str!("vectors/ssh/ecdsa")).is_err());
+    let public = VerifyingKey::from_bytes(strings(&blob)[1].try_into().unwrap()).unwrap();
+
+    // The flags are for RSA, and change nothing here.
+    for flags in [0, 2, 4] {
+        let signature = signer.sign(b"what is signed", flags).unwrap();
+        let parts = strings(&signature);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0], b"ssh-ed25519");
+        let signature = Signature::from_bytes(parts[1].try_into().unwrap());
+        public.verify_strict(b"what is signed", &signature).unwrap();
+        assert!(public.verify_strict(b"something else", &signature).is_err());
+    }
+
+    // A key this crate made signs as well as one OpenSSH made.
+    let made = SshKey::generate().unwrap();
+    let signer = SshSigner::read(&made.private_key).unwrap();
+    assert_eq!(signer.public_blob(), blob_of(&made.public_key));
+    let public =
+        VerifyingKey::from_bytes(strings(signer.public_blob())[1].try_into().unwrap()).unwrap();
+    let signature = signer.sign(b"", 0).unwrap();
+    let signature = Signature::from_bytes(strings(&signature)[1].try_into().unwrap());
+    public.verify_strict(b"", &signature).unwrap();
+}
+
+#[test]
+fn an_rsa_key_signs_with_sha_256_or_sha_512_and_never_with_sha_1() {
+    use nw_crypto::ssh::{RSA_SHA2_256, RSA_SHA2_512, SshSigner};
+    use rsa::{BoxedUint, sha2::Sha256, sha2::Sha512};
+
+    let signer = SshSigner::read(RSA).unwrap();
+    let blob = blob_of(include_str!("vectors/ssh/rsa.pub"));
+    assert_eq!(signer.public_blob(), blob);
+    let [kind, exponent, modulus] = strings(&blob)[..] else {
+        panic!("an RSA public key is three strings");
+    };
+    assert_eq!(kind, b"ssh-rsa");
+    let number = |bytes: &[u8]| {
+        let zeros = bytes.iter().take_while(|byte| **byte == 0).count();
+        BoxedUint::from_be_slice_vartime(&bytes[zeros..])
+    };
+    let public = rsa::PublicKey::new(number(modulus), number(exponent)).unwrap();
+
+    let signature = signer.sign(b"what is signed", RSA_SHA2_256).unwrap();
+    let parts = strings(&signature);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0], b"rsa-sha2-256");
+    public
+        .pkcs1v15_verify::<Sha256>(b"what is signed", parts[1])
+        .unwrap();
+    assert!(
+        public
+            .pkcs1v15_verify::<Sha256>(b"something else", parts[1])
+            .is_err()
+    );
+    assert!(
+        public
+            .pkcs1v15_verify::<Sha512>(b"what is signed", parts[1])
+            .is_err()
+    );
+
+    let signature = signer.sign(b"what is signed", RSA_SHA2_512).unwrap();
+    let parts = strings(&signature);
+    assert_eq!(parts[0], b"rsa-sha2-512");
+    public
+        .pkcs1v15_verify::<Sha512>(b"what is signed", parts[1])
+        .unwrap();
+    // Asked for both, it is the stronger.
+    let signature = signer
+        .sign(b"what is signed", RSA_SHA2_256 | RSA_SHA2_512)
+        .unwrap();
+    assert_eq!(strings(&signature)[0], b"rsa-sha2-512");
+
+    // With neither flag the request is for the original `ssh-rsa`, with SHA-1.
+    assert!(matches!(
+        signer.sign(b"what is signed", 0),
+        Err(Error::SshKey(_))
+    ));
+    assert!(matches!(
+        signer.sign(b"what is signed", 1),
+        Err(Error::SshKey(_))
+    ));
+}
+
+#[test]
+fn what_cannot_be_kept_cannot_sign_and_nor_can_an_rsa_key_that_contradicts_itself() {
+    use nw_crypto::ssh::SshSigner;
+
+    for unreadable in [
+        include_str!("vectors/ssh/protected"),
+        include_str!("vectors/ssh/ecdsa"),
+        "not a key",
+    ] {
+        assert!(matches!(SshSigner::read(unreadable), Err(Error::SshKey(_))));
+    }
+
+    // One bit of the second prime is changed. The file still says the same public key, which
+    // is all that reading it for a vault compares, so it reads; but its numbers no longer
+    // belong together, and it does not sign.
+    let body: String = RSA
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    let mut file = data_encoding::BASE64.decode(body.as_bytes()).unwrap();
+    let within_the_prime = file.len() - 64;
+    file[within_the_prime] ^= 1;
+    let encoded = data_encoding::BASE64.encode(&file);
+    let mut meddled = String::from("-----BEGIN OPENSSH PRIVATE KEY-----\n");
+    for line in encoded.as_bytes().chunks(70) {
+        meddled.push_str(std::str::from_utf8(line).unwrap());
+        meddled.push('\n');
+    }
+    meddled.push_str("-----END OPENSSH PRIVATE KEY-----\n");
+    assert!(SshKey::read(&meddled).is_ok());
+    assert!(matches!(
+        SshSigner::read(&meddled),
+        Err(Error::SshKey("its RSA numbers do not belong together"))
+    ));
+}
