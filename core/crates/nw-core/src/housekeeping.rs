@@ -26,6 +26,16 @@ const SYNC_RETRY: Duration = Duration::from_secs(5 * 60);
 /// Whatever hosts a core runs exactly one of these for it: the agent does, and so does a
 /// graphical shell. The decisions are the core's; this only gives them a clock.
 pub async fn keep_house(core: Arc<Core>) {
+    // Whoever keeps house also listens for the server saying that something changed
+    // elsewhere, for as long as the house is kept.
+    struct Listening(tokio::task::JoinHandle<()>);
+    impl Drop for Listening {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let _listening = Listening(tokio::spawn(crate::push::follow(core.clone())));
+
     let mut changes = core.subscribe();
     let syncing = Arc::new(AtomicBool::new(false));
     // Set only when a sync fails. A sync that succeeds is followed by the next one on schedule.

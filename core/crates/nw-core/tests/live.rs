@@ -338,6 +338,128 @@ async fn other_item_types_and_the_trash() {
     ));
 }
 
+/// Waits, for a while, for something to come to be so.
+async fn eventually(what: &str, mut is_so: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !is_so() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "never came to be so: {what}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// The server says when another device has changed the vault, and whoever keeps house for a
+/// core listens, so the change is here without anyone fetching it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn what_another_device_changes_arrives_without_being_fetched() {
+    use std::sync::Arc;
+
+    let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
+    let (here_dir, there_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let here = Arc::new(open(&here_dir));
+    // Nothing is fetched on a timer here, so whatever arrives was announced.
+    here.set_settings(nw_core::Settings {
+        sync_interval_secs: 0,
+        lock_timeout_secs: 0,
+        ..nw_core::Settings::default()
+    })
+    .unwrap();
+    assert_eq!(here.login(request(&account)).await.unwrap().items, Some(0));
+    let there = open(&there_dir);
+    there.login(request(&account)).await.unwrap();
+    let names = |core: &Core| -> Vec<String> {
+        let mut names: Vec<String> = core
+            .peek_list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| item.name)
+            .collect();
+        names.sort();
+        names
+    };
+    let login = |name: &str| NewLogin {
+        name: name.into(),
+        username: None,
+        password: Some("p".into()),
+        uris: Vec::new(),
+        notes: None,
+        totp: None,
+        folder: None,
+        favorite: false,
+        fields: Vec::new(),
+    };
+
+    let keeping = tokio::spawn(nw_core::keep_house(here.clone()));
+    // Listening begins a moment after house is kept, and there is no telling from outside
+    // when. So the other device goes on making items until one of them is heard of here.
+    let mut made = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    loop {
+        let name = format!("Made elsewhere {}", made.len());
+        there.create_login(login(&name)).await.unwrap();
+        made.push(name);
+        let heard = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while here.peek_list().unwrap().is_empty() && std::time::Instant::now() < heard {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        if !here.peek_list().unwrap().is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "nothing the other device made was heard of"
+        );
+    }
+    // From here on it is listening, and every change is heard of.
+    eventually("everything made so far", || names(&here) == made).await;
+
+    there.create_login(login("Another")).await.unwrap();
+    made.insert(0, "Another".into());
+    eventually("the new item", || names(&here) == made).await;
+
+    // A change to an item, and its removal.
+    there
+        .edit(&query("Another"), vec![Change::Name("Renamed".into())])
+        .await
+        .unwrap();
+    eventually("the new name", || {
+        names(&here).contains(&"Renamed".to_owned())
+    })
+    .await;
+    assert!(!names(&here).contains(&"Another".to_owned()));
+    there.trash(&query("Renamed")).await.unwrap();
+    eventually("the item gone to the trash", || {
+        here.peek_list()
+            .unwrap()
+            .iter()
+            .any(|item| item.name == "Renamed" && item.trashed)
+    })
+    .await;
+
+    // What this device changes it has fetched itself, and hearing of it changes nothing.
+    here.create_login(login("Made here")).await.unwrap();
+    assert!(names(&here).contains(&"Made here".to_owned()));
+    there.sync().await.unwrap();
+    assert!(names(&there).contains(&"Made here".to_owned()));
+
+    // Locked, the copy on disk still follows, and is what unlocking opens.
+    here.lock();
+    let before = here.status().last_sync;
+    // When the vault was last fetched is kept to the second, so the next fetch is given a
+    // second of its own to show in.
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+    there.create_login(login("While locked")).await.unwrap();
+    eventually("a fetch while locked", || here.status().last_sync > before).await;
+    assert_eq!(here.status().state, VaultState::Locked);
+    here.unlock(&account.password).await.unwrap();
+    assert!(names(&here).contains(&"While locked".to_owned()));
+
+    keeping.abort();
+}
+
 #[tokio::test]
 #[ignore = "needs NW_TEST_SERVER"]
 async fn a_sync_picks_up_changes_while_unlocked_and_while_locked() {

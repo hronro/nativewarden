@@ -1062,6 +1062,25 @@ impl Core {
         Ok(token.access_token)
     }
 
+    /// Where to listen for the server saying that something changed, with a token that is
+    /// good now. See the `push` module.
+    pub(crate) async fn push_target(&self) -> Result<crate::push::Target> {
+        let _network = self.network.lock().await;
+        let account = self.account()?;
+        let api = self.api(account.server.clone())?;
+        let token = self.access_token(&api, false).await?;
+        Ok(crate::push::Target {
+            url: crate::push::hub_url(&account.server.base, &token)?,
+            device: self.device_id.clone(),
+            account: device_binding(&account),
+        })
+    }
+
+    /// Which account is logged in, in a form that tells it from every other, or `None`.
+    pub(crate) fn push_account(&self) -> Option<String> {
+        self.state().account.as_ref().map(device_binding)
+    }
+
     /// Makes a request that needs the access token. If the server refuses the token, it is
     /// refreshed and the request is made once more; a second refusal ends the session.
     async fn authorized(&self, api: &Api, call: Call<'_>) -> Result<serde_json::Value> {

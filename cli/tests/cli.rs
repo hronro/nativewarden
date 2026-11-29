@@ -1138,6 +1138,68 @@ async fn a_stale_vault_is_refreshed_in_the_background() {
     }
 }
 
+/// The agent listens for the server saying that something changed, so what is done on one
+/// machine is there on another without `nw sync` and without waiting for the timer.
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn what_is_changed_elsewhere_is_there_without_a_sync() {
+    let account = account_with_github().await;
+    let (here, elsewhere) = (Profile::new(), Profile::new());
+    // Nothing is fetched on a timer here, so whatever turns up was announced.
+    std::fs::write(
+        here.dir.path().join("settings.json"),
+        r#"{"sync_interval_secs": 0, "lock_timeout_secs": 0}"#,
+    )
+    .unwrap();
+    here.login(&account).ok();
+    elsewhere.login(&account).ok();
+    let listed = |profile: &Profile| profile.nw(&["list"]).ok().stdout;
+    assert!(!listed(&here).contains("Made elsewhere"));
+
+    // Listening begins a moment after the agent starts, and there is no telling from
+    // outside when. So items go on being made elsewhere until one is heard of here.
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let mut made = 0;
+    loop {
+        elsewhere
+            .nw(&[
+                "add",
+                &format!("Made elsewhere {made}"),
+                "--username",
+                "someone",
+            ])
+            .ok();
+        made += 1;
+        let heard = Instant::now() + Duration::from_secs(3);
+        while !listed(&here).contains("Made elsewhere") && Instant::now() < heard {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if listed(&here).contains("Made elsewhere") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "nothing made elsewhere was heard of"
+        );
+    }
+
+    // From here on every change is heard of: another item, and one going to the trash.
+    elsewhere
+        .nw(&["add", "Heard of at once", "--username", "someone"])
+        .ok();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !listed(&here).contains("Heard of at once") {
+        assert!(Instant::now() < deadline, "the new item never arrived");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    elsewhere.nw(&["rm", "Heard of at once"]).ok();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while listed(&here).contains("Heard of at once") {
+        assert!(Instant::now() < deadline, "the item never went");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs NW_TEST_SERVER"]
 async fn two_step_login_by_email_and_choosing_between_methods() {

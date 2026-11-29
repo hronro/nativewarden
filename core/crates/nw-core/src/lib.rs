@@ -28,6 +28,7 @@ mod housekeeping;
 mod icons;
 mod model;
 mod paths;
+mod push;
 mod send;
 mod session;
 pub mod ssh_agent;
