@@ -77,7 +77,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         // A control for each setting that is one of a few values.
         var rows: [Setting: NSView] = [:]
         for setting in [
-            Setting.lockTimeout, .clearClipboard, .syncInterval, .sshAgentAsk, .quickAccessKey,
+            Setting.lockTimeout, .clearClipboard, .syncInterval, .sshAgentAsk,
         ] {
             let popUp = NSPopUpButton()
             popUp.target = self
@@ -112,7 +112,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         let statusNote = note(
             String(
                 localized:
-                    "A click on it brings up Quick Access, from any app: a few letters find a login, and Return copies its password."
+                    "With its window closed, NativeWarden goes on running and leaves the Dock. A click on its icon in the menu bar brings the window back, and a right click offers to quit."
             ))
         loginBox.setButtonType(.switch)
         loginBox.title = String(localized: "Open NativeWarden at login")
@@ -124,7 +124,6 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         loginNote.named("settings.openAtLogin.note")
         let presence = CardView(rows: [
             Self.padded(column([statusBox, statusNote], spacing: 6)),
-            chosen(.quickAccessKey),
             Self.padded(column([loginBox, loginNote], spacing: 6)),
         ])
 

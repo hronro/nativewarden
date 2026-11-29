@@ -1,6 +1,12 @@
 import AppKit
 
 /// Starts the core, owns the window, and carries out the menu and toolbar commands.
+///
+/// It also says where the app is to be found. While it has a window open it is in the Dock,
+/// like any app. With its last window closed it goes on running, since it still holds the
+/// vault for `nw` and for `ssh`, and is then found by its icon in the menu bar and nowhere
+/// else: a click there brings the window back, and the Dock's icon with it. Without the
+/// icon in the menu bar, which is a setting, it stays in the Dock.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidations {
     private var core: Core?
@@ -10,14 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     private(set) var settingsWindow: SettingsWindowController?
     /// The password generator's window, once it has been asked for.
     private(set) var generatorWindow: GeneratorWindowController?
-    /// The quick look into the vault, which the menu bar's icon and a key bring up.
-    private(set) var quickAccess: QuickAccessController?
     private let statusItem = StatusItemController()
-    /// The key that brings up the quick look, and which one it is, while one is registered.
-    private var quickAccessKey: (key: QuickAccessKey, registration: HotKey)?
     /// Whether the app is opened at login, which the system keeps. A test brings its own.
     var loginItem: any LoginItem = SystemLoginItem()
-    /// What the settings were when the menu bar and the key were last brought in line.
+    /// What the settings were when the menu bar was last brought in line with them.
     private var appliedSettings: UInt64?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -30,10 +32,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
             // unlocked vault: unlocking in either unlocks the other.
             let core = try Core(hostsAgent: true)
             start(with: core)
+            // A request for a key shows the window, and the app is in the Dock with it.
+            mainWindow?.sshRequests?.comeForward = { [weak self] in self?.comeForward() }
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(windowWillClose(_:)),
+                name: NSWindow.willCloseNotification, object: nil)
             applyShellSettings()
             // Opened by the system at login, with an icon in the menu bar to be found by,
             // the app starts there and keeps its window to itself until it is asked for.
             if Self.wasOpenedAtLogin, core.setting(.statusIcon).value != 0 {
+                settleInDock()
                 return
             }
             showMainWindow(nil)
@@ -65,10 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         self.clipboard = clipboard
         mainWindow = MainWindowController(
             core: core, clipboard: clipboard, deviceUnlocker: self.deviceUnlocker)
-        let quickAccess = QuickAccessController(core: core, clipboard: clipboard)
-        quickAccess.openMainWindow = { [weak self] itemID in self?.showItem(itemID) }
-        self.quickAccess = quickAccess
-        statusItem.clicked = { [weak self] in self?.quickAccess?.toggle() }
+        statusItem.clicked = { [weak self] in self?.showMainWindow(nil) }
         statusItem.menu = { [weak core] in
             StatusItemController.menu(for: core?.snapshot.screen ?? .loggedOut)
         }
@@ -86,41 +91,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     }
 
     @objc private func coreDidChange() {
-        // A test's app has no place in the user's menu bar, and takes none of their keys.
-        if !isHostingTests {
-            applyShellSettings()
+        // A test's app has no place in the user's menu bar. With the icon there or gone,
+        // the app may belong somewhere else than it did.
+        if !isHostingTests, applyShellSettings() {
+            settleInDock()
         }
     }
 
-    /// Brings the menu bar and the key in line with the settings: the icon is there or not,
-    /// and the key that is chosen, and no other, brings up the quick look.
-    private func applyShellSettings() {
-        guard let core, appliedSettings != core.snapshot.settingsRevision else { return }
+    /// Brings the menu bar in line with the settings: the icon is there or it is not.
+    /// Says whether the settings were other than the last time.
+    @discardableResult
+    private func applyShellSettings() -> Bool {
+        guard let core, appliedSettings != core.snapshot.settingsRevision else { return false }
         appliedSettings = core.snapshot.settingsRevision
         statusItem.setVisible(core.setting(.statusIcon).value != 0)
-        let wanted = QuickAccessKey(setting: core.setting(.quickAccessKey).value)
-        if wanted != quickAccessKey?.key {
-            // The old one is let go before the new one is asked for.
-            quickAccessKey?.registration.release()
-            quickAccessKey = nil
-            if let wanted,
-                let registration = HotKey(wanted, pressed: { [weak self] in
-                    self?.quickAccess?.toggle()
-                })
-            {
-                quickAccessKey = (wanted, registration)
-            }
+        return true
+    }
+
+    // MARK: The Dock
+
+    /// Whether the app belongs in the Dock: while it has a window, and always if the menu
+    /// bar has no icon of it, since then the Dock is the only place to find it.
+    nonisolated static func belongsInDock(hasWindows: Bool, hasStatusIcon: Bool) -> Bool {
+        hasWindows || !hasStatusIcon
+    }
+
+    /// Whether the app has a window open, on screen or waiting in the Dock, other than
+    /// one that is closing. Any window with a title bar counts, the one that says what
+    /// the app is among them. What has none is not a window to the user: the icon in the
+    /// menu bar is one of those, and so is a popover.
+    private func hasWindows(otherThan closing: NSWindow?) -> Bool {
+        NSApp.windows.contains { window in
+            window !== closing && window.styleMask.contains(.titled)
+                && (window.isVisible || window.isMiniaturized)
         }
     }
 
-    /// Shows the main window, in front, with an item selected in it if one is named:
-    /// everything, searched for nothing, so that the item is there to be selected.
-    private func showItem(_ itemID: String?) {
-        showMainWindow(nil)
-        guard let core, let itemID, core.snapshot.screen == .unlocked else { return }
-        core.setSearch("")
-        core.setScope(.all)
-        core.select(itemID: itemID)
+    @objc private func windowWillClose(_ notification: Notification) {
+        // The window is still open while it says this. What is left is looked at once it
+        // has closed.
+        let closing = notification.object as? NSWindow
+        Task { @MainActor [weak self] in
+            self?.settleInDock(without: closing)
+        }
+    }
+
+    /// Puts the app in the Dock or takes it out, going by what is open and by whether the
+    /// menu bar has its icon.
+    private func settleInDock(without closing: NSWindow? = nil) {
+        // A test's app is where the test runner put it.
+        guard !isHostingTests, let core else { return }
+        let belongs = Self.belongsInDock(
+            hasWindows: hasWindows(otherThan: closing),
+            hasStatusIcon: core.setting(.statusIcon).value != 0)
+        let policy: NSApplication.ActivationPolicy = belongs ? .regular : .accessory
+        guard NSApp.activationPolicy() != policy else { return }
+        if !belongs {
+            // With nothing of its own to show, the app steps back first, so that the app
+            // the user was in before is in front again, with its own menu bar.
+            NSApp.hide(nil)
+        }
+        NSApp.setActivationPolicy(policy)
+    }
+
+    /// Brings the app in front of whatever is there, and into the Dock, where an app with
+    /// a window is.
+    private func comeForward() {
+        guard !isHostingTests else { return }
+        // In this order: an app that is already in front when it is given a place in the
+        // Dock is not given its menu bar.
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        if NSApp.isHidden {
+            NSApp.unhide(nil)
+        }
+        // Asked for from the menu bar, or by `ssh` from a terminal, the app is not the one
+        // in front, and it is to be: politely asking the app in front to yield is not
+        // enough for either.
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Shows one of the app's windows, in front.
+    private func show(_ window: NSWindowController?) {
+        // A test's window is never put on the user's screen.
+        guard !isHostingTests else { return }
+        comeForward()
+        window?.showWindow(nil)
     }
 
     /// A secret that is still on the clipboard does not outlive the app that was going to
@@ -136,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows {
-            mainWindow?.showWindow(nil)
+            showMainWindow(nil)
         }
         return true
     }
@@ -148,18 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     // MARK: Commands
 
     @objc func showMainWindow(_ sender: Any?) {
-        // A test's window is never put on the user's screen.
-        guard !isHostingTests else { return }
-        mainWindow?.showWindow(nil)
-        if #available(macOS 14.0, *) {
-            NSApp.activate()
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
-        }
-    }
-
-    @objc func showQuickAccess(_ sender: Any?) {
-        quickAccess?.show()
+        show(mainWindow)
     }
 
     @objc func showSettings(_ sender: Any?) {
@@ -170,14 +216,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
                 core: core, deviceUnlocker: deviceUnlocker, clipboard: clipboard,
                 loginItem: loginItem)
         settingsWindow = settings
-        settings.showWindow(nil)
+        show(settings)
     }
 
     @objc func showGenerator(_ sender: Any?) {
         guard let core, let clipboard else { return }
         let generator = generatorWindow ?? GeneratorWindowController(core: core, clipboard: clipboard)
         generatorWindow = generator
-        generator.showWindow(nil)
+        show(generator)
     }
 
     @objc func syncVault(_ sender: Any?) {
