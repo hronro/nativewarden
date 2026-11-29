@@ -17,10 +17,7 @@
 //!   none is, as when the command line's agent runs by itself, a request that would have
 //!   to ask is refused at once instead of waiting for nobody.
 
-use std::{
-    collections::HashSet,
-    time::{Duration, Instant},
-};
+use std::{collections::HashSet, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -297,7 +294,7 @@ impl Core {
         };
         if allow {
             // Saying yes is the person using their vault.
-            state.last_used = Instant::now();
+            state.used();
         }
         drop(state);
         let _ = answer.send(allow);

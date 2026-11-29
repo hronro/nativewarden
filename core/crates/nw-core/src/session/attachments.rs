@@ -12,7 +12,6 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    time::Instant,
 };
 
 use serde_json::{Value, json};
@@ -114,7 +113,7 @@ impl Core {
             });
             Ok((request, sealer))
         })?;
-        self.state().last_used = Instant::now();
+        self.note_use();
 
         // Reading and encrypting a large file takes seconds, so it happens on a thread
         // where that is allowed, with nothing locked.
@@ -220,7 +219,7 @@ impl Core {
         let attachment_id = self.with_cipher(&item_id, |cipher, unlocked| {
             Ok(cipher.attachment(which, &unlocked.keys)?.1.id)
         })?;
-        self.state().last_used = Instant::now();
+        self.note_use();
         self.authorized(&api, Call::DeleteAttachment(&item_id, &attachment_id))
             .await?;
         self.sync_with(&api).await?;

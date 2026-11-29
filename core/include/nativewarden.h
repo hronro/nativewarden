@@ -550,6 +550,12 @@ typedef enum NwSetting {
    * the shell's to do.
    */
   NW_SETTING_STATUS_ICON = 12,
+  /**
+   * Whether the vault is locked when the machine goes to sleep, its screen is locked, or
+   * the person's session is switched away from: one or zero. The shell reports those
+   * with `nw_app_note_away`.
+   */
+  NW_SETTING_LOCK_WHEN_AWAY = 13,
 } NwSetting;
 
 /**
@@ -851,6 +857,18 @@ void nw_app_unlock_with_device(const struct NwApp *app,
  * `app` must be null or valid.
  */
 void nw_app_lock(const struct NwApp *app);
+
+/**
+ * Says that the machine has been left: it is going to sleep, its screen was locked, or the
+ * person's session was switched away from. A shell calls this whenever it sees one of
+ * those, and decides nothing itself: the core locks the vault if
+ * `NW_SETTING_LOCK_WHEN_AWAY` says to.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_note_away(const struct NwApp *app);
 
 /**
  * Logs out and removes the account's data from this machine.

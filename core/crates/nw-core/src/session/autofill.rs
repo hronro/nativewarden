@@ -1,8 +1,6 @@
 //! Logins for whatever asks for one: which are offered, what a system that suggests them by
 //! itself is told, and the one that is filled in. The rules are in [`crate::autofill`].
 
-use std::time::Instant;
-
 use super::Core;
 use crate::{
     autofill::{self, FillCandidate, FillCredential, FillIdentity, FillTarget},
@@ -24,7 +22,7 @@ impl Core {
         search: &str,
     ) -> Result<Vec<FillCandidate>> {
         let mut state = self.state();
-        state.last_used = Instant::now();
+        state.used();
         let unlocked = state.unlocked()?;
         let needle = search.trim().to_lowercase();
         Ok(unlocked

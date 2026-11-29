@@ -16,7 +16,7 @@ use std::{
     io::{self, Write},
     path::Path,
     sync::{Mutex, MutexGuard},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use serde::{Deserialize, Serialize};
@@ -111,11 +111,40 @@ pub struct Core {
     changes: tokio::sync::watch::Sender<u64>,
 }
 
+/// When the vault was last used, by two clocks.
+///
+/// The one that only ever goes forward stops while the machine sleeps, on macOS and on Linux:
+/// by it alone, a vault left open when a lid was closed would still be open, with nearly all
+/// of its time left, whenever the lid is opened again. The clock on the wall goes on through
+/// sleep, but can be set, forward or back. So the vault has gone unused for the longer of
+/// what the two say: setting the clock back buys no time, and setting it forward only locks
+/// the vault early.
+#[derive(Clone, Copy)]
+struct LastUse {
+    awake: Instant,
+    wall: SystemTime,
+}
+
+impl LastUse {
+    fn now() -> Self {
+        Self {
+            awake: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+
+    /// How long ago that was.
+    fn idle(&self) -> Duration {
+        let on_the_wall = self.wall.elapsed().unwrap_or(Duration::ZERO);
+        self.awake.elapsed().max(on_the_wall)
+    }
+}
+
 struct State {
     account: Option<Account>,
     vault: Option<Vault>,
     unlocked: Option<Unlocked>,
-    last_used: Instant,
+    last_used: LastUse,
     /// What was kept for unlocking the account's vault with this device, if that is set up.
     device_unlock: Option<DeviceUnlock>,
     /// What the SSH agent goes by: the keys it lists, and what is waiting for the user.
@@ -126,6 +155,13 @@ struct State {
     /// How often it was asked that the vault be unlocked with the device. See
     /// [`Core::ask_device_unlock`].
     device_unlock_asked: u64,
+}
+
+impl State {
+    /// Notes that the vault was used just now, which is what the automatic lock counts from.
+    fn used(&mut self) {
+        self.last_used = LastUse::now();
+    }
 }
 
 /// The downloaded vault, parsed but still encrypted.
@@ -252,7 +288,7 @@ impl Core {
                 account,
                 vault,
                 unlocked: None,
-                last_used: Instant::now(),
+                last_used: LastUse::now(),
                 ssh: ssh::SshState::default(),
                 asks_device: false,
                 device_unlock_asked: 0,
@@ -495,7 +531,7 @@ impl Core {
                     account.protected_private_key.as_deref(),
                 );
                 state.unlocked = Some(unlocked);
-                state.last_used = Instant::now();
+                state.used();
                 state.ssh.unlocked();
             }
             !still_fits
@@ -569,7 +605,7 @@ impl Core {
             state.unlocked = Some(Unlocked::build(keys, None, None));
             state.vault = None;
             state.account = Some(account);
-            state.last_used = Instant::now();
+            state.used();
             // Whatever was kept for unlocking with this device was for the account before.
             state.device_unlock = None;
             // And so were the SSH keys the agent listed.
@@ -616,7 +652,7 @@ impl Core {
             current.protected_private_key.as_deref(),
         );
         state.unlocked = Some(unlocked);
-        state.last_used = Instant::now();
+        state.used();
         state.ssh.unlocked();
         drop(state);
         self.announce_change();
@@ -629,6 +665,25 @@ impl Core {
         self.forget_keys(&mut state);
         drop(state);
         self.announce_change();
+    }
+
+    /// Notes that the machine has been left: it is going to sleep, its screen was locked, or
+    /// the person's session was switched away from. Whoever hosts the core and can tell says
+    /// so here. An open vault is locked, unless the settings say to leave it: from here on
+    /// what stands in front of it would be the machine's own lock and nothing else. Returns
+    /// whether it locked.
+    pub fn note_away(&self) -> bool {
+        if !self.settings().lock_when_away {
+            return false;
+        }
+        let mut state = self.state();
+        if state.unlocked.is_none() {
+            return false;
+        }
+        self.forget_keys(&mut state);
+        drop(state);
+        self.announce_change();
+        true
     }
 
     /// Locks the vault that `state` is the state of. The SSH agent goes on listing the keys
@@ -707,7 +762,7 @@ impl Core {
 
     /// Notes that the person is actively using the vault, which postpones the automatic lock.
     pub fn note_use(&self) {
-        self.state().last_used = Instant::now();
+        self.state().used();
     }
 
     /// The outline of every readable item, like [`Core::list`], but without counting as use of
@@ -756,7 +811,7 @@ impl Core {
     /// The outline of every readable item, sorted by name. Includes the trash.
     pub fn list(&self) -> Result<Vec<ItemSummary>> {
         let mut state = self.state();
-        state.last_used = Instant::now();
+        state.used();
         let unlocked = state.unlocked()?;
         Ok(unlocked.summaries.clone())
     }
@@ -764,7 +819,7 @@ impl Core {
     /// Finds one item and decrypts it. See [`ItemQuery`] for how the match is made.
     pub fn get(&self, query: &ItemQuery) -> Result<Item> {
         let mut state = self.state();
-        state.last_used = Instant::now();
+        state.used();
         let unlocked = state.unlocked()?;
         let index = model::resolve(query, &unlocked.summaries)?;
         let vault = state.vault.as_ref().ok_or(Error::Locked)?;
@@ -1046,7 +1101,7 @@ impl Core {
     /// The id of the one item a query refers to.
     fn id_of(&self, query: &ItemQuery) -> Result<String> {
         let mut state = self.state();
-        state.last_used = Instant::now();
+        state.used();
         let unlocked = state.unlocked()?;
         let index = model::resolve(query, &unlocked.summaries)?;
         Ok(unlocked.summaries[index].id.clone())
@@ -1088,7 +1143,7 @@ impl Core {
             0 => return None,
             seconds => Duration::from_secs(seconds),
         };
-        Some(timeout.saturating_sub(state.last_used.elapsed()))
+        Some(timeout.saturating_sub(state.last_used.idle()))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -2436,5 +2491,58 @@ mod tests {
             };
             refused(write::new_item(&new.into(), &crypto, None, "user").map(drop));
         }
+    }
+
+    #[tokio::test]
+    async fn an_open_vault_does_not_outlast_a_sleep_or_a_locked_screen() {
+        const CLASSIC: &str =
+            include_str!("../tests/vectors/bitwarden/users/v1-pbkdf2-password.json");
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+        let password = account_on_disk(CLASSIC, &paths);
+        let core = Core::open(paths.clone()).unwrap();
+        core.unlock(&password).await.unwrap();
+        let hour = Duration::from_secs(3_600);
+        let nearly_an_hour = Duration::from_secs(3_500);
+
+        // Just used, it has its hour.
+        assert!(core.locks_in().unwrap() > nearly_an_hour);
+        assert!(!core.lock_if_idle());
+
+        // The machine sleeps for two hours. The clock that only goes forward stood still for
+        // all of it, and the one on the wall did not: that is what moving it back stands for.
+        core.state().last_used.wall -= 2 * hour;
+        assert_eq!(core.locks_in(), Some(Duration::ZERO));
+        assert!(core.lock_if_idle());
+        assert_eq!(core.status().state, VaultState::Locked);
+
+        // The clock on the wall set back, to before the vault was last used, buys no time:
+        // then the other clock is the one that counts.
+        core.unlock(&password).await.unwrap();
+        core.state().last_used.wall += 2 * hour;
+        let left = core.locks_in().unwrap();
+        assert!(left > nearly_an_hour && left <= hour, "{left:?}");
+
+        // Whoever hosts the core says when the machine is left, and the vault locks at once.
+        let mut changes = core.subscribe();
+        changes.mark_unchanged();
+        assert!(core.note_away());
+        assert_eq!(core.status().state, VaultState::Locked);
+        assert!(changes.has_changed().unwrap());
+        // A vault that is already locked has nothing to lock, and nothing is announced.
+        changes.mark_unchanged();
+        assert!(!core.note_away());
+        assert!(!changes.has_changed().unwrap());
+
+        // It is a setting, on unless it is turned off.
+        assert!(Settings::default().lock_when_away);
+        core.unlock(&password).await.unwrap();
+        core.set_settings(Settings {
+            lock_when_away: false,
+            ..core.settings()
+        })
+        .unwrap();
+        assert!(!core.note_away());
+        assert_eq!(core.status().state, VaultState::Unlocked);
     }
 }

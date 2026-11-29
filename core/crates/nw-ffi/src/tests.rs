@@ -2607,9 +2607,20 @@ fn whether_the_app_keeps_an_icon_in_the_menu_bar_is_a_setting_through_the_c_abi(
     assert_eq!(value(NwSetting::StatusIcon), 1);
     unsafe { nw_app_set_setting(shell.app, NwSetting::StatusIcon as u32, 0) };
     assert_eq!(value(NwSetting::StatusIcon), 0);
+    // So with locking the vault when the machine is left, which a shell reports and the
+    // core decides about.
+    assert_eq!(value(NwSetting::LockWhenAway), 1);
+    unsafe {
+        nw_app_set_setting(shell.app, NwSetting::LockWhenAway as u32, 0);
+        // With no vault open there is nothing to lock, and saying so does no harm. Nor
+        // does saying it of no app.
+        nw_app_note_away(shell.app);
+        nw_app_note_away(ptr::null());
+    }
+    assert_eq!(value(NwSetting::LockWhenAway), 0);
     // There is no setting numbered past the last one.
     assert_eq!(
-        unsafe { nw_app_setting(shell.app, NwSetting::StatusIcon as u32 + 1) },
+        unsafe { nw_app_setting(shell.app, NwSetting::LockWhenAway as u32 + 1) },
         0
     );
 }

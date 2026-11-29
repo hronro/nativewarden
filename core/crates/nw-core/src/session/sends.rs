@@ -10,7 +10,6 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    time::Instant,
 };
 
 use serde_json::{Value, json};
@@ -106,7 +105,7 @@ impl Core {
 
         let (mut request, sealer) = {
             let mut state = self.state();
-            state.last_used = Instant::now();
+            state.used();
             let unlocked = state.unlocked()?;
             let (crypto, wrapped_secret) = unlocked.keys.for_new_send()?;
             let file_name = file.as_ref().map(|file| file.name.as_str());

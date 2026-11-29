@@ -64,6 +64,10 @@ pub(crate) struct DeviceUnlock {
 pub struct Settings {
     /// Lock the vault after this many seconds without use. Zero means never.
     pub lock_timeout_secs: u64,
+    /// Lock the vault when the machine goes to sleep, when its screen is locked, and when
+    /// the person's session is switched away from. An app can tell; the agent that the
+    /// command line starts cannot, and goes by the time alone.
+    pub lock_when_away: bool,
     /// Refresh the vault from the server when the local copy is older than this many seconds.
     /// Zero means only when asked.
     pub sync_interval_secs: u64,
@@ -89,6 +93,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             lock_timeout_secs: 60 * 60,
+            lock_when_away: true,
             sync_interval_secs: 60 * 60,
             clear_clipboard_secs: 90,
             website_icons: true,

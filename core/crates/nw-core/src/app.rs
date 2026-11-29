@@ -118,6 +118,9 @@ pub struct Place {
 pub enum Setting {
     /// How long the vault stays open without being used. Zero: until it is locked.
     LockTimeout,
+    /// Whether the vault is locked when the machine goes to sleep, its screen is locked, or
+    /// the person's session is switched away from: one or zero.
+    LockWhenAway,
     /// How old the copy of the vault may be before it is fetched again. Zero: only when
     /// asked.
     SyncInterval,
@@ -159,7 +162,8 @@ impl Setting {
             Setting::LockTimeout => &[60, 300, 900, 1_800, 3_600, 14_400, 0],
             Setting::SyncInterval => &[900, 1_800, 3_600, 21_600, 86_400, 0],
             Setting::ClearClipboard => &[10, 30, 60, 90, 120, 300, 0],
-            Setting::WebsiteIcons
+            Setting::LockWhenAway
+            | Setting::WebsiteIcons
             | Setting::SshAgent
             | Setting::GeneratorLowercase
             | Setting::GeneratorUppercase
@@ -175,6 +179,7 @@ impl Setting {
     fn read(self, settings: &Settings) -> u64 {
         match self {
             Setting::LockTimeout => settings.lock_timeout_secs,
+            Setting::LockWhenAway => u64::from(settings.lock_when_away),
             Setting::SyncInterval => settings.sync_interval_secs,
             Setting::ClearClipboard => settings.clear_clipboard_secs,
             Setting::WebsiteIcons => u64::from(settings.website_icons),
@@ -197,6 +202,7 @@ impl Setting {
     fn write(self, settings: &mut Settings, value: u64) {
         match self {
             Setting::LockTimeout => settings.lock_timeout_secs = value,
+            Setting::LockWhenAway => settings.lock_when_away = value != 0,
             Setting::SyncInterval => settings.sync_interval_secs = value,
             Setting::ClearClipboard => settings.clear_clipboard_secs = value,
             Setting::WebsiteIcons => settings.website_icons = value != 0,
@@ -1471,6 +1477,17 @@ impl App {
         // The core announces a lock only if there was something to lock; the problem that
         // was showing is gone either way.
         self.refresh();
+    }
+
+    /// Says that the machine has been left: it is going to sleep, its screen was locked, or
+    /// the person's session was switched away from. A shell says so whenever it sees one of
+    /// those; whether the vault is then locked is decided here, by
+    /// [`Setting::LockWhenAway`].
+    pub fn note_away(&self) {
+        if self.core.note_away() {
+            self.ui().problem = None;
+            self.refresh();
+        }
     }
 
     /// Logs out and removes the account's data from this machine.

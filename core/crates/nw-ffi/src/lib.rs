@@ -239,6 +239,10 @@ pub enum NwSetting {
     /// tray, by which it is found while it has no window open: one or zero. Showing it is
     /// the shell's to do.
     StatusIcon = 12,
+    /// Whether the vault is locked when the machine goes to sleep, its screen is locked, or
+    /// the person's session is switched away from: one or zero. The shell reports those
+    /// with `nw_app_note_away`.
+    LockWhenAway = 13,
 }
 
 /// What a signature the SSH agent was asked for is wanted for, as far as the request says.
@@ -882,6 +886,20 @@ pub unsafe extern "C" fn nw_app_unlock_with_device(
 pub unsafe extern "C" fn nw_app_lock(app: *const NwApp) {
     // SAFETY: the caller promises `app` is null or valid.
     with_app(app, |app| app.lock());
+}
+
+/// Says that the machine has been left: it is going to sleep, its screen was locked, or the
+/// person's session was switched away from. A shell calls this whenever it sees one of
+/// those, and decides nothing itself: the core locks the vault if
+/// `NW_SETTING_LOCK_WHEN_AWAY` says to.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_note_away(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.note_away());
 }
 
 /// Logs out and removes the account's data from this machine.
@@ -3864,6 +3882,7 @@ fn setting_of(setting: u32) -> Option<Setting> {
             Setting::GeneratorAvoidAmbiguous,
         ),
         (NwSetting::StatusIcon, Setting::StatusIcon),
+        (NwSetting::LockWhenAway, Setting::LockWhenAway),
     ]
     .into_iter()
     .find_map(|(number, named)| (number as u32 == setting).then_some(named))
