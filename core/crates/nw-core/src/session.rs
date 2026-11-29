@@ -1650,6 +1650,32 @@ mod tests {
                 Some("pGF1jY9OB4Lfpv5mts3QAjxtaJTVa0hmNkeVwhG3gPA=")
             );
 
+            // And this client insists on it too, where the others do: in an item with a key
+            // of its own, an address is one only if its checksum is there and is its own. So
+            // a field that was moved to where an address belongs, the password for one, is
+            // not shown as an address. An item without a key of its own is older than the
+            // checksum, and its addresses are taken as they are.
+            let addresses = |stored: &Value| read_back(&keys, stored).login.unwrap().uris;
+            let mut moved = request.clone();
+            moved["login"]["uris"][0]["uri"] = request["login"]["password"].clone();
+            let mut bare = request.clone();
+            bare["login"]["uris"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("uriChecksum");
+            let mut garbled = request.clone();
+            garbled["login"]["uris"][0]["uriChecksum"] = json!("2.not|a|value");
+            if original["key"].is_string() {
+                assert!(addresses(&moved).is_empty(), "{item_name}");
+                assert!(addresses(&bare).is_empty(), "{item_name}");
+                assert!(addresses(&garbled).is_empty(), "{item_name}");
+                // The rest of the item is read as before.
+                assert_eq!(read_back(&keys, &moved).name, "Renamed");
+            } else {
+                assert_eq!(addresses(&moved), ["a new password"], "{item_name}");
+                assert_eq!(addresses(&bare), ["https://example.com/login"]);
+            }
+
             // The request says which revision it is based on and who encrypted it, and leaves
             // out what the server only reports.
             assert_eq!(request["lastKnownRevisionDate"], original["revisionDate"]);

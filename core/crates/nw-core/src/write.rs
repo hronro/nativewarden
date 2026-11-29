@@ -766,7 +766,7 @@ fn position(
 
 /// An address as it is stored, with the checksum that Bitwarden's clients use to check that the
 /// address was not swapped for another: a client that finds the checksum missing or wrong
-/// discards the address.
+/// discards the address, as this one does when it reads an item. See `Cipher::keeps_address`.
 fn uri_entry(uri: &UriInput, crypto: &ItemCrypto<'_>) -> Result<Value> {
     let UriInput { uri, matching } = uri;
     if uri.trim().is_empty() {

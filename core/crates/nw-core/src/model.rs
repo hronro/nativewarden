@@ -2,7 +2,9 @@
 
 use std::{borrow::Cow, collections::HashMap};
 
+use data_encoding::BASE64;
 use serde::{Deserialize, Deserializer, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -197,6 +199,8 @@ pub(crate) struct Login {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LoginUri {
     pub uri: Option<String>,
+    /// A hash of the address, encrypted like it. See [`Cipher::keeps_address`].
+    pub uri_checksum: Option<String>,
     /// How the address is matched. Kept as whatever was sent: see [`UriMatch::from_wire`].
     #[serde(rename = "match", default)]
     pub matching: Option<serde_json::Value>,
@@ -916,13 +920,40 @@ impl Cipher {
         if let Some(login) = &contents.login {
             summary.username = reader.optional(login.username.as_deref())?;
             for uri in &login.uris {
-                if let Some(address) = reader.optional(uri.uri.as_deref())? {
+                if let Some(address) = reader.optional(uri.uri.as_deref())?
+                    && self.keeps_address(&address, uri, reader)
+                {
                     summary.uris.push(address);
                     matches.push(UriMatch::from_wire(uri.matching.as_ref()));
                 }
             }
         }
         Ok(summary)
+    }
+
+    /// Whether an address that decrypted is really one of the item's addresses.
+    ///
+    /// Each field of an item in the older format is encrypted on its own, and nothing in a
+    /// field says which field it is. So a server could put the item's password where an
+    /// address belongs, and a client would show it as one, look for it in a search, and ask
+    /// the server for its icon by name. Bitwarden's clients therefore keep, beside each
+    /// address, a hash of it that is encrypted as well, and drop an address whose hash is
+    /// missing or is another's: a server can move a field, but cannot make the hash of one
+    /// it cannot read. As they do, this is asked only of an item with a key of its own,
+    /// which is every item made since the hash came in; an item older than that has no
+    /// hashes, and its addresses are taken as they are. An item sealed as one blob has
+    /// nothing in it that could be moved.
+    fn keeps_address(&self, address: &str, uri: &LoginUri, reader: &mut Reader<'_>) -> bool {
+        if self.key.is_none() || matches!(reader, Reader::Plain) {
+            return true;
+        }
+        // A hash that cannot be read is no hash, and is not a reason to lose the item.
+        let Ok(Some(kept)) = reader.optional(uri.uri_checksum.as_deref()) else {
+            return false;
+        };
+        BASE64
+            .decode(kept.as_bytes())
+            .is_ok_and(|kept| kept == Sha256::digest(address.as_bytes()).as_slice())
     }
 
     /// Decrypts the whole item.
