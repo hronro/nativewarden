@@ -8,13 +8,13 @@
 //! reached, even one too old or too new to understand its requests.
 
 use nw_core::{
-    Change, Error, ErrorCode, FieldSelector, Item, ItemQuery, ItemSummary, LoginRequest, NewLogin,
-    NewSend, SavedAttachment, SendChange, SendView, Status, TwoFactorProvider,
+    Change, Error, ErrorCode, FieldSelector, Item, ItemQuery, ItemSummary, LoginRequest, NewItem,
+    NewLogin, NewSend, SavedAttachment, SendChange, SendView, Status, TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -75,6 +75,8 @@ pub enum Request {
     },
     /// Create a login in the user's own vault.
     CreateLogin(NewLogin),
+    /// Create an item of any kind in the user's own vault.
+    CreateItem(NewItem),
     /// Change an item.
     Edit {
         /// Which item.

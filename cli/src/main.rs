@@ -16,8 +16,9 @@ use nw_agent::{
     protocol::{Failure, Reply, Request},
 };
 use nw_core::{
-    Change, ErrorCode, FieldInput, FieldSelector, ItemQuery, ItemSummary, LoginRequest, NewLogin,
-    PasswordOptions, Paths, ServerUrls, TwoFactorAnswer, TwoFactorProvider,
+    Change, ErrorCode, FieldInput, FieldSelector, ItemKind, ItemQuery, ItemSummary, LoginRequest,
+    NewItem, PasswordOptions, Paths, Property, ServerUrls, TwoFactorAnswer, TwoFactorProvider,
+    UriInput,
 };
 
 /// The name of the binary, taken from cargo so that renaming it is a manifest-only change.
@@ -131,11 +132,33 @@ enum Command {
     Add {
         /// The new item's name
         name: String,
+        /// What kind of item to make
+        #[arg(long = "type", value_enum, default_value_t = Kind::Login)]
+        kind: Kind,
+        /// A part of a card or an identity, as NAME=VALUE; may be given more than once.
+        /// A card has cardholder, brand, number, exp-month, exp-year and code. An identity
+        /// has title, first-name, middle-name, last-name, username, company, ssn,
+        /// passport, license, email, phone, address1, address2, address3, city, state,
+        /// postal-code and country
+        #[arg(long = "set", value_name = "NAME=VALUE")]
+        parts: Vec<String>,
+        /// Read a card's number from the first line of standard input
+        #[arg(long, group = "from_stdin")]
+        number_stdin: bool,
+        /// Read an SSH key's private key from standard input, instead of making a new key
+        #[arg(long, group = "from_stdin")]
+        private_key_stdin: bool,
+        /// Read the notes from standard input
+        #[arg(long, group = "from_stdin", conflicts_with = "notes")]
+        notes_stdin: bool,
+        /// Have apps ask for the master password again before they show the item's secrets
+        #[arg(long)]
+        ask_again: bool,
         /// The username
         #[arg(long)]
         username: Option<String>,
         /// Read the password from the first line of standard input
-        #[arg(long, conflicts_with = "generate")]
+        #[arg(long, group = "from_stdin", conflicts_with = "generate")]
         password_stdin: bool,
         /// Generate the password
         #[arg(long)]
@@ -203,6 +226,22 @@ enum Command {
         /// Remove the notes
         #[arg(long)]
         no_notes: bool,
+        /// Set a part of a card or an identity, as NAME=VALUE; may be given more than once.
+        /// `add --help` lists the names
+        #[arg(long = "set", value_name = "NAME=VALUE")]
+        parts: Vec<String>,
+        /// Clear a part of a card or an identity; may be given more than once
+        #[arg(long = "unset", value_name = "NAME")]
+        no_parts: Vec<String>,
+        /// Read a card's new number from the first line of standard input
+        #[arg(long, conflicts_with = "password_stdin")]
+        number_stdin: bool,
+        /// Have apps ask for the master password again before they show the item's secrets
+        #[arg(long, conflicts_with = "no_ask_again")]
+        ask_again: bool,
+        /// Have apps show the item's secrets without asking again
+        #[arg(long)]
+        no_ask_again: bool,
         /// Add an address; may be given more than once
         #[arg(long = "add-uri", value_name = "URI")]
         add_uris: Vec<String>,
@@ -576,6 +615,12 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
         Command::Send { action } => send::run(action, prompting),
         Command::Add {
             name,
+            kind,
+            parts,
+            number_stdin,
+            private_key_stdin,
+            notes_stdin,
+            ask_again,
             username,
             password_stdin,
             generate,
@@ -595,20 +640,43 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             } else {
                 None
             };
-            let new = NewLogin {
-                name,
-                username,
-                password,
-                totp,
-                uris,
+            let mut properties = parts_named(&parts)?;
+            if number_stdin {
+                let number = terminal::line_from_stdin_as("the card's number")?;
+                properties.push((Property::CardNumber, number));
+            }
+            // An SSH key item has to have a key: the one it is given, or a new one.
+            let ssh_key = match (kind, private_key_stdin) {
+                (Kind::SshKey, true) => Some(nw_core::read_ssh_key(&terminal::all_of_stdin()?)?),
+                (Kind::SshKey, false) => Some(nw_core::generate_ssh_key()?),
+                (_, true) => return Err(invalid("only an SSH key item has a private key")),
+                (_, false) => None,
+            };
+            let notes = if notes_stdin {
+                Some(terminal::all_of_stdin()?)
+            } else {
+                notes
+            };
+            // Whether what was given fits the kind of item is the core's to say.
+            let new = NewItem {
                 notes,
                 folder,
                 favorite,
                 fields: field_inputs(&fields, &hidden_fields)?,
+                username,
+                password,
+                totp,
+                reprompt: ask_again,
+                uris: uris
+                    .iter()
+                    .map(|uri| UriInput::from(uri.as_str()))
+                    .collect(),
+                properties,
+                ssh_key,
+                ..NewItem::named(kind.into(), &name)
             };
             let mut client = agent::connect(&Paths::from_env()?)?;
-            let reply =
-                call_unlocked(&mut client, prompting, || Request::CreateLogin(new.clone()))?;
+            let reply = call_unlocked(&mut client, prompting, || Request::CreateItem(new.clone()))?;
             changed("Added", reply)
         }
         Command::Edit {
@@ -624,6 +692,11 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             no_totp,
             notes,
             no_notes,
+            parts,
+            no_parts,
+            number_stdin,
+            ask_again,
+            no_ask_again,
             add_uris,
             remove_uris,
             folder,
@@ -654,6 +727,19 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             changes.extend(set_or_clear(new_password, no_password).map(Change::Password));
             changes.extend(set_or_clear(totp, no_totp).map(Change::Totp));
             changes.extend(set_or_clear(notes, no_notes).map(Change::Notes));
+            for (property, value) in parts_named(&parts)? {
+                changes.push(Change::Set(property, Some(value)));
+            }
+            for name in &no_parts {
+                changes.push(Change::Set(part_named(name)?, None));
+            }
+            if number_stdin {
+                let number = terminal::line_from_stdin_as("the card's number")?;
+                changes.push(Change::Set(Property::CardNumber, Some(number)));
+            }
+            if ask_again || no_ask_again {
+                changes.push(Change::Reprompt(ask_again));
+            }
             changes.extend(remove_uris.into_iter().map(Change::RemoveUri));
             changes.extend(add_uris.into_iter().map(Change::AddUri));
             changes.extend(set_or_clear(folder, no_folder).map(Change::Folder));
@@ -1012,6 +1098,85 @@ fn changed(what: &str, reply: Reply) -> Result<ExitCode, Problem> {
     };
     println!("{what} {}", terminal::describe(&item));
     Ok(ExitCode::SUCCESS)
+}
+
+/// What kind of item `add` is to make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum Kind {
+    Login,
+    Card,
+    Identity,
+    Note,
+    SshKey,
+}
+
+impl From<Kind> for ItemKind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Login => ItemKind::Login,
+            Kind::Card => ItemKind::Card,
+            Kind::Identity => ItemKind::Identity,
+            Kind::Note => ItemKind::SecureNote,
+            Kind::SshKey => ItemKind::SshKey,
+        }
+    }
+}
+
+/// What the parts of a card and of an identity are called on the command line.
+const PARTS: [(&str, Property); 24] = [
+    ("cardholder", Property::CardholderName),
+    ("brand", Property::CardBrand),
+    ("number", Property::CardNumber),
+    ("exp-month", Property::CardExpiryMonth),
+    ("exp-year", Property::CardExpiryYear),
+    ("code", Property::CardSecurityCode),
+    ("title", Property::IdentityTitle),
+    ("first-name", Property::IdentityFirstName),
+    ("middle-name", Property::IdentityMiddleName),
+    ("last-name", Property::IdentityLastName),
+    ("username", Property::IdentityUsername),
+    ("company", Property::IdentityCompany),
+    ("ssn", Property::IdentitySsn),
+    ("passport", Property::IdentityPassportNumber),
+    ("license", Property::IdentityLicenseNumber),
+    ("email", Property::IdentityEmail),
+    ("phone", Property::IdentityPhone),
+    ("address1", Property::IdentityAddress1),
+    ("address2", Property::IdentityAddress2),
+    ("address3", Property::IdentityAddress3),
+    ("city", Property::IdentityCity),
+    ("state", Property::IdentityState),
+    ("postal-code", Property::IdentityPostalCode),
+    ("country", Property::IdentityCountry),
+];
+
+/// The part of a card or an identity that goes by this name.
+fn part_named(name: &str) -> Result<Property, Problem> {
+    PARTS
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, property)| *property)
+        .ok_or_else(|| {
+            let known: Vec<&str> = PARTS.iter().map(|(known, _)| *known).collect();
+            invalid(format!(
+                "\"{name}\" is not a part of a card or an identity; those are {}",
+                known.join(", ")
+            ))
+        })
+}
+
+/// Turns `NAME=VALUE` arguments into parts of a card or an identity.
+fn parts_named(arguments: &[String]) -> Result<Vec<(Property, String)>, Problem> {
+    arguments
+        .iter()
+        .map(|argument| {
+            let (name, value) = argument
+                .split_once('=')
+                .filter(|(name, _)| !name.is_empty())
+                .ok_or_else(|| invalid(format!("\"{argument}\" is not in the form NAME=VALUE")))?;
+            Ok((part_named(name)?, value.to_owned()))
+        })
+        .collect()
 }
 
 /// Turns `NAME=VALUE` arguments into custom fields.

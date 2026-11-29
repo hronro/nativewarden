@@ -473,7 +473,7 @@ impl LocalKey {
 }
 
 /// Makes a new SSH key, as the three texts an item keeps.
-pub(crate) fn generate_ssh_key() -> Result<SshKeyInput> {
+pub fn generate_ssh_key() -> Result<SshKeyInput> {
     nw_crypto::ssh::SshKey::generate()
         .map(ssh_key_input)
         .map_err(|error| Error::Crypto(error.to_string()))
@@ -481,7 +481,7 @@ pub(crate) fn generate_ssh_key() -> Result<SshKeyInput> {
 
 /// Reads a private SSH key someone already has, and works out the other two texts. The
 /// error says what is wrong with a key that cannot be used.
-pub(crate) fn read_ssh_key(private_key: &str) -> Result<SshKeyInput> {
+pub fn read_ssh_key(private_key: &str) -> Result<SshKeyInput> {
     nw_crypto::ssh::SshKey::read(private_key)
         .map(ssh_key_input)
         .map_err(|error| Error::InvalidInput(error.to_string()))

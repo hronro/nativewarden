@@ -37,6 +37,7 @@ pub use app::{
     AccountView, Activity, App, Challenge, Detail, DetailField, Draft, DraftField, Editing,
     FieldRole, Place, Problem, Row, Scope, Screen, Setting, TotpCode, View, linked_role,
 };
+pub use crypto::{generate_ssh_key, read_ssh_key};
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{PasswordOptions, generate_password};
 pub use housekeeping::keep_house;

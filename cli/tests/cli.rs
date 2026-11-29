@@ -490,6 +490,62 @@ fn input_that_cannot_be_asked_for_is_a_usage_error() {
 }
 
 #[test]
+fn an_item_that_cannot_be_made_is_a_usage_error() {
+    let profile = Profile::new();
+    // A part that neither a card nor an identity has. The ones there are, are listed.
+    let run = profile
+        .nw(&["add", "Visa", "--type", "card", "--set", "colour=blue"])
+        .failed_with(2);
+    assert!(
+        run.stderr.contains("\"colour\" is not a part"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("cardholder") && run.stderr.contains("postal-code"));
+    profile
+        .nw(&["add", "Visa", "--type", "card", "--set", "number"])
+        .failed_with(2);
+    // A private key is for an SSH key item.
+    let run = profile
+        .nw_with_input(&["add", "Mail", "--private-key-stdin"], "a key\n")
+        .failed_with(2);
+    assert!(
+        run.stderr.contains("only an SSH key item"),
+        "{}",
+        run.stderr
+    );
+    // A private key that is none, with what is wrong with it.
+    let run = profile
+        .nw_with_input(
+            &["add", "Server", "--type", "ssh-key", "--private-key-stdin"],
+            "hunter2\n",
+        )
+        .failed_with(2);
+    assert!(run.stderr.contains("not a private key"), "{}", run.stderr);
+    // Standard input can be read for one thing.
+    profile
+        .nw_with_input(
+            &[
+                "add",
+                "Visa",
+                "--type",
+                "card",
+                "--number-stdin",
+                "--notes-stdin",
+            ],
+            "4111\n",
+        )
+        .failed_with(2);
+    // And there is no such kind of item.
+    profile
+        .nw(&["add", "X", "--type", "passkey"])
+        .failed_with(2);
+    profile
+        .nw(&["edit", "X", "--unset", "colour"])
+        .failed_with(2);
+}
+
+#[test]
 fn an_unreachable_server_exits_with_the_network_code() {
     let profile = Profile::new();
     let run = profile
@@ -1289,6 +1345,161 @@ async fn add_edit_remove_and_restore() {
     );
 }
 
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn items_of_every_kind_from_the_command_line() {
+    let account = account_with_github().await;
+    let profile = Profile::new();
+    profile.login(&account).ok();
+    let item = |name: &str| profile.nw(&["get", name, "--json"]).ok().json();
+
+    // A card, its number read from standard input so that it is in no argument.
+    let added = profile
+        .nw_with_input(
+            &[
+                "add",
+                "Visa",
+                "--type",
+                "card",
+                "--set",
+                "cardholder=A. Holder",
+                "--set",
+                "brand=Visa",
+                "--set",
+                "exp-month=7",
+                "--set",
+                "exp-year=2031",
+                "--number-stdin",
+                "--ask-again",
+            ],
+            "4111111111111111\n",
+        )
+        .ok();
+    assert!(added.stdout.starts_with("Added Visa"), "{}", added.stdout);
+    let card = item("Visa");
+    assert_eq!(card["type"], "card");
+    assert_eq!(card["card"]["cardholder_name"], "A. Holder");
+    assert_eq!(card["card"]["number"], "4111111111111111");
+    assert_eq!(card["card"]["exp_month"], "7");
+    assert_eq!(card["card"]["code"], Value::Null);
+    assert_eq!(card["reprompt"], true);
+    // The command line is for scripts, and does not ask again: the value comes out.
+    assert_eq!(
+        profile.nw(&["get", "Visa", "--json"]).ok().json()["card"]["brand"],
+        "Visa"
+    );
+
+    // Its parts are set and cleared one by one.
+    profile
+        .nw_with_input(
+            &[
+                "edit",
+                "Visa",
+                "--set",
+                "code=123",
+                "--unset",
+                "brand",
+                "--number-stdin",
+                "--no-ask-again",
+            ],
+            "5555555555554444\n",
+        )
+        .ok();
+    let card = item("Visa");
+    assert_eq!(card["card"]["code"], "123");
+    assert_eq!(card["card"]["brand"], Value::Null);
+    assert_eq!(card["card"]["number"], "5555555555554444");
+    assert_eq!(card["card"]["cardholder_name"], "A. Holder");
+    assert_eq!(card["reprompt"], false);
+
+    // An identity.
+    profile
+        .nw(&[
+            "add",
+            "Me",
+            "--type",
+            "identity",
+            "--set",
+            "title=Dr",
+            "--set",
+            "first-name=Ada",
+            "--set",
+            "last-name=Lovelace",
+            "--set",
+            "postal-code=N1 9GU",
+            "--favorite",
+        ])
+        .ok();
+    let identity = item("Me");
+    assert_eq!(identity["type"], "identity");
+    assert_eq!(identity["identity"]["first_name"], "Ada");
+    assert_eq!(identity["identity"]["postal_code"], "N1 9GU");
+    assert_eq!(identity["identity"]["email"], Value::Null);
+    assert_eq!(identity["favorite"], true);
+
+    // A note is its notes, here from standard input, line breaks and all.
+    profile
+        .nw_with_input(
+            &["add", "Wifi", "--type", "note", "--notes-stdin"],
+            "the password\nis on the fridge\n",
+        )
+        .ok();
+    let note = item("Wifi");
+    assert_eq!(note["type"], "secure_note");
+    assert_eq!(note["notes"], "the password\nis on the fridge");
+
+    // An SSH key item gets a new key, or the one it is given.
+    profile.nw(&["add", "Server", "--type", "ssh-key"]).ok();
+    let made = item("Server");
+    assert_eq!(made["type"], "ssh_key");
+    let public = made["ssh_key"]["public_key"].as_str().unwrap();
+    assert!(public.starts_with("ssh-ed25519 "), "{public}");
+    assert!(
+        made["ssh_key"]["fingerprint"]
+            .as_str()
+            .unwrap()
+            .starts_with("SHA256:")
+    );
+    let private = made["ssh_key"]["private_key"].as_str().unwrap().to_owned();
+    assert!(private.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"));
+    profile
+        .nw_with_input(
+            &[
+                "add",
+                "Server again",
+                "--type",
+                "ssh-key",
+                "--private-key-stdin",
+            ],
+            &private,
+        )
+        .ok();
+    let given = item("Server again");
+    assert_eq!(
+        given["ssh_key"]["public_key"],
+        made["ssh_key"]["public_key"]
+    );
+    assert_eq!(
+        given["ssh_key"]["fingerprint"],
+        made["ssh_key"]["fingerprint"]
+    );
+
+    // What only one kind of item has is not given to another, and the core says so.
+    let run = profile
+        .nw(&["add", "Wrong", "--type", "card", "--username", "someone"])
+        .failed_with(2);
+    assert!(run.stderr.contains("only a login"), "{}", run.stderr);
+    let run = profile
+        .nw(&["add", "Wrong", "--type", "card", "--set", "city=Paris"])
+        .failed_with(2);
+    assert!(run.stderr.contains("only an identity"), "{}", run.stderr);
+    let run = profile
+        .nw(&["edit", "GitHub", "--set", "brand=Visa"])
+        .failed_with(2);
+    assert!(run.stderr.contains("only a card"), "{}", run.stderr);
+    profile.nw(&["get", "Wrong"]).failed_with(3);
+}
+
 #[test]
 fn generated_passwords_follow_the_options() {
     let profile = Profile::new();
@@ -1681,6 +1892,66 @@ async fn the_official_client_reads_what_this_one_writes() {
     // The official client shows the old password in the item's history.
     assert_eq!(item["passwordHistory"][0]["password"], "first password");
     assert!(item["login"]["passwordRevisionDate"].is_string());
+
+    // The other kinds of item, as the official client reads them.
+    profile
+        .nw_with_input(
+            &[
+                "--no-prompt",
+                "add",
+                "Card by nw",
+                "--type",
+                "card",
+                "--set",
+                "cardholder=A. Holder",
+                "--set",
+                "brand=Visa",
+                "--set",
+                "exp-month=7",
+                "--set",
+                "exp-year=2031",
+                "--set",
+                "code=123",
+                "--number-stdin",
+                "--ask-again",
+            ],
+            "4111111111111111\n",
+        )
+        .ok();
+    let card = official.item("Card by nw", false);
+    assert_eq!(card["type"], 3);
+    assert_eq!(card["card"]["cardholderName"], "A. Holder");
+    assert_eq!(card["card"]["brand"], "Visa");
+    assert_eq!(card["card"]["number"], "4111111111111111");
+    assert_eq!(card["card"]["expMonth"], "7");
+    assert_eq!(card["card"]["expYear"], "2031");
+    assert_eq!(card["card"]["code"], "123");
+    assert_eq!(card["reprompt"], 1);
+    profile
+        .nw(&[
+            "add",
+            "Identity by nw",
+            "--type",
+            "identity",
+            "--set",
+            "first-name=Ada",
+            "--set",
+            "last-name=Lovelace",
+            "--set",
+            "email=ada@example.com",
+        ])
+        .ok();
+    let identity = official.item("Identity by nw", false);
+    assert_eq!(identity["type"], 4);
+    assert_eq!(identity["identity"]["firstName"], "Ada");
+    assert_eq!(identity["identity"]["lastName"], "Lovelace");
+    assert_eq!(identity["identity"]["email"], "ada@example.com");
+    profile
+        .nw(&["add", "Note by nw", "--type", "note", "--notes", "a note"])
+        .ok();
+    let note = official.item("Note by nw", false);
+    assert_eq!(note["type"], 2);
+    assert_eq!(note["notes"], "a note");
 
     // The trash, as the official client sees it.
     profile.nw(&["rm", "Renamed by nw"]).ok();
