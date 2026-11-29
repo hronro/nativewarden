@@ -23,6 +23,8 @@ nw status
 nw lock
 
 nw add Mail --username me@example.com --generate --uri https://mail.example
+nw add Visa --type card --set cardholder="A. Holder" --set exp-year=2031 --number-stdin
+nw add Server --type ssh-key   # with a new key; --private-key-stdin takes one you have
 nw edit Mail --password-stdin --add-uri https://webmail.example
 nw rm Mail                     # to the trash; `nw restore Mail` brings it back
 nw attachment Papers           # lists an item's files; add a file name to save one
@@ -49,7 +51,15 @@ export GITHUB_TOKEN=$(nw get "GitHub token")
 
 ### Changing the vault
 
-`nw add` creates a login, `nw edit` changes any item, and `nw rm` moves one to the trash.
+`nw add` creates an item, `nw edit` changes one, and `nw rm` moves one to the trash.
+
+- **`nw add` makes a login unless told otherwise.** `--type` says `card`, `identity`, `note`
+  or `ssh-key`. A card and an identity are made of named parts, given with `--set`, as in
+  `--set first-name=Ada`; `nw add --help` lists the names, and `nw edit` takes the same
+  `--set`, and `--unset` to clear one. A note is its notes, from `--notes` or, with
+  `--notes-stdin`, from standard input. An SSH key item gets a new Ed25519 key, or with
+  `--private-key-stdin` one you already have: Ed25519 or RSA, in OpenSSH's own format,
+  without a passphrase.
 
 - **An edit changes only what you name.** The item is fetched fresh from the server, the
   values you asked to change are replaced, and everything else is sent back exactly as it was
@@ -57,8 +67,14 @@ export GITHUB_TOKEN=$(nw get "GitHub token")
   client added are therefore not lost.
 - **A changed password goes into the item's history**, as it does in Bitwarden's own clients.
 - **Passwords are never arguments.** They are read from standard input or generated, because
-  arguments are visible to other programs and end up in shell history. Other values, such as a
-  username or a custom field, are given as arguments, so think before putting a secret in one.
+  arguments are visible to other programs and end up in shell history. The same goes for a
+  private key, and a card's number can be read that way too, with `--number-stdin`. Other
+  values, such as a username, a custom field or a part given with `--set`, are arguments, so
+  think before putting a secret in one.
+- **`nw` does not ask for the master password again.** An item can be marked, with
+  `--ask-again` or in an app, so that apps ask for the master password once more before they
+  show its secrets. `nw` is for scripts and hands the value over: what protects it is that
+  the vault locks.
 - **The server arbitrates.** An update names the revision it was based on, so if another
   client changed the item in the meantime the server refuses it rather than overwriting.
 
@@ -151,7 +167,9 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
 - `settings.json` is optional. `lock_timeout_secs` (default 3600, 0 for never),
   `sync_interval_secs` (default 3600, 0 for only on `nw sync`), `clear_clipboard_secs`
   (default 90, 0 for never; how long a secret copied in an app stays on the clipboard) and
-  `website_icons` (default true; see below) are the settings so far.
+  `website_icons` (default true; see below) are the settings so far. An app changes them
+  in its Settings window, at once and in this file. An agent that `nw` started by itself
+  reads the file when it starts, and goes on with what it read until it is stopped.
 - `icons/` is where an app keeps the icons of websites, so that each is fetched once a month
   and not once a launch. It is encrypted with a key derived from your user key, and each file
   in it is named by a keyed hash of its site, so without the master password it says no more
@@ -181,7 +199,8 @@ What it does:
   code a server emails to verify a new device.
 - **Unlocking and locking**, and logging out.
 - **A sidebar of places to look in**: everything, the favourites, each kind of item, each
-  folder and what is in none, the Sends, and the trash, each with how many items it has.
+  folder and what is in none, each collection of an organisation, the Sends, and the trash,
+  each with how many items it has.
   Folders are made, renamed and deleted there. The list beside it is searched as you type, by
   name, username and address.
 - **One item**, with its fields in groups. Passwords and other secrets show as dots until you
@@ -189,9 +208,14 @@ What it does:
   their own. A click on a field copies it. A copied secret is marked so that clipboard
   managers leave it alone, and is taken off the clipboard again after a minute and a half if
   it is still there. Verification codes are shown live with the time each has left. Attached
-  files are listed and can be saved.
+  files are listed and can be saved, and the passwords an item had before are listed with
+  when each was replaced.
+- **Asking again.** An item can ask for the master password once more before anything
+  concealed in it is shown, copied or edited. The app asks the first time that is wanted,
+  and again after another item has been looked at.
 - **Making and editing items of every kind**: logins, cards, identities, secure notes and SSH
-  keys, with custom fields, notes, a folder, and whether it is a favourite. A password can be
+  keys, with notes, a folder, whether it is a favourite, and custom fields that are text,
+  concealed text, a checkbox, or a stand-in for one of the item's own fields. A password can be
   generated. Each address of a login says how it is matched. An SSH key item starts with a new
   Ed25519 key, which can be made again or replaced with one you already have, from the
   clipboard: Ed25519 or RSA, in OpenSSH's own format, without a passphrase. Nothing is sent
@@ -202,6 +226,8 @@ What it does:
   a secret until then. A Send can be given a password, a limit on how often it is opened, and
   a time after which it stops working; it is deleted after a time you choose, a week unless
   you say otherwise. See [Sends](#sends) for what is and is not supported.
+- **Settings**, in a window: how long until the vault locks, how long a copied secret stays
+  on the clipboard, how often the vault is fetched again, and whether icons are shown.
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
   either unlocks both, and locking in either locks both.
 
@@ -331,6 +357,13 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
 - **A Send is listed, shown and edited through the same functions as an item.** It says what
   it is by its kind, and its fields have roles of their own. Its link is a concealed field:
   `nw_app_reveal` makes it.
+- **An item can ask for the master password again**, and the snapshot says when the
+  selected one does. Until `nw_app_confirm_password` has been given the right one, the
+  library hands out nothing concealed of that item and does not open it for editing, so a
+  shell cannot forget to ask.
+- **Settings are numbers the library offers values for.** `nw_app_setting` and
+  `nw_app_setting_choice` say what each is and what to offer; `nw_app_set_setting` changes
+  one at once and writes it down.
 - **Icons are handed over as files.** `nw_app_icon` returns the bytes of an image for a host
   a snapshot named, or null if there is none yet, and never waits: when one arrives, a
   revision number in the snapshot goes up and the shell asks again.
@@ -341,8 +374,8 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
 
 The library covers everything the macOS app does, and nothing in it is particular to the Mac:
 logging in, with two-step and new-device codes, unlocking, the places and the searchable list,
-an item's detail and its attached files, making and editing items of every kind, folders, the
-trash, Sends, icons, and hosting the agent.
+an item's detail, its attached files and its earlier passwords, making and editing items of
+every kind, folders, collections, the trash, Sends, icons, settings, and hosting the agent.
 
 A program that links the static library must also link a few system libraries, which differ by
 platform and are listed by:
@@ -506,14 +539,12 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 - **An account whose key is still in the oldest format**, the one without authentication,
   cannot be opened, and logging in to one says so. Bitwarden's own apps ask to have such a
   key updated in the web vault.
-- **`nw add` makes logins only**, and `nw` has no command for folders. The app makes every
-  kind of item and manages folders. Neither creates items in an organisation, or moves one
-  there.
-- **In the app**: custom fields that are checkboxes or links to another field are shown and
-  cannot be edited; an item's password history is kept and not shown; an item that asks for
-  the master password again before it is shown is shown without asking; collections are not
-  listed; and the settings are a file, not a window. Filling logins into a browser is not
-  there at all, so how an address is matched is kept for the clients that do.
+- **Organisations are read, not written to.** An item an organisation owns is shown, with
+  the collections it is in, and can be edited. An item cannot be made in an organisation or
+  moved into one, and collections cannot be changed.
+- **`nw` has no command for folders**, which the app makes, renames and deletes.
+- **Filling logins into a browser** is not there at all, so how an address is matched is
+  kept for the clients that do.
 - **Uploading attachments.** They can be listed and downloaded.
 - **Accounts without a master password**: single sign-on with trusted devices, and key connector.
 - **Two-step login by passkey, security key or Duo.** Authenticator apps and email codes work
