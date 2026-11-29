@@ -1,0 +1,48 @@
+# Looks the core's dependencies up in the RustSec advisory database, and fails if one of them
+# has a known vulnerability. An advisory can be published for a dependency on any day, whether
+# or not anything here changed, so this runs every week as well as when the dependencies do
+# change. It does not stand in the way of a build or a release: it is a notice to look.
+name: Advisories
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - core/Cargo.lock
+      - .github/workflows/advisories.yml
+  schedule:
+    # Monday mornings, UTC.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # A named version: what is installed and run here only changes when this line does.
+  CARGO_AUDIT_VERSION: "0.23.0"
+
+jobs:
+  advisories:
+    name: Known vulnerabilities in the dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tool
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ runner.os }}-${{ env.CARGO_AUDIT_VERSION }}
+      - name: Install cargo-audit
+        if: steps.tool.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --locked --version "$CARGO_AUDIT_VERSION"
+      # The lock file is what a build uses, so it is what is looked up. A vulnerability
+      # fails this; a crate that is only unmaintained or was withdrawn is printed.
+      - name: Look the dependencies up
+        working-directory: core
+        run: cargo audit
