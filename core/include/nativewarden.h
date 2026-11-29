@@ -514,16 +514,10 @@ typedef enum NwSetting {
   NW_SETTING_GENERATOR_AVOID_AMBIGUOUS = 11,
   /**
    * Whether the app keeps an icon where the system has such things, the menu bar or the
-   * tray, from which the vault is looked into quickly: one or zero. Showing it is the
-   * shell's to do.
+   * tray, by which it is found while it has no window open: one or zero. Showing it is
+   * the shell's to do.
    */
   NW_SETTING_STATUS_ICON = 12,
-  /**
-   * Which key brings up the quick look into the vault from anywhere: zero for none, and
-   * from one up, one of the combinations the shell offers on its platform, in the order
-   * it offers them. Which those are, and listening for them, is the shell's.
-   */
-  NW_SETTING_QUICK_ACCESS_KEY = 13,
 } NwSetting;
 
 /**
@@ -572,11 +566,6 @@ typedef struct NwApp NwApp;
  * A copy of the item being edited, secrets included. See the accessors named `nw_draft_*`.
  */
 typedef struct NwDraft NwDraft;
-
-/**
- * The answers to a quick search. See the accessors named `nw_quick_list_*`.
- */
-typedef struct NwQuickList NwQuickList;
 
 /**
  * An immutable picture of the state. See the accessors named `nw_snapshot_*`.
@@ -1751,124 +1740,6 @@ const char *nw_snapshot_scope_collection(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 bool nw_snapshot_device_unlock(const struct NwSnapshot *snapshot);
-
-/**
- * Searches the whole vault for what was typed, whatever the main list is showing, and
- * returns the best answers, at most `limit` of them: for a quick look from a menu bar, a
- * tray, or a window that comes up on a key. With nothing typed, the favourites come first.
- * Nothing is found in the trash, or while the vault is locked. The main window's search
- * and selection are left as they are.
- *
- * The result is read with the `nw_quick_list_*` accessors and freed with
- * `nw_quick_list_free`. Null only for a null app.
- *
- * # Safety
- *
- * `app` must be null or valid; `text` must be null or NUL-terminated.
- */
-struct NwQuickList *nw_app_quick_search(const struct NwApp *app, const char *text, size_t limit);
-
-/**
- * Frees the answers to a quick search, and with them every string their accessors
- * returned. Null is ignored.
- *
- * # Safety
- *
- * `list` must be null or a pointer from `nw_app_quick_search` that has not been freed.
- */
-void nw_quick_list_free(struct NwQuickList *list);
-
-/**
- * How many answers there are.
- *
- * # Safety
- *
- * `list` must be null or a list that has not been freed.
- */
-size_t nw_quick_list_count(const struct NwQuickList *list);
-
-/**
- * The id of an answer, which is what `nw_app_quick_value` and `nw_app_select` take. Null
- * past the end.
- *
- * # Safety
- *
- * `list` must be null or a list that has not been freed.
- */
-const char *nw_quick_list_id(const struct NwQuickList *list, size_t index);
-
-/**
- * The name of an answer. Null past the end.
- *
- * # Safety
- *
- * `list` must be null or a list that has not been freed.
- */
-const char *nw_quick_list_name(const struct NwQuickList *list, size_t index);
-
-/**
- * The second line of an answer: the username, for a login that has one, and otherwise
- * empty. Null past the end.
- *
- * # Safety
- *
- * `list` must be null or a list that has not been freed.
- */
-const char *nw_quick_list_subtitle(const struct NwQuickList *list, size_t index);
-
-/**
- * The host whose icon stands for an answer, which `nw_app_icon` takes. Null for one that
- * has to make do with a picture of its kind, and past the end.
- *
- * # Safety
- *
- * `list` must be null or a list that has not been freed.
- */
-const char *nw_quick_list_icon(const struct NwQuickList *list, size_t index);
-
-/**
- * What kind of item an answer is.
- *
- * # Safety
- *
- * `list` must be null or a list that has not been freed.
- */
-enum NwItemKind nw_quick_list_kind(const struct NwQuickList *list, size_t index);
-
-/**
- * Whether an answer has what `role` names to hand over with `nw_app_quick_value`:
- * `NW_FIELD_ROLE_USERNAME`, `NW_FIELD_ROLE_PASSWORD`, or `NW_FIELD_ROLE_TOTP` for an
- * authenticator code. False for anything else, and past the end.
- *
- * # Safety
- *
- * `list` must be null or a list that has not been freed.
- */
-bool nw_quick_list_has(const struct NwQuickList *list, size_t index, uint32_t role);
-
-/**
- * Whether an answer asks for the master password before its secrets are given. Such an
- * item hands nothing over here: a shell opens it in its main window, which asks.
- *
- * # Safety
- *
- * `list` must be null or a list that has not been freed.
- */
-bool nw_quick_list_needs_password(const struct NwQuickList *list, size_t index);
-
-/**
- * One thing out of an item, to copy: with `NW_FIELD_ROLE_USERNAME` its username, with
- * `NW_FIELD_ROLE_PASSWORD` its password, and with `NW_FIELD_ROLE_TOTP` the authenticator
- * code that is good now.
- *
- * Returns null if the item has no such thing, asks for the master password first, or the
- * vault is locked. The caller frees the result with `nw_string_free`, promptly.
- *
- * # Safety
- *
- * `app` must be null or valid; `item_id` must be null or NUL-terminated.
- */
-char *nw_app_quick_value(const struct NwApp *app, const char *item_id, uint32_t role);
 
 /**
  * Makes a password as the settings say one is made: the `NW_SETTING_GENERATOR_` ones. For a

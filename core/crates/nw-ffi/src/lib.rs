@@ -44,9 +44,9 @@ use std::{
 
 use nw_agent::{Client, ServeError, protocol::Request};
 use nw_core::{
-    Activity, App, Challenge, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind, Paths,
-    QuickRow, Scope, Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider, UriMatch,
-    View, keep_house, linked_role,
+    Activity, App, Challenge, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind, Paths, Scope,
+    Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider, UriMatch, View, keep_house,
+    linked_role,
 };
 
 #[cfg(test)]
@@ -119,13 +119,6 @@ struct DetailText {
     attachments: Vec<CString>,
     /// The names of the collections the item is in.
     collections: Vec<CString>,
-}
-
-/// The answers to a quick search. See the accessors named `nw_quick_list_*`.
-pub struct NwQuickList {
-    rows: Vec<QuickRow>,
-    /// For each row, its id, its name, its second line and the host its icon is for.
-    texts: Vec<(CString, CString, CString, Option<CString>)>,
 }
 
 /// A copy of the item being edited, secrets included. See the accessors named `nw_draft_*`.
@@ -236,13 +229,9 @@ pub enum NwSetting {
     /// another, l, I, O, 1 and 0: one or zero.
     GeneratorAvoidAmbiguous = 11,
     /// Whether the app keeps an icon where the system has such things, the menu bar or the
-    /// tray, from which the vault is looked into quickly: one or zero. Showing it is the
-    /// shell's to do.
+    /// tray, by which it is found while it has no window open: one or zero. Showing it is
+    /// the shell's to do.
     StatusIcon = 12,
-    /// Which key brings up the quick look into the vault from anywhere: zero for none, and
-    /// from one up, one of the combinations the shell offers on its platform, in the order
-    /// it offers them. Which those are, and listening for them, is the shell's.
-    QuickAccessKey = 13,
 }
 
 /// What a signature the SSH agent was asked for is wanted for, as far as the request says.
@@ -2525,226 +2514,6 @@ pub unsafe extern "C" fn nw_snapshot_device_unlock(snapshot: *const NwSnapshot) 
     unsafe { read(snapshot, false, |snapshot| snapshot.view.device_unlock) }
 }
 
-// ---------------------------------------------------------------------------------------------
-// A quick look into the vault
-// ---------------------------------------------------------------------------------------------
-
-/// Searches the whole vault for what was typed, whatever the main list is showing, and
-/// returns the best answers, at most `limit` of them: for a quick look from a menu bar, a
-/// tray, or a window that comes up on a key. With nothing typed, the favourites come first.
-/// Nothing is found in the trash, or while the vault is locked. The main window's search
-/// and selection are left as they are.
-///
-/// The result is read with the `nw_quick_list_*` accessors and freed with
-/// `nw_quick_list_free`. Null only for a null app.
-///
-/// # Safety
-///
-/// `app` must be null or valid; `text` must be null or NUL-terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_app_quick_search(
-    app: *const NwApp,
-    text: *const c_char,
-    limit: usize,
-) -> *mut NwQuickList {
-    guard(ptr::null_mut(), || {
-        // SAFETY: the caller's promises, as stated above.
-        let Some(app) = (unsafe { app_of(app) }) else {
-            return ptr::null_mut();
-        };
-        // SAFETY: the caller promises `text` is null or NUL-terminated.
-        let typed = unsafe { str_from(text) }.unwrap_or_default();
-        let rows = app.quick_search(typed, limit);
-        let texts = rows
-            .iter()
-            .map(|row| {
-                (
-                    self::text(&row.id),
-                    self::text(&row.name),
-                    self::text(&row.subtitle),
-                    row.icon.as_deref().map(self::text),
-                )
-            })
-            .collect();
-        Box::into_raw(Box::new(NwQuickList { rows, texts }))
-    })
-}
-
-/// Frees the answers to a quick search, and with them every string their accessors
-/// returned. Null is ignored.
-///
-/// # Safety
-///
-/// `list` must be null or a pointer from `nw_app_quick_search` that has not been freed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_quick_list_free(list: *mut NwQuickList) {
-    guard((), || {
-        if !list.is_null() {
-            // SAFETY: the caller promises the pointer came from `nw_app_quick_search`.
-            drop(unsafe { Box::from_raw(list) });
-        }
-    });
-}
-
-/// How many answers there are.
-///
-/// # Safety
-///
-/// `list` must be null or a list that has not been freed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_quick_list_count(list: *const NwQuickList) -> usize {
-    // SAFETY: the caller promises `list` is null or valid.
-    guard(0, || {
-        unsafe { list.as_ref() }.map_or(0, |list| list.rows.len())
-    })
-}
-
-/// The id of an answer, which is what `nw_app_quick_value` and `nw_app_select` take. Null
-/// past the end.
-///
-/// # Safety
-///
-/// `list` must be null or a list that has not been freed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_quick_list_id(list: *const NwQuickList, index: usize) -> *const c_char {
-    // SAFETY: the caller promises `list` is null or valid.
-    unsafe { quick_text(list, index, |texts| Some(&texts.0)) }
-}
-
-/// The name of an answer. Null past the end.
-///
-/// # Safety
-///
-/// `list` must be null or a list that has not been freed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_quick_list_name(
-    list: *const NwQuickList,
-    index: usize,
-) -> *const c_char {
-    // SAFETY: the caller promises `list` is null or valid.
-    unsafe { quick_text(list, index, |texts| Some(&texts.1)) }
-}
-
-/// The second line of an answer: the username, for a login that has one, and otherwise
-/// empty. Null past the end.
-///
-/// # Safety
-///
-/// `list` must be null or a list that has not been freed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_quick_list_subtitle(
-    list: *const NwQuickList,
-    index: usize,
-) -> *const c_char {
-    // SAFETY: the caller promises `list` is null or valid.
-    unsafe { quick_text(list, index, |texts| Some(&texts.2)) }
-}
-
-/// The host whose icon stands for an answer, which `nw_app_icon` takes. Null for one that
-/// has to make do with a picture of its kind, and past the end.
-///
-/// # Safety
-///
-/// `list` must be null or a list that has not been freed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_quick_list_icon(
-    list: *const NwQuickList,
-    index: usize,
-) -> *const c_char {
-    // SAFETY: the caller promises `list` is null or valid.
-    unsafe { quick_text(list, index, |texts| texts.3.as_ref()) }
-}
-
-/// What kind of item an answer is.
-///
-/// # Safety
-///
-/// `list` must be null or a list that has not been freed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_quick_list_kind(list: *const NwQuickList, index: usize) -> NwItemKind {
-    // SAFETY: the caller promises `list` is null or valid.
-    guard(NwItemKind::Other, || {
-        unsafe { list.as_ref() }
-            .and_then(|list| list.rows.get(index))
-            .map_or(NwItemKind::Other, |row| item_kind(row.kind))
-    })
-}
-
-/// Whether an answer has what `role` names to hand over with `nw_app_quick_value`:
-/// `NW_FIELD_ROLE_USERNAME`, `NW_FIELD_ROLE_PASSWORD`, or `NW_FIELD_ROLE_TOTP` for an
-/// authenticator code. False for anything else, and past the end.
-///
-/// # Safety
-///
-/// `list` must be null or a list that has not been freed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_quick_list_has(
-    list: *const NwQuickList,
-    index: usize,
-    role: u32,
-) -> bool {
-    // SAFETY: the caller promises `list` is null or valid.
-    guard(false, || {
-        let Some(row) = unsafe { list.as_ref() }.and_then(|list| list.rows.get(index)) else {
-            return false;
-        };
-        match quick_role(role) {
-            Some(FieldRole::Username) => row.has_username,
-            Some(FieldRole::Password) => row.has_password,
-            Some(FieldRole::Totp) => row.has_totp,
-            _ => false,
-        }
-    })
-}
-
-/// Whether an answer asks for the master password before its secrets are given. Such an
-/// item hands nothing over here: a shell opens it in its main window, which asks.
-///
-/// # Safety
-///
-/// `list` must be null or a list that has not been freed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_quick_list_needs_password(
-    list: *const NwQuickList,
-    index: usize,
-) -> bool {
-    // SAFETY: the caller promises `list` is null or valid.
-    guard(false, || {
-        unsafe { list.as_ref() }
-            .and_then(|list| list.rows.get(index))
-            .is_some_and(|row| row.needs_password)
-    })
-}
-
-/// One thing out of an item, to copy: with `NW_FIELD_ROLE_USERNAME` its username, with
-/// `NW_FIELD_ROLE_PASSWORD` its password, and with `NW_FIELD_ROLE_TOTP` the authenticator
-/// code that is good now.
-///
-/// Returns null if the item has no such thing, asks for the master password first, or the
-/// vault is locked. The caller frees the result with `nw_string_free`, promptly.
-///
-/// # Safety
-///
-/// `app` must be null or valid; `item_id` must be null or NUL-terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_app_quick_value(
-    app: *const NwApp,
-    item_id: *const c_char,
-    role: u32,
-) -> *mut c_char {
-    guard(ptr::null_mut(), || {
-        // SAFETY: the caller's promises, as stated above.
-        let (Some(app), Some(item_id)) = (unsafe { app_of(app) }, unsafe { str_from(item_id) })
-        else {
-            return ptr::null_mut();
-        };
-        match quick_role(role).map(|role| app.quick_value(item_id, role)) {
-            Some(Ok(value)) => text(&value).into_raw(),
-            _ => ptr::null_mut(),
-        }
-    })
-}
-
 /// Makes a password as the settings say one is made: the `NW_SETTING_GENERATOR_` ones. For a
 /// shell to show and to copy. It is kept nowhere, and the next call makes another.
 ///
@@ -4068,7 +3837,6 @@ fn setting_of(setting: u32) -> Option<Setting> {
             Setting::GeneratorAvoidAmbiguous,
         ),
         (NwSetting::StatusIcon, Setting::StatusIcon),
-        (NwSetting::QuickAccessKey, Setting::QuickAccessKey),
     ]
     .into_iter()
     .find_map(|(number, named)| (number as u32 == setting).then_some(named))
@@ -4116,37 +3884,6 @@ fn moment(value: Option<u64>) -> i64 {
     value
         .and_then(|value| i64::try_from(value).ok())
         .unwrap_or(-1)
-}
-
-/// What a quick look hands over, as a shell named it by its number.
-fn quick_role(role: u32) -> Option<FieldRole> {
-    [
-        (NwFieldRole::Username, FieldRole::Username),
-        (NwFieldRole::Password, FieldRole::Password),
-        (NwFieldRole::Totp, FieldRole::Totp),
-    ]
-    .into_iter()
-    .find_map(|(number, named)| (number as u32 == role).then_some(named))
-}
-
-/// A text of one answer to a quick search, or null if there is no such answer or it has no
-/// such text.
-///
-/// # Safety
-///
-/// `list` must be null or a list that has not been freed.
-unsafe fn quick_text(
-    list: *const NwQuickList,
-    index: usize,
-    of: impl FnOnce(&(CString, CString, CString, Option<CString>)) -> Option<&CString>,
-) -> *const c_char {
-    guard(ptr::null(), || {
-        // SAFETY: the caller promises `list` is null or valid.
-        unsafe { list.as_ref() }
-            .and_then(|list| list.texts.get(index))
-            .and_then(of)
-            .map_or(ptr::null(), |text| text.as_ptr())
-    })
 }
 
 /// The kind of field a shell named by its number, if it is a kind there can be more of.
