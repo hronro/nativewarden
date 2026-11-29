@@ -4,6 +4,7 @@
 //! unlocked, the keys. Shells never see a key or an encrypted value.
 
 mod attachments;
+mod autofill;
 mod sends;
 mod ssh;
 
@@ -23,11 +24,12 @@ use uuid::Uuid;
 
 use crate::{
     api::{Api, Authorized, Call, Device, ServerUrls},
+    autofill::Equivalents,
     crypto::{KdfParams, KeyRing, LocalKey, MasterKey},
     error::{Error, Result},
     model::{
-        self, Cipher, CollectionView, Directory, FieldSelector, Item, ItemQuery, ItemSummary,
-        SyncData, TwoFactorAnswer,
+        self, Cipher, CollectionView, Directory, FieldSelector, FillFacts, Item, ItemQuery,
+        ItemSummary, SyncData, TwoFactorAnswer,
     },
     paths::Paths,
     store::{self, Account, DeviceUnlock, Settings, VaultCache, iso_timestamp, unix_now},
@@ -157,6 +159,10 @@ struct Unlocked {
     summaries: Vec<ItemSummary>,
     /// For each summary, the index of its cipher in the vault.
     sources: Vec<usize>,
+    /// For each summary that is a login's, what decides where it is offered to be filled in.
+    fills: Vec<Option<FillFacts>>,
+    /// The domains that count as one another when a login is looked for.
+    equivalents: Equivalents,
     undecryptable: usize,
 }
 
@@ -171,11 +177,14 @@ impl Unlocked {
             directory: Directory::default(),
             summaries: Vec::new(),
             sources: Vec::new(),
+            fills: Vec::new(),
+            equivalents: Equivalents::default(),
             undecryptable: 0,
         };
         let Some(vault) = vault else {
             return unlocked;
         };
+        unlocked.equivalents = Equivalents::from_sync(vault.data.domains.as_ref());
 
         if let Some(private_key) = protected_private_key {
             let _ = unlocked.keys.add_private_key(private_key);
@@ -190,16 +199,22 @@ impl Unlocked {
         }
         unlocked.directory = Directory::build(&vault.data, &unlocked.keys);
 
-        let mut entries: Vec<(ItemSummary, usize)> = Vec::with_capacity(vault.ciphers.len());
+        let mut entries: Vec<(ItemSummary, usize, Option<FillFacts>)> =
+            Vec::with_capacity(vault.ciphers.len());
         for (index, cipher) in vault.ciphers.iter().enumerate() {
-            match cipher.summary(&unlocked.keys, &unlocked.directory) {
-                Ok(summary) => entries.push((summary, index)),
+            match cipher.outline(&unlocked.keys, &unlocked.directory) {
+                Ok((summary, facts)) => entries.push((summary, index, facts)),
                 Err(_) => unlocked.undecryptable += 1,
             }
         }
-        entries
-            .sort_by_cached_key(|(summary, _)| (summary.name.to_lowercase(), summary.id.clone()));
-        (unlocked.summaries, unlocked.sources) = entries.into_iter().unzip();
+        entries.sort_by_cached_key(|(summary, _, _)| {
+            (summary.name.to_lowercase(), summary.id.clone())
+        });
+        for (summary, source, facts) in entries {
+            unlocked.summaries.push(summary);
+            unlocked.sources.push(source);
+            unlocked.fills.push(facts);
+        }
         unlocked
     }
 }

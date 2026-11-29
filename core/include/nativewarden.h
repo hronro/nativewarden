@@ -314,6 +314,11 @@ typedef enum NwProblem {
    * The server did not accept the two-step login code or the device verification code.
    */
   NW_PROBLEM_INVALID_CODE = 16,
+  /**
+   * The item asks for the master password again before it gives anything, and none
+   * was given.
+   */
+  NW_PROBLEM_PASSWORD_REQUIRED = 17,
 } NwProblem;
 
 /**

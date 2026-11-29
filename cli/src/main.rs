@@ -481,6 +481,7 @@ fn exit_code(code: ErrorCode) -> u8 {
         ErrorCode::NotLoggedIn | ErrorCode::SessionExpired => 6,
         ErrorCode::InvalidCredentials
         | ErrorCode::WrongPassword
+        | ErrorCode::PasswordRequired
         | ErrorCode::TwoFactorRequired
         | ErrorCode::DeviceVerificationRequired
         | ErrorCode::InvalidCode => 7,

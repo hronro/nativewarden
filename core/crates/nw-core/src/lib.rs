@@ -21,6 +21,7 @@
 
 mod api;
 mod app;
+mod autofill;
 mod crypto;
 mod error;
 mod generator;
@@ -42,6 +43,7 @@ pub use app::{
     FieldRole, Place, Problem, Row, Scope, Screen, Setting, SshHostSetup, SshSetup, TotpCode, View,
     linked_role,
 };
+pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget};
 pub use crypto::{generate_ssh_key, read_ssh_key};
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{PasswordOptions, generate_password};

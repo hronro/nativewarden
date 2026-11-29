@@ -32,6 +32,10 @@ pub(crate) struct SyncData {
     /// The account's Sends, as raw JSON for the same reason. See the `send` module.
     #[serde(default, deserialize_with = "null_as_default")]
     pub sends: Vec<serde_json::Value>,
+    /// The domains that count as one another when a login is looked for: the account's own
+    /// groups and the server's. Kept as it came: see [`crate::autofill::Equivalents`].
+    #[serde(default)]
+    pub domains: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -114,6 +118,18 @@ pub(crate) struct Attachment {
     pub key: Option<String>,
     /// The size in bytes. Servers send it as a string or as a number.
     pub size: Option<serde_json::Value>,
+}
+
+/// What decides where a login is offered to be filled in, beyond what its outline says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FillFacts {
+    /// How each of the outline's addresses is matched, in their order.
+    pub matches: Vec<UriMatch>,
+    pub has_password: bool,
+    /// Whether the login has an authenticator key, which makes one-time codes.
+    pub has_code: bool,
+    /// Whether the item asks for the master password again before it gives anything.
+    pub reprompt: bool,
 }
 
 /// What an item holds. In the older format every text here is an encrypted string and this is
@@ -386,6 +402,23 @@ pub struct ItemSummary {
     /// The ids of the collections the item is in.
     #[serde(default)]
     pub collection_ids: Vec<String>,
+}
+
+impl ItemSummary {
+    /// Whether `needle`, which is in lower case, is somewhere in the name, the username or
+    /// the addresses, whatever their case. Nothing is in all of them.
+    pub(crate) fn mentions(&self, needle: &str) -> bool {
+        needle.is_empty()
+            || self.name.to_lowercase().contains(needle)
+            || self
+                .username
+                .as_ref()
+                .is_some_and(|username| username.to_lowercase().contains(needle))
+            || self
+                .uris
+                .iter()
+                .any(|uri| uri.to_lowercase().contains(needle))
+    }
 }
 
 /// A fully decrypted item. It holds secrets, so it deliberately has no `Debug` implementation.
@@ -813,16 +846,39 @@ impl Cipher {
     ///
     /// For an item in the older format, no secret is decrypted. An item in the newer format is
     /// sealed as a whole, so it is opened and everything but the outline is dropped again.
+    #[cfg(test)]
     pub(crate) fn summary(&self, keys: &KeyRing, directory: &Directory) -> Result<ItemSummary> {
-        let (contents, mut reader) = self.open(keys)?;
-        self.summarize(&contents, &mut reader, directory)
+        Ok(self.outline(keys, directory)?.0)
     }
 
+    /// The outline, and for a login what decides where it is offered to be filled in. No
+    /// more is decrypted for that than for the outline: it is how each address is matched,
+    /// and whether there is a password and an authenticator key at all.
+    pub(crate) fn outline(
+        &self,
+        keys: &KeyRing,
+        directory: &Directory,
+    ) -> Result<(ItemSummary, Option<FillFacts>)> {
+        let (contents, mut reader) = self.open(keys)?;
+        let mut matches = Vec::new();
+        let summary = self.summarize(&contents, &mut reader, directory, &mut matches)?;
+        let facts = contents.login.as_ref().map(|login| FillFacts {
+            matches,
+            has_password: login.password.as_deref().is_some_and(|it| !it.is_empty()),
+            has_code: login.totp.as_deref().is_some_and(|it| !it.is_empty()),
+            reprompt: self.reprompt != 0,
+        });
+        Ok((summary, facts))
+    }
+
+    /// `matches` is given how each of the addresses in the outline is matched, in their
+    /// order: the addresses that have a value.
     fn summarize(
         &self,
         contents: &Contents,
         reader: &mut Reader<'_>,
         directory: &Directory,
+        matches: &mut Vec<UriMatch>,
     ) -> Result<ItemSummary> {
         let name = reader
             .optional(contents.name.as_deref())?
@@ -831,8 +887,9 @@ impl Cipher {
         if let Some(login) = &contents.login {
             summary.username = reader.optional(login.username.as_deref())?;
             for uri in &login.uris {
-                if let Some(uri) = reader.optional(uri.uri.as_deref())? {
-                    summary.uris.push(uri);
+                if let Some(address) = reader.optional(uri.uri.as_deref())? {
+                    summary.uris.push(address);
+                    matches.push(UriMatch::from_wire(uri.matching.as_ref()));
                 }
             }
         }
@@ -842,26 +899,19 @@ impl Cipher {
     /// Decrypts the whole item.
     pub(crate) fn item(&self, keys: &KeyRing, directory: &Directory) -> Result<Item> {
         let (contents, mut reader) = self.open(keys)?;
-        let summary = self.summarize(&contents, &mut reader, directory)?;
+        // One for each address the outline lists, which are those that have a value.
+        let mut uri_matches = Vec::new();
+        let summary = self.summarize(&contents, &mut reader, directory, &mut uri_matches)?;
         let d = &mut reader;
 
         let login = match &contents.login {
-            Some(login) => {
-                // One for each address the outline lists, which are those that have a value.
-                let mut uri_matches = Vec::with_capacity(summary.uris.len());
-                for uri in &login.uris {
-                    if d.optional(uri.uri.as_deref())?.is_some() {
-                        uri_matches.push(UriMatch::from_wire(uri.matching.as_ref()));
-                    }
-                }
-                Some(LoginView {
-                    username: summary.username.clone(),
-                    password: d.optional(login.password.as_deref())?,
-                    totp: d.optional(login.totp.as_deref())?,
-                    uris: summary.uris.clone(),
-                    uri_matches,
-                })
-            }
+            Some(login) => Some(LoginView {
+                username: summary.username.clone(),
+                password: d.optional(login.password.as_deref())?,
+                totp: d.optional(login.totp.as_deref())?,
+                uris: summary.uris.clone(),
+                uri_matches,
+            }),
             None => None,
         };
         let card = match &contents.card {

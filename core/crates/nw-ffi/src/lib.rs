@@ -350,6 +350,9 @@ pub enum NwProblem {
     Internal = 15,
     /// The server did not accept the two-step login code or the device verification code.
     InvalidCode = 16,
+    /// The item asks for the master password again before it gives anything, and none
+    /// was given.
+    PasswordRequired = 17,
 }
 
 /// What the server wants before it completes a login.
@@ -3985,6 +3988,7 @@ fn problem_code(code: ErrorCode) -> NwProblem {
         ErrorCode::DeviceVerificationRequired => NwProblem::DeviceVerificationRequired,
         ErrorCode::InvalidCode => NwProblem::InvalidCode,
         ErrorCode::SessionExpired => NwProblem::SessionExpired,
+        ErrorCode::PasswordRequired => NwProblem::PasswordRequired,
         ErrorCode::NotFound => NwProblem::NotFound,
         ErrorCode::Ambiguous => NwProblem::Ambiguous,
         ErrorCode::NoSuchField => NwProblem::NoSuchField,

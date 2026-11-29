@@ -1,0 +1,389 @@
+//! Logins for whatever asks for one: which are offered, what a system that suggests them by
+//! itself is told, and the one that is filled in. The rules are in [`crate::autofill`].
+
+use std::time::Instant;
+
+use super::Core;
+use crate::{
+    autofill::{self, FillCandidate, FillCredential, FillIdentity, FillTarget},
+    error::{Error, Result},
+    store::unix_now,
+    totp,
+};
+
+impl Core {
+    /// The logins to offer, by name.
+    ///
+    /// With nothing looked for, they are the logins for any of `targets`: for the page or
+    /// the app that asks. With `search`, they are the logins anywhere in the vault that
+    /// have it in their name, their username or one of their addresses, for someone whose
+    /// login was not among the first.
+    pub fn fill_candidates(
+        &self,
+        targets: &[FillTarget],
+        search: &str,
+    ) -> Result<Vec<FillCandidate>> {
+        let mut state = self.state();
+        state.last_used = Instant::now();
+        let unlocked = state.unlocked()?;
+        let needle = search.trim().to_lowercase();
+        Ok(unlocked
+            .summaries
+            .iter()
+            .zip(&unlocked.fills)
+            .filter_map(|(summary, facts)| Some((summary, facts.as_ref()?)))
+            .filter(|(summary, facts)| {
+                if needle.is_empty() {
+                    autofill::offers(summary, facts, targets, &unlocked.equivalents)
+                } else {
+                    autofill::finds(summary, facts, &needle)
+                }
+            })
+            .map(|(summary, facts)| autofill::candidate(summary, facts))
+            .collect())
+    }
+
+    /// What a system that suggests logins by itself is told: for every login with a
+    /// username and a password, where it belongs and whose it is, and nothing secret. It
+    /// does not count as use of the vault, since nobody asked for a login.
+    pub fn fill_identities(&self) -> Result<Vec<FillIdentity>> {
+        let state = self.state();
+        let unlocked = state.unlocked()?;
+        Ok(unlocked
+            .summaries
+            .iter()
+            .zip(&unlocked.fills)
+            .filter_map(|(summary, facts)| Some((summary, facts.as_ref()?)))
+            .flat_map(|(summary, facts)| autofill::identities(summary, facts))
+            .collect())
+    }
+
+    /// The login with this id, to be filled in: its username, its password, and its
+    /// authenticator's code for now if it has one.
+    ///
+    /// An item that asks for the master password again gives nothing without it:
+    /// [`Error::PasswordRequired`] if none comes along, and [`Error::WrongPassword`] if it
+    /// is not the one. Checking takes as long as unlocking does. Nothing is given from the
+    /// trash.
+    pub async fn fill_credential(
+        &self,
+        id: &str,
+        password: Option<&str>,
+    ) -> Result<FillCredential> {
+        let item = self.peek_item(id)?;
+        let login = item
+            .login
+            .as_ref()
+            .filter(|_| !item.trashed)
+            .ok_or_else(|| Error::NotFound(id.to_owned()))?;
+        if item.reprompt {
+            match password {
+                Some(password) => self.verify_password(password).await?,
+                None => return Err(Error::PasswordRequired),
+            }
+        }
+        self.note_use();
+        Ok(FillCredential {
+            username: login.username.clone().unwrap_or_default(),
+            password: login.password.clone().unwrap_or_default(),
+            // A key that cannot be read makes no code, and the rest is still worth having.
+            code: login
+                .totp
+                .as_deref()
+                .filter(|key| !key.is_empty())
+                .and_then(|key| totp::code(key, unix_now()).ok()),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::super::tests::{account_on_disk, keys_of};
+    use crate::{
+        Core, Error, FillCandidate, FillTarget, ItemKind, NewItem, Paths, UriInput, UriMatch,
+        store, write,
+    };
+
+    const CLASSIC: &str =
+        include_str!("../../tests/vectors/bitwarden/users/v1-pbkdf2-password.json");
+
+    /// The logins that are kept for tests of filling in, as they are before they are
+    /// encrypted. The apps' tests put the same ones into their vaults, from the file.
+    fn logins() -> Vec<(NewItem, &'static str, bool)> {
+        let login = |name: &str, username: Option<&str>, password: Option<&str>| {
+            let mut new = NewItem::named(ItemKind::Login, name);
+            new.username = username.map(str::to_owned);
+            new.password = password.map(str::to_owned);
+            new
+        };
+        let matched = |uri: &str, matching| UriInput {
+            uri: uri.to_owned(),
+            matching,
+        };
+
+        let mut example = login("Example", Some("me@example.com"), Some("example-password"));
+        example.uris = vec!["https://www.example.com/login".into()];
+        example.totp = Some("JBSWY3DPEHPK3PXP".into());
+        let mut admin = login("Example Admin", Some("admin"), Some("admin-password"));
+        admin.uris = vec![matched("https://admin.example.com", UriMatch::Host)];
+        let mut guarded = login(
+            "Guarded",
+            Some("guarded@example.org"),
+            Some("guarded-password"),
+        );
+        guarded.uris = vec!["example.org".into()];
+        guarded.reprompt = true;
+        let mut old = login("Old Example", Some("old@example.com"), Some("old-password"));
+        old.uris = vec!["https://example.com".into()];
+        let mut nameless = login("Router", None, Some("router-password"));
+        nameless.uris = vec![matched("http://192.168.1.1", UriMatch::Default)];
+        vec![
+            (example, "f1110000-0000-4000-8000-000000000001", false),
+            (admin, "f1110000-0000-4000-8000-000000000002", false),
+            (guarded, "f1110000-0000-4000-8000-000000000003", false),
+            (old, "f1110000-0000-4000-8000-000000000004", true),
+            (nameless, "f1110000-0000-4000-8000-000000000005", false),
+        ]
+    }
+
+    /// The file the logins are kept in, encrypted for the vault of the vector. Run with
+    /// `NW_UPDATE_VECTORS=1` to make it anew.
+    fn kept() -> Vec<Value> {
+        let file =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/fill-logins.json");
+        if std::env::var_os("NW_UPDATE_VECTORS").is_some() {
+            let keys = keys_of(CLASSIC);
+            let crypto = keys.for_item(None, None).unwrap();
+            let encrypted: Vec<Value> = logins()
+                .iter()
+                .map(|(new, id, trashed)| {
+                    let mut cipher = write::new_item(new, &crypto, None, "user").unwrap();
+                    cipher["id"] = json!(id);
+                    cipher["revisionDate"] = json!("2026-01-02T03:04:05.000Z");
+                    if *trashed {
+                        cipher["deletedDate"] = json!("2026-02-03T04:05:06.000Z");
+                    }
+                    cipher
+                })
+                .collect();
+            let kept = json!({
+                "about": "Logins for the vault of v1-pbkdf2-password.json, for tests of \
+                          filling them in. Their passwords guard nothing.",
+                "encrypted": encrypted,
+            });
+            let mut text = serde_json::to_string_pretty(&kept).unwrap();
+            text.push('\n');
+            std::fs::write(&file, text).unwrap();
+        }
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        kept["encrypted"].as_array().unwrap().clone()
+    }
+
+    /// A core over the vector's vault with the kept logins in it and these groups of
+    /// equivalent domains, unlocked.
+    async fn core_with(domains: Value) -> (tempfile::TempDir, Core, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+        let password = account_on_disk(CLASSIC, &paths);
+        let mut cache = store::load_vault(&paths).unwrap().unwrap();
+        cache.data["ciphers"].as_array_mut().unwrap().extend(kept());
+        cache.data["domains"] = domains;
+        store::save_vault(&paths, &cache).unwrap();
+        let core = Core::open(paths).unwrap();
+        core.unlock(&password).await.unwrap();
+        (directory, core, password)
+    }
+
+    fn names(candidates: &[FillCandidate]) -> Vec<&str> {
+        candidates.iter().map(|it| it.name.as_str()).collect()
+    }
+
+    fn url(address: &str) -> FillTarget {
+        FillTarget::Url(address.to_owned())
+    }
+
+    #[tokio::test]
+    async fn the_logins_for_a_page_are_offered_by_name_and_the_rest_can_be_looked_for() {
+        let (_directory, core, _) = core_with(json!(null)).await;
+
+        // By domain, which is what an address goes by that says nothing else. The login in
+        // the trash is for the same site, and is not offered.
+        let offered = core
+            .fill_candidates(&[url("https://example.com/")], "")
+            .unwrap();
+        assert_eq!(names(&offered), ["Example"]);
+        assert_eq!(
+            offered[0],
+            FillCandidate {
+                id: "f1110000-0000-4000-8000-000000000001".into(),
+                name: "Example".into(),
+                username: Some("me@example.com".into()),
+                has_password: true,
+                has_code: true,
+                reprompt: false,
+            }
+        );
+        // By host, the login for the admin pages is for them only.
+        let offered = core
+            .fill_candidates(&[url("https://admin.example.com/users")], "")
+            .unwrap();
+        assert_eq!(names(&offered), ["Example", "Example Admin"]);
+        // An app says which domain it belongs to.
+        let offered = core
+            .fill_candidates(&[FillTarget::Domain("example.org".into())], "")
+            .unwrap();
+        assert_eq!(names(&offered), ["Guarded"]);
+        assert!(offered[0].reprompt && !offered[0].has_code);
+        // A login with a password and no username is one to offer.
+        let offered = core
+            .fill_candidates(&[url("http://192.168.1.1/login")], "")
+            .unwrap();
+        assert_eq!(names(&offered), ["Router"]);
+        assert_eq!(offered[0].username, None);
+        // Nothing is for a site there is no login for, and nothing for nothing.
+        assert!(
+            core.fill_candidates(&[url("https://example.net")], "")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(core.fill_candidates(&[], "").unwrap().is_empty());
+
+        // Looked for, a login is found anywhere in the vault, whatever asks: by its name,
+        // its username or an address, and never in the trash. The vector's own logins have
+        // no addresses, and are found like any other.
+        let found = core
+            .fill_candidates(&[url("https://example.net")], " EXAMPLE ")
+            .unwrap();
+        assert_eq!(
+            names(&found),
+            [
+                "Attachment v0",
+                "Attachment v1",
+                "Attachment v2",
+                "Example",
+                "Example Admin",
+                "Guarded",
+                "Keyed Login",
+                "Keyless Login",
+            ]
+        );
+        let found = core.fill_candidates(&[], "192.168").unwrap();
+        assert_eq!(names(&found), ["Router"]);
+        assert!(core.fill_candidates(&[], "old@").unwrap().is_empty());
+
+        // Locked, nothing is offered, and that is said.
+        core.lock();
+        assert!(matches!(
+            core.fill_candidates(&[url("https://example.com")], ""),
+            Err(Error::Locked)
+        ));
+        assert!(matches!(core.fill_identities(), Err(Error::Locked)));
+    }
+
+    #[tokio::test]
+    async fn domains_the_account_says_are_one_anothers_share_their_logins() {
+        let (_directory, core, _) = core_with(json!({
+            "equivalentDomains": [["example.com", "example.net"]],
+            "globalEquivalentDomains": [
+                {"type": 7, "domains": ["example.org", "example.io"], "excluded": false},
+            ],
+        }))
+        .await;
+        let offered = core
+            .fill_candidates(&[url("https://login.example.net")], "")
+            .unwrap();
+        assert_eq!(names(&offered), ["Example"]);
+        let offered = core
+            .fill_candidates(&[url("https://example.io")], "")
+            .unwrap();
+        assert_eq!(names(&offered), ["Guarded"]);
+    }
+
+    #[tokio::test]
+    async fn the_system_is_told_of_every_login_with_a_username_and_a_password() {
+        let (_directory, core, _) = core_with(json!(null)).await;
+        let told: Vec<(String, FillTarget, bool)> = core
+            .fill_identities()
+            .unwrap()
+            .into_iter()
+            .map(|it| (it.username, it.service, it.has_code))
+            .collect();
+        let domain = |name: &str| FillTarget::Domain(name.to_owned());
+        // By name. The router's login has no username, the old one is in the trash, and
+        // the vector's own have no address to belong to.
+        assert_eq!(
+            told,
+            [
+                ("me@example.com".to_owned(), domain("www.example.com"), true),
+                ("admin".to_owned(), domain("admin.example.com"), false),
+                (
+                    "guarded@example.org".to_owned(),
+                    domain("example.org"),
+                    false
+                ),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_login_is_given_whole_and_one_that_asks_for_the_password_only_with_it() {
+        let (_directory, core, password) = core_with(json!(null)).await;
+
+        let given = core
+            .fill_credential("f1110000-0000-4000-8000-000000000001", None)
+            .await
+            .unwrap();
+        assert_eq!(given.username, "me@example.com");
+        assert_eq!(given.password, "example-password");
+        // The code is the one for now, which the authenticator's own tests check.
+        let code = given.code.unwrap();
+        assert!(
+            code.len() == 6 && code.chars().all(|it| it.is_ascii_digit()),
+            "{code}"
+        );
+        // No key, no code, and no username is an empty one.
+        let given = core
+            .fill_credential("f1110000-0000-4000-8000-000000000005", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            (given.username.as_str(), given.password.as_str()),
+            ("", "router-password")
+        );
+        assert!(given.code.is_none());
+
+        // The one that asks for the master password again.
+        const GUARDED: &str = "f1110000-0000-4000-8000-000000000003";
+        assert!(matches!(
+            core.fill_credential(GUARDED, None).await,
+            Err(Error::PasswordRequired)
+        ));
+        assert!(matches!(
+            core.fill_credential(GUARDED, Some("not the password"))
+                .await,
+            Err(Error::WrongPassword)
+        ));
+        let given = core
+            .fill_credential(GUARDED, Some(&password))
+            .await
+            .unwrap();
+        assert_eq!(given.password, "guarded-password");
+
+        // Nothing from the trash, nothing that is not there, and nothing while the vault
+        // is locked.
+        for id in ["f1110000-0000-4000-8000-000000000004", "no such item"] {
+            assert!(matches!(
+                core.fill_credential(id, None).await,
+                Err(Error::NotFound(_))
+            ));
+        }
+        core.lock();
+        assert!(matches!(
+            core.fill_credential("f1110000-0000-4000-8000-000000000001", None)
+                .await,
+            Err(Error::Locked)
+        ));
+    }
+}

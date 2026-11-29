@@ -367,10 +367,7 @@ impl Api {
         call: &Call<'_>,
     ) -> Result<Authorized<Value>> {
         let request = match call {
-            Call::Sync => self
-                .http
-                .get(format!("{}/sync", self.urls.api))
-                .query(&[("excludeDomains", "true")]),
+            Call::Sync => self.http.get(format!("{}/sync", self.urls.api)),
             Call::Item(id) => self.http.get(self.item_url(id, "")),
             Call::CreateItem(item) => self
                 .http

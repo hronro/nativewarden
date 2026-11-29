@@ -43,6 +43,11 @@ pub enum Error {
     #[error("the server ended the session; log in again")]
     SessionExpired,
 
+    /// The item asks for the master password again before it gives anything, and none was
+    /// given.
+    #[error("this item asks for the master password again")]
+    PasswordRequired,
+
     /// No item matches the query.
     #[error("no item matches \"{0}\"")]
     NotFound(String),
@@ -121,6 +126,8 @@ pub enum ErrorCode {
     InvalidCode,
     /// See [`Error::SessionExpired`].
     SessionExpired,
+    /// See [`Error::PasswordRequired`].
+    PasswordRequired,
     /// See [`Error::NotFound`].
     NotFound,
     /// See [`Error::Ambiguous`].
@@ -145,6 +152,7 @@ impl Error {
         match self {
             Error::NotLoggedIn => ErrorCode::NotLoggedIn,
             Error::Locked => ErrorCode::Locked,
+            Error::PasswordRequired => ErrorCode::PasswordRequired,
             Error::InvalidCredentials => ErrorCode::InvalidCredentials,
             Error::WrongPassword => ErrorCode::WrongPassword,
             Error::TwoFactorRequired(_) => ErrorCode::TwoFactorRequired,

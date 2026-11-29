@@ -2579,16 +2579,7 @@ fn places_of(
 
 /// Whether an item belongs in the list for this search text, already lower-cased.
 fn matches(item: &ItemSummary, needle: &str) -> bool {
-    needle.is_empty()
-        || item.name.to_lowercase().contains(needle)
-        || item
-            .username
-            .as_ref()
-            .is_some_and(|username| username.to_lowercase().contains(needle))
-        || item
-            .uris
-            .iter()
-            .any(|uri| uri.to_lowercase().contains(needle))
+    item.mentions(needle)
 }
 
 /// A field with its value, secret or not. Only [`detail_of`] and [`App::reveal`] see these.
