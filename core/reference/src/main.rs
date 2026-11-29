@@ -22,7 +22,7 @@ use bitwarden_crypto::{
     EncString, HashPurpose, Kdf, KeyDecryptable, KeyEncryptable, KeyStore, MasterKey,
     OctetStreamBytes, Pkcs8PrivateKeyBytes, PrivateKey, PublicKey, PublicKeyEncryptionAlgorithm,
     SpkiPublicKeyBytes, SymmetricCryptoKey, SymmetricKeyAlgorithm, UnsignedSharedKey,
-    generate_versioned_sealable, key_slot_ids,
+    derive_shareable_key, generate_versioned_sealable, key_slot_ids, pbkdf2,
     safe::{DataEnvelope, DataEnvelopeNamespace, SealableData, SealableVersionedData},
 };
 use data_encoding::BASE64;
@@ -256,6 +256,26 @@ fn answer(request: &Value) -> Answer {
                 )
                 .map_err(said)?;
             Ok(json!({ "contents": contents }))
+        }
+        // What is made from the secret of a Send: the key its contents are encrypted with,
+        // and what the server is given in place of its password. Which name and purpose
+        // the key is derived under, and how many rounds the password takes, are said by
+        // Bitwarden's Send code, which is not in this crate; the two functions are.
+        "send_key" => {
+            let secret: [u8; 16] = bytes(request, "secret")?
+                .try_into()
+                .map_err(|_| "the secret of a Send is sixteen bytes".to_owned())?;
+            let key = derive_shareable_key(secret.into(), "send", Some("send"));
+            let key = SymmetricCryptoKey::Aes256CbcHmacKey(key);
+            Ok(json!({ "key": key.to_base64().to_string() }))
+        }
+        "send_password" => {
+            let proof = pbkdf2(
+                text(request, "password")?.as_bytes(),
+                &bytes(request, "secret")?,
+                100_000,
+            );
+            Ok(json!({ "proof": BASE64.encode(&proof) }))
         }
         other => Err(format!("there is no operation called {other}")),
     }

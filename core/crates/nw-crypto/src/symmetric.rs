@@ -7,7 +7,7 @@ use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::{
-    Error, PrivateKey,
+    Error, PrivateKey, SendSecret,
     cose::{self, Holds},
     format::{self, IV_LENGTH, Parsed, Sealed, Stored},
     random_bytes,
@@ -166,6 +166,24 @@ impl SymmetricKey {
         let (der, holds) = self.open(format::parse(wrapped)?)?;
         match holds {
             None | Some(Holds::PrivateKey) => PrivateKey::from_pkcs8_der(&der),
+            Some(_) => Err(Error::WrongKind),
+        }
+    }
+
+    /// Encrypts the secret of a Send with this key, which is how the owner of a Send keeps
+    /// the secret that the people it is shared with get in a link.
+    pub fn wrap_send_secret(&self, secret: &SendSecret) -> Result<String, Error> {
+        self.encrypt(&secret.to_bytes())
+    }
+
+    /// Decrypts the secret of a Send that was encrypted with this key.
+    ///
+    /// A value of the newer encryption says what it holds, and the secret of a Send is
+    /// plain bytes: one that says it holds a key, or text, is not taken for one.
+    pub fn unwrap_send_secret(&self, wrapped: &str) -> Result<SendSecret, Error> {
+        let (bytes, holds) = self.open(format::parse(wrapped)?)?;
+        match holds {
+            None | Some(Holds::Bytes) => SendSecret::from_bytes(&bytes),
             Some(_) => Err(Error::WrongKind),
         }
     }

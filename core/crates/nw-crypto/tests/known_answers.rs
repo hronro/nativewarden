@@ -1,10 +1,10 @@
 //! Answers worked out without this crate, and without anyone else's code for Bitwarden's
-//! formats: with Python's standard library (PBKDF2, HMAC, and HKDF's expand step written out
-//! by hand) and the OpenSSL command line (AES-256-CBC). They pin the formats down from the
+//! formats: with Python's standard library (PBKDF2, HMAC, and HKDF written out by hand) and
+//! the OpenSSL command line (AES-256-CBC). They pin the formats down from the
 //! outside. Whether the formats are the ones Bitwarden uses is `against_bitwarden.rs`'s job.
 
 use data_encoding::BASE64;
-use nw_crypto::{Error, Kdf, MasterKey, SymmetricKey};
+use nw_crypto::{Error, Kdf, MasterKey, SendSecret, SymmetricKey};
 
 const PASSWORD: &str = "correct horse battery staple";
 const KDF: Kdf = Kdf::Pbkdf2 {
@@ -193,4 +193,104 @@ fn settings_a_server_should_never_name_are_refused() {
     assert!(refused(argon2(2, 1025, 1)));
     assert!(refused(argon2(2, u32::MAX, 1)));
     assert!(refused(argon2(2, 16, 17)));
+}
+
+/// The bytes 0 to 15 as the secret of a Send, and a second secret, with what HKDF-SHA256
+/// makes of each under the salt `bitwarden-send` and the purpose `send`, and what PBKDF2
+/// makes of two passwords salted with each.
+const SEND_SECRETS: [(&str, &str, &str, [&str; 2]); 2] = [
+    (
+        "000102030405060708090a0b0c0d0e0f",
+        "AAECAwQFBgcICQoLDA0ODw",
+        "063a955a1c01b4e1aacb7cd359c919b2cb61041c0c05c94c0eb76fb9a9e144b3\
+         fbeca074de1437a1a2330ad2833138abf3be2561a3a30ae1f33e15e1a2f7ca04",
+        [
+            "V/LC8HOXSNUWQZsGKohGZjI8WD6krhZVBKgfe1PGKgk=",
+            "+fxKa7xyjYuBULL/p66yeSXLEJR9kAE76uKoMS58c2Q=",
+        ],
+    ),
+    (
+        "3e0ba2d052bce5c36104658702504707",
+        "Pgui0FK85cNhBGWHAlBHBw",
+        "8095dae8f4a3850bad7357e635f40f03e787447eccfe78241308017f4b573096\
+         022bf7a7e3fed19b0561cef5947c815c6ae5eb4ef116bd9c301be24f2b623480",
+        [
+            "LrUiU+1D4SYJbuIAkUNxTnLOK1WYThaFvdo2ZXCFYgw=",
+            "EJuDYAHdrGWdzcsUe99JHVM74n7ebZ4gzZK4oLODk0k=",
+        ],
+    ),
+];
+const SEND_PASSWORDS: [&str; 2] = ["correct horse", "pässwörd ✓"];
+
+fn bytes_of(hex: &str) -> Vec<u8> {
+    data_encoding::HEXLOWER.decode(hex.as_bytes()).unwrap()
+}
+
+#[test]
+fn the_secret_of_a_send_gives_its_key_its_link_and_its_password_proof() {
+    for (secret, in_a_link, key, proofs) in SEND_SECRETS {
+        let secret = SendSecret::from_bytes(&bytes_of(secret)).unwrap();
+        assert_eq!(secret.to_link_text(), in_a_link);
+        assert_eq!(*secret.key().unwrap().to_bytes(), bytes_of(key));
+        for (password, proof) in SEND_PASSWORDS.into_iter().zip(proofs) {
+            assert_eq!(secret.password_proof(password), proof, "{password:?}");
+        }
+    }
+}
+
+#[test]
+fn the_secret_of_a_send_is_sixteen_bytes_and_nothing_else() {
+    for length in [0, 15, 17, 32, 64] {
+        assert_eq!(
+            SendSecret::from_bytes(&vec![7; length]).unwrap_err(),
+            Error::KeyLength(length)
+        );
+    }
+    let made = SendSecret::generate().unwrap();
+    assert_eq!(made.to_bytes().len(), SendSecret::LENGTH);
+    assert_ne!(
+        *made.to_bytes(),
+        *SendSecret::generate().unwrap().to_bytes()
+    );
+    assert_eq!(format!("{made:?}"), "SendSecret(..)");
+}
+
+#[test]
+fn the_owner_keeps_the_secret_of_a_send_under_the_user_key() {
+    let user_key = user_key();
+    let secret = SendSecret::from_bytes(&bytes_of(SEND_SECRETS[0].0)).unwrap();
+    let wrapped = user_key.wrap_send_secret(&secret).unwrap();
+    assert!(wrapped.starts_with("2."));
+    let opened = user_key.unwrap_send_secret(&wrapped).unwrap();
+    assert_eq!(*opened.to_bytes(), *secret.to_bytes());
+
+    // What the Send says is read with the key made from the secret, by its owner and by
+    // whoever was given the link alike.
+    let said = secret.key().unwrap().encrypt("hello".as_bytes()).unwrap();
+    let from_the_link = SendSecret::from_bytes(
+        &data_encoding::BASE64URL_NOPAD
+            .decode(secret.to_link_text().as_bytes())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        from_the_link.key().unwrap().decrypt_text(&said).unwrap(),
+        "hello"
+    );
+    // The user key itself reads none of it, and another key does not open the secret.
+    assert_eq!(user_key.decrypt(&said).unwrap_err(), Error::NotAuthentic);
+    assert_eq!(
+        SymmetricKey::generate()
+            .unwrap()
+            .unwrap_send_secret(&wrapped)
+            .unwrap_err(),
+        Error::NotAuthentic
+    );
+    // Something of another length that was encrypted with the user key is not taken for a
+    // secret. Sixteen bytes of anything would be: under the classic encryption a value
+    // does not say what it holds.
+    assert_eq!(
+        user_key.unwrap_send_secret(EMPTY).unwrap_err(),
+        Error::KeyLength(0)
+    );
 }

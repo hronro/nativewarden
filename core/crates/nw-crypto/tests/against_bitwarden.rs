@@ -26,7 +26,8 @@ use std::{
 
 use data_encoding::BASE64;
 use nw_crypto::{
-    Error, Kdf, MasterKey, PrivateKey, PublicKey, SealedAs, SymmetricKey, cbor::Value as Cbor,
+    Error, Kdf, MasterKey, PrivateKey, PublicKey, SealedAs, SendSecret, SymmetricKey,
+    cbor::Value as Cbor,
 };
 use serde_json::{Value, json};
 
@@ -366,6 +367,89 @@ fn each_reads_the_files_the_other_stored() {
             "contents",
         );
         assert_eq!(from_b64(&read), contents, "ours, {length} bytes");
+    }
+}
+
+#[test]
+#[ignore = "builds Bitwarden's own implementation to compare with"]
+fn the_secret_of_a_send_makes_the_same_key_and_the_same_proof_for_both() {
+    let mut bitwarden = Reference::start();
+    let mut noise = Noise(0x0F1E_2D3C_4B5A_6978);
+    for round in 0..3 {
+        let secret = SendSecret::from_bytes(&noise.bytes(SendSecret::LENGTH)).unwrap();
+        let in_base64 = b64(&secret.to_bytes());
+
+        // The key, and with it what either writes for the other to read.
+        let key = secret.key().unwrap();
+        let theirs = bitwarden.told(json!({ "op": "send_key", "secret": in_base64 }), "key");
+        assert_eq!(theirs, key_text(&key), "round {round}");
+        let said = noise.bytes(40);
+        let written = bitwarden.told(
+            json!({ "op": "encrypt", "key": theirs, "plaintext": b64(&said) }),
+            "value",
+        );
+        assert_eq!(*key.decrypt(&written).unwrap(), said);
+        let read = bitwarden.told(
+            json!({ "op": "decrypt", "key": theirs, "value": key.encrypt(&said).unwrap() }),
+            "plaintext",
+        );
+        assert_eq!(from_b64(&read), said);
+
+        // What the server is given in place of a password.
+        for password in ["", "a", "correct horse battery staple", "pässwörd ☕ 密码"] {
+            let theirs = bitwarden.told(
+                json!({ "op": "send_password", "secret": in_base64, "password": password }),
+                "proof",
+            );
+            assert_eq!(theirs, secret.password_proof(password), "{password:?}");
+        }
+
+        // The owner's copy of the secret, as Bitwarden's implementation puts it away under
+        // a user key of each kind, and as this crate does under the kind it writes with.
+        let user_key = SymmetricKey::generate().unwrap();
+        let kept = bitwarden.told(
+            json!({ "op": "encrypt", "key": key_text(&user_key), "plaintext": in_base64 }),
+            "value",
+        );
+        assert_eq!(
+            *user_key.unwrap_send_secret(&kept).unwrap().to_bytes(),
+            *secret.to_bytes()
+        );
+        let read = bitwarden.told(
+            json!({
+                "op": "decrypt", "key": key_text(&user_key),
+                "value": user_key.wrap_send_secret(&secret).unwrap(),
+            }),
+            "plaintext",
+        );
+        assert_eq!(read, in_base64);
+        for (kind, _) in NEWER {
+            let (written, user_key) = their_key(&mut bitwarden, kind);
+            let kept = bitwarden.told(
+                json!({ "op": "encrypt", "key": written, "plaintext": in_base64 }),
+                "value",
+            );
+            assert!(kept.starts_with("7."), "{kind}");
+            assert_eq!(
+                *user_key.unwrap_send_secret(&kept).unwrap().to_bytes(),
+                *secret.to_bytes(),
+                "{kind}"
+            );
+        }
+    }
+
+    // Both want sixteen bytes and nothing else.
+    for length in [0, 15, 17, 32] {
+        let secret = noise.bytes(length);
+        assert!(
+            bitwarden
+                .ask(json!({ "op": "send_key", "secret": b64(&secret) }))
+                .is_err()
+        );
+        assert_eq!(
+            SendSecret::from_bytes(&secret).unwrap_err(),
+            Error::KeyLength(length)
+        );
     }
 }
 

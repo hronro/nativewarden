@@ -30,6 +30,9 @@
 //!   the vault, the account's [`PrivateKey`], and the keys of single items and attachments.
 //! - An **organisation's key** is another [`SymmetricKey`], stored for each member encrypted
 //!   to that member's [`PublicKey`].
+//! - A **Send** has a secret of its own ([`SendSecret`]), because it is read by people who
+//!   have no account: the secret travels in the link they are given, and the key the Send is
+//!   encrypted with is derived from it.
 //!
 //! # The two encryptions
 //!
@@ -74,6 +77,7 @@ mod error;
 mod format;
 mod kdf;
 mod local;
+mod send;
 pub mod ssh;
 mod symmetric;
 
@@ -81,6 +85,7 @@ pub use asymmetric::{PrivateKey, PublicKey};
 pub use error::Error;
 pub use kdf::{Kdf, MasterKey};
 pub use local::LocalKey;
+pub use send::SendSecret;
 pub use symmetric::{SealedAs, SymmetricKey};
 
 /// Random bytes from the operating system's generator, which is the only source of

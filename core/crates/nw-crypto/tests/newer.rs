@@ -6,7 +6,9 @@
 //! read. And Bitwarden's implementation, run next to this one, in `against_bitwarden.rs`.
 
 use data_encoding::BASE64;
-use nw_crypto::{Error, Kdf, MasterKey, PrivateKey, SealedAs, SymmetricKey, cbor::Value};
+use nw_crypto::{
+    Error, Kdf, MasterKey, PrivateKey, SealedAs, SendSecret, SymmetricKey, cbor::Value,
+};
 
 mod support;
 use support::*;
@@ -142,6 +144,53 @@ fn a_private_key_is_kept_under_a_newer_key_too() {
 // ---------------------------------------------------------------------------------------
 
 /// The contents of a sealed item, in miniature, as CBOR and as what it reads as.
+#[test]
+fn the_secret_of_a_send_is_kept_under_a_newer_key_too() {
+    let secret = SendSecret::generate().unwrap();
+    for cipher in Cipher::FOR_VALUES {
+        let made = Made::new(cipher);
+        let key = made.key();
+
+        // The owner's copy of the secret is plain bytes, and says so.
+        let kept = made.value(holds::bytes(), &secret.to_bytes());
+        assert_eq!(
+            *key.unwrap_send_secret(&kept).unwrap().to_bytes(),
+            *secret.to_bytes()
+        );
+        // The same bytes in a value that says it holds something else are not a secret.
+        let as_text = made.value(holds::text(), &padded(&secret.to_bytes(), 32));
+        assert_eq!(
+            key.unwrap_send_secret(&as_text).unwrap_err(),
+            Error::WrongKind
+        );
+        for holds in [
+            holds::legacy_key(),
+            holds::cose_key(),
+            holds::cbor(),
+            holds::private_key(),
+            holds::public_key(),
+        ] {
+            let value = made.value(holds, &secret.to_bytes());
+            assert_eq!(
+                key.unwrap_send_secret(&value).unwrap_err(),
+                Error::WrongKind
+            );
+        }
+        // Bytes that are not sixteen are not a secret either.
+        let short = made.value(holds::bytes(), &secret.to_bytes()[..15]);
+        assert_eq!(
+            key.unwrap_send_secret(&short).unwrap_err(),
+            Error::KeyLength(15)
+        );
+
+        // And a newer key is read with only: it does not put a secret away.
+        assert_eq!(
+            key.wrap_send_secret(&secret).unwrap_err(),
+            Error::ReadOnlyKey
+        );
+    }
+}
+
 fn contents() -> (Vec<u8>, Value) {
     let text = |text: &str| Value::Text(text.to_owned());
     let written = write::map(&[
