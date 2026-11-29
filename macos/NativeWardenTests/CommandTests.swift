@@ -15,6 +15,19 @@ final class CommandTests: XCTestCase {
         }
     }
 
+    func testTheOneWindowTakesNoTabs() throws {
+        // The system offers to show a tab bar in any window that could have tabs, with
+        // commands it puts in the View menu itself. This app has one window and no use for
+        // them, so its window says it takes none. That the commands stay out of the menu is
+        // settled when the real app starts, which a test does not do.
+        let stage = Stage(core: try makeCore(in: self))
+        defer { stage.close() }
+        XCTAssertEqual(stage.window.tabbingMode, .disallowed)
+        // And the menu the app makes itself has no such command either.
+        let titles = commands(in: MainMenu.make()).map(\.0)
+        XCTAssertFalse(titles.contains { $0.localizedCaseInsensitiveContains("tab") }, "\(titles)")
+    }
+
     func testEveryMenuCommandHasSomeoneToCarryItOut() {
         // An action nobody implements is a menu item that is grey for ever, and nothing says
         // so when it is built: a selector is only a name.

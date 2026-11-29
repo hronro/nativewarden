@@ -28,6 +28,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
             backing: .buffered, defer: false)
         window.title = "NativeWarden"
         window.isReleasedWhenClosed = false
+        // One window, and no tabs in it: see where the app starts.
+        window.tabbingMode = .disallowed
         window.contentMinSize = NSSize(width: 820, height: 460)
         window.contentViewController = root
         window.center()

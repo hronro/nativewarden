@@ -8,6 +8,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     private(set) var mainWindow: MainWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The app has one window, and nothing to put in a tab. Said before the menu bar is
+        // made, this keeps the system from adding its tab commands to the View menu.
+        NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.mainMenu = MainMenu.make()
         do {
             // The app answers the `nw` command line while it runs, so that both use one
