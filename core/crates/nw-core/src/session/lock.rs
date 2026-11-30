@@ -65,7 +65,7 @@ impl Core {
     /// Locks the vault that `state` is the state of. The SSH agent goes on listing the keys
     /// the vault had, so they are looked up a last time; what it was allowed to do without
     /// asking, it is allowed no longer.
-    fn forget_keys(&self, state: &mut State) {
+    pub(super) fn forget_keys(&self, state: &mut State) {
         if state.unlocked.is_some() && self.settings().ssh_agent {
             ssh::refresh_identities(state);
         }
@@ -82,13 +82,13 @@ impl Core {
 
     /// How long until the vault locks itself, if it is unlocked and set to lock.
     pub fn locks_in(&self) -> Option<Duration> {
-        self.locks_in_with(&self.state())
+        self.locks_in_with(&self.state_as_it_is())
     }
 
     /// Locks the vault if it has gone unused for longer than the lock timeout. Returns whether
     /// it did. The host calls this from a timer; the decision is the core's.
     pub fn lock_if_idle(&self) -> bool {
-        let mut state = self.state();
+        let mut state = self.state_as_it_is();
         if self.locks_in_with(&state) == Some(Duration::ZERO) {
             self.forget_keys(&mut state);
             drop(state);
@@ -115,6 +115,44 @@ mod tests {
         *,
     };
     use crate::{paths::Paths, store::Settings};
+
+    #[tokio::test]
+    async fn a_vault_that_has_outstayed_its_time_is_locked_for_whoever_comes_to_it() {
+        const CLASSIC: &str =
+            include_str!("../../tests/vectors/bitwarden/users/v1-pbkdf2-password.json");
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+        let password = account_on_disk(CLASSIC, &paths);
+        let core = Core::open(paths).unwrap();
+        core.unlock(&password).await.unwrap();
+        assert!(!core.list().unwrap().is_empty());
+
+        // As after a night asleep: the vault's time is long up, and the timer that would
+        // have locked it has not had its turn yet.
+        let mut changes = core.subscribe();
+        changes.mark_unchanged();
+        core.state_as_it_is().last_used.wall -= Duration::from_secs(2 * 3_600);
+        assert_eq!(core.locks_in(), Some(Duration::ZERO));
+
+        // The first thing to ask for anything finds the vault locked, and its asking is
+        // not use of the vault: nothing it does opens it again.
+        assert!(matches!(core.list(), Err(crate::Error::Locked)));
+        assert_eq!(core.status().state, VaultState::Locked);
+        assert!(
+            changes.has_changed().unwrap(),
+            "and whoever watches is told"
+        );
+        core.note_use();
+        assert!(matches!(core.list(), Err(crate::Error::Locked)));
+        assert_eq!(core.locks_in(), None);
+        // The timer, when it comes round, has nothing left to do.
+        assert!(!core.lock_if_idle());
+
+        // Opened again, it is open for its whole time again.
+        core.unlock(&password).await.unwrap();
+        assert!(core.list().is_ok());
+        assert!(core.locks_in().unwrap() > Duration::from_secs(3_500));
+    }
 
     #[tokio::test]
     async fn an_open_vault_does_not_outlast_a_sleep_or_a_locked_screen() {

@@ -401,7 +401,27 @@ impl Core {
         self.state().unlocked()?.keys.local_key(purpose)
     }
 
+    /// The state, for anything that reads the vault or does something with it.
+    ///
+    /// A vault that has gone unused for longer than it is to stay open is locked here, the
+    /// moment something comes to it, and whoever came finds it locked. The timer that locks
+    /// an unused vault runs on a clock that stands still while the machine sleeps, so it
+    /// can be late by as long as it was told to wait: on waking, the first thing to ask
+    /// for a password would otherwise be given it, and would count as use, and the vault
+    /// would stay open for as long again. So being late is the timer's affair, and not a
+    /// way in.
     fn state(&self) -> MutexGuard<'_, State> {
+        let mut state = self.state_as_it_is();
+        if self.locks_in_with(&state) == Some(std::time::Duration::ZERO) {
+            self.forget_keys(&mut state);
+            self.announce_change();
+        }
+        state
+    }
+
+    /// The state without that: for what asks whether the vault is due to be locked, and
+    /// must not have the question answered by asking it.
+    fn state_as_it_is(&self) -> MutexGuard<'_, State> {
         // The state holds no invariant that a panic elsewhere could break half-way.
         self.state
             .lock()
@@ -615,27 +635,6 @@ mod tests {
     }
 
     #[test]
-    fn a_pbkdf2_account_with_keyed_keyless_and_organisation_items() {
-        check(include_str!(
-            "../tests/vectors/bitwarden/users/v1-pbkdf2-password.json"
-        ));
-    }
-
-    #[test]
-    fn an_argon2id_account() {
-        check(include_str!(
-            "../tests/vectors/bitwarden/users/v1-argon2id-password.json"
-        ));
-    }
-
-    #[test]
-    fn a_pbkdf2_account_with_an_old_low_iteration_count() {
-        check(include_str!(
-            "../tests/vectors/bitwarden/users/v1-pbkdf2-min-iterations.json"
-        ));
-    }
-
-    #[test]
     fn an_id_that_two_entries_claim_is_nobodys() {
         const CLASSIC: &str =
             include_str!("../tests/vectors/bitwarden/users/v1-pbkdf2-password.json");
@@ -690,6 +689,27 @@ mod tests {
             .collect();
         assert_eq!(kept, ["two"]);
         assert_eq!(vault.data.sends.len(), 1);
+    }
+
+    #[test]
+    fn a_pbkdf2_account_with_keyed_keyless_and_organisation_items() {
+        check(include_str!(
+            "../tests/vectors/bitwarden/users/v1-pbkdf2-password.json"
+        ));
+    }
+
+    #[test]
+    fn an_argon2id_account() {
+        check(include_str!(
+            "../tests/vectors/bitwarden/users/v1-argon2id-password.json"
+        ));
+    }
+
+    #[test]
+    fn a_pbkdf2_account_with_an_old_low_iteration_count() {
+        check(include_str!(
+            "../tests/vectors/bitwarden/users/v1-pbkdf2-min-iterations.json"
+        ));
     }
 
     #[test]
