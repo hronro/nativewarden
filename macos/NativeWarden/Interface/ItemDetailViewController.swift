@@ -178,6 +178,21 @@ final class ItemDetailViewController: NSViewController {
         stopCodeTimer()
     }
 
+    /// The clock was stopped when the view went out of sight, as it does when the window
+    /// is closed, and the app goes on without a window. What it showed then has run out
+    /// since. A code that is looked at is the code of the moment, with its time running:
+    /// so when the view comes back, on the same item, the code is asked for anew.
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        let codes = fieldRows.filter { $0.field.role == .totp }
+        guard codeTimer == nil, !codes.isEmpty else { return }
+        codes.forEach(showCode(in:))
+        startCodeTimer()
+    }
+
+    /// Whether the time a code has left is being counted down just now.
+    var isCountingDown: Bool { codeTimer != nil }
+
     // MARK: What the core says
 
     private func update() {

@@ -139,6 +139,17 @@ final class VaultTests: XCTestCase {
         let countdown = try XCTUnwrap(stage.text("field.2.countdown"))
         XCTAssertTrue(matches(countdown, #"\d{1,2} s"#), countdown)
         XCTAssertNil(stage.find("field.2.reveal"), "there is nothing to reveal about a code")
+        // Out of sight, as when the window is closed and the app lives on in the menu bar,
+        // the code's clock stops. Back in sight it runs again, on the code of the moment:
+        // it used to stay stopped, with a code on screen that had long run out.
+        let detail = try XCTUnwrap(stage.controller.root.vault?.detail)
+        XCTAssertTrue(detail.isCountingDown)
+        detail.viewWillDisappear()
+        XCTAssertFalse(detail.isCountingDown)
+        detail.viewWillAppear()
+        XCTAssertTrue(detail.isCountingDown)
+        let codeAgain = try XCTUnwrap(stage.text("field.2.value"))
+        XCTAssertTrue(matches(codeAgain, #"\d{3} \d{3}"#), codeAgain)
 
         // MARK: Copying
 
