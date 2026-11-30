@@ -48,7 +48,14 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
 
     private let filler: Filler
     private let wanted: Wanted
-    private let finish: (Outcome) -> Void
+    /// What the outcome is told to, which is told once: see `finish`.
+    private let report: (Outcome) -> Void
+    /// Whether the outcome has been said. Whatever was still under way when it was, a
+    /// login being fetched or a vault being unlocked, has nothing left to say.
+    private var isFinished = false
+    /// Whether a login is being fetched, to be given: what a search then comes back with
+    /// is for a list that is no longer being looked at.
+    private var isGiving = false
     /// The login that was asked for by name, where a suggestion was chosen. Without one,
     /// the logins for what asks are listed.
     private let record: String?
@@ -101,7 +108,7 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         self.wanted = wanted
         self.record = record
         self.subject = subject
-        self.finish = finish
+        report = finish
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -305,7 +312,10 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         if asksPassword {
             passwordField.stringValue = ""
             view.window?.makeFirstResponder(passwordField)
-        } else if screen == .list {
+        } else if screen == .list, searchField.currentEditor() == nil {
+            // Not while it is being typed into. The list is shown again after every
+            // search, and a field that is made first responder has all of its text
+            // selected: the next key would replace what was typed so far.
             view.window?.makeFirstResponder(searchField)
         }
         watch()
@@ -415,13 +425,23 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
             await refresh()
             return
         }
-        // The field may have moved on while the app was asked.
-        guard search == searchField.stringValue else { return }
+        // The field may have moved on while the app was asked, or a login been chosen.
+        guard search == searchField.stringValue, !isGiving, !isFinished else { return }
         rows = found
         show(.list)
     }
 
+    /// Says how it ended, once. Cancel is always there to be clicked, also while a login
+    /// is on its way, and the system is given one answer, not that one and then another.
+    private func finish(_ outcome: Outcome) {
+        guard !isFinished else { return }
+        isFinished = true
+        report(outcome)
+    }
+
     private func give(_ id: String, password: String?) async {
+        isGiving = true
+        defer { isGiving = false }
         setBusy(true)
         // With a password, the code that goes with it is copied where the system has no
         // place for codes: by the app, which is asked to as it gives the login.

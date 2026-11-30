@@ -189,6 +189,44 @@ final class AutoFillTests: XCTestCase {
         XCTAssertEqual(outcomes.last, .cancelled)
     }
 
+    func testWhatIsTypedIntoTheSearchStaysWhileTheListFollowsIt() throws {
+        try open()
+        serve()
+        let fill = show(try filler())
+        settled(on: .list, fill)
+        let field = try XCTUnwrap(find("fill.search", as: NSSearchField.self))
+        let window = try XCTUnwrap(self.window)
+
+        // Typed as someone types: into the editor a field is typed through, a key at a
+        // time, with the list coming back in between. A search that came back used to
+        // select everything in the field, and the next key then replaced it.
+        func press(_ key: String) throws {
+            if field.currentEditor() == nil {
+                XCTAssertTrue(window.makeFirstResponder(field))
+            }
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            editor.insertText(key, replacementRange: NSRange(location: NSNotFound, length: 0))
+            // A search field sends its search as it is typed into. In a window that is
+            // not on screen it is sent for it.
+            _ = field.sendAction(field.action, to: field.target)
+        }
+        // Long enough for the app to have answered and the list to have been shown again.
+        func letTheListComeBack() {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
+        try press("g")
+        letTheListComeBack()
+        XCTAssertEqual(field.stringValue, "g")
+        try press("u")
+        letTheListComeBack()
+        XCTAssertEqual(field.stringValue, "gu")
+        try press("a")
+        XCTAssertEqual(field.stringValue, "gua")
+        // And the list is the one for what was typed, not for the page any more.
+        waitUntil("the login that has gua in it") { fill.rows.map(\.name) == ["Guarded"] }
+        XCTAssertNotNil(field.currentEditor(), "and the cursor is still in the field")
+    }
+
     func testOnASystemWithNoPlaceForCodesTheCodeIsCopiedWhenTheLoginIsFilledIn() throws {
         try open()
         serve()
