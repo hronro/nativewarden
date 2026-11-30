@@ -539,13 +539,105 @@ Invoke-Test $Platform $Configuration {
     Assert-True ((Get-Said 'Field0.Value') -like 'ssh-ed25519 *') 'the key the core made has a public half to show'
     Assert-Equal ((Get-Listed 'Items') -join ', ') 'Bank, Deploy key, GitHub, Me, Recipe, Sealed, Visa, Wifi' 'Everything there is now'
 
+    Step 'making a folder, giving it another name, filing something in it, and deleting it'
+    Assert-True (-not (Test-Shown 'FolderButton')) 'nothing is offered for a folder while none is looked in'
+    Invoke-Pressed 'NewButton'
+    Wait-Until 'what there is to make' { Find 'NewFolder' } 10
+    Invoke-Pressed 'NewFolder'
+    Wait-Until 'the question for a name' { Find 'FolderName' } 10
+    Assert-Equal (Get-Said 'PrimaryButton') 'Create' 'The button that makes the folder'
+    Set-Typed 'FolderName' 'Travel'
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the folder among the places' { (Get-Listed 'Places' $aPlace) -contains 'Travel' } 30
+    Select-Listed 'Places' 'Travel' $aPlace
+    Wait-Until 'the empty folder' { Test-Shown 'NothingListed' } 10
+    Assert-True (Test-Shown 'FolderButton') 'a folder that is looked in has its commands'
+    Invoke-Pressed 'FolderButton'
+    Wait-Until 'what is done with a folder' { Find 'FolderRename' } 10
+    Invoke-Pressed 'FolderRename'
+    Wait-Until 'the question for a name' { Find 'FolderName' } 10
+    Assert-Equal (Get-Said 'FolderName') 'Travel' 'The name the folder has'
+    Assert-Equal (Get-Said 'PrimaryButton') 'Rename' 'The button that renames the folder'
+    Set-Typed 'FolderName' 'Trips'
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the folder under its new name' { (Get-Listed 'Places' $aPlace) -contains 'Trips' } 30
+    Assert-True (-not ((Get-Listed 'Places' $aPlace) -contains 'Travel')) 'the old name is gone'
+    Wait-Until 'the folder still looked in' { Test-Selected 'Places' 'Trips' $aPlace } 10
+    Invoke-Pressed 'NewButton'
+    Wait-Until 'what there is to make' { Find 'NewSecureNote' } 10
+    Invoke-Pressed 'NewSecureNote'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'New secure note' } 15
+    Set-Typed 'EditorName' 'Packing list'
+    Invoke-Pressed 'Save'
+    Wait-Until 'the note' { (Get-Said 'DetailName') -eq 'Packing list' } 60
+    Assert-Equal (Get-Said 'DetailPlace') "Secure note $middleDot Trips" 'An item made while a folder is looked in is filed there'
+    Save-Picture 'vault-folder'
+    Invoke-Pressed 'FolderButton'
+    Wait-Until 'what is done with a folder' { Find 'FolderDelete' } 10
+    Invoke-Pressed 'FolderDelete'
+    Wait-Until 'the question' { Find 'ConfirmBody' } 10
+    Assert-True ((Get-Said 'ConfirmBody') -like '*Trips*') 'the question names the folder'
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the folder gone' { -not ((Get-Listed 'Places' $aPlace) -contains 'Trips') } 30
+    Wait-Until 'everything, in place of the folder' { Test-Selected 'Places' 'All items' $aPlace } 10
+    Wait-Until 'what was in the folder, still there' { (Get-Listed 'Items') -contains 'Packing list' } 10
+
+    Step 'sharing a text by Send, copying its link, and deleting it'
+    Invoke-Pressed 'NewButton'
+    Wait-Until 'what there is to make' { Find 'NewTextSend' } 10
+    Invoke-Pressed 'NewTextSend'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'New text Send' } 15
+    Assert-True (-not (Find 'EditorFolder')) 'a Send is not filed'
+    Assert-True (-not (Find 'EditorReprompt')) 'and asks for no master password'
+    Set-Typed 'EditorName' 'Door code'
+    Set-TypedCalled 'Text' 'The code is 4711.'
+    Save-Picture 'editor-send'
+    Wait-Until 'something to save' { Test-Enabled 'Save' } 10
+    Invoke-Pressed 'Save'
+    Wait-Until 'the Send' { (Get-Said 'DetailName') -eq 'Door code' } 60
+    Assert-True (Test-Selected 'Places' 'Sends' $aPlace) 'the list has gone to the Sends'
+    Assert-Equal ((Get-Listed 'Items') -join ', ') 'Door code' 'What is shared'
+    Assert-Equal (Get-Said 'DetailPlace') 'Text Send' 'What it is'
+    Assert-True (-not (Test-Shown 'CommandFavorite')) 'a Send is nobody''s favourite'
+    Assert-True (-not (Test-Shown 'CommandTrash')) 'and has no trash to go to'
+    Save-Picture 'vault-send'
+    Invoke-Pressed 'CommandCopyLink'
+    Wait-Until 'the link on the clipboard' { (Get-Copied) -like "$server/#/send/*" } 10
+    Invoke-Pressed 'CommandDelete'
+    Wait-Until 'the question' { Find 'ConfirmBody' } 10
+    Assert-True ((Get-Said 'ConfirmBody') -like '*Door code*') 'the question names the Send'
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'nothing shared' { (Test-Shown 'NothingListed') -and (Get-Said 'NothingListed') -eq 'Nothing shared' } 30
+
+    Step 'sharing a file by Send'
+    $shared = Join-Path ([IO.Path]::GetTempPath()) ('nw-shared-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt')
+    [IO.File]::WriteAllText($shared, 'what is shared')
+    Invoke-Pressed 'NewButton'
+    Wait-Until 'what there is to make' { Find 'NewFileSend' } 10
+    Invoke-Pressed 'NewFileSend'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'New file Send' } 15
+    Set-Typed 'EditorName' 'A file'
+    Invoke-Pressed (Find-Like 'Field*.Choose')
+    Set-FileChosen $shared
+    Wait-Until 'something to save' { Test-Enabled 'Save' } 10
+    Invoke-Pressed 'Save'
+    Wait-Until 'the Send' { (Get-Said 'DetailName') -eq 'A file' } 60
+    Assert-Equal (Get-Said 'DetailPlace') 'File Send' 'What it is'
+    Invoke-Pressed 'CommandDelete'
+    Wait-Until 'the question' { Find 'ConfirmBody' } 10
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'nothing shared' { Test-Shown 'NothingListed' } 30
+    Remove-Item -LiteralPath $shared -Force -ErrorAction SilentlyContinue
+    Select-Listed 'Places' 'All items' $aPlace
+    Wait-Until 'everything again' { (Get-Listed 'Items').Count -eq 9 } 10
+
     Step 'being locked out when the PC is left'
     Send-SessionLocked
     Wait-Until 'the locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20
     Set-Typed 'Password' $password
     Invoke-Pressed 'Submit'
     Wait-Until 'the open vault' { Find 'Items' } 60
-    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 8 } 30
+    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 9 } 30
 
     Step 'locking the vault'
     Invoke-Pressed 'AccountButton'
@@ -568,7 +660,7 @@ Invoke-Test $Platform $Configuration {
     Set-Typed 'Password' $password
     Invoke-Pressed 'Submit'
     Wait-Until 'the open vault' { Find 'Items' } 60
-    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 8 } 30
+    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 9 } 30
 
     Step 'being asked before logging out, and saying no'
     Invoke-Pressed 'AccountButton'

@@ -292,6 +292,31 @@ namespace nw
         nw_app_note_away(m_app);
     }
 
+    void Core::CreateFolder(std::wstring_view name)
+    {
+        nw_app_create_folder(m_app, Narrow{ name }.get());
+    }
+
+    void Core::RenameFolder(std::wstring_view name, std::wstring_view newName)
+    {
+        nw_app_rename_folder(m_app, Narrow{ name }.get(), Narrow{ newName }.get());
+    }
+
+    void Core::DeleteFolder(std::wstring_view name)
+    {
+        nw_app_delete_folder(m_app, Narrow{ name }.get());
+    }
+
+    void Core::NewSend(NwItemKind kind)
+    {
+        nw_app_new_send(m_app, kind);
+    }
+
+    void Core::RemoveSendPassword()
+    {
+        nw_app_remove_send_password(m_app);
+    }
+
     void Core::NewItem(NwItemKind kind)
     {
         nw_app_new_item(m_app, kind);

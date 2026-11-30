@@ -78,27 +78,41 @@ namespace winrt::NativeWarden::implementation
                 self->FollowPasswordAsk(self->m_core->Take());
             }
         });
-        // What can be made: the kinds the core lists, in the order it lists them.
+        // What can be made: an item of each kind the core lists, in the order it lists
+        // them; a Send, of text or of a file; and a folder.
         NewMenu().Items().Clear();
+        m_makes.clear();
+        auto offer = [this](hstring const& text, hstring const& glyph, std::wstring_view tag, NwCommand command, std::function<void()> make)
+        {
+            MenuFlyoutItem item;
+            item.Text(text);
+            FontIcon icon;
+            icon.Glyph(glyph);
+            item.Icon(icon);
+            AutomationProperties::SetAutomationId(item, hstring{ L"New" + std::wstring{ tag } });
+            item.Click([this, make = std::move(make)](auto&&, auto&&)
+            {
+                if (m_core)
+                {
+                    make();
+                }
+            });
+            NewMenu().Items().Append(item);
+            m_makes.emplace_back(item, command);
+        };
         auto kinds = nw_item_kind_count();
         for (size_t at = 0; at < kinds; ++at)
         {
             auto kind = nw_item_kind(at);
-            MenuFlyoutItem make;
-            make.Text(nw::Name(kind));
-            FontIcon icon;
-            icon.Glyph(nw::Glyph(kind));
-            make.Icon(icon);
-            AutomationProperties::SetAutomationId(make, hstring{ L"New" + std::wstring{ nw::Tag(kind) } });
-            make.Click([this, kind](auto&&, auto&&)
-            {
-                if (m_core)
-                {
-                    m_core->NewItem(kind);
-                }
-            });
-            NewMenu().Items().Append(make);
+            offer(nw::Name(kind), nw::Glyph(kind), nw::Tag(kind), NW_COMMAND_NEW_ITEM, [this, kind] { m_core->NewItem(kind); });
         }
+        NewMenu().Items().Append(MenuFlyoutSeparator{});
+        for (auto kind : { NW_ITEM_KIND_TEXT_SEND, NW_ITEM_KIND_FILE_SEND })
+        {
+            offer(nw::Name(kind), nw::Glyph(kind), nw::Tag(kind), NW_COMMAND_NEW_SEND, [this, kind] { m_core->NewSend(kind); });
+        }
+        NewMenu().Items().Append(MenuFlyoutSeparator{});
+        offer(nw::Word(L"NewFolder"), L"\uE8F4", L"Folder", NW_COMMAND_NEW_FOLDER, [this] { AskFolderName({}); });
         m_following = m_core->Follow([this] { Update(); });
         Update();
     }
@@ -240,11 +254,20 @@ namespace winrt::NativeWarden::implementation
         show(CommandEdit(), NW_COMMAND_EDIT);
         show(CommandFavorite(), NW_COMMAND_TOGGLE_FAVORITE);
         show(CommandAttach(), NW_COMMAND_ATTACH_FILE);
+        show(CommandCopyLink(), NW_COMMAND_COPY_SEND_LINK);
+        show(CommandRemovePassword(), NW_COMMAND_REMOVE_SEND_PASSWORD);
         show(CommandTrash(), NW_COMMAND_MOVE_TO_TRASH);
         show(CommandRestore(), NW_COMMAND_RESTORE);
         show(CommandDelete(), NW_COMMAND_DELETE);
         CommandFavorite().IsChecked(snapshot.HasDetail() && nw_snapshot_detail_favorite(snapshot.get()));
-        NewButton().IsEnabled(snapshot.Can(NW_COMMAND_NEW_ITEM));
+        // Something can be made if any of the things in the menu can. What can be done
+        // with the folder that is being looked in is offered while one is.
+        NewButton().IsEnabled(
+            snapshot.Can(NW_COMMAND_NEW_ITEM) || snapshot.Can(NW_COMMAND_NEW_SEND) || snapshot.Can(NW_COMMAND_NEW_FOLDER));
+        FolderButton().Visibility(
+            nw_snapshot_scope(snapshot.get()) == NW_SCOPE_FOLDER ? Visibility::Visible : Visibility::Collapsed);
+        FolderRename().IsEnabled(snapshot.Can(NW_COMMAND_RENAME_FOLDER));
+        FolderDelete().IsEnabled(snapshot.Can(NW_COMMAND_DELETE_FOLDER));
         // Whether another place can be gone to just now. The places are told one by one:
         // the pane they are in holds everything else on the page as well.
         auto canChoosePlace = snapshot.Can(NW_COMMAND_CHOOSE_PLACE);
@@ -778,6 +801,101 @@ namespace winrt::NativeWarden::implementation
         {
             args.Handled(true);
             Want(NW_WANTED_TRASH);
+        }
+    }
+
+    void VaultPage::OnNewMenuOpening(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&)
+    {
+        // Which of the things in the menu can be made just now is the core's to say.
+        if (m_core)
+        {
+            auto snapshot = m_core->Take();
+            for (auto const& [item, command] : m_makes)
+            {
+                item.IsEnabled(snapshot.Can(command));
+            }
+        }
+    }
+
+    void VaultPage::OnRenameFolder(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_core)
+        {
+            AskFolderName(nw::Wide(nw_snapshot_scope_folder(m_core->Take().get())));
+        }
+    }
+
+    void VaultPage::OnDeleteFolder(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        // The core asks whether it is meant, and the window puts the question.
+        if (m_core)
+        {
+            m_core->DeleteFolder(nw::Wide(nw_snapshot_scope_folder(m_core->Take().get())));
+        }
+    }
+
+    winrt::fire_and_forget VaultPage::AskFolderName(std::wstring current)
+    {
+        auto alive = get_strong();
+        auto isNew = current.empty();
+
+        TextBox name;
+        name.Header(box_value(nw::Word(L"FolderDialogName")));
+        name.Text(current);
+        name.SelectAll();
+        AutomationProperties::SetAutomationId(name, L"FolderName");
+
+        ContentDialog question;
+        question.XamlRoot(XamlRoot());
+        question.Title(box_value(nw::Word(isNew ? L"FolderDialogNew" : L"FolderDialogRename")));
+        question.Content(name);
+        question.PrimaryButtonText(nw::Word(isNew ? L"FolderDialogCreate" : L"FolderDialogRenameConfirm"));
+        question.CloseButtonText(nw::Word(L"Cancel"));
+        question.DefaultButton(ContentDialogButton::Primary);
+
+        auto answer = ContentDialogResult::None;
+        try
+        {
+            answer = co_await question.ShowAsync();
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // Another dialog is on the screen: this one was not asked, and can be again.
+            co_return;
+        }
+        if (answer != ContentDialogResult::Primary || !m_core)
+        {
+            co_return;
+        }
+        // Whether the name will do, the core says, with a problem if it will not.
+        if (isNew)
+        {
+            m_core->CreateFolder(name.Text());
+        }
+        else
+        {
+            m_core->RenameFolder(current, name.Text());
+        }
+    }
+
+    void VaultPage::OnCopyLink(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        // Which field the command is about is the core's to say; it is copied like any other.
+        if (m_core)
+        {
+            auto field = nw_snapshot_detail_command_field(m_core->Take().get(), NW_COMMAND_COPY_SEND_LINK);
+            if (field < m_fields.size())
+            {
+                Want(NW_WANTED_COPY_FIELD, field);
+            }
+        }
+    }
+
+    void VaultPage::OnRemoveSendPassword(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_core)
+        {
+            m_core->RemoveSendPassword();
         }
     }
 

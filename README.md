@@ -691,6 +691,9 @@ own added and taken away, a password or an SSH key made on the spot, a folder to
 in, and whether it is a favourite and asks for the master password again. Nothing changes
 until it is saved. An item is marked as a favourite, moved to the trash and taken out
 again, and deleted for good; a file is attached to it, saved from it and taken off it.
+A folder is made, given another name and deleted, from the list of what can be made and
+from a button that is there while a folder is looked in. A text or a file is shared by Send,
+in the same editor; its link is copied, its password taken off, and it is deleted.
 
 A secret that was copied is kept out of the clipboard's history, and taken off the clipboard
 again after the time the settings give it, or when the app is closed before that, if nothing
@@ -1396,10 +1399,10 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the SSH agent](#the-ssh-agent).
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
-  which it has. The Windows app shows a vault and what its items hold, and makes, edits and
-  deletes items of every kind. It does not make a folder or a Send; it shows no website
-  icons; what a generated password is made of cannot be chosen in it; it has no settings
-  window, so the settings are those of `settings.json`;
+  which it has. The Windows app shows a vault and what its items hold, makes, edits and
+  deletes items of every kind, folders and Sends. It shows no website icons; what a
+  generated password is made of cannot be chosen in it; it has no settings window, so the
+  settings are those of `settings.json`;
   it has no Windows Hello, no icon of its own, no tray icon, no SSH agent of its own and no
   installer. Locking when the PC is left was tried by telling the app what the system tells
   it, not by locking the screen of the machine it was tested on. It has been run against

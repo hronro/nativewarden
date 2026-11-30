@@ -719,6 +719,39 @@
   <data name="NewButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>New</value>
   </data>
+  <data name="NewFolder" xml:space="preserve">
+    <value>Folder…</value>
+  </data>
+  <data name="FolderButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Folder</value>
+  </data>
+  <data name="FolderRename.Text" xml:space="preserve">
+    <value>Rename folder…</value>
+  </data>
+  <data name="FolderDelete.Text" xml:space="preserve">
+    <value>Delete folder…</value>
+  </data>
+  <data name="FolderDialogNew" xml:space="preserve">
+    <value>New folder</value>
+  </data>
+  <data name="FolderDialogRename" xml:space="preserve">
+    <value>Rename folder</value>
+  </data>
+  <data name="FolderDialogName" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="FolderDialogCreate" xml:space="preserve">
+    <value>Create</value>
+  </data>
+  <data name="FolderDialogRenameConfirm" xml:space="preserve">
+    <value>Rename</value>
+  </data>
+  <data name="CommandCopyLink.Label" xml:space="preserve">
+    <value>Copy link</value>
+  </data>
+  <data name="CommandRemovePassword.Label" xml:space="preserve">
+    <value>Remove password</value>
+  </data>
   <data name="ActionCopy" xml:space="preserve">
     <value>Copy</value>
   </data>

@@ -25,6 +25,11 @@ namespace winrt::NativeWarden::implementation
         void OnPlaceChosen(Microsoft::UI::Xaml::Controls::NavigationView const&, Microsoft::UI::Xaml::Controls::NavigationViewSelectionChangedEventArgs const&);
         void OnItemChosen(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnListKey(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnNewMenuOpening(Windows::Foundation::IInspectable const&, Windows::Foundation::IInspectable const&);
+        void OnRenameFolder(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnDeleteFolder(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnCopyLink(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnRemoveSendPassword(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnEdit(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnFavorite(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnAttach(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -74,6 +79,9 @@ namespace winrt::NativeWarden::implementation
         void ShowPast(size_t index);
         void CopyPast(size_t index);
         void SaveAttachment(size_t index);
+        // Asks for the name of a folder: of a new one, or another for the one that has
+        // `current`. What the core makes of the name is the core's to say.
+        winrt::fire_and_forget AskFolderName(std::wstring current);
         void ShowPlaces(nw::Snapshot const& snapshot);
         void ShowItems(nw::Snapshot const& snapshot);
         void ShowDetail(nw::Snapshot const& snapshot);
@@ -118,6 +126,8 @@ namespace winrt::NativeWarden::implementation
         // The buttons beside the item's files, which can be pressed when the core says so.
         std::vector<Microsoft::UI::Xaml::Controls::Button> m_saveButtons;
         std::vector<Microsoft::UI::Xaml::Controls::Button> m_removeButtons;
+        // The things in the menu of what can be made, with the command each one is.
+        std::vector<std::pair<Microsoft::UI::Xaml::Controls::MenuFlyoutItem, NwCommand>> m_makes;
         Microsoft::UI::Xaml::DispatcherTimer m_clock{ nullptr };
         winrt::event_token m_tick{};
         // The button that says it copied, while it says so, and what ends that.

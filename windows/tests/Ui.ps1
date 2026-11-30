@@ -293,8 +293,17 @@ function Set-Searched([string]$Text) {
     $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
 }
 
-function Invoke-Pressed([string]$Id) {
-    $control = Need $Id
+# The first control whose name in the XAML is like a pattern. Nothing if there is none.
+function Find-Like([string]$Pattern) {
+    foreach ($part in $script:Window.FindAll($script:Tree::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+        if ($part.Current.AutomationId -like $Pattern) { return $part }
+    }
+}
+
+# Presses a control, given by its name in the XAML or as it was found.
+function Invoke-Pressed($Id) {
+    $control = if ($Id -is [string]) { Need $Id } else { $Id }
+    if (-not $control) { throw 'There is nothing to press.' }
     if (-not $control.Current.IsEnabled) { throw "'$Id' cannot be pressed just now." }
     $pattern = $null
     if ($control.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }

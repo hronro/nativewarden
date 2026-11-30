@@ -190,6 +190,16 @@ namespace nw
         // core's to say.
         void NoteAway();
 
+        // Folders, each by its name. Deleting one is asked about by the core first; what
+        // is in it stays in the vault.
+        void CreateFolder(std::wstring_view name);
+        void RenameFolder(std::wstring_view name, std::wstring_view newName);
+        void DeleteFolder(std::wstring_view name);
+        // A Send: the editor opened on one that does not exist yet, of text or of a file,
+        // and the password taken off the selected one.
+        void NewSend(NwItemKind kind);
+        void RemoveSendPassword();
+
         // The editor. It is opened on an item that does not exist yet, of a kind, or on
         // the selected one; what is in it is saved, or it is closed, which the core asks
         // about first if something would be lost.
