@@ -989,7 +989,9 @@ each language.
   `windows/build-core.ps1` before it compiles, which runs cargo for the platform and
   configuration being built. The compiler says which system libraries the core needs, and
   the build stops if the project does not link one of them.
-- **It is built for ARM64 and x64.** It is developed on ARM64; GitHub builds it for x64.
+- **It is built for ARM64 and x64.** It is developed on ARM64; GitHub builds it for x64, and
+  keeps what it built with the run: a folder that runs where it is put. It is not signed, so
+  Windows asks before it starts a copy that was downloaded.
 
 To build it, install Visual Studio 2026 with the workloads "Desktop development with C++" and
 "WinUI application development", and in the second its optional C++ parts ("C++ WinUI app

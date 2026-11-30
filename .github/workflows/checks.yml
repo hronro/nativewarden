@@ -143,3 +143,15 @@ jobs:
         working-directory: windows
         shell: pwsh
         run: ./tests/Offline.ps1 -Platform x64
+      # The app as it was built, kept with the run: a folder that runs where it is put, with
+      # nothing to install. It is not signed, so Windows asks before it starts a copy that
+      # was downloaded. What only a developer wants of a build is left out.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: NativeWarden-windows-x64
+          path: |
+            windows/x64/Release/NativeWarden/
+            !windows/x64/Release/NativeWarden/**/*.pdb
+            !windows/x64/Release/NativeWarden/**/*.lib
+            !windows/x64/Release/NativeWarden/**/*.exp
+          if-no-files-found: error
