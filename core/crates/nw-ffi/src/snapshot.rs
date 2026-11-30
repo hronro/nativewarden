@@ -1185,6 +1185,32 @@ pub unsafe extern "C" fn nw_snapshot_offers(snapshot: *const NwSnapshot, command
     }
 }
 
+/// Where the field is that a command copies, among the selected item's fields: for
+/// `NW_COMMAND_COPY_USERNAME`, `NW_COMMAND_COPY_PASSWORD`, `NW_COMMAND_COPY_CODE` and
+/// `NW_COMMAND_COPY_SEND_LINK`. A shell that has such a command, in a menu or on a key, asks
+/// here which field it is about, says with `nw_app_ready_for` that the field is wanted
+/// copied, and copies it like any other. `SIZE_MAX` for any other command, and for an item
+/// without the field.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_command_field(
+    snapshot: *const NwSnapshot,
+    command: u32,
+) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, usize::MAX, |snapshot| {
+            command_of(command)
+                .zip(snapshot.view.detail.as_ref())
+                .and_then(|(command, detail)| detail.field_of(command))
+                .unwrap_or(usize::MAX)
+        })
+    }
+}
+
 fn providers(snapshot: &NwSnapshot) -> &[TwoFactorProvider] {
     match &snapshot.view.challenge {
         Some(Challenge::TwoFactor(providers)) => providers,

@@ -1032,7 +1032,14 @@ extension Snapshot {
                 needsPassword: nw_snapshot_detail_needs_password(raw),
                 pastPasswords: (0..<nw_snapshot_detail_past_password_count(raw)).map { index in
                     date(nw_snapshot_detail_past_password_date(raw, index))
-                })
+                },
+                copied: Dictionary(
+                    uniqueKeysWithValues: Command.allCases.compactMap { command in
+                        // No such field is a number past the last of them.
+                        let field = nw_snapshot_detail_command_field(raw, command.wireValue)
+                        let fields = 0..<nw_snapshot_detail_field_count(raw)
+                        return fields.contains(field) ? (command, field) : nil
+                    }))
         } else {
             detail = nil
         }

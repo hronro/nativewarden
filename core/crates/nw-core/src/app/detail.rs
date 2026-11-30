@@ -200,6 +200,25 @@ pub struct DetailField {
     pub matching: UriMatch,
 }
 
+impl Detail {
+    /// Where the field is that a command copies, among [`Detail::fields`]: the username,
+    /// the password, the code or the link of a Send, whichever the command is for, and the
+    /// first of them if there are several. `None` for a command that copies nothing, and
+    /// for an item without the field. A shell that has such a command, in a menu or on a
+    /// key, asks here which field it is about, and does not look for it by what it is.
+    pub fn field_of(&self, command: super::Command) -> Option<usize> {
+        use super::Command;
+        let role = match command {
+            Command::CopyUsername => FieldRole::Username,
+            Command::CopyPassword => FieldRole::Password,
+            Command::CopyCode => FieldRole::Totp,
+            Command::CopySendLink => FieldRole::SendLink,
+            _ => return None,
+        };
+        self.fields.iter().position(|field| field.role == role)
+    }
+}
+
 impl DetailField {
     /// Whether the value reads better with every character as wide as the next: one of a
     /// kind that is typed or compared character by character, and any that is concealed,
@@ -769,6 +788,13 @@ mod tests {
         for secret in ["hunter2", "GEZDGNBV", "1234"] {
             assert!(!everything.contains(secret), "the view leaks {secret}");
         }
+        // The commands that copy a field say which field they are about, by where it is.
+        use crate::app::Command;
+        assert_eq!(detail.field_of(Command::CopyUsername), Some(0));
+        assert_eq!(detail.field_of(Command::CopyPassword), Some(1));
+        assert_eq!(detail.field_of(Command::CopyCode), Some(2));
+        assert_eq!(detail.field_of(Command::CopySendLink), None);
+        assert_eq!(detail.field_of(Command::Sync), None);
         // What is typed or compared character by character is set with every character as
         // wide as the next, and so is whatever is concealed, the hidden field included.
         let fixed: Vec<bool> = detail.fields.iter().map(DetailField::fixed_width).collect();

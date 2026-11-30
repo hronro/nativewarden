@@ -3101,6 +3101,20 @@ bool nw_snapshot_can(const struct NwSnapshot *snapshot, uint32_t command);
 bool nw_snapshot_offers(const struct NwSnapshot *snapshot, uint32_t command);
 
 /**
+ * Where the field is that a command copies, among the selected item's fields: for
+ * `NW_COMMAND_COPY_USERNAME`, `NW_COMMAND_COPY_PASSWORD`, `NW_COMMAND_COPY_CODE` and
+ * `NW_COMMAND_COPY_SEND_LINK`. A shell that has such a command, in a menu or on a key, asks
+ * here which field it is about, says with `nw_app_ready_for` that the field is wanted
+ * copied, and copies it like any other. `SIZE_MAX` for any other command, and for an item
+ * without the field.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_detail_command_field(const struct NwSnapshot *snapshot, uint32_t command);
+
+/**
  * Whether the selected item asks for the master password before anything concealed in it
  * is shown, copied or edited, and has not been given it yet. Until it has,
  * `nw_app_reveal`, `nw_app_totp` and `nw_app_past_password` return null for it and

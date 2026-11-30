@@ -904,6 +904,17 @@ fn the_whole_first_slice_through_the_c_abi() {
         );
         assert!(nw_snapshot_detail_field_opens(snapshot, 99).is_null());
         assert!(!nw_snapshot_detail_field_copies(snapshot, 99));
+        // A command that copies a field says which field it is about.
+        let about = |command: NwCommand| nw_snapshot_detail_command_field(snapshot, command as u32);
+        assert_eq!(about(NwCommand::CopyUsername), 0);
+        assert_eq!(about(NwCommand::CopyPassword), 1);
+        assert_eq!(about(NwCommand::CopySendLink), usize::MAX);
+        assert_eq!(about(NwCommand::Sync), usize::MAX);
+        assert_eq!(nw_snapshot_detail_command_field(snapshot, 999), usize::MAX);
+        assert_eq!(
+            nw_snapshot_detail_command_field(ptr::null(), NwCommand::CopyUsername as u32),
+            usize::MAX
+        );
         assert_eq!(
             nw_snapshot_detail_field_role(snapshot, 4),
             NwFieldRole::Custom

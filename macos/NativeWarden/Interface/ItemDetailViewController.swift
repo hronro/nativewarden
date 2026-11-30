@@ -616,7 +616,7 @@ final class ItemDetailViewController: NSViewController {
 
     /// Copies the link of the Send on screen, which is what a Send is for.
     @objc func copyLink() {
-        copyField(withRole: .sendLink)
+        copyField(for: .copySendLink)
     }
 
     /// Deleting cannot be undone, so it is asked about first. An item is deleted from the
@@ -768,12 +768,13 @@ final class ItemDetailViewController: NSViewController {
         }
     }
 
-    /// Copies the first field with this role, as the menu commands do. Returns whether there
-    /// was one.
+    /// Copies the field a command is about, as the menu commands do. Which field that is,
+    /// the core says. Returns whether there was one.
     @discardableResult
-    func copyField(withRole role: FieldRole) -> Bool {
-        guard let row = fieldRows.first(where: { $0.field.role == role }) else { return false }
-        copyValue(of: row)
+    func copyField(for command: Command) -> Bool {
+        guard let index = core.snapshot.detail?.copied[command], fieldRows.indices.contains(index)
+        else { return false }
+        copyValue(of: fieldRows[index])
         return true
     }
 

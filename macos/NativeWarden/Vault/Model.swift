@@ -577,6 +577,9 @@ struct ItemDetail: Equatable, Sendable {
     /// When each of the passwords the item had before was replaced, newest first. A
     /// password's position here is what `Core.pastPassword` takes.
     let pastPasswords: [Date?]
+    /// For each command that copies one of the item's fields, where that field is among
+    /// them: which field a command is about is the core's to say.
+    let copied: [Command: Int]
 }
 
 /// One field of an item that is being edited.

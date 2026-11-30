@@ -473,15 +473,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     }
 
     @objc func copyUsername(_ sender: Any?) {
-        mainWindow?.root.vault?.detail.copyField(withRole: .username)
+        mainWindow?.root.vault?.detail.copyField(for: .copyUsername)
     }
 
     @objc func copyPassword(_ sender: Any?) {
-        mainWindow?.root.vault?.detail.copyField(withRole: .password)
+        mainWindow?.root.vault?.detail.copyField(for: .copyPassword)
     }
 
     @objc func copyVerificationCode(_ sender: Any?) {
-        mainWindow?.root.vault?.detail.copyField(withRole: .totp)
+        mainWindow?.root.vault?.detail.copyField(for: .copyCode)
     }
 
     /// The core's name for each command of this delegate that it has a say about. Whether

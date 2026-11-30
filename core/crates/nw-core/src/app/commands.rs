@@ -101,6 +101,8 @@ pub(super) fn commands_of(view: &View) -> (Commands, Commands) {
     let trashed = detail.is_some_and(|detail| detail.trashed);
     // An item of the vault that is not in the trash: what most can be done with.
     let kept = detail.is_some() && !is_send && !trashed;
+    // What copies one of an item's fields is offered where the item has the field.
+    let copies = |command: Command| detail.is_some_and(|detail| detail.field_of(command).is_some());
     let has = |role: FieldRole| {
         detail.is_some_and(|detail| detail.fields.iter().any(|field| field.role == role))
     };
@@ -114,11 +116,11 @@ pub(super) fn commands_of(view: &View) -> (Commands, Commands) {
         // deleted where it is.
         .with(Restore, trashed)
         .with(Delete, trashed || is_send)
-        .with(CopySendLink, has(FieldRole::SendLink))
+        .with(CopySendLink, copies(CopySendLink))
         .with(RemoveSendPassword, has(FieldRole::SendPassword))
-        .with(CopyUsername, has(FieldRole::Username))
-        .with(CopyPassword, has(FieldRole::Password))
-        .with(CopyCode, has(FieldRole::Totp))
+        .with(CopyUsername, copies(CopyUsername))
+        .with(CopyPassword, copies(CopyPassword))
+        .with(CopyCode, copies(CopyCode))
         .with(
             SaveAttachment,
             detail.is_some_and(|detail| !detail.attachments.is_empty()),
