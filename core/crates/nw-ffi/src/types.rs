@@ -334,6 +334,19 @@ pub enum NwWanted {
     Delete = 8,
 }
 
+/// What the core can make in place of the value of a field that is being edited: see
+/// `nw_draft_field_makes`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwMakes {
+    /// Nothing.
+    Nothing = 0,
+    /// A password, as the settings say one is made: `nw_app_draft_generate_password`.
+    Password = 1,
+    /// An SSH key, with what follows from it: `nw_app_draft_generate_ssh_key`.
+    SshKey = 2,
+}
+
 /// What the core is asking the user about before it does it, because it cannot be taken
 /// back: see `nw_snapshot_confirm`.
 #[repr(C)]

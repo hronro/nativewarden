@@ -611,6 +611,19 @@ struct DraftField: Equatable {
     let conceals: Bool
     /// Whether values like this one read better with every character as wide as the next.
     let isFixedWidth: Bool
+    /// What the core can make in place of the value, if anything. The editor offers that
+    /// beside the field, and goes by this and not by what the field is.
+    let makes: Makes?
+    /// Whether how the value is matched is chosen along with it, as for an address.
+    let choosesMatching: Bool
+
+    /// Something the core can make in place of a field's value.
+    enum Makes: Equatable, Sendable {
+        /// A password, as the settings say one is made.
+        case password
+        /// An SSH key, with what follows from it.
+        case sshKey
+    }
 }
 
 /// Fields of an item being edited that go together under one heading. Which they are, and
@@ -620,8 +633,10 @@ struct DraftGroup: Equatable {
     /// Where its fields are among the draft's. None, for a group that is there for its
     /// first field to be added to.
     let fields: [Int]
-    /// Whether another field can be added to it, and its fields taken away again.
-    let adds: Bool
+    /// The kinds of field that can be added to it, in the order to offer them. Empty for a
+    /// group that nothing is added to. Fields of a group that can be added to can be taken
+    /// away again.
+    let adds: [FieldRole]
 }
 
 /// An item as it is being edited, copied out of the core.
@@ -641,9 +656,6 @@ struct Draft: Equatable {
     let groups: [DraftGroup]
     /// The folders there are to choose from.
     let folders: [String]
-    /// Whether a custom field can be added that stands for one of the item's own, which
-    /// takes an item that has fields to stand for.
-    let canAddLinkedField: Bool
     /// Whether the item asks for the master password again before its secrets are shown.
     let asksForPassword: Bool
     /// Whether what is being edited is filed in a folder, can be a favourite, and can ask

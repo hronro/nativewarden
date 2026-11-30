@@ -2,13 +2,13 @@
 
 use std::{ffi::c_char, ptr};
 
-use nw_core::{Control, DraftField, DraftPart};
+use nw_core::{Control, DraftField, DraftPart, Makes};
 use zeroize::Zeroize;
 
 use super::{
-    NwApp, NwControl, NwDraft, NwDraftPart, NwFieldGroup, NwFieldRole, NwItemKind, NwUriMatch,
-    SecretText, addable_role, app_of, field_group, field_role, guard, kind_number, matching_number,
-    optional, read_draft, text,
+    NwApp, NwControl, NwDraft, NwDraftPart, NwFieldGroup, NwFieldRole, NwItemKind, NwMakes,
+    NwUriMatch, SecretText, addable_role, app_of, field_group, field_role, guard, kind_number,
+    matching_number, optional, read_draft, text,
 };
 
 /// Returns a copy of the item being edited, as it stands, or null if the editor is not open.
@@ -447,7 +447,97 @@ pub unsafe extern "C" fn nw_draft_group_adds(draft: *const NwDraft, group: usize
     // SAFETY: the caller promises `draft` is null or valid.
     unsafe {
         read_draft(draft, false, |draft| {
-            draft.groups.get(group).is_some_and(|found| found.adds)
+            draft
+                .groups
+                .get(group)
+                .is_some_and(|found| !found.adds.is_empty())
+        })
+    }
+}
+
+/// How many kinds of field can be added to one of those groups.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_group_add_count(draft: *const NwDraft, group: usize) -> usize {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, 0, |draft| {
+            draft.groups.get(group).map_or(0, |found| found.adds.len())
+        })
+    }
+}
+
+/// One of the kinds of field that can be added to one of those groups, in the order to
+/// offer them: what `nw_app_draft_add_field` takes. An address for the websites; for the
+/// custom fields one of text, one that is a checkbox, and one that stands for another where
+/// the item has fields to stand for. A shell offers each of these and nothing else, and
+/// does not work out for itself what goes into which group. `NW_FIELD_ROLE_CUSTOM` if out
+/// of range.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_group_add(
+    draft: *const NwDraft,
+    group: usize,
+    index: usize,
+) -> NwFieldRole {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, NwFieldRole::Custom, |draft| {
+            draft
+                .groups
+                .get(group)
+                .and_then(|found| found.adds.get(index))
+                .map_or(NwFieldRole::Custom, |role| field_role(*role))
+        })
+    }
+}
+
+/// What the core can make in place of the value of a field of the item being edited, if
+/// anything: a login's password, the key of an SSH key item. A shell offers that beside
+/// the field, and goes by this and not by what the field is.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_makes(draft: *const NwDraft, index: usize) -> NwMakes {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, NwMakes::Nothing, |draft| {
+            match draft.draft.fields.get(index).and_then(DraftField::makes) {
+                Some(Makes::Password) => NwMakes::Password,
+                Some(Makes::SshKey) => NwMakes::SshKey,
+                None => NwMakes::Nothing,
+            }
+        })
+    }
+}
+
+/// Whether how a field of the item being edited is matched is chosen along with its value,
+/// with `nw_app_draft_set_matching`: an address of a login.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_chooses_matching(
+    draft: *const NwDraft,
+    index: usize,
+) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, false, |draft| {
+            draft
+                .draft
+                .fields
+                .get(index)
+                .is_some_and(DraftField::chooses_matching)
         })
     }
 }

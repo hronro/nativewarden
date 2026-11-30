@@ -1063,7 +1063,15 @@ extension Draft {
                 isRequired: nw_draft_field_required(raw, index),
                 isNamed: nw_draft_field_named(raw, index),
                 conceals: nw_draft_field_conceals(raw, index),
-                isFixedWidth: nw_draft_field_fixed_width(raw, index))
+                isFixedWidth: nw_draft_field_fixed_width(raw, index),
+                makes: {
+                    switch nw_draft_field_makes(raw, index) {
+                    case NW_MAKES_PASSWORD: .password
+                    case NW_MAKES_SSH_KEY: .sshKey
+                    default: nil
+                    }
+                }(),
+                choosesMatching: nw_draft_field_chooses_matching(raw, index))
         }
         folders = (0..<nw_draft_folder_count(raw)).compactMap { index in
             string(nw_draft_folder_name(raw, index))
@@ -1074,9 +1082,10 @@ extension Draft {
                 fields: (0..<nw_draft_group_field_count(raw, group)).map {
                     nw_draft_group_field(raw, group, $0)
                 },
-                adds: nw_draft_group_adds(raw, group))
+                adds: (0..<nw_draft_group_add_count(raw, group)).map {
+                    FieldRole(nw_draft_group_add(raw, group, $0))
+                })
         }
-        canAddLinkedField = nw_draft_can_add(raw, NW_FIELD_ROLE_CUSTOM_LINKED.rawValue)
         asksForPassword = nw_draft_reprompt(raw)
         isFiled = nw_draft_has(raw, NW_DRAFT_PART_FOLDER.rawValue)
         canBeFavorite = nw_draft_has(raw, NW_DRAFT_PART_FAVORITE.rawValue)

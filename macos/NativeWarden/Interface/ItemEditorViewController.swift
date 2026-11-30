@@ -261,19 +261,14 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             // for the button that does it.
             let card = CardView()
             for index in group.fields where draft.fields.indices.contains(index) {
-                card.add(fieldRow(for: draft.fields[index], at: index, removable: group.adds))
+                card.add(
+                    fieldRow(for: draft.fields[index], at: index, removable: !group.adds.isEmpty))
             }
-            // What is added to a group that can be added to: an address to the websites,
-            // and to the custom fields one of the kinds there are.
-            if group.adds {
-                if group.group == .websites {
-                    card.add(
-                        addRow(
-                            String(localized: "Add Website"), named: "editor.addWebsite",
-                            #selector(addWebsite)))
-                } else {
-                    card.add(addFieldRow(for: draft))
-                }
+            // What can be added to a group, the core says, and in what order to offer it:
+            // an address to the websites, and to the custom fields each of the kinds
+            // there are for this item.
+            if !group.adds.isEmpty {
+                card.add(addRow(group.adds.compactMap(addButton(forFieldOfKind:))))
             }
             add(card)
             form.setCustomSpacing(18, after: card)
@@ -438,32 +433,31 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         return button
     }
 
-    private func addRow(_ title: String, named name: String, _ action: Selector) -> NSView {
-        addRow([addButton(title, named: name, action)])
-    }
-
     private func addRow(_ buttons: [NSButton]) -> NSView {
         let line = row(buttons + [spacer()], spacing: 16)
         let holder = NSView.rowHolding(line, top: 8)
         return holder
     }
 
-    /// The ways to add a field of the user's own: one for text, one that is a checkbox,
-    /// and, where the item has fields of its own to stand for, one that stands for one.
-    private func addFieldRow(for draft: Draft) -> NSView {
-        var buttons = [
-            addButton(String(localized: "Add Field"), named: "editor.addField", #selector(addField)),
+    /// The button that adds a field of one of the kinds the core says can be added: what
+    /// this app calls adding one.
+    private func addButton(forFieldOfKind role: FieldRole) -> NSButton? {
+        switch role {
+        case .uri:
+            addButton(
+                String(localized: "Add Website"), named: "editor.addWebsite", #selector(addWebsite))
+        case .custom:
+            addButton(String(localized: "Add Field"), named: "editor.addField", #selector(addField))
+        case .customBoolean:
             addButton(
                 String(localized: "Add Checkbox"), named: "editor.addCheckbox",
-                #selector(addCheckbox)),
-        ]
-        if draft.canAddLinkedField {
-            buttons.append(
-                addButton(
-                    String(localized: "Add Linked Field"), named: "editor.addLinkedField",
-                    #selector(addLinkedField)))
+                #selector(addCheckbox))
+        case .customLinked:
+            addButton(
+                String(localized: "Add Linked Field"), named: "editor.addLinkedField",
+                #selector(addLinkedField))
+        default: nil
         }
-        return addRow(buttons)
     }
 
     /// Whether the item is to ask for the master password again before its secrets are
@@ -574,7 +568,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             control = value
         }
 
-        if field.role == .password {
+        if field.makes == .password {
             let generate = NSButton.symbol(
                 .generate, described: String(localized: "Generate Password"), target: self,
                 action: #selector(generatePassword))
@@ -590,7 +584,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             inputs.append(options)
             trailing.append(options)
         }
-        if field.role == .uri {
+        if field.choosesMatching {
             trailing.append(matchingControl(for: field, at: index, named: name + ".matching"))
         }
         if field.conceals {
@@ -819,12 +813,14 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             action: #selector(pasteKey(_:)))
         paste.tag = index
         paste.named("editor.pasteKey")
-        for button in [generate, paste] {
+        // A key is made here where the core says it can make one.
+        let buttons = field.makes == .sshKey ? [generate, paste] : [paste]
+        for button in buttons {
             button.bezelStyle = .rounded
             button.controlSize = .small
             inputs.append(button)
         }
-        let control = column([area, row([generate, paste, spacer()], spacing: 6)], spacing: 8)
+        let control = column([area, row(buttons + [spacer()], spacing: 6)], spacing: 8)
         return formRow(
             removeButton: nil, reservesRemoveSlot: false, label: caption(described),
             control: control, trailing: [reveal], alignment: .top)

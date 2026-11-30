@@ -40,9 +40,21 @@ pub struct DraftGroup {
     /// Where its fields are in [`Draft::fields`], in order. None for a group that is there
     /// for its first field to be added to.
     pub fields: Vec<usize>,
-    /// Whether another field can be added to it: an address to the websites, a field of
-    /// the user's own to the custom fields. Fields of such a group can be taken away too.
-    pub adds: bool,
+    /// The kinds of field that can be added to it, in the order to offer them: an address
+    /// to the websites, and to the custom fields one of text, one that is a checkbox, and
+    /// one that stands for another where the item has fields to stand for. Empty for a
+    /// group that nothing is added to. Fields of a group that can be added to can be taken
+    /// away too.
+    pub adds: Vec<FieldRole>,
+}
+
+/// Something the core can make in place of a field's value: see [`DraftField::makes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Makes {
+    /// A password, as the settings say one is made: [`App::generate_draft_password`].
+    Password,
+    /// An SSH key, with what follows from it: [`App::generate_draft_ssh_key`].
+    SshKey,
 }
 
 /// Something an item has besides its fields, which not everything that is edited has.
@@ -110,6 +122,23 @@ impl DraftField {
             _ if self.concealed => Control::Secret,
             _ => Control::Text,
         }
+    }
+
+    /// What the core can make in place of the value, if anything: a login's password, and
+    /// the key of an SSH key item. A shell offers that beside the field, and goes by this
+    /// and not by what the field is.
+    pub fn makes(&self) -> Option<Makes> {
+        match self.role {
+            FieldRole::Password => Some(Makes::Password),
+            FieldRole::SshPrivateKey => Some(Makes::SshKey),
+            _ => None,
+        }
+    }
+
+    /// Whether how the value is matched is chosen along with it: for an address of a
+    /// login, with [`App::set_draft_matching`].
+    pub fn chooses_matching(&self) -> bool {
+        self.role == FieldRole::Uri
     }
 
     /// Whether the field has a name of its own, which is edited along with its value: the
@@ -282,7 +311,7 @@ impl Draft {
                 _ => groups.push(DraftGroup {
                     group,
                     fields: vec![index],
-                    adds: false,
+                    adds: Vec::new(),
                 }),
             }
         }
@@ -292,7 +321,7 @@ impl Draft {
                     return;
                 }
                 match groups.iter_mut().find(|found| found.group == group) {
-                    Some(found) => found.adds = true,
+                    Some(found) => found.adds.push(role),
                     None => {
                         let position = place(&groups).min(groups.len());
                         groups.insert(
@@ -300,7 +329,7 @@ impl Draft {
                             DraftGroup {
                                 group,
                                 fields: Vec::new(),
-                                adds: true,
+                                adds: vec![role],
                             },
                         );
                     }
@@ -315,12 +344,18 @@ impl Draft {
             )
         });
         // The custom fields go where the first of them would: before the notes.
-        addable(FieldGroup::Custom, FieldRole::Custom, |groups| {
-            groups
-                .iter()
-                .position(|found| found.group == FieldGroup::Notes)
-                .unwrap_or(groups.len())
-        });
+        for role in [
+            FieldRole::Custom,
+            FieldRole::CustomBoolean,
+            FieldRole::CustomLinked,
+        ] {
+            addable(FieldGroup::Custom, role, |groups| {
+                groups
+                    .iter()
+                    .position(|found| found.group == FieldGroup::Notes)
+                    .unwrap_or(groups.len())
+            });
+        }
         groups
     }
 
@@ -688,7 +723,7 @@ mod tests {
             draft
                 .groups()
                 .into_iter()
-                .map(|group| (group.group, group.fields.len(), group.adds))
+                .map(|group| (group.group, group.fields.len(), !group.adds.is_empty()))
                 .collect()
         };
         use FieldGroup::{Custom, Main, Notes, Websites};
@@ -696,6 +731,48 @@ mod tests {
         // A new login: what it is, a first address to fill in, a place for custom fields
         // though there are none, and the notes.
         let login = Draft::new(ItemKind::Login, Vec::new(), None);
+        // What can be added to each group, in the order to offer it: an address to the
+        // websites, and to the custom fields each of the kinds there are, the one that
+        // stands for another among them because a login has fields to stand for.
+        let adds: Vec<Vec<FieldRole>> =
+            login.groups().into_iter().map(|group| group.adds).collect();
+        assert_eq!(
+            adds,
+            [
+                vec![],
+                vec![FieldRole::Uri],
+                vec![
+                    FieldRole::Custom,
+                    FieldRole::CustomBoolean,
+                    FieldRole::CustomLinked
+                ],
+                vec![],
+            ]
+        );
+        // A note has nothing for a field to stand for.
+        let note = Draft::new(ItemKind::SecureNote, Vec::new(), None);
+        assert!(
+            note.groups()
+                .iter()
+                .any(|group| group.adds == [FieldRole::Custom, FieldRole::CustomBoolean])
+        );
+        // What the core can make for a field, and whose matching is chosen with it.
+        let made: Vec<Option<Makes>> = login.fields.iter().map(DraftField::makes).collect();
+        assert_eq!(made[..3], [None, Some(Makes::Password), None]);
+        let matched: Vec<bool> = login
+            .fields
+            .iter()
+            .map(DraftField::chooses_matching)
+            .collect();
+        assert_eq!(matched, [false, false, false, true, false]);
+        let key = Draft::new(ItemKind::SshKey, Vec::new(), None);
+        assert_eq!(
+            key.fields
+                .iter()
+                .filter_map(DraftField::makes)
+                .collect::<Vec<_>>(),
+            [Makes::SshKey]
+        );
         assert_eq!(
             shape(&login),
             [

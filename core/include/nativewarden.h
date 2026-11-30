@@ -275,6 +275,25 @@ typedef enum NwFieldGroup {
 } NwFieldGroup;
 
 /**
+ * What the core can make in place of the value of a field that is being edited: see
+ * `nw_draft_field_makes`.
+ */
+typedef enum NwMakes {
+  /**
+   * Nothing.
+   */
+  NW_MAKES_NOTHING = 0,
+  /**
+   * A password, as the settings say one is made: `nw_app_draft_generate_password`.
+   */
+  NW_MAKES_PASSWORD = 1,
+  /**
+   * An SSH key, with what follows from it: `nw_app_draft_generate_ssh_key`.
+   */
+  NW_MAKES_SSH_KEY = 2,
+} NwMakes;
+
+/**
  * What a field of the item being edited is edited with: see `nw_draft_field_control`.
  */
 typedef enum NwControl {
@@ -2287,6 +2306,50 @@ size_t nw_draft_group_field(const struct NwDraft *draft, size_t group, size_t in
  * `draft` must be null or a draft that has not been freed.
  */
 bool nw_draft_group_adds(const struct NwDraft *draft, size_t group);
+
+/**
+ * How many kinds of field can be added to one of those groups.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+size_t nw_draft_group_add_count(const struct NwDraft *draft, size_t group);
+
+/**
+ * One of the kinds of field that can be added to one of those groups, in the order to
+ * offer them: what `nw_app_draft_add_field` takes. An address for the websites; for the
+ * custom fields one of text, one that is a checkbox, and one that stands for another where
+ * the item has fields to stand for. A shell offers each of these and nothing else, and
+ * does not work out for itself what goes into which group. `NW_FIELD_ROLE_CUSTOM` if out
+ * of range.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+enum NwFieldRole nw_draft_group_add(const struct NwDraft *draft, size_t group, size_t index);
+
+/**
+ * What the core can make in place of the value of a field of the item being edited, if
+ * anything: a login's password, the key of an SSH key item. A shell offers that beside
+ * the field, and goes by this and not by what the field is.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+enum NwMakes nw_draft_field_makes(const struct NwDraft *draft, size_t index);
+
+/**
+ * Whether how a field of the item being edited is matched is chosen along with its value,
+ * with `nw_app_draft_set_matching`: an address of a login.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_field_chooses_matching(const struct NwDraft *draft, size_t index);
 
 /**
  * What a field of the item being edited is edited with. A shell makes the control this

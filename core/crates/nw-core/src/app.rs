@@ -56,7 +56,7 @@ pub use detail::{
     Detail, DetailField, FieldGroup, FieldRole, PasswordAsk, TotpCode, ValueKind, Wanted,
     linked_role,
 };
-pub use draft::{Control, Draft, DraftField, DraftGroup, DraftPart};
+pub use draft::{Control, Draft, DraftField, DraftGroup, DraftPart, Makes};
 pub use editor::Editing;
 pub use settings::{Setting, SettingKind};
 pub use ssh::{DeviceAnswer, SshHostSetup, SshQuestion, SshSetup};

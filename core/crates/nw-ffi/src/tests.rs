@@ -1778,6 +1778,37 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
         assert_eq!(nw_draft_group_field(draft, 99, 0), usize::MAX);
         assert_eq!(nw_draft_group(draft, 99), NwFieldGroup::Main);
         assert!(!nw_draft_group_adds(draft, 99));
+        // What can be added to each group, which a shell offers and does not work out, and
+        // what the core can make for a field.
+        let adds: Vec<Vec<NwFieldRole>> = (0..nw_draft_group_count(draft))
+            .map(|group| {
+                (0..nw_draft_group_add_count(draft, group))
+                    .map(|index| nw_draft_group_add(draft, group, index))
+                    .collect()
+            })
+            .collect();
+        assert!(adds.contains(&vec![NwFieldRole::Uri]));
+        assert!(adds.contains(&vec![
+            NwFieldRole::Custom,
+            NwFieldRole::CustomBoolean,
+            NwFieldRole::CustomLinked
+        ]));
+        assert_eq!(nw_draft_group_add_count(draft, 99), 0);
+        assert_eq!(nw_draft_group_add(draft, 0, 99), NwFieldRole::Custom);
+        let fields = nw_draft_field_count(draft);
+        let made: Vec<NwMakes> = (0..fields)
+            .map(|index| nw_draft_field_makes(draft, index))
+            .filter(|made| *made != NwMakes::Nothing)
+            .collect();
+        assert_eq!(made, [NwMakes::Password]);
+        for index in 0..fields {
+            assert_eq!(
+                nw_draft_field_chooses_matching(draft, index),
+                nw_draft_field_role(draft, index) == NwFieldRole::Uri
+            );
+        }
+        assert_eq!(nw_draft_field_makes(draft, 99), NwMakes::Nothing);
+        assert!(!nw_draft_field_chooses_matching(draft, 99));
     });
     shell.read(|snapshot| unsafe { assert!(nw_snapshot_draft_can_save(snapshot)) });
     unsafe { nw_app_save(app) };
