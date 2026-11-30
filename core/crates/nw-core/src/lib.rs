@@ -44,7 +44,7 @@ pub use app::{
     AccountView, Activity, App, Challenge, Command, Commands, Control, Detail, DetailField,
     DeviceAnswer, Draft, DraftField, DraftGroup, DraftPart, Editing, FieldGroup, FieldRole,
     PasswordAsk, Place, Problem, Row, Scope, Screen, Setting, SettingKind, SshHostSetup,
-    SshQuestion, SshSetup, TotpCode, ValueKind, View, Wanted, item_kinds, linked_role,
+    SshQuestion, SshSetup, StatusLine, TotpCode, ValueKind, View, Wanted, item_kinds, linked_role,
 };
 pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget};
 pub use crypto::{generate_ssh_key, read_ssh_key};

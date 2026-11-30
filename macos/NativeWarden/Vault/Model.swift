@@ -249,8 +249,22 @@ struct Problem: Equatable, Sendable {
     }
 
     let kind: Kind
-    /// A sentence for the user, written by the core.
-    let message: String
+    /// What the core has to add to the kind of problem, where it says more than the kind
+    /// does: what the server answered, which address made no sense. Whether it does is the
+    /// core's to say.
+    let detail: String?
+}
+
+/// What the one line is for that says how things stand with the vault. There is room for
+/// one thing, and the core says which.
+enum StatusLine: Equatable, Sendable {
+    case nothing
+    /// What the app is busy with.
+    case busy
+    /// Why the last command failed.
+    case problem
+    /// When the vault was last fetched.
+    case synced
 }
 
 /// A way of proving a second factor when logging in.
@@ -595,6 +609,8 @@ struct Snapshot: Equatable, Sendable {
     var activity: Activity
     /// Why the last command failed, until the next one.
     var problem: Problem?
+    /// Which of those goes in the one line there is for how the vault stands.
+    var status: StatusLine
     var challenge: Challenge?
     var account: Account?
     var lastSync: Date?

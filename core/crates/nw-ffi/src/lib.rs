@@ -46,7 +46,7 @@ use nw_agent::ServeError;
 use nw_core::{
     Activity, App, Challenge, CharacterKind, Command, Control, Core, DeviceAnswer, Draft,
     DraftField, DraftGroup, DraftPart, Editing, ErrorCode, FieldGroup, FieldRole, ItemKind, Paths,
-    Scope, Screen, SendKind, ServerUrls, Setting, SettingKind, SshQuestion, SshUse,
+    Scope, Screen, SendKind, ServerUrls, Setting, SettingKind, SshQuestion, SshUse, StatusLine,
     TwoFactorProvider, UriMatch, ValueKind, View, Wanted, keep_house, linked_role,
 };
 use zeroize::Zeroize;
@@ -263,6 +263,21 @@ pub enum NwDraftPart {
     Favorite = 1,
     /// Asking for the master password again.
     Reprompt = 2,
+}
+
+/// What the one line is for that says how things stand with the vault: see
+/// `nw_snapshot_status`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwStatusLine {
+    /// Nothing.
+    Nothing = 0,
+    /// What the app is busy with: `nw_snapshot_activity`.
+    Busy = 1,
+    /// Why the last command failed: `nw_snapshot_problem`.
+    Problem = 2,
+    /// When the vault was last fetched: `nw_snapshot_last_sync`.
+    Synced = 3,
 }
 
 /// What the number that a setting is stands for: see `nw_setting_kind`.
@@ -2890,6 +2905,54 @@ pub unsafe extern "C" fn nw_snapshot_problem_message(snapshot: *const NwSnapshot
     unsafe {
         read(snapshot, ptr::null(), |snapshot| {
             optional(&snapshot.problem)
+        })
+    }
+}
+
+/// What the core has to add to the kind of problem, where it says more than the kind does:
+/// what the server answered, which address made no sense. A shell has its own sentence for
+/// each kind and shows this under it. Null if there is no problem, or it is of a kind that
+/// is its own explanation.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_problem_detail(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            let says_more = snapshot
+                .view
+                .problem
+                .as_ref()
+                .is_some_and(|problem| problem.detail().is_some());
+            if says_more {
+                optional(&snapshot.problem)
+            } else {
+                ptr::null()
+            }
+        })
+    }
+}
+
+/// Which of the things there are to say about the vault as a whole goes in the one line a
+/// shell has for that. The shell has the words; which it is to say, it reads here.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_status(snapshot: *const NwSnapshot) -> NwStatusLine {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwStatusLine::Nothing, |snapshot| {
+            match snapshot.view.status {
+                StatusLine::Nothing => NwStatusLine::Nothing,
+                StatusLine::Busy => NwStatusLine::Busy,
+                StatusLine::Problem => NwStatusLine::Problem,
+                StatusLine::Synced => NwStatusLine::Synced,
+            }
         })
     }
 }

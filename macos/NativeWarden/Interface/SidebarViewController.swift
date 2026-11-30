@@ -183,17 +183,19 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
     private func updateStatus(for snapshot: Snapshot) {
         statusLabel.textColor = .tertiaryLabelColor
         statusLabel.toolTip = nil
-        if let busy = snapshot.activity.label {
-            statusLabel.stringValue = busy
-        } else if let problem = snapshot.problem, snapshot.editing == nil {
-            // A problem with what is being edited is the editor's to show.
-            statusLabel.stringValue = problem.summary
+        // There is one line, and which of the things there are to say goes in it is the
+        // core's to say.
+        switch snapshot.status {
+        case .busy:
+            statusLabel.stringValue = snapshot.activity.label ?? ""
+        case .problem:
+            statusLabel.stringValue = snapshot.problem?.summary ?? ""
             statusLabel.textColor = .systemRed
-            statusLabel.toolTip = problem.detail
-        } else if let lastSync = snapshot.lastSync {
-            let when = Self.syncTime.string(from: lastSync)
+            statusLabel.toolTip = snapshot.problem?.detail
+        case .synced:
+            let when = snapshot.lastSync.map(Self.syncTime.string(from:)) ?? ""
             statusLabel.stringValue = String(localized: "Synced \(when)")
-        } else {
+        case .nothing:
             statusLabel.stringValue = ""
         }
     }

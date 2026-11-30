@@ -451,6 +451,42 @@ impl From<&Error> for Problem {
     }
 }
 
+impl Problem {
+    /// The message, where it says more than the kind of failure does: what the server
+    /// answered, which address made no sense. A shell has its own sentence for each kind,
+    /// and shows this under it. For the kinds that are their own explanation there is
+    /// nothing to add: a wrong password is a wrong password.
+    pub fn detail(&self) -> Option<&str> {
+        match self.code {
+            // For a refused code, what the server said may explain it: some give their own
+            // time, which shows up a clock that is wrong.
+            ErrorCode::InvalidCode
+            | ErrorCode::Network
+            | ErrorCode::Server
+            | ErrorCode::Unsupported
+            | ErrorCode::InvalidInput
+            | ErrorCode::Internal => Some(&self.message),
+            _ => None,
+        }
+    }
+}
+
+/// What the one line is for that says how things stand with the vault: under a list of
+/// places, in a status bar. There is room for one thing, and which it is, is said here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StatusLine {
+    /// Nothing.
+    #[default]
+    Nothing,
+    /// What the app is busy with: [`View::activity`].
+    Busy,
+    /// Why the last command failed: [`View::problem`]. Not while an editor is open, where
+    /// a problem is about what is being edited and is the editor's to show.
+    Problem,
+    /// When the vault was last fetched: [`View::last_sync`].
+    Synced,
+}
+
 /// Something the server wants before it completes a login.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Challenge {
@@ -1428,6 +1464,9 @@ pub struct View {
     pub activity: Activity,
     /// Why the last command failed, until the next command.
     pub problem: Option<Problem>,
+    /// Which of the things there are to say about the vault as a whole is said in the one
+    /// line a shell has for that.
+    pub status: StatusLine,
     /// What the server wants before it completes the login under way.
     pub challenge: Option<Challenge>,
     /// The account that is logged in.
@@ -1788,6 +1827,7 @@ impl App {
                     screen: Screen::LoggedOut,
                     activity: Activity::Idle,
                     problem: None,
+                    status: StatusLine::Nothing,
                     challenge: None,
                     account: None,
                     last_sync: None,
@@ -3103,6 +3143,8 @@ impl App {
                 screen,
                 activity: ui.activity,
                 problem: ui.problem.clone(),
+                // Settled once the rest is: see `show_editor`.
+                status: StatusLine::Nothing,
                 challenge: ui.pending.as_ref().map(|pending| pending.challenge.clone()),
                 account: status
                     .email
@@ -3198,6 +3240,15 @@ fn show_editor(view: &mut View, ui: &Ui) {
     view.draft_can_save = editor.is_some_and(Editor::can_save);
     // What can be done follows from all of the above, and from the editor not least.
     (view.can, view.offers) = commands_of(view);
+    view.status = if view.activity != Activity::Idle {
+        StatusLine::Busy
+    } else if view.problem.is_some() && view.editing.is_none() {
+        StatusLine::Problem
+    } else if view.last_sync.is_some() {
+        StatusLine::Synced
+    } else {
+        StatusLine::Nothing
+    };
 }
 
 /// Whether an item is among what a scope shows.

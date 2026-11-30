@@ -253,7 +253,7 @@ final class KindsTests: XCTestCase {
         wait(for: core, toShow: "that there is no such file") { snapshot in
             snapshot.activity == .idle && snapshot.problem?.kind == .invalidInput
         }
-        XCTAssertTrue(core.snapshot.problem?.message.contains("there is no such file") ?? false)
+        XCTAssertTrue(core.snapshot.problem?.detail?.contains("there is no such file") ?? false)
         chosen = folder.appendingPathComponent("letter.txt")
         try Data("Dear reader,\n".utf8).write(to: try XCTUnwrap(chosen))
         stage.click("detail.attach")

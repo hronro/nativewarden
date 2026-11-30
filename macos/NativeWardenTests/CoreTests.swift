@@ -50,7 +50,10 @@ final class CoreTests: XCTestCase {
         }
         XCTAssertEqual(core.snapshot.screen, .loggedOut)
         XCTAssertGreaterThan(core.snapshot.revision, before)
-        XCTAssertFalse(core.snapshot.problem?.message.isEmpty ?? true)
+        // How it could not be reached says more than that it could not, which the core
+        // says, and with nothing else going on that is what the line for the vault shows.
+        XCTAssertFalse(core.snapshot.problem?.detail?.isEmpty ?? true)
+        XCTAssertEqual(core.snapshot.status, .problem)
     }
 
     func testWhatTheUserTypesInTheSearchFieldIsInTheSnapshotAtOnce() throws {

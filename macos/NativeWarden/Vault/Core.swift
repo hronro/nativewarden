@@ -742,8 +742,15 @@ extension Snapshot {
             default: .idle
             }
         problem = Problem.Kind(nw_snapshot_problem(raw)).map { kind in
-            Problem(kind: kind, message: string(nw_snapshot_problem_message(raw)) ?? "")
+            Problem(kind: kind, detail: string(nw_snapshot_problem_detail(raw)))
         }
+        status =
+            switch nw_snapshot_status(raw) {
+            case NW_STATUS_LINE_BUSY: .busy
+            case NW_STATUS_LINE_PROBLEM: .problem
+            case NW_STATUS_LINE_SYNCED: .synced
+            default: .nothing
+            }
         challenge =
             switch nw_snapshot_challenge(raw) {
             case NW_CHALLENGE_TWO_FACTOR:

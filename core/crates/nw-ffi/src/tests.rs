@@ -225,6 +225,8 @@ fn a_new_app_is_logged_out_and_its_snapshot_can_be_read_in_full() {
         assert_eq!(nw_snapshot_activity(snapshot), NwActivity::Idle);
         assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
         assert!(nw_snapshot_problem_message(snapshot).is_null());
+        assert!(nw_snapshot_problem_detail(snapshot).is_null());
+        assert_eq!(nw_snapshot_status(snapshot), NwStatusLine::Nothing);
         assert_eq!(nw_snapshot_challenge(snapshot), NwChallenge::None);
         assert_eq!(nw_snapshot_two_factor_count(snapshot), 0);
         assert!(nw_snapshot_email(snapshot).is_null());
@@ -439,6 +441,13 @@ fn a_command_returns_at_once_and_its_failure_arrives_as_an_announced_change() {
         assert!(nw_snapshot_revision(snapshot) > before);
         let message = string(nw_snapshot_problem_message(snapshot)).unwrap();
         assert!(message.contains("could not reach the server"), "{message}");
+        // Which server, and how it failed, says more than that it could not be reached.
+        assert_eq!(
+            string(nw_snapshot_problem_detail(snapshot)).as_deref(),
+            Some(message.as_str())
+        );
+        // With nothing under way, the problem is what the one line for the vault says.
+        assert_eq!(nw_snapshot_status(snapshot), NwStatusLine::Problem);
     });
     // The changes came through the shell's dispatcher, not straight from a core thread.
     assert!(shell.context.dispatched.load(Ordering::SeqCst) > 0);
@@ -758,6 +767,7 @@ fn the_whole_first_slice_through_the_c_abi() {
             Some(account.email.as_str())
         );
         assert!(nw_snapshot_last_sync(snapshot) > 0);
+        assert_eq!(nw_snapshot_status(snapshot), NwStatusLine::Synced);
         assert_eq!(nw_snapshot_item_count(snapshot), 2);
         assert_eq!(
             string(nw_snapshot_item_name(snapshot, 0)).as_deref(),
@@ -877,6 +887,11 @@ fn the_whole_first_slice_through_the_c_abi() {
     unsafe { nw_app_unlock(shell.app, wrong.as_ptr()) };
     shell.until("the wrong-password problem", |snapshot| unsafe {
         nw_snapshot_problem(snapshot) == NwProblem::WrongPassword
+    });
+    // A wrong password is its own explanation: there is a message, and nothing to add.
+    shell.read(|snapshot| unsafe {
+        assert!(!nw_snapshot_problem_message(snapshot).is_null());
+        assert!(nw_snapshot_problem_detail(snapshot).is_null());
     });
     unsafe { nw_app_unlock(shell.app, password.as_ptr()) };
     shell.until("the unlocked vault again", |snapshot| unsafe {
@@ -1787,6 +1802,9 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
         assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
         let why = string(nw_snapshot_problem_message(snapshot)).unwrap();
         assert!(why.contains("not a private key"), "{why}");
+        // A problem with what is being edited is the editor's to show, and the line for
+        // the vault goes on saying what it said.
+        assert_eq!(nw_snapshot_status(snapshot), NwStatusLine::Synced);
     });
     unsafe {
         nw_app_draft_set_value(app, 0, pasted.as_ptr());

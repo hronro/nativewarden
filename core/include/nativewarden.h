@@ -399,6 +399,29 @@ typedef enum NwProblem {
 } NwProblem;
 
 /**
+ * What the one line is for that says how things stand with the vault: see
+ * `nw_snapshot_status`.
+ */
+typedef enum NwStatusLine {
+  /**
+   * Nothing.
+   */
+  NW_STATUS_LINE_NOTHING = 0,
+  /**
+   * What the app is busy with: `nw_snapshot_activity`.
+   */
+  NW_STATUS_LINE_BUSY = 1,
+  /**
+   * Why the last command failed: `nw_snapshot_problem`.
+   */
+  NW_STATUS_LINE_PROBLEM = 2,
+  /**
+   * When the vault was last fetched: `nw_snapshot_last_sync`.
+   */
+  NW_STATUS_LINE_SYNCED = 3,
+} NwStatusLine;
+
+/**
  * What the server wants before it completes a login.
  */
 typedef enum NwChallenge {
@@ -2253,6 +2276,28 @@ enum NwProblem nw_snapshot_problem(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 const char *nw_snapshot_problem_message(const struct NwSnapshot *snapshot);
+
+/**
+ * What the core has to add to the kind of problem, where it says more than the kind does:
+ * what the server answered, which address made no sense. A shell has its own sentence for
+ * each kind and shows this under it. Null if there is no problem, or it is of a kind that
+ * is its own explanation.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_problem_detail(const struct NwSnapshot *snapshot);
+
+/**
+ * Which of the things there are to say about the vault as a whole goes in the one line a
+ * shell has for that. The shell has the words; which it is to say, it reads here.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwStatusLine nw_snapshot_status(const struct NwSnapshot *snapshot);
 
 /**
  * What the server wants before it completes the login under way.

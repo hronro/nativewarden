@@ -50,8 +50,8 @@ final class ScreenTests: XCTestCase {
         }
         XCTAssertEqual(stage.core.snapshot.problem?.kind, .invalidInput)
         XCTAssertTrue(
-            stage.core.snapshot.problem?.message.contains("plain HTTP") == true,
-            stage.core.snapshot.problem?.message ?? "")
+            stage.core.snapshot.problem?.detail?.contains("plain HTTP") == true,
+            stage.core.snapshot.problem?.detail ?? "")
         XCTAssertEqual(stage.core.snapshot.screen, .loggedOut)
 
         // The same address over TLS is fine, and so is plain HTTP to this Mac: no warning,
@@ -99,7 +99,7 @@ final class ScreenTests: XCTestCase {
         }
         XCTAssertEqual(stage.core.snapshot.problem?.kind, .invalidInput)
         XCTAssertEqual(stage.text("login.problem"), "Something that was entered is not right.")
-        XCTAssertEqual(stage.text("login.problemDetail"), stage.core.snapshot.problem?.message)
+        XCTAssertEqual(stage.text("login.problemDetail"), stage.core.snapshot.problem?.detail)
         stage.render(as: "login-empty")
     }
 

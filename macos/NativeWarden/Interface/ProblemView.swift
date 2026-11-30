@@ -25,17 +25,6 @@ extension Problem {
         case .internal: String(localized: "Something went wrong in NativeWarden.")
         }
     }
-
-    /// The core's own account of the problem, for the kinds where it says more than the
-    /// summary does: what the server answered, which address made no sense.
-    var detail: String? {
-        switch kind {
-        // For a refused code, what the server said may explain it: some give their own time,
-        // which shows up a clock that is wrong.
-        case .invalidCode, .network, .server, .unsupported, .invalidInput, .internal: message
-        default: nil
-        }
-    }
 }
 
 /// Shows why the last command failed: a sentence, and the particulars in smaller type.
