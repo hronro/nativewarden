@@ -372,24 +372,49 @@ final class Core {
 
     // MARK: Asking for the master password again
 
-    /// Says that something of the selected item is wanted, and returns whether it can be had
-    /// now. This is asked before anything of an item is shown, copied or opened, whatever
-    /// it is, and before the item is thrown away: which of those an item keeps for after
-    /// the master password is the core's to say. Where the answer is no, the core asks for the password, which the snapshot shows
-    /// as `passwordAsk`.
+    /// Says that something is wanted of the selected item, and returns whether it can be had
+    /// now. This is said before anything of an item is shown, copied or saved, whatever it
+    /// is, and before the item is edited or thrown away: which of those an item keeps for
+    /// after the master password is the core's to say. Where the answer is no, the core
+    /// asks for the password, which the snapshot shows as `passwordAsk`, and remembers what
+    /// was wanted: `takeGranted()` hands it back once the password has been given.
     func isReady(for wanted: Wanted) -> Bool {
-        let (kind, field): (NwWanted, Int) =
+        let (kind, index): (NwWanted, Int) =
             switch wanted {
-            case .field(let index): (NW_WANTED_FIELD, index)
-            case .pastPassword: (NW_WANTED_PAST_PASSWORD, 0)
-            case .attachment: (NW_WANTED_ATTACHMENT, 0)
+            case .showField(let index): (NW_WANTED_SHOW_FIELD, index)
+            case .copyField(let index): (NW_WANTED_COPY_FIELD, index)
+            case .showPastPassword(let index): (NW_WANTED_SHOW_PAST_PASSWORD, index)
+            case .copyPastPassword(let index): (NW_WANTED_COPY_PAST_PASSWORD, index)
+            case .saveAttachment(let index): (NW_WANTED_SAVE_ATTACHMENT, index)
+            case .removeAttachment(let index): (NW_WANTED_REMOVE_ATTACHMENT, index)
             case .editor: (NW_WANTED_EDITOR, 0)
             case .trash: (NW_WANTED_TRASH, 0)
             case .delete: (NW_WANTED_DELETE, 0)
             }
-        let isReady = nw_app_ready_for(handle.app, kind.rawValue, field)
+        let isReady = nw_app_ready_for(handle.app, kind.rawValue, index)
         refresh()
         return isReady
+    }
+
+    /// What was wanted of the selected item when the master password was asked for, now
+    /// that it has been given: handed back once, to be done. Nothing when there is nothing
+    /// to do, which is nearly always.
+    func takeGranted() -> Wanted? {
+        var kind = NW_WANTED_DELETE
+        var index = 0
+        guard nw_app_take_granted(handle.app, &kind, &index) else { return nil }
+        switch kind {
+        case NW_WANTED_SHOW_FIELD: return .showField(index)
+        case NW_WANTED_COPY_FIELD: return .copyField(index)
+        case NW_WANTED_SHOW_PAST_PASSWORD: return .showPastPassword(index)
+        case NW_WANTED_COPY_PAST_PASSWORD: return .copyPastPassword(index)
+        case NW_WANTED_SAVE_ATTACHMENT: return .saveAttachment(index)
+        case NW_WANTED_REMOVE_ATTACHMENT: return .removeAttachment(index)
+        case NW_WANTED_EDITOR: return .editor
+        case NW_WANTED_TRASH: return .trash
+        case NW_WANTED_DELETE: return .delete
+        default: return nil
+        }
     }
 
     /// Checks the master password that was given when the snapshot's `passwordAsk` said to

@@ -313,16 +313,26 @@ impl FieldRole {
     }
 }
 
-/// Something of the selected item that a shell is about to show, copy or change, or the
-/// item itself where it is about to be thrown away.
+/// What is wanted of the selected item: something it has, and what is to be done with
+/// that, or something to be done to the item itself. A shell says this when its user asks
+/// for it, with [`App::ready_for`], and does it when the core says it can be had: at once,
+/// or with [`App::take_granted`] after the master password, for an item that asks for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {
-    /// The value of one of its fields, by the field's position in [`Detail::fields`].
-    Field(usize),
-    /// One of the passwords it had before.
-    PastPassword,
-    /// One of the files attached to it, to be read or to be taken off it.
-    Attachment,
+    /// The value of one of its fields shown, by the field's position in [`Detail::fields`].
+    ShowField(usize),
+    /// The value of one of its fields copied.
+    CopyField(usize),
+    /// One of the passwords it had before shown, by its position in
+    /// [`Detail::password_history`].
+    ShowPastPassword(usize),
+    /// One of the passwords it had before copied.
+    CopyPastPassword(usize),
+    /// One of the files attached to it saved somewhere, by its position in
+    /// [`Detail::attachments`].
+    SaveAttachment(usize),
+    /// One of the files attached to it taken off it.
+    RemoveAttachment(usize),
     /// The editor, which shows every secret the item has.
     Editor,
     /// The item moved to the trash.
@@ -388,16 +398,18 @@ impl App {
         Ok(())
     }
 
-    /// Says that something of the selected item is wanted, and returns whether it can be
-    /// had now. A shell asks this before it shows, copies or opens anything of an item,
-    /// whatever it is, and before it throws the item away: which of those an item keeps
-    /// back is said here and nowhere else.
+    /// Says that something is wanted of the selected item, and returns whether it can be
+    /// had now. A shell says this before it shows, copies or saves anything of an item,
+    /// whatever it is, and before it changes the item or throws it away: which of those an
+    /// item keeps back is said here and nowhere else. Where this returns true, the shell
+    /// does what was wanted.
     ///
     /// It cannot be had when the item asks for the master password again, the thing is one
     /// it keeps for after that, and the password has not been given. The core then asks for
-    /// it, which the view shows as [`View::password_ask`], and the shell goes on with what
-    /// was wanted once that is gone and [`Detail::needs_password`] with it. If the ask ends
-    /// any other way, declined or by the item being left, what was wanted is dropped.
+    /// it, which the view shows as [`View::password_ask`], and remembers what was wanted.
+    /// Once the password has been given, [`App::take_granted`] hands that back, and the
+    /// shell does it then. If the ask ends any other way, declined or by the item being
+    /// left, what was wanted is forgotten: a shell keeps nothing of it.
     pub fn ready_for(&self, wanted: Wanted) -> bool {
         self.core.note_use();
         {
@@ -409,11 +421,14 @@ impl App {
             let kept = match wanted {
                 // What is concealed, and a code, which is as good as the key it is made
                 // from for as long as it lasts. The rest is on screen as it is.
-                Wanted::Field(index) => detail
+                Wanted::ShowField(index) | Wanted::CopyField(index) => detail
                     .fields
                     .get(index)
                     .is_some_and(|field| field.concealed || field.role == FieldRole::Totp),
-                Wanted::PastPassword | Wanted::Attachment => true,
+                Wanted::ShowPastPassword(_)
+                | Wanted::CopyPastPassword(_)
+                | Wanted::SaveAttachment(_)
+                | Wanted::RemoveAttachment(_) => true,
                 // Not asked for when the item cannot be edited anyway: the core says why
                 // when it is tried.
                 Wanted::Editor => view.can.has(Command::Edit),
@@ -427,24 +442,39 @@ impl App {
             if !kept {
                 return true;
             }
-            // Asked once: what else is wanted meanwhile waits for the same answer.
-            if ui.asking.is_none() {
-                ui.asking = Some(Asking {
-                    item: detail.id.clone(),
-                    wrong: false,
-                    checking: false,
-                });
+            // Asked once. What else is wanted meanwhile waits for the same answer, and is
+            // what is had when it comes: the last thing that was asked for.
+            match ui.asking.as_mut() {
+                Some(asking) => asking.wanted = wanted,
+                None => {
+                    ui.asking = Some(Asking {
+                        item: detail.id.clone(),
+                        wrong: false,
+                        checking: false,
+                        wanted,
+                    });
+                }
             }
         }
         self.refresh();
         false
     }
 
+    /// Hands back what was wanted of the selected item when the master password was asked
+    /// for, now that it has been given, for the shell to do. It is handed back once, and
+    /// only while the item it was wanted of is the one being looked at. A shell asks after
+    /// every change to the view; there is nothing to take unless the password was given.
+    pub fn take_granted(&self) -> Option<Wanted> {
+        let mut ui = self.ui();
+        let granted = ui.granted.take()?;
+        (ui.selected.is_some() && ui.verified == ui.selected).then_some(granted)
+    }
+
     /// Checks the master password that was given in answer to [`View::password_ask`]. While
     /// it is checked the activity is [`Activity::Verifying`]. If it is right, the ask is
-    /// over and [`Detail::needs_password`] is no longer set, until another item is selected
-    /// or the vault is locked. If it is wrong, it is asked for again, and the ask says so:
-    /// that is not a [`Problem`].
+    /// over, [`Detail::needs_password`] is no longer set, until another item is selected
+    /// or the vault is locked, and what was wanted is there for [`App::take_granted`]. If
+    /// it is wrong, it is asked for again, and the ask says so: that is not a [`Problem`].
     pub fn confirm_password(self: &Arc<Self>, password: &str) {
         let item = {
             let mut ui = self.ui();
@@ -473,16 +503,16 @@ impl App {
             }
             match checked {
                 Ok(()) => {
-                    ui.asking = None;
+                    // What was wanted can be had now: the shell takes it and does it.
+                    ui.granted = ui.asking.take().map(|asking| asking.wanted);
                     ui.verified = Some(item);
                     Ok(())
                 }
                 Err(Error::WrongPassword) => {
-                    ui.asking = Some(Asking {
-                        item,
-                        wrong: true,
-                        checking: false,
-                    });
+                    if let Some(asking) = ui.asking.as_mut() {
+                        asking.wrong = true;
+                        asking.checking = false;
+                    }
                     Ok(())
                 }
                 Err(error) => {
@@ -494,7 +524,7 @@ impl App {
     }
 
     /// Ends the asking for the master password without one: whoever was asked would not
-    /// say. What was wanted of the item is not had.
+    /// say. What was wanted of the item is not had, and is forgotten.
     pub fn decline_password(&self) {
         self.ui().asking = None;
         self.refresh();

@@ -307,23 +307,31 @@ pub enum NwDeviceAnswer {
     Unavailable = 3,
 }
 
-/// Something of the selected item that a shell is about to show, copy or change, or the
-/// item itself where it is about to be thrown away: see `nw_app_ready_for`.
+/// What is wanted of the selected item: something it has and what is to be done with that,
+/// or something to be done to the item itself. A shell says it with `nw_app_ready_for` and
+/// does it when the core says it can be had. Those that are of one thing among several go
+/// with the position of that thing among the item's.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NwWanted {
-    /// The value of one of its fields.
-    Field = 0,
-    /// One of the passwords it had before.
-    PastPassword = 1,
-    /// One of the files attached to it, to be read or to be taken off it.
-    Attachment = 2,
+    /// The value of one of its fields shown.
+    ShowField = 0,
+    /// The value of one of its fields copied.
+    CopyField = 1,
+    /// One of the passwords it had before shown.
+    ShowPastPassword = 2,
+    /// One of the passwords it had before copied.
+    CopyPastPassword = 3,
+    /// One of the files attached to it saved somewhere.
+    SaveAttachment = 4,
+    /// One of the files attached to it taken off it.
+    RemoveAttachment = 5,
     /// The editor, which shows every secret the item has.
-    Editor = 3,
+    Editor = 6,
     /// The item moved to the trash.
-    Trash = 4,
+    Trash = 7,
     /// The item deleted for good.
-    Delete = 5,
+    Delete = 8,
 }
 
 /// Whether the master password is being asked for again, for the selected item: see

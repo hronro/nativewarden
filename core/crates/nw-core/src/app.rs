@@ -115,6 +115,9 @@ struct Ui {
     verified: Option<String>,
     /// The master password being asked for again, for the selected item.
     asking: Option<Asking>,
+    /// What was wanted of the item the master password has just been given for, until the
+    /// shell takes it to do it: see [`App::take_granted`].
+    granted: Option<Wanted>,
     /// The request to use an SSH key that the device has been asked about.
     ssh_device_asked: Option<u64>,
     /// See [`View::settings_revision`].
@@ -128,6 +131,8 @@ struct Asking {
     item: String,
     wrong: bool,
     checking: bool,
+    /// What was wanted of the item, which is what is had once the password is given.
+    wanted: Wanted,
 }
 
 /// The query that finds exactly one item, by its id.
@@ -179,6 +184,7 @@ impl App {
                 renaming: None,
                 verified: None,
                 asking: None,
+                granted: None,
                 ssh_device_asked: None,
                 settings_revision: 0,
                 view: Arc::new(View {
@@ -614,6 +620,7 @@ impl App {
             // asked for the one that is.
             if ui.verified != ui.selected {
                 ui.verified = None;
+                ui.granted = None;
             }
             if ui.asking.as_ref().map(|asking| &asking.item) != ui.selected.as_ref() {
                 ui.asking = None;
@@ -859,6 +866,7 @@ impl App {
                 ui.scope = Scope::All;
                 ui.verified = None;
                 ui.asking = None;
+                ui.granted = None;
                 self.icons.clear();
             }
 
@@ -938,6 +946,7 @@ impl App {
                 // And the master password was given for it while it was being looked at. An
                 // item that went into the trash asks again when it is come to there.
                 ui.verified = None;
+                ui.granted = None;
             }
             // The master password is asked for the item that is shown, for as long as it
             // wants it: not for one that has gone, or that was told not to ask any more.

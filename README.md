@@ -860,16 +860,19 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   entered at all; `nw_app_answer_code` answers whichever step the login is waiting at. A
   shell passes on what is typed and chosen, and keeps none of these rules.
 - **An item can ask for the master password again**, and it is the core that does the
-  asking. Before a shell shows, copies or opens anything of an item, and before it takes a
-  file off the item, moves the item to the trash or deletes it, it calls `nw_app_ready_for`,
-  whatever the thing is. Where
-  the answer is no, the snapshot says that the password is being asked for, for which item,
-  whether the last answer was wrong and whether one is being checked; the shell shows the
-  question, passes on the answer, and goes on with what was wanted once the item is open.
-  Until then the library hands out nothing concealed of that item and throws none of it
-  away, so a shell cannot forget to ask. The password is given for the item while it is
-  being looked at: one that went into the trash asks again there before it is deleted.
-  Taking it back out of the trash is not asked about.
+  asking. Before a shell shows, copies or saves anything of an item, and before it edits
+  the item, takes a file off it, moves it to the trash or deletes it, it tells the core what
+  is wanted with `nw_app_ready_for`, whatever the thing is, and does it if the answer is
+  yes. Where the answer is no, the core remembers what was wanted, and the snapshot says
+  that the password is being asked for, for which item, whether the last answer was wrong
+  and whether one is being checked. The shell shows the question and passes on the answer.
+  Once the password has been given, `nw_app_take_granted` hands back what was wanted, for
+  the shell to do; if the question is declined or the item is left, it is forgotten. A
+  shell keeps nothing of what is pending. Until the password has been given the library
+  hands out nothing concealed of that item and throws none of it away, so a shell cannot
+  forget to ask. The password is given for the item while it is being looked at: one that
+  went into the trash asks again there before it is deleted. Taking it back out of the
+  trash is not asked about.
 - **A request to use an SSH key is put the way the core says.** `nw_snapshot_ssh_question`
   is none, the device, or words. A shell that had the device vouch for the user says how it
   went with `nw_app_device_answered`, and the core does what that means: a proof opens a

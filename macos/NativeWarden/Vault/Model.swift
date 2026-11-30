@@ -95,16 +95,22 @@ enum SshUse: Equatable, Sendable {
     case unknown
 }
 
-/// Something of the selected item that is about to be shown, copied or changed, or the item
-/// itself where it is about to be thrown away: what the core is asked about before it is.
-/// See `Core.isReady(for:)`.
+/// What is wanted of the selected item: something it has and what is to be done with that,
+/// or something to be done to the item itself. The core is told when the user asks for it,
+/// and says when it can be had: see `Core.isReady(for:)` and `Core.takeGranted()`.
 enum Wanted: Equatable, Sendable {
-    /// The value of one of its fields, by the field's position.
-    case field(Int)
-    /// One of the passwords it had before.
-    case pastPassword
-    /// One of the files attached to it, to be read or to be taken off it.
-    case attachment
+    /// The value of one of its fields shown, by the field's position.
+    case showField(Int)
+    /// The value of one of its fields copied.
+    case copyField(Int)
+    /// One of the passwords it had before shown, by its position among them.
+    case showPastPassword(Int)
+    /// One of the passwords it had before copied.
+    case copyPastPassword(Int)
+    /// One of the files attached to it saved somewhere, by its position among them.
+    case saveAttachment(Int)
+    /// One of the files attached to it taken off it.
+    case removeAttachment(Int)
     /// The editor, which shows every secret the item has.
     case editor
     /// The item moved to the trash.

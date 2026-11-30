@@ -212,9 +212,19 @@ namespace nw
         return Taken(nw_code_grouped(Narrow{ code }.get())).value_or(std::wstring{ code });
     }
 
-    bool Core::ReadyFor(NwWanted wanted, size_t field)
+    bool Core::ReadyFor(NwWanted wanted, size_t index)
     {
-        return nw_app_ready_for(m_app, wanted, field);
+        return nw_app_ready_for(m_app, wanted, index);
+    }
+
+    std::optional<Core::Granted> Core::TakeGranted()
+    {
+        Granted granted{ NW_WANTED_DELETE, 0 };
+        if (!nw_app_take_granted(m_app, &granted.wanted, &granted.index))
+        {
+            return std::nullopt;
+        }
+        return granted;
     }
 
     void Core::ConfirmPassword(std::wstring_view password)

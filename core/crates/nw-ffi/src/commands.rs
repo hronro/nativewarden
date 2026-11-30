@@ -541,41 +541,93 @@ pub unsafe extern "C" fn nw_app_set_setting(app: *const NwApp, setting: u32, val
     });
 }
 
-/// Says that something of the selected item is wanted, one of `NwWanted`, and returns whether
-/// it can be had now. `field` is the position of the field among the item's, where a field
-/// is what is wanted, and is not looked at otherwise.
+/// What a shell says is wanted, as the core has it. Nothing for a number that stands for
+/// nothing a shell can want.
+fn wanted_of(wanted: u32, index: usize) -> Option<Wanted> {
+    Some(match wanted {
+        wanted if wanted == NwWanted::ShowField as u32 => Wanted::ShowField(index),
+        wanted if wanted == NwWanted::CopyField as u32 => Wanted::CopyField(index),
+        wanted if wanted == NwWanted::ShowPastPassword as u32 => Wanted::ShowPastPassword(index),
+        wanted if wanted == NwWanted::CopyPastPassword as u32 => Wanted::CopyPastPassword(index),
+        wanted if wanted == NwWanted::SaveAttachment as u32 => Wanted::SaveAttachment(index),
+        wanted if wanted == NwWanted::RemoveAttachment as u32 => Wanted::RemoveAttachment(index),
+        wanted if wanted == NwWanted::Editor as u32 => Wanted::Editor,
+        wanted if wanted == NwWanted::Trash as u32 => Wanted::Trash,
+        wanted if wanted == NwWanted::Delete as u32 => Wanted::Delete,
+        _ => return None,
+    })
+}
+
+/// Says that something is wanted of the selected item, one of `NwWanted`, and returns
+/// whether it can be had now. `index` is the position of the field, the past password or
+/// the file among the item's, where one of those is what is wanted, and is not looked at
+/// otherwise.
 ///
-/// A shell asks this before it shows, copies or opens anything of an item, whatever it is,
-/// and before it moves the item to the trash or deletes it: which of those an item keeps
-/// back, the core says. False means that the item asks for the
-/// master password first. The core then asks for it, which the snapshot shows with
-/// `nw_snapshot_password_ask`, and the shell does what was wanted once that is
-/// `NW_PASSWORD_ASK_NONE` again and `nw_snapshot_detail_needs_password` is false for the same
-/// item. If the ask ends any other way, what was wanted is dropped.
+/// A shell says this before it shows, copies or saves anything of an item, whatever it is,
+/// and before it edits the item, moves it to the trash or deletes it: which of those an
+/// item keeps back, the core says. True means the shell does it now. False means that the
+/// item asks for the master password first. The core then asks for it, which the snapshot
+/// shows with `nw_snapshot_password_ask`, and remembers what was wanted: once the password
+/// has been given, `nw_app_take_granted` hands it back for the shell to do. If the ask ends
+/// any other way, what was wanted is forgotten. A shell keeps nothing of it.
 ///
 /// # Safety
 ///
 /// `app` must be null or valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_app_ready_for(app: *const NwApp, wanted: u32, field: usize) -> bool {
+pub unsafe extern "C" fn nw_app_ready_for(app: *const NwApp, wanted: u32, index: usize) -> bool {
     guard(false, || {
-        let wanted = if wanted == NwWanted::Field as u32 {
-            Wanted::Field(field)
-        } else if wanted == NwWanted::PastPassword as u32 {
-            Wanted::PastPassword
-        } else if wanted == NwWanted::Attachment as u32 {
-            Wanted::Attachment
-        } else if wanted == NwWanted::Editor as u32 {
-            Wanted::Editor
-        } else if wanted == NwWanted::Trash as u32 {
-            Wanted::Trash
-        } else if wanted == NwWanted::Delete as u32 {
-            Wanted::Delete
-        } else {
+        let Some(wanted) = wanted_of(wanted, index) else {
             return false;
         };
         // SAFETY: the caller promises `app` is null or valid.
         unsafe { app_of(app) }.is_some_and(|app| app.ready_for(wanted))
+    })
+}
+
+/// Hands back what was wanted of the selected item when the master password was asked for,
+/// now that it has been given: what it was in `wanted`, and in `index` the position that
+/// went with it, or zero. Returns false, and stores nothing, when there is nothing to do.
+///
+/// A shell calls this after every change it is told of, and does what it is handed. It is
+/// handed back once, and only while the item it was wanted of is still the one selected.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `wanted` and `index` must each be null or point to
+/// somewhere that can be written to.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_take_granted(
+    app: *const NwApp,
+    wanted: *mut NwWanted,
+    index: *mut usize,
+) -> bool {
+    guard(false, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let Some(granted) = unsafe { app_of(app) }.and_then(|app| app.take_granted()) else {
+            return false;
+        };
+        let (what, position) = match granted {
+            Wanted::ShowField(position) => (NwWanted::ShowField, position),
+            Wanted::CopyField(position) => (NwWanted::CopyField, position),
+            Wanted::ShowPastPassword(position) => (NwWanted::ShowPastPassword, position),
+            Wanted::CopyPastPassword(position) => (NwWanted::CopyPastPassword, position),
+            Wanted::SaveAttachment(position) => (NwWanted::SaveAttachment, position),
+            Wanted::RemoveAttachment(position) => (NwWanted::RemoveAttachment, position),
+            Wanted::Editor => (NwWanted::Editor, 0),
+            Wanted::Trash => (NwWanted::Trash, 0),
+            Wanted::Delete => (NwWanted::Delete, 0),
+        };
+        // SAFETY: the caller promises each is null or writable.
+        unsafe {
+            if let Some(wanted) = wanted.as_mut() {
+                *wanted = what;
+            }
+            if let Some(index) = index.as_mut() {
+                *index = position;
+            }
+        }
+        true
     })
 }
 
@@ -740,7 +792,7 @@ pub unsafe extern "C" fn nw_app_attach_file(app: *const NwApp, path: *const c_ch
 
 /// Takes one of the selected item's attached files off it, for good, by its position among
 /// them. The shell has asked the user first, and before that `nw_app_ready_for` with
-/// `NW_WANTED_ATTACHMENT`: nothing is taken off an item that asks for the master password
+/// `NW_WANTED_REMOVE_ATTACHMENT`: nothing is taken off an item that asks for the master password
 /// again until it has been given. The activity is `NW_ACTIVITY_SAVING` meanwhile; a failure
 /// is a problem.
 ///

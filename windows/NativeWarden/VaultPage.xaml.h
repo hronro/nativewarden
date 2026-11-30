@@ -52,11 +52,15 @@ namespace winrt::NativeWarden::implementation
         void FollowPasswordAsk(nw::Snapshot const& snapshot);
         winrt::fire_and_forget AskForPassword(std::wstring itemName, bool wasWrong);
 
-        // Does something with what the item has, once the core says it can be had: at once,
-        // or after the master password, for an item that keeps the thing for after that.
-        void Having(NwWanted wanted, size_t field, std::function<void()> action);
-        void ToggleReveal(size_t row);
-        void CopyField(size_t row);
+        // Tells the core that something is wanted of the item, and does it if the core
+        // says it can be had now. Where it cannot, the core asks for the master password,
+        // keeps what was wanted, and hands it back to be done once it has been given.
+        void Want(NwWanted wanted, size_t index = 0);
+        // Does what was wanted of the item, which the core has said can be had.
+        void Perform(NwWanted wanted, size_t index);
+        void ToggleReveal(size_t field);
+        void ShowField(size_t field);
+        void CopyField(size_t field);
         void ShowValue(FieldRow& row);
         void ShowCode(FieldRow& row);
         void OnSecond();
@@ -88,14 +92,6 @@ namespace winrt::NativeWarden::implementation
         Microsoft::UI::Xaml::DispatcherTimer m_confirming{ nullptr };
         winrt::event_token m_confirmed{};
 
-        // What was wanted of an item that asks for the master password first, to be done
-        // once the core has been given it, and the item it was wanted of.
-        struct Wanted
-        {
-            std::wstring itemId;
-            std::function<void()> action;
-        };
-        std::optional<Wanted> m_afterPassword;
         // The question that is on the screen, while one is.
         Microsoft::UI::Xaml::Controls::ContentDialog m_question{ nullptr };
     };

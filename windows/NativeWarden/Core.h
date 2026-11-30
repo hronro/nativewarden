@@ -124,10 +124,18 @@ namespace nw
         // A code as it is shown: in two halves, where it has them.
         static std::wstring Grouped(std::wstring_view code);
 
-        // Says that something of the selected item is wanted, and returns whether it can
+        // Says that something is wanted of the selected item, and returns whether it can
         // be had now. Where it cannot, the core asks for the master password, which the
-        // snapshot shows, and what was wanted is done once that is over.
-        bool ReadyFor(NwWanted wanted, size_t field = 0);
+        // snapshot shows, and remembers what was wanted: `TakeGranted` hands it back, once,
+        // when the password has been given. `index` says which field, past password or
+        // file, where one of those is wanted.
+        bool ReadyFor(NwWanted wanted, size_t index = 0);
+        struct Granted
+        {
+            NwWanted wanted;
+            size_t index;
+        };
+        std::optional<Granted> TakeGranted();
         void ConfirmPassword(std::wstring_view password);
         void DeclinePassword();
 

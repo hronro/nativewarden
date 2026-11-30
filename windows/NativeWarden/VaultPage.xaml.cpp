@@ -422,7 +422,6 @@ namespace winrt::NativeWarden::implementation
         StackPanel buttons;
         buttons.Orientation(Orientation::Horizontal);
         buttons.Spacing(2);
-        auto at = m_fields.size();
         if (row.role == NW_FIELD_ROLE_TOTP)
         {
             row.time = TextBlock{};
@@ -436,13 +435,13 @@ namespace winrt::NativeWarden::implementation
         {
             row.revealButton = PictureButton(L"\uE7B3", nw::Word(L"ActionShow"), named(L"Reveal"), style(L"FieldButton"));
             row.revealIcon = row.revealButton.Content().as<FontIcon>();
-            row.revealButton.Click([this, at](auto&&, auto&&) { ToggleReveal(at); });
+            row.revealButton.Click([this, index](auto&&, auto&&) { ToggleReveal(index); });
             buttons.Children().Append(row.revealButton);
         }
         if (nw_snapshot_detail_field_copies(raw, index))
         {
             row.copyButton = PictureButton(CopyGlyph, nw::Word(L"ActionCopy"), named(L"Copy"), style(L"FieldButton"));
-            row.copyButton.Click([this, at](auto&&, auto&&) { CopyField(at); });
+            row.copyButton.Click([this, index](auto&&, auto&&) { Want(NW_WANTED_COPY_FIELD, index); });
             buttons.Children().Append(row.copyButton);
         }
         if (auto opens = nw::Wide(nw_snapshot_detail_field_opens(raw, index)); !opens.empty())
@@ -529,51 +528,46 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
-    void VaultPage::ToggleReveal(size_t at)
+    void VaultPage::ToggleReveal(size_t field)
     {
-        if (at >= m_fields.size())
+        if (field >= m_fields.size())
         {
             return;
         }
-        if (m_fields[at].isRevealed)
+        if (m_fields[field].isRevealed)
         {
-            m_fields[at].isRevealed = false;
-            return ShowValue(m_fields[at]);
+            m_fields[field].isRevealed = false;
+            return ShowValue(m_fields[field]);
         }
-        // Once the master password has been given the item is drawn again, so the row is
-        // found by its place.
-        Having(NW_WANTED_FIELD, m_fields[at].index, [this, at]
-        {
-            if (at < m_fields.size())
-            {
-                m_fields[at].isRevealed = true;
-                ShowValue(m_fields[at]);
-            }
-        });
+        Want(NW_WANTED_SHOW_FIELD, field);
     }
 
-    void VaultPage::CopyField(size_t at)
+    // After the master password the item is drawn again, so a field is found by its place
+    // among the item's, which is also its place among the rows.
+    void VaultPage::ShowField(size_t field)
     {
-        if (at >= m_fields.size())
+        if (field < m_fields.size())
+        {
+            m_fields[field].isRevealed = true;
+            ShowValue(m_fields[field]);
+        }
+    }
+
+    void VaultPage::CopyField(size_t field)
+    {
+        if (field >= m_fields.size())
         {
             return;
         }
-        Having(NW_WANTED_FIELD, m_fields[at].index, [this, at]
+        auto& row = m_fields[field];
+        // What the snapshot does not have, the core hands out: a value that is concealed,
+        // and the code of the moment, as it is typed and not as it is shown.
+        auto value = row.isConcealed ? m_core->Reveal(m_itemId, row.index) : std::optional<std::wstring>{ row.plain };
+        // What is concealed is a secret on the clipboard too.
+        if (value && nw::Copy(*value, row.isConcealed, m_core->ClearClipboardSeconds()))
         {
-            if (at >= m_fields.size())
-            {
-                return;
-            }
-            auto& row = m_fields[at];
-            // What the snapshot does not have, the core hands out: a value that is
-            // concealed, and the code of the moment, as it is typed and not as it is shown.
-            auto value = row.isConcealed ? m_core->Reveal(m_itemId, row.index) : std::optional<std::wstring>{ row.plain };
-            // What is concealed is a secret on the clipboard too.
-            if (value && nw::Copy(*value, row.isConcealed, m_core->ClearClipboardSeconds()))
-            {
-                ConfirmCopied(row.copyButton);
-            }
-        });
+            ConfirmCopied(row.copyButton);
+        }
     }
 
     void VaultPage::ConfirmCopied(Button const& button)
@@ -603,28 +597,35 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
-    // An item that asks for the master password again
+    // What is wanted of the item, and an item that asks for the master password again
 
-    void VaultPage::Having(NwWanted wanted, size_t field, std::function<void()> action)
+    void VaultPage::Want(NwWanted wanted, size_t index)
     {
-        if (m_itemId.empty())
+        if (!m_itemId.empty() && m_core->ReadyFor(wanted, index))
         {
-            return;
-        }
-        if (m_core->ReadyFor(wanted, field))
-        {
-            return action();
-        }
-        // The core is asking for the master password now, unless that was declined at once.
-        if (nw_snapshot_password_ask(m_core->Take().get()) != NW_PASSWORD_ASK_NONE)
-        {
-            m_afterPassword = Wanted{ m_itemId, std::move(action) };
+            Perform(wanted, index);
         }
     }
 
-    // Asks for the master password when the core says to, and goes on with what was wanted
-    // once the core has been given it. Whether to ask, whether the last answer was wrong
-    // and when the asking is over are the core's to say.
+    void VaultPage::Perform(NwWanted wanted, size_t index)
+    {
+        switch (wanted)
+        {
+        case NW_WANTED_SHOW_FIELD:
+            ShowField(index);
+            break;
+        case NW_WANTED_COPY_FIELD:
+            CopyField(index);
+            break;
+        default:
+            // Nothing this app asks for yet.
+            break;
+        }
+    }
+
+    // Asks for the master password when the core says to, and does what the core hands back
+    // once it has been given. Whether to ask, whether the last answer was wrong, when the
+    // asking is over and what is then to be done are the core's to say.
     void VaultPage::FollowPasswordAsk(nw::Snapshot const& snapshot)
     {
         auto raw = snapshot.get();
@@ -637,15 +638,9 @@ namespace winrt::NativeWarden::implementation
             {
                 m_question.Hide();
             }
-            if (m_afterPassword)
+            while (auto granted = m_core->TakeGranted())
             {
-                auto wanted = std::move(*m_afterPassword);
-                m_afterPassword.reset();
-                // Done only for the item it was wanted of, and only if that is open now.
-                if (snapshot.HasDetail() && snapshot.DetailId() == wanted.itemId && !nw_snapshot_detail_needs_password(raw))
-                {
-                    wanted.action();
-                }
+                Perform(granted->wanted, granted->index);
             }
             return;
         }

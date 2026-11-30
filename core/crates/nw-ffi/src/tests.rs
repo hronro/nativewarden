@@ -2747,19 +2747,30 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     let ask = || shell.read(|snapshot| unsafe { nw_snapshot_password_ask(snapshot) });
     let ready =
         |wanted: NwWanted, field: usize| unsafe { nw_app_ready_for(app, wanted as u32, field) };
+    // What the core hands back for the shell to do, once the master password was given.
+    let granted = || unsafe {
+        let (mut wanted, mut index) = (NwWanted::Delete, usize::MAX);
+        nw_app_take_granted(app, &raw mut wanted, &raw mut index).then_some((wanted, index))
+    };
+    assert_eq!(granted(), None, "nothing was asked for yet");
 
     // Which of an item's things are kept for after the master password, the core says: what
     // is not concealed can be had, and nothing is asked for it.
-    assert!(ready(NwWanted::Field, 0), "the username");
-    assert!(ready(NwWanted::Field, 3), "the address");
+    assert!(ready(NwWanted::ShowField, 0), "the username");
+    assert!(ready(NwWanted::CopyField, 3), "the address");
     assert!(
-        ready(NwWanted::Field, 99),
+        ready(NwWanted::ShowField, 99),
         "a field there is not: nothing to keep back"
     );
     assert_eq!(ask(), NwPasswordAsk::None);
+    assert_eq!(
+        granted(),
+        None,
+        "what could be had at once is not handed back"
+    );
     // What is concealed, the code, the passwords it had, its files and the editor cannot,
     // and the core asks for the master password, by the item's name.
-    assert!(!ready(NwWanted::Field, 1), "the password");
+    assert!(!ready(NwWanted::ShowField, 1), "the password");
     shell.read(|snapshot| unsafe {
         assert_eq!(nw_snapshot_password_ask(snapshot), NwPasswordAsk::Wanted);
         assert_eq!(
@@ -2767,15 +2778,18 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
             Some("GitHub")
         );
     });
-    assert!(!ready(NwWanted::Field, 2), "the code");
-    assert!(!ready(NwWanted::PastPassword, 0));
-    assert!(!ready(NwWanted::Attachment, 0));
+    assert!(!ready(NwWanted::CopyField, 2), "the code");
+    assert!(!ready(NwWanted::ShowPastPassword, 0));
+    assert!(!ready(NwWanted::SaveAttachment, 0));
+    assert!(!ready(NwWanted::RemoveAttachment, 0));
     assert!(!ready(NwWanted::Editor, 0));
+    assert!(!ready(NwWanted::CopyPastPassword, 3));
     assert!(
         !unsafe { nw_app_ready_for(app, 99, 0) },
         "nothing a shell can want"
     );
     assert_eq!(ask(), NwPasswordAsk::Wanted);
+    assert_eq!(granted(), None, "nothing is had while it is asked for");
 
     // A wrong one is asked for again, and that is all that is said about it.
     let wrong = c("not the password");
@@ -2790,6 +2804,7 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
         assert!(nw_snapshot_detail_needs_password(snapshot));
     });
     assert_eq!(reveal(1), None);
+    assert_eq!(granted(), None, "a wrong password gets nothing");
 
     unsafe { nw_app_confirm_password(app, password.as_ptr()) };
     assert_eq!(shell.settled("the password accepted"), NwProblem::None);
@@ -2798,8 +2813,13 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
         assert!(!nw_snapshot_detail_needs_password(snapshot));
         assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Unlocked);
     });
-    assert!(ready(NwWanted::Field, 1));
+    // What was wanted is handed back for the shell to do: the last thing that was asked
+    // for while the password was, with its place, and once.
+    assert_eq!(granted(), Some((NwWanted::CopyPastPassword, 3)));
+    assert_eq!(granted(), None);
+    assert!(ready(NwWanted::ShowField, 1));
     assert!(ready(NwWanted::Editor, 0));
+    assert_eq!(granted(), None);
     assert_eq!(reveal(1).as_deref(), Some("hunter4"));
     assert_eq!(past(0).as_deref(), Some("hunter3"));
     unsafe {
@@ -2815,10 +2835,11 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     assert_eq!(reveal(1), None);
 
     // Whoever is asked may not say, and then nothing is had and nothing is asked.
-    assert!(!ready(NwWanted::PastPassword, 0));
+    assert!(!ready(NwWanted::ShowPastPassword, 0));
     assert_eq!(ask(), NwPasswordAsk::Wanted);
     unsafe { nw_app_decline_password(app) };
     assert_eq!(ask(), NwPasswordAsk::None);
+    assert_eq!(granted(), None, "what was wanted is forgotten");
     shell.read(|snapshot| unsafe { assert!(nw_snapshot_detail_needs_password(snapshot)) });
     // An answer that nothing asked for is refused.
     unsafe { nw_app_confirm_password(app, password.as_ptr()) };
@@ -2832,9 +2853,20 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     assert_eq!(ask(), NwPasswordAsk::Wanted);
     shell.select("Shared login");
     assert_eq!(ask(), NwPasswordAsk::None);
-    assert!(ready(NwWanted::Field, 1), "an item that does not ask");
+    assert!(ready(NwWanted::ShowField, 1), "an item that does not ask");
     shell.select("GitHub");
     assert_eq!(ask(), NwPasswordAsk::None);
+    assert_eq!(granted(), None);
+    // What was granted is for the item while it is looked at. Left before the shell took
+    // it, it is gone, and coming back does not bring it back.
+    assert!(!ready(NwWanted::CopyField, 1));
+    unsafe { nw_app_confirm_password(app, password.as_ptr()) };
+    assert_eq!(shell.settled("the password accepted"), NwProblem::None);
+    shell.select("Shared login");
+    assert_eq!(granted(), None);
+    shell.select("GitHub");
+    assert_eq!(granted(), None);
+    shell.read(|snapshot| unsafe { assert!(nw_snapshot_detail_needs_password(snapshot)) });
 
     // Throwing the item away is kept for after the master password as well: whoever finds
     // the vault open cannot read what the item keeps, and is not to lose it for its owner
@@ -2860,6 +2892,7 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     assert_eq!(ask(), NwPasswordAsk::Wanted);
     unsafe { nw_app_confirm_password(app, password.as_ptr()) };
     assert_eq!(shell.settled("the password accepted"), NwProblem::None);
+    assert_eq!(granted(), Some((NwWanted::Trash, 0)));
     assert!(ready(NwWanted::Trash, 0));
     unsafe { nw_app_trash_selected(app) };
     assert_eq!(shell.settled("the item trashed"), NwProblem::None);
@@ -2895,6 +2928,7 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     assert!(!ready(NwWanted::Editor, 0));
     unsafe { nw_app_confirm_password(app, password.as_ptr()) };
     assert_eq!(shell.settled("the password accepted"), NwProblem::None);
+    assert_eq!(granted(), Some((NwWanted::Editor, 0)));
     unsafe {
         nw_app_edit_selected(app);
         nw_app_draft_set_reprompt(app, false);
@@ -2904,15 +2938,23 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     shell.select("Shared login");
     shell.select("GitHub");
     shell.read(|snapshot| unsafe { assert!(!nw_snapshot_detail_needs_password(snapshot)) });
-    assert!(ready(NwWanted::Field, 1));
+    assert!(ready(NwWanted::ShowField, 1));
     assert_eq!(reveal(1).as_deref(), Some("hunter4"));
 
     let nothing: *const NwApp = ptr::null();
     unsafe {
+        assert!(!nw_app_take_granted(
+            nothing,
+            ptr::null_mut(),
+            ptr::null_mut()
+        ));
+        assert!(!nw_app_take_granted(app, ptr::null_mut(), ptr::null_mut()));
+    }
+    unsafe {
         nw_app_confirm_password(nothing, password.as_ptr());
         nw_app_confirm_password(app, ptr::null());
         nw_app_decline_password(nothing);
-        assert!(!nw_app_ready_for(nothing, NwWanted::Field as u32, 0));
+        assert!(!nw_app_ready_for(nothing, NwWanted::ShowField as u32, 0));
         nw_app_set_scope_collection(nothing, missing.as_ptr());
         nw_app_draft_set_reprompt(nothing, true);
         assert!(nw_app_past_password(nothing, id.as_ptr(), 0).is_null());

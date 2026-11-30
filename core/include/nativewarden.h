@@ -13,6 +13,51 @@
 #include <stdlib.h>
 
 /**
+ * What is wanted of the selected item: something it has and what is to be done with that,
+ * or something to be done to the item itself. A shell says it with `nw_app_ready_for` and
+ * does it when the core says it can be had. Those that are of one thing among several go
+ * with the position of that thing among the item's.
+ */
+typedef enum NwWanted {
+  /**
+   * The value of one of its fields shown.
+   */
+  NW_WANTED_SHOW_FIELD = 0,
+  /**
+   * The value of one of its fields copied.
+   */
+  NW_WANTED_COPY_FIELD = 1,
+  /**
+   * One of the passwords it had before shown.
+   */
+  NW_WANTED_SHOW_PAST_PASSWORD = 2,
+  /**
+   * One of the passwords it had before copied.
+   */
+  NW_WANTED_COPY_PAST_PASSWORD = 3,
+  /**
+   * One of the files attached to it saved somewhere.
+   */
+  NW_WANTED_SAVE_ATTACHMENT = 4,
+  /**
+   * One of the files attached to it taken off it.
+   */
+  NW_WANTED_REMOVE_ATTACHMENT = 5,
+  /**
+   * The editor, which shows every secret the item has.
+   */
+  NW_WANTED_EDITOR = 6,
+  /**
+   * The item moved to the trash.
+   */
+  NW_WANTED_TRASH = 7,
+  /**
+   * The item deleted for good.
+   */
+  NW_WANTED_DELETE = 8,
+} NwWanted;
+
+/**
  * What a field of an item is. A shell picks its own label for each of these; only a custom
  * field has a label of its own, from `nw_snapshot_detail_field_label`.
  */
@@ -971,37 +1016,6 @@ typedef enum NwCommand {
 } NwCommand;
 
 /**
- * Something of the selected item that a shell is about to show, copy or change, or the
- * item itself where it is about to be thrown away: see `nw_app_ready_for`.
- */
-typedef enum NwWanted {
-  /**
-   * The value of one of its fields.
-   */
-  NW_WANTED_FIELD = 0,
-  /**
-   * One of the passwords it had before.
-   */
-  NW_WANTED_PAST_PASSWORD = 1,
-  /**
-   * One of the files attached to it, to be read or to be taken off it.
-   */
-  NW_WANTED_ATTACHMENT = 2,
-  /**
-   * The editor, which shows every secret the item has.
-   */
-  NW_WANTED_EDITOR = 3,
-  /**
-   * The item moved to the trash.
-   */
-  NW_WANTED_TRASH = 4,
-  /**
-   * The item deleted for good.
-   */
-  NW_WANTED_DELETE = 5,
-} NwWanted;
-
-/**
  * How it went when a shell asked the device to vouch for the user: see
  * `nw_app_device_answered`.
  */
@@ -1571,23 +1585,39 @@ uint64_t nw_app_setting_choice(const struct NwApp *app, uint32_t setting, size_t
 void nw_app_set_setting(const struct NwApp *app, uint32_t setting, uint64_t value);
 
 /**
- * Says that something of the selected item is wanted, one of `NwWanted`, and returns whether
- * it can be had now. `field` is the position of the field among the item's, where a field
- * is what is wanted, and is not looked at otherwise.
+ * Says that something is wanted of the selected item, one of `NwWanted`, and returns
+ * whether it can be had now. `index` is the position of the field, the past password or
+ * the file among the item's, where one of those is what is wanted, and is not looked at
+ * otherwise.
  *
- * A shell asks this before it shows, copies or opens anything of an item, whatever it is,
- * and before it moves the item to the trash or deletes it: which of those an item keeps
- * back, the core says. False means that the item asks for the
- * master password first. The core then asks for it, which the snapshot shows with
- * `nw_snapshot_password_ask`, and the shell does what was wanted once that is
- * `NW_PASSWORD_ASK_NONE` again and `nw_snapshot_detail_needs_password` is false for the same
- * item. If the ask ends any other way, what was wanted is dropped.
+ * A shell says this before it shows, copies or saves anything of an item, whatever it is,
+ * and before it edits the item, moves it to the trash or deletes it: which of those an
+ * item keeps back, the core says. True means the shell does it now. False means that the
+ * item asks for the master password first. The core then asks for it, which the snapshot
+ * shows with `nw_snapshot_password_ask`, and remembers what was wanted: once the password
+ * has been given, `nw_app_take_granted` hands it back for the shell to do. If the ask ends
+ * any other way, what was wanted is forgotten. A shell keeps nothing of it.
  *
  * # Safety
  *
  * `app` must be null or valid.
  */
-bool nw_app_ready_for(const struct NwApp *app, uint32_t wanted, size_t field);
+bool nw_app_ready_for(const struct NwApp *app, uint32_t wanted, size_t index);
+
+/**
+ * Hands back what was wanted of the selected item when the master password was asked for,
+ * now that it has been given: what it was in `wanted`, and in `index` the position that
+ * went with it, or zero. Returns false, and stores nothing, when there is nothing to do.
+ *
+ * A shell calls this after every change it is told of, and does what it is handed. It is
+ * handed back once, and only while the item it was wanted of is still the one selected.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `wanted` and `index` must each be null or point to
+ * somewhere that can be written to.
+ */
+bool nw_app_take_granted(const struct NwApp *app, enum NwWanted *wanted, size_t *index);
 
 /**
  * Checks the master password that the user gave when `nw_snapshot_password_ask` said to ask
@@ -1686,7 +1716,7 @@ void nw_app_attach_file(const struct NwApp *app, const char *path);
 /**
  * Takes one of the selected item's attached files off it, for good, by its position among
  * them. The shell has asked the user first, and before that `nw_app_ready_for` with
- * `NW_WANTED_ATTACHMENT`: nothing is taken off an item that asks for the master password
+ * `NW_WANTED_REMOVE_ATTACHMENT`: nothing is taken off an item that asks for the master password
  * again until it has been given. The activity is `NW_ACTIVITY_SAVING` meanwhile; a failure
  * is a problem.
  *
