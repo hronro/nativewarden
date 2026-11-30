@@ -221,6 +221,8 @@ pub(crate) struct Api {
     /// says who is asking goes along, and a server that keeps its files elsewhere answers
     /// such a request by naming another address, which is followed.
     files: reqwest::Client,
+    /// Whether a file is fetched over an encrypted connection only: see [`Api::download`].
+    files_encrypted_only: bool,
     urls: ServerUrls,
     device: Device,
 }
@@ -241,21 +243,28 @@ impl Api {
         header("Bitwarden-Client-Version", CLIENT_VERSION.to_owned());
         header("Device-Type", device.kind.to_string());
 
-        let client = |follows: reqwest::redirect::Policy| {
+        let client = |follows: reqwest::redirect::Policy, encrypted_only: bool| {
             reqwest::Client::builder()
                 .user_agent(concat!("nativewarden/", env!("CARGO_PKG_VERSION")))
                 .default_headers(headers.clone())
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(Duration::from_secs(60))
                 .redirect(follows)
+                .https_only(encrypted_only)
                 .build()
                 .map_err(|error| {
                     Error::Network(format!("could not set up the HTTP client: {error}"))
                 })
         };
+        // A server that is itself reached over an encrypted connection has no business
+        // sending a file's address, or the next address after that one, that is not.
+        let files_encrypted_only =
+            Url::parse(&urls.api).is_ok_and(|address| address.scheme() == "https");
         Ok(Self {
-            http: client(reqwest::redirect::Policy::none())?,
-            files: client(reqwest::redirect::Policy::limited(5))?,
+            // The server's own addresses are whatever the user said they are.
+            http: client(reqwest::redirect::Policy::none(), false)?,
+            files: client(reqwest::redirect::Policy::limited(5), files_encrypted_only)?,
+            files_encrypted_only,
             urls,
             device,
         })
@@ -496,7 +505,23 @@ impl Api {
     /// Downloads an attachment's encrypted contents from the address the server gave for it.
     /// The address carries its own short-lived authorisation, so no token is sent. No more
     /// than `most` bytes are taken: what is longer is not the file that was attached.
+    ///
+    /// Where the server is reached over an encrypted connection, so is the file, at the
+    /// address the server names and at every address that one passes the request on to.
+    /// What would cross in the clear is the file as it is kept, which is encrypted, and
+    /// the address with its authorisation, which is not: anyone on the way could fetch
+    /// the file with it, and could put another in its place for the reader to choke on.
+    /// A server that the user reaches unencrypted, their own machine for one, names its
+    /// files as it likes.
     pub(crate) async fn download(&self, url: &str, most: u64) -> Result<Vec<u8>> {
+        let encrypted = Url::parse(url).is_ok_and(|address| address.scheme() == "https");
+        if self.files_encrypted_only && !encrypted {
+            return Err(Error::Server(
+                "the server gave an address for the attachment that is not reached over an \
+                 encrypted connection, as the server itself is, so it was not fetched"
+                    .into(),
+            ));
+        }
         let response = self
             .files
             .get(url)
@@ -900,6 +925,39 @@ fn unexpected_body(error: serde_json::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_file_is_not_fetched_in_the_clear_for_a_server_that_is_not() {
+        let api = |server: &str| {
+            Api::new(
+                ServerUrls::from_base(server).unwrap(),
+                Device::new("a-device".into()),
+            )
+            .unwrap()
+        };
+        // Refused before anything is sent, and said to be the server's doing.
+        let refused = api("https://vault.example")
+            .download("http://files.example/an-attachment?token=secret", 1024)
+            .await;
+        assert!(
+            matches!(&refused, Err(Error::Server(why)) if why.contains("encrypted connection")),
+            "{:?}",
+            refused.map(|bytes| bytes.len())
+        );
+        // What is no address at all is not fetched either.
+        assert!(matches!(
+            api("https://vault.example")
+                .download("files.example/x", 1024)
+                .await,
+            Err(Error::Server(_))
+        ));
+        // A server the user reaches unencrypted names its files as it likes: this one is
+        // tried, and fails only for there being nothing at that port of this machine.
+        let tried = api("http://127.0.0.1:9")
+            .download("http://127.0.0.1:9/x", 1024)
+            .await;
+        assert!(matches!(tried, Err(Error::Network(_))), "it was tried");
+    }
 
     #[test]
     fn what_the_server_would_not_take_is_said_and_not_only_that_something_was_wrong() {
