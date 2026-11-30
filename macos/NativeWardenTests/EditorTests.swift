@@ -284,6 +284,33 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(stage.text("detail.name"), "Keyless Login")
     }
 
+    func testQuittingWithSomethingChangedIsAskedAboutFirst() throws {
+        try open()
+        var asked = 0
+        var discards = false
+        stage.delegate.confirmDiscardingEdits = {
+            asked += 1
+            return discards
+        }
+        // Nothing open, or an editor with nothing changed in it: there is nothing to lose,
+        // and nothing is asked.
+        XCTAssertEqual(stage.delegate.applicationShouldTerminate(NSApp), .terminateNow)
+        edit("Keyless Login")
+        XCTAssertEqual(stage.delegate.applicationShouldTerminate(NSApp), .terminateNow)
+        XCTAssertEqual(asked, 0)
+
+        // Something changed and not saved: quitting would lose it, so it is asked about,
+        // and the answer decides.
+        stage.type("a password that was just made", into: "editor.field.1")
+        XCTAssertTrue(core.snapshot.draftChanged)
+        XCTAssertEqual(stage.delegate.applicationShouldTerminate(NSApp), .terminateCancel)
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(core.snapshot.editing, .item, "kept, to go on editing")
+        discards = true
+        XCTAssertEqual(stage.delegate.applicationShouldTerminate(NSApp), .terminateNow)
+        XCTAssertEqual(asked, 2)
+    }
+
     func testANewLoginStartsEmptyAndNeedsAName() throws {
         try open()
         stage.selectItem(named: "Keyed Login")

@@ -247,6 +247,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         window?.showWindow(nil)
     }
 
+    /// Asks whether what is being edited is to be thrown away: what quitting would do to
+    /// it. The tests answer for themselves.
+    var confirmDiscardingEdits: () -> Bool = {
+        NSAlert.discardConfirmation().runModal() == .alertFirstButtonReturn
+    }
+
+    /// Quitting takes the editor with it, and what was changed there and not saved is gone:
+    /// a password that was just made and already given to a website, for one. Closing the
+    /// editor asks before it loses something, and so does this. Whether there is something
+    /// to lose is the core's to say.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let core, core.snapshot.editing != nil, core.snapshot.draftChanged else {
+            return .terminateNow
+        }
+        // So that what the question is about can be seen behind it.
+        showMainWindow(nil)
+        return confirmDiscardingEdits() ? .terminateNow : .terminateCancel
+    }
+
     /// A secret that is still on the clipboard does not outlive the app that was going to
     /// take it off.
     func applicationWillTerminate(_ notification: Notification) {
