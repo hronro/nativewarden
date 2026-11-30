@@ -249,6 +249,70 @@ pub enum Reply {
     Failure(Failure),
 }
 
+/// Why a reply was not what whoever asked took it for.
+#[derive(Clone, Debug)]
+pub enum NotThat {
+    /// The request failed, and this is why.
+    Failed(Failure),
+    /// The reply is of a kind the request does not have: the agent and its client do not
+    /// agree about the protocol.
+    Unexpected,
+}
+
+/// Gives [`Reply`] a way of being taken for each thing it can carry, so that whoever asked
+/// says once what the answer should be and gets that, or why not.
+macro_rules! takers {
+    ($($(#[$doc:meta])* $name:ident => $variant:ident($carried:ty)),* $(,)?) => {
+        impl Reply {
+            $(
+                $(#[$doc])*
+                pub fn $name(self) -> Result<$carried, NotThat> {
+                    match self {
+                        Reply::$variant(carried) => Ok(carried),
+                        Reply::Failure(failure) => Err(NotThat::Failed(failure)),
+                        _ => Err(NotThat::Unexpected),
+                    }
+                }
+            )*
+        }
+    };
+}
+
+takers! {
+    /// The state after the request.
+    status => Status(Status),
+    /// The outline of the items asked about.
+    items => Items(Vec<ItemSummary>),
+    /// One decrypted item.
+    item => Item(Box<Item>),
+    /// One value of one item.
+    value => Value(String),
+    /// The outline of the item a change was made to.
+    summary => Summary(ItemSummary),
+    /// Where an attachment was saved.
+    saved => Saved(SavedAttachment),
+    /// The account's Sends.
+    sends => Sends(Vec<SendView>),
+    /// One Send.
+    send => Send(Box<SendView>),
+    /// How the SSH agent stands.
+    ssh_agent => SshAgent(SshAgentStatus),
+    /// The logins to offer.
+    candidates => Candidates(Vec<FillCandidate>),
+    /// The login to fill in.
+    credential => Credential(FillCredential),
+}
+
+impl Reply {
+    /// Nothing, for a request that has nothing to return: or why it failed.
+    pub fn done(self) -> Result<(), NotThat> {
+        match self {
+            Reply::Failure(failure) => Err(NotThat::Failed(failure)),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Why a request failed.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Failure {

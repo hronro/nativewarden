@@ -13,7 +13,7 @@ use clap::Subcommand;
 use nw_agent::protocol::{Reply, Request};
 use nw_core::{NewSend, Paths, SendChange, SendContent, SendKind};
 
-use crate::{Problem, agent, call_unlocked, invalid, print_json, terminal, unexpected};
+use crate::{Problem, agent, call_unlocked, invalid, print_json, terminal};
 
 const SECONDS_IN_A_DAY: u64 = 24 * 60 * 60;
 
@@ -220,9 +220,7 @@ pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> 
         Action::List { json } => {
             let mut client = agent::connect(&Paths::from_env()?)?;
             let reply = call_unlocked(&mut client, prompting, || Request::Sends)?;
-            let Reply::Sends(sends) = reply else {
-                return Err(unexpected());
-            };
+            let sends = reply.sends()?;
             if json {
                 print_json(&sends)?;
             } else {
@@ -234,9 +232,7 @@ pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> 
         Action::Show { send, json } => {
             let mut client = agent::connect(&Paths::from_env()?)?;
             let reply = call_unlocked(&mut client, prompting, || Request::GetSend(send.clone()))?;
-            let Reply::Send(send) = reply else {
-                return Err(unexpected());
-            };
+            let send = reply.send()?;
             if json {
                 print_json(&send)?;
             } else {
@@ -374,9 +370,7 @@ pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> 
                 // found out before anybody is asked to think of one.
                 let reply =
                     call_unlocked(&mut client, prompting, || Request::GetSend(send.clone()))?;
-                let Reply::Send(found) = reply else {
-                    return Err(unexpected());
-                };
+                let found = reply.send()?;
                 if found.has_password {
                     return Err(invalid(format!(
                         "{} already has a password; take it off first with `send password \
@@ -410,26 +404,19 @@ pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> 
 fn create(new: NewSend, prompting: bool) -> Result<(), Problem> {
     let mut client = agent::connect(&Paths::from_env()?)?;
     let reply = call_unlocked(&mut client, prompting, || Request::CreateSend(new.clone()))?;
-    let Reply::Send(created) = reply else {
-        return Err(unexpected());
-    };
+    let created = reply.send()?;
     println!("{}", link(&mut client, prompting, &created.id)?);
     Ok(())
 }
 
 fn link(client: &mut nw_agent::Client, prompting: bool, send: &str) -> Result<String, Problem> {
     let reply = call_unlocked(client, prompting, || Request::SendLink(send.to_owned()))?;
-    match reply {
-        Reply::Value(link) => Ok(link),
-        _ => Err(unexpected()),
-    }
+    Ok(reply.value()?)
 }
 
 /// Reports the Send a change was made to.
 fn changed(what: &str, reply: Reply) -> Result<(), Problem> {
-    let Reply::Send(send) = reply else {
-        return Err(unexpected());
-    };
+    let send = reply.send()?;
     println!("{what} {}", terminal::describe_send(&send));
     Ok(())
 }

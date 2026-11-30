@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use nw_agent::{
     Client,
-    protocol::{Failure, Reply, Request},
+    protocol::{Failure, NotThat, Reply, Request},
 };
 use nw_core::{
     Change, ErrorCode, FieldInput, FieldSelector, ItemKind, ItemQuery, ItemSummary, LoginRequest,
@@ -497,6 +497,15 @@ impl From<Failure> for Problem {
     }
 }
 
+impl From<NotThat> for Problem {
+    fn from(not_that: NotThat) -> Self {
+        match not_that {
+            NotThat::Failed(failure) => failure.into(),
+            NotThat::Unexpected => unexpected(),
+        }
+    }
+}
+
 impl From<nw_core::Error> for Problem {
     fn from(error: nw_core::Error) -> Self {
         Failure::from(error).into()
@@ -659,11 +668,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 ),
             };
             let mut client = agent::connect(&Paths::from_env()?)?;
-            let Reply::SshAgent(agent) =
-                ok(call(&mut client, Request::SshAgent { enabled, ask })?)?
-            else {
-                return Err(unexpected());
-            };
+            let agent = call(&mut client, Request::SshAgent { enabled, ask })?.ssh_agent()?;
             let setup = nw_core::SshSetup::at(&agent.address);
             if json {
                 print_json(&serde_json::json!({
@@ -702,9 +707,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 trash,
                 address: address.clone(),
             })?;
-            let Reply::Items(items) = reply else {
-                return Err(unexpected());
-            };
+            let items = reply.items()?;
             if json {
                 print_json(&items)?;
             } else {
@@ -753,9 +756,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             }
             let Some(file) = file else {
                 let reply = call_unlocked(&mut client, prompting, || Request::Get(query.clone()))?;
-                let Reply::Item(item) = reply else {
-                    return Err(unexpected());
-                };
+                let item = reply.item()?;
                 for attachment in &item.attachments {
                     let size = attachment
                         .size
@@ -777,9 +778,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 destination: destination.to_string_lossy().into_owned(),
                 overwrite: force,
             })?;
-            let Reply::Saved(saved) = reply else {
-                return Err(unexpected());
-            };
+            let saved = reply.saved()?;
             println!("{}", saved.path);
             Ok(ExitCode::SUCCESS)
         }
@@ -1016,9 +1015,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             let mut client = agent::connect(&Paths::from_env()?)?;
             if json {
                 let reply = call_unlocked(&mut client, prompting, || Request::Get(query.clone()))?;
-                let Reply::Item(item) = reply else {
-                    return Err(unexpected());
-                };
+                let item = reply.item()?;
                 print_json(&item)?;
             } else {
                 let field = field
@@ -1028,9 +1025,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                     query: query.clone(),
                     field: field.clone(),
                 })?;
-                let Reply::Value(value) = reply else {
-                    return Err(unexpected());
-                };
+                let value = reply.value()?;
                 println!("{value}");
             }
             Ok(ExitCode::SUCCESS)
@@ -1293,21 +1288,16 @@ fn ok(reply: Reply) -> Result<Reply, Problem> {
 }
 
 fn done(reply: Reply) -> Result<(), Problem> {
-    ok(reply).map(|_| ())
+    Ok(reply.done()?)
 }
 
 fn status(reply: Reply) -> Result<nw_core::Status, Problem> {
-    match ok(reply)? {
-        Reply::Status(status) => Ok(status),
-        _ => Err(unexpected()),
-    }
+    Ok(reply.status()?)
 }
 
 /// Reports the item a change was made to.
 fn changed(what: &str, reply: Reply) -> Result<ExitCode, Problem> {
-    let Reply::Summary(item) = reply else {
-        return Err(unexpected());
-    };
+    let item = reply.summary()?;
     println!("{what} {}", terminal::describe(&item));
     Ok(ExitCode::SUCCESS)
 }
