@@ -33,10 +33,7 @@ final class FillUnlocker {
         seen = snapshot.deviceUnlockAsked
         // One prompt at a time, and none where a proof cannot be given just now.
         guard snapshot.screen == .locked, snapshot.deviceUnlock, !isAsking,
-            let handle = core.deviceUnlockHandle,
-            deviceUnlocker.proofs(for: handle).contains(where: {
-                deviceUnlocker.unavailability(of: $0) == nil
-            })
+            let handle = core.deviceUnlockHandle, deviceUnlocker.canProve(for: handle)
         else { return }
         isAsking = true
         Task { @MainActor [weak self, core, deviceUnlocker] in

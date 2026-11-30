@@ -398,3 +398,42 @@ func centered(_ view: NSView) -> NSView {
     ])
     return holder
 }
+
+extension NSView {
+    /// Puts `inner` into this view the way what a row has sits in a card: in from each side
+    /// by the row's inset, and from the top and the bottom by `top` and `bottom`, which is
+    /// `top` again unless it is said. With `fills` false it need not reach the far side,
+    /// only keep clear of it. This is the one place that says how a row is laid out.
+    func holdAsRow(_ inner: NSView, top: CGFloat, bottom: CGFloat? = nil, fills: Bool = true) {
+        addSubview(inner)
+        inner.translatesAutoresizingMaskIntoConstraints = false
+        let far = -Metrics.rowInset
+        NSLayoutConstraint.activate([
+            inner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.rowInset),
+            fills
+                ? inner.trailingAnchor.constraint(equalTo: trailingAnchor, constant: far)
+                : inner.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: far),
+            inner.topAnchor.constraint(equalTo: topAnchor, constant: top),
+            inner.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -(bottom ?? top)),
+        ])
+    }
+
+    /// A view that holds `inner` as a row of a card holds what it has: see `holdAsRow`.
+    static func rowHolding(
+        _ inner: NSView, top: CGFloat, bottom: CGFloat? = nil, fills: Bool = true
+    ) -> NSView {
+        let holder = NSView()
+        holder.holdAsRow(inner, top: top, bottom: bottom, fills: fills)
+        return holder
+    }
+}
+
+extension NSButton {
+    /// Makes a button that shows or hides a secret say which of the two it does now.
+    func showReveals(_ isRevealed: Bool) {
+        let description = isRevealed ? String(localized: "Hide") : String(localized: "Show")
+        image = (isRevealed ? Symbol.hide : Symbol.show).image(description)
+        toolTip = description
+        setAccessibilityLabel(description)
+    }
+}

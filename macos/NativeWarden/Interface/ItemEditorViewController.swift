@@ -397,16 +397,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
 
         let line = row(views, spacing: 8)
         line.alignment = alignment
-        let holder = NSView()
-        holder.addSubview(line)
-        line.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            line.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
-            line.trailingAnchor.constraint(
-                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
-            line.topAnchor.constraint(equalTo: holder.topAnchor, constant: 9),
-            line.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -9),
-        ])
+        let holder = NSView.rowHolding(line, top: 9)
         return holder
     }
 
@@ -451,16 +442,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
 
     private func addRow(_ buttons: [NSButton]) -> NSView {
         let line = row(buttons + [spacer()], spacing: 16)
-        let holder = NSView()
-        holder.addSubview(line)
-        line.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            line.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
-            line.trailingAnchor.constraint(
-                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
-            line.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
-            line.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -8),
-        ])
+        let holder = NSView.rowHolding(line, top: 8)
         return holder
     }
 
@@ -492,16 +474,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         box.state = draft.asksForPassword ? .on : .off
         box.named("editor.askAgain")
         inputs.append(box)
-        let holder = NSView()
-        holder.addSubview(box)
-        box.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            box.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
-            box.trailingAnchor.constraint(
-                lessThanOrEqualTo: holder.trailingAnchor, constant: -Metrics.rowInset),
-            box.topAnchor.constraint(equalTo: holder.topAnchor, constant: 9),
-            box.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -9),
-        ])
+        let holder = NSView.rowHolding(box, top: 9, fills: false)
         return holder
     }
 
@@ -814,16 +787,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         box.tag = index
         box.named(name)
         inputs.append(box)
-        let holder = NSView()
-        holder.addSubview(box)
-        box.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            box.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
-            box.trailingAnchor.constraint(
-                lessThanOrEqualTo: holder.trailingAnchor, constant: -Metrics.rowInset),
-            box.topAnchor.constraint(equalTo: holder.topAnchor, constant: 9),
-            box.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -9),
-        ])
+        let holder = NSView.rowHolding(box, top: 9, fills: false)
         return holder
     }
 
@@ -1156,10 +1120,7 @@ final class SecretField: NSView {
             if hadFocus {
                 window?.makeFirstResponder(to)
             }
-            let description = isRevealed ? String(localized: "Hide") : String(localized: "Show")
-            revealButton?.image = (isRevealed ? Symbol.hide : Symbol.show).image(description)
-            revealButton?.toolTip = description
-            revealButton?.setAccessibilityLabel(description)
+            revealButton?.showReveals(isRevealed)
         }
     }
 
@@ -1246,10 +1207,7 @@ final class SecretArea: NSView {
             textView.string.isEmpty
             ? String(localized: "None. Show the field to paste or type a key.")
             : String(repeating: "•", count: 24)
-        let description = isRevealed ? String(localized: "Hide") : String(localized: "Show")
-        revealButton?.image = (isRevealed ? Symbol.hide : Symbol.show).image(description)
-        revealButton?.toolTip = description
-        revealButton?.setAccessibilityLabel(description)
+        revealButton?.showReveals(isRevealed)
     }
 
     @objc func toggle() {

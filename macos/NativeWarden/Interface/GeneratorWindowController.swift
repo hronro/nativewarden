@@ -49,16 +49,7 @@ final class GeneratorWindowController: NSWindowController {
 
         let line = row([passwordLabel, again], spacing: 10)
         line.alignment = .centerY
-        let holder = NSView()
-        holder.addSubview(line)
-        line.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            line.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
-            line.trailingAnchor.constraint(
-                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
-            line.topAnchor.constraint(equalTo: holder.topAnchor, constant: 12),
-            line.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -12),
-        ])
+        let holder = NSView.rowHolding(line, top: 12)
         let preview = CardView(rows: [holder])
 
         let options = GeneratorOptionsView(core: core)

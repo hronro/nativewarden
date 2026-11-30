@@ -326,16 +326,7 @@ final class ItemDetailViewController: NSViewController {
         commandButtons += [(save, .setUpSsh), (copy, .setUpSsh)]
 
         let body = column([note, row([save, copy, spacer()])], spacing: 8)
-        let holder = NSView()
-        holder.addSubview(body)
-        body.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            body.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
-            body.trailingAnchor.constraint(
-                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
-            body.topAnchor.constraint(equalTo: holder.topAnchor, constant: 10),
-            body.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -10),
-        ])
+        let holder = NSView.rowHolding(body, top: 10)
         return CardView(rows: [holder])
     }
 
@@ -932,14 +923,7 @@ final class FieldRowView: NSView {
 
         let line = row([text, spacer()] + buttons, spacing: 8)
         line.alignment = isLong ? .top : .centerY
-        addSubview(line)
-        line.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.rowInset),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.rowInset),
-            line.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-            line.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-        ])
+        holdAsRow(line, top: 9, bottom: 10)
         named("field.\(index)")
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -979,10 +963,7 @@ final class FieldRowView: NSView {
             valueLabel.textColor = isRevealed ? .labelColor : .secondaryLabelColor
         }
         guard let revealButton else { return }
-        let description = isRevealed ? String(localized: "Hide") : String(localized: "Show")
-        revealButton.image = (isRevealed ? Symbol.hide : Symbol.show).image(description)
-        revealButton.toolTip = description
-        revealButton.setAccessibilityLabel(description)
+        revealButton.showReveals(isRevealed)
     }
 
     /// A secret with its digits and its punctuation set apart by colour, so that a zero is
@@ -1148,14 +1129,7 @@ private final class PastPasswordRowView: NSView {
         text.spacing = 3
         let line = row([text, spacer(), revealButton, copy], spacing: 8)
         line.alignment = .centerY
-        addSubview(line)
-        line.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.rowInset),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.rowInset),
-            line.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-            line.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-        ])
+        holdAsRow(line, top: 9, bottom: 10)
     }
 
     @available(*, unavailable)
@@ -1248,14 +1222,7 @@ private final class AttachmentRowView: NSView {
             [clip, name, spacer(), size, saveButton] + (removeButton.map { [$0] } ?? []),
             spacing: 8)
         line.alignment = .centerY
-        addSubview(line)
-        line.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.rowInset),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.rowInset),
-            line.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            line.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-        ])
+        holdAsRow(line, top: 10)
     }
 
     @available(*, unavailable)

@@ -93,11 +93,9 @@ final class SshRequestController {
 
     /// What the device needs to produce its secret, if a proof can be given just now.
     private var usableDeviceHandle: Data? {
-        guard let handle = core.deviceUnlockHandle else { return nil }
-        let usable = deviceUnlocker.proofs(for: handle).contains {
-            deviceUnlocker.unavailability(of: $0) == nil
-        }
-        return usable ? handle : nil
+        guard let handle = core.deviceUnlockHandle, deviceUnlocker.canProve(for: handle)
+        else { return nil }
+        return handle
     }
 
     /// Asks the device, and tells the core how it went. What that comes to for the request

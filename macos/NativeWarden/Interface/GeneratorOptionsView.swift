@@ -85,16 +85,7 @@ final class GeneratorOptionsView: NSView {
     }
 
     private static func padded(_ view: NSView) -> NSView {
-        let holder = NSView()
-        holder.addSubview(view)
-        view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
-            view.trailingAnchor.constraint(
-                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
-            view.topAnchor.constraint(equalTo: holder.topAnchor, constant: 10),
-            view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -10),
-        ])
+        let holder = NSView.rowHolding(view, top: 10)
         return holder
     }
 

@@ -62,6 +62,13 @@ protocol DeviceUnlocker: AnyObject {
     func secret(for handle: Data, reason: String) async throws -> Data
 }
 
+extension DeviceUnlocker {
+    /// Whether one of the proofs that were set up under `handle` can be given just now.
+    func canProve(for handle: Data) -> Bool {
+        proofs(for: handle).contains { unavailability(of: $0) == nil }
+    }
+}
+
 /// Touch ID and Apple Watch, by way of the Secure Enclave.
 ///
 /// A key is made in the enclave that can only be used after a proof has been given, and

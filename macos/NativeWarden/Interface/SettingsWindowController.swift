@@ -293,16 +293,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 
     /// A row with room around it, as the rows of an item have.
     private static func padded(_ view: NSView) -> NSView {
-        let holder = NSView()
-        holder.addSubview(view)
-        view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Metrics.rowInset),
-            view.trailingAnchor.constraint(
-                equalTo: holder.trailingAnchor, constant: -Metrics.rowInset),
-            view.topAnchor.constraint(equalTo: holder.topAnchor, constant: 9),
-            view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -9),
-        ])
+        let holder = NSView.rowHolding(view, top: 9)
         return holder
     }
 
