@@ -160,6 +160,7 @@ async fn an_argon2id_account_and_items_with_their_own_keys_decrypt() {
             name: "Keyed",
             username: Some("someone"),
             password: Some("item-key-password"),
+            uris: &["https://keyed.example/login", "keyed.example"],
             fields: &[("Hidden", "value", true)],
             item_key: true,
             ..LoginSpec::default()
@@ -173,6 +174,12 @@ async fn an_argon2id_account_and_items_with_their_own_keys_decrypt() {
     assert_eq!(
         item.field(&FieldSelector::Password, NOW).unwrap(),
         "item-key-password"
+    );
+    // An item with a key of its own has its addresses read only with the checksum that
+    // goes with each, which is what a client writes: these are all there.
+    assert_eq!(
+        item.login.as_ref().unwrap().uris,
+        ["https://keyed.example/login", "keyed.example"]
     );
     assert_eq!(
         item.field(&FieldSelector::parse("Hidden"), NOW).unwrap(),

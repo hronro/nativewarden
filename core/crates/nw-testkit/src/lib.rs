@@ -524,7 +524,18 @@ fn login_body(spec: &LoginSpec<'_>, owner_key: &SymmetricKey, user_id: &str) -> 
             "username": optional(spec.username),
             "password": optional(spec.password),
             "totp": optional(spec.totp),
-            "uris": spec.uris.iter().map(|uri| json!({ "uri": encrypt(uri, key), "match": null })).collect::<Vec<_>>(),
+            // Each address with its checksum, as Bitwarden's clients write one: the base64
+            // SHA-256 of the address, encrypted like any other field. A client drops an
+            // address without it from an item that has a key of its own.
+            "uris": spec.uris.iter().map(|uri| {
+                use sha2::Digest;
+                let checksum = BASE64.encode(&sha2::Sha256::digest(uri.as_bytes()));
+                json!({
+                    "uri": encrypt(uri, key),
+                    "match": null,
+                    "uriChecksum": encrypt(&checksum, key),
+                })
+            }).collect::<Vec<_>>(),
         },
         "fields": spec.fields.iter().map(|(name, value, hidden)| json!({
             "type": if *hidden { 1 } else { 0 },
