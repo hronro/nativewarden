@@ -586,6 +586,9 @@ pub unsafe extern "C" fn nw_app_new(
             Some(dir) => Paths::in_dir(dir),
             None => Paths::from_env().map_err(|error| error.to_string())?,
         };
+        // The app holds the vault's keys while it is open. A crash is not to write them
+        // to a core file.
+        nw_agent::keep_memory_out_of_core_files();
         let core = Arc::new(Core::open(paths).map_err(|error| error.to_string())?);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

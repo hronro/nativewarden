@@ -458,6 +458,9 @@ pub unsafe extern "C" fn nw_filler_new(
     context: *mut c_void,
 ) -> *mut NwFiller {
     guard(ptr::null_mut(), || {
+        // What fills logins in is handed passwords. A crash is not to leave one in a core
+        // file.
+        nw_agent::keep_memory_out_of_core_files();
         // SAFETY: the caller promises `socket` is null or a NUL-terminated string.
         match unsafe { str_from(socket) } {
             Some(socket) => Box::into_raw(Box::new(NwFiller {

@@ -35,6 +35,7 @@ mod platform;
 mod platform;
 
 pub use client::Client;
+pub use process::keep_memory_out_of_core_files;
 pub use server::{
     FillListener, FillPeer, FillPeerCheck, ServeError, listen_for_fills, serve, serve_fills,
     serve_standalone,

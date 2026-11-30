@@ -510,6 +510,9 @@ fn exit_code(code: ErrorCode) -> u8 {
 }
 
 fn main() -> ExitCode {
+    // This process is handed the master password to pass on, and the secrets it prints. A
+    // crash is not to leave them in a core file. The agent does the same for itself.
+    nw_agent::keep_memory_out_of_core_files();
     #[cfg(unix)]
     end_quietly_when_output_is_closed();
     let cli = Cli::parse();

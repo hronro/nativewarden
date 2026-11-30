@@ -152,15 +152,7 @@ pub(crate) fn run(detach: bool) -> Result<ExitCode, Problem> {
 
     // The agent's memory holds the vault's keys while it is unlocked. A crash must not write
     // that memory to a core file.
-    #[cfg(unix)]
-    {
-        use rustix::process::{Resource, Rlimit, setrlimit};
-        let none = Rlimit {
-            current: Some(0),
-            maximum: Some(0),
-        };
-        let _ = setrlimit(Resource::Core, none);
-    }
+    nw_agent::keep_memory_out_of_core_files();
 
     let core = Arc::new(Core::open(Paths::from_env()?)?);
     let runtime = tokio::runtime::Builder::new_multi_thread()

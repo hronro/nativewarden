@@ -20,6 +20,24 @@ pub(crate) fn peer(process_id: u32) -> SshPeer {
     }
 }
 
+/// Sees to it that a crash of this process leaves no core file behind.
+///
+/// A process that holds the vault's keys, or is handed a password to fill in, holds them in
+/// its memory, and a core file is that memory written to disk for whoever comes to read it.
+/// Whoever hosts the agent calls this as it starts, and so does what fills logins in. Where
+/// the system has no such limit to set, nothing is done.
+pub fn keep_memory_out_of_core_files() {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Resource, Rlimit, setrlimit};
+        let none = Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        };
+        let _ = setrlimit(Resource::Core, none);
+    }
+}
+
 /// The name of the program a process runs, where the system says.
 pub(crate) fn program_of(process_id: u32) -> Option<String> {
     platform::name_of(process_id)
