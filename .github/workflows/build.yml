@@ -73,23 +73,12 @@ jobs:
           echo "numbers=${version%%[-+]*}" >> "$GITHUB_OUTPUT"
           echo "This is version $version."
 
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update \
-            --target aarch64-apple-darwin,x86_64-apple-darwin
-          rustup default stable
-
       # A build that is handed out under a signature is made from nothing but the sources.
       # The others may start from what the last one left.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !inputs.sign }}
+      - uses: ./.github/actions/rust
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            core/target
-          key: cargo-${{ runner.os }}-build-${{ hashFiles('core/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-build-
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          cache: ${{ !inputs.sign && 'build' || '' }}
 
       - name: Check what is needed to sign
         if: ${{ inputs.sign }}

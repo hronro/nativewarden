@@ -29,18 +29,10 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
-          rustup default stable
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/rust
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            core/target
-          key: cargo-${{ runner.os }}-lint-${{ hashFiles('core/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-lint-
+          components: rustfmt,clippy
+          cache: lint
       # Formatting is the same everywhere, so once is enough. The program that wraps
       # Bitwarden's implementation is a workspace of its own, and is checked separately.
       - name: Check formatting
@@ -62,18 +54,9 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/rust
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            core/target
-          key: cargo-${{ runner.os }}-test-${{ hashFiles('core/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-test-
+          cache: test
 
       # These need no server. They include Bitwarden's test vectors, the check that the
       # committed C header matches the ABI, and a C and a C++ program built against that header.
@@ -114,20 +97,11 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
       # Xcode builds the core for an explicit target, into a directory of its own, so this
       # cache is separate from the one the Rust tests fill.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/rust
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            core/target
-          key: cargo-${{ runner.os }}-app-${{ hashFiles('core/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-app-
+          cache: app
       # Builds the app as Xcode does on a developer's Mac, core and all, and runs its tests
       # inside it. The one test that needs a server skips itself.
       - name: Build and test

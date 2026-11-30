@@ -1,0 +1,41 @@
+name: Set up Rust
+description: >-
+  Installs the stable toolchain and, where a name for it is given, restores what cargo
+  fetched and built the last time. Every job that builds the core starts with this, so that
+  how Rust is set up is said once.
+
+inputs:
+  components:
+    description: What to install with the toolchain besides the compiler, separated by commas.
+    default: ""
+  targets:
+    description: The targets to build for besides the runner's own, separated by commas.
+    default: ""
+  cache:
+    description: >-
+      What this job's cache is called, which keeps it apart from the caches of jobs that
+      build other things. Left empty, nothing is restored and nothing kept: for a build that
+      is to be made from nothing but the sources.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust
+      shell: bash
+      env:
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        rustup toolchain install stable --profile minimal --no-self-update \
+          ${COMPONENTS:+--component "$COMPONENTS"} ${TARGETS:+--target "$TARGETS"}
+        rustup default stable
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache != ''
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          core/target
+        key: cargo-${{ runner.os }}-${{ inputs.cache }}-${{ hashFiles('core/Cargo.lock') }}
+        restore-keys: cargo-${{ runner.os }}-${{ inputs.cache }}-
