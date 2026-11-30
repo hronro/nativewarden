@@ -903,7 +903,13 @@ fn the_whole_first_slice_through_the_c_abi() {
     // password of its own, and reads from it...
     let mut client = command_line(&shell);
     assert_eq!(state_seen_by(&mut client), VaultState::Unlocked);
-    let Reply::Items(items) = client.call(Request::List).unwrap() else {
+    let Reply::Items(items) = client
+        .call(Request::List {
+            trash: true,
+            address: None,
+        })
+        .unwrap()
+    else {
         panic!("expected the items");
     };
     assert_eq!(items.len(), 2);

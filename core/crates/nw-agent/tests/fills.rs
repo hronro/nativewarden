@@ -114,7 +114,10 @@ fn the_socket_for_filling_in_answers_what_filling_in_takes_and_nothing_else() {
     // Anything else is not for this socket: not reading the vault, not changing it, not
     // locking it, and not stopping whoever serves.
     for request in [
-        Request::List,
+        Request::List {
+            trash: true,
+            address: None,
+        },
         Request::Sync,
         Request::Lock,
         Request::Logout,

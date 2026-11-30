@@ -363,7 +363,9 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
             Ok(Reply::Done)
         }
         Request::Sync => core.sync().await.map(Reply::Status),
-        Request::List => core.list().map(Reply::Items),
+        Request::List { trash, address } => core
+            .list_matching(trash, address.as_deref())
+            .map(Reply::Items),
         Request::Get(query) => core.get(&query).map(|item| Reply::Item(Box::new(item))),
         Request::GetField { query, field } => core.get_field(&query, &field).map(Reply::Value),
         Request::CreateLogin(new) => core.create_login(new).await.map(Reply::Summary),

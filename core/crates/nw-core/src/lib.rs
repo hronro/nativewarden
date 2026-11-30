@@ -62,8 +62,8 @@ pub use model::{
 };
 pub use paths::{DATA_DIR_VARIABLE, OPENSSH_PIPE, Paths, create_private_dir};
 pub use send::{
-    MAX_SEND_FILE_BYTES, MAX_SEND_LIFETIME_SECS, NewSend, SendChange, SendContent, SendKind,
-    SendView,
+    DEFAULT_SEND_LIFETIME_SECS, MAX_SEND_FILE_BYTES, MAX_SEND_LIFETIME_SECS, NewSend, SendChange,
+    SendContent, SendKind, SendView, check_send_times,
 };
 pub use session::{
     Core, LoginRequest, MAX_ATTACHMENT_BYTES, SavedAttachment, SshAgentStatus, SshIdentity,

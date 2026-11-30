@@ -16,8 +16,8 @@ use nw_agent::{
     protocol::{Failure, Reply, Request},
 };
 use nw_core::{
-    Change, ErrorCode, FieldInput, FieldSelector, FillTarget, ItemKind, ItemQuery, ItemSummary,
-    LoginRequest, NewItem, PasswordWishes, Paths, Property, ServerUrls, Settings, TwoFactorAnswer,
+    Change, ErrorCode, FieldInput, FieldSelector, ItemKind, ItemQuery, ItemSummary, LoginRequest,
+    NewItem, PasswordWishes, Paths, Property, ServerUrls, Settings, TwoFactorAnswer,
     TwoFactorProvider, UriInput,
 };
 
@@ -696,21 +696,15 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             address,
         } => {
             let mut client = agent::connect(&Paths::from_env()?)?;
-            let reply = call_unlocked(&mut client, prompting, || Request::List)?;
-            let Reply::Items(mut items) = reply else {
+            // Which items those are is the core's to say: what is in the trash or not, and
+            // which logins go with an address.
+            let reply = call_unlocked(&mut client, prompting, || Request::List {
+                trash,
+                address: address.clone(),
+            })?;
+            let Reply::Items(items) = reply else {
                 return Err(unexpected());
             };
-            items.retain(|item| trash || !item.trashed);
-            if let Some(address) = address {
-                let reply = call_unlocked(&mut client, prompting, || Request::FillCandidates {
-                    targets: vec![FillTarget::Url(address.clone())],
-                    search: String::new(),
-                })?;
-                let Reply::Candidates(offered) = reply else {
-                    return Err(unexpected());
-                };
-                items.retain(|item| offered.iter().any(|login| login.id == item.id));
-            }
             if json {
                 print_json(&items)?;
             } else {
@@ -837,10 +831,10 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 let number = terminal::line_from_stdin_as("the card's number")?;
                 properties.push((Property::CardNumber, number));
             }
-            // An SSH key item has to have a key: the one it is given, or a new one.
+            // An SSH key item is given the key that was typed in, if one was. Without one
+            // the core makes it a new one.
             let ssh_key = match (kind, private_key_stdin) {
                 (Kind::SshKey, true) => Some(nw_core::read_ssh_key(&terminal::all_of_stdin()?)?),
-                (Kind::SshKey, false) => Some(nw_core::generate_ssh_key()?),
                 (_, true) => return Err(invalid("only an SSH key item has a private key")),
                 (_, false) => None,
             };

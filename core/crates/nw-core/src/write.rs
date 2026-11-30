@@ -321,7 +321,7 @@ pub struct NewItem {
     pub uris: Vec<UriInput>,
     /// What a card or an identity is made of. Each has to be one the kind has.
     pub properties: Vec<(Property, String)>,
-    /// The key of an SSH key item, which has to have one.
+    /// The key of an SSH key item. One that is given none is made a new one.
     pub ssh_key: Option<SshKeyInput>,
 }
 
@@ -466,11 +466,8 @@ pub(crate) fn new_item(
     if !is_login && has_login_parts {
         return Err(only(ItemKind::Login));
     }
-    if new.ssh_key.is_some() != (new.kind == ItemKind::SshKey) {
-        return Err(match new.kind {
-            ItemKind::SshKey => Error::InvalidInput("an SSH key item needs a key".into()),
-            _ => only(ItemKind::SshKey),
-        });
+    if new.ssh_key.is_some() && new.kind != ItemKind::SshKey {
+        return Err(only(ItemKind::SshKey));
     }
     let part = match new.kind {
         ItemKind::Login => {
@@ -502,9 +499,10 @@ pub(crate) fn new_item(
             }
             Value::Object(part)
         }
+        // An SSH key item has to have a key: the one it is given, or a new one.
         ItemKind::SshKey => match &new.ssh_key {
             Some(key) => ssh_key_entry(key, crypto)?,
-            None => return Err(unexpected_shape()),
+            None => ssh_key_entry(&crate::crypto::generate_ssh_key()?, crypto)?,
         },
         ItemKind::Other => return Err(unexpected_shape()),
     };

@@ -19,7 +19,7 @@ const LIFETIMES: [u64; 7] = [
     3_600, 86_400, 172_800, 259_200, 604_800, 1_209_600, 2_592_000,
 ];
 /// How long a new Send lasts unless something else is chosen: a week.
-const DEFAULT_LIFETIME: u64 = 604_800;
+const DEFAULT_LIFETIME: u64 = crate::send::DEFAULT_SEND_LIFETIME_SECS;
 /// The choice that says a Send does not stop working before it is deleted.
 pub(super) const NEVER: &str = "never";
 

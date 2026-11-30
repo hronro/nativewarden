@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 11;
+pub const PROTOCOL: u32 = 12;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -70,8 +70,15 @@ pub enum Request {
     Lock,
     /// Download the vault again.
     Sync,
-    /// List the outline of every item.
-    List,
+    /// List the outline of the items: see `Core::list_matching`.
+    List {
+        /// Whether what is in the trash is listed as well.
+        #[serde(default)]
+        trash: bool,
+        /// List only the logins that would be offered to fill in at this address.
+        #[serde(default)]
+        address: Option<String>,
+    },
     /// Fetch one whole item.
     Get(ItemQuery),
     /// Fetch one value of one item.

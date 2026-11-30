@@ -29,6 +29,9 @@ use crate::{
 /// servers' rule, and a Send cannot be kept for good.
 pub const MAX_SEND_LIFETIME_SECS: u64 = 31 * 24 * 60 * 60;
 
+/// How long a Send lasts unless something else is said, in seconds: a week.
+pub const DEFAULT_SEND_LIFETIME_SECS: u64 = 7 * 24 * 60 * 60;
+
 /// The largest file a Send can carry, in bytes. Bitwarden's service takes no more, and the
 /// whole file is encrypted in memory before it is uploaded.
 pub const MAX_SEND_FILE_BYTES: u64 = 500 * 1024 * 1024;
@@ -383,10 +386,7 @@ pub(crate) fn new_request(
 ) -> Result<Value> {
     let fields = crypto.fields();
     let name = fields.encrypt(usable_name(&new.name)?)?;
-    check_deletion_date(new.deletion_date, now)?;
-    if let Some(expiration) = new.expiration_date {
-        check_expiration_date(expiration, new.deletion_date, now)?;
-    }
+    check_send_times(new.deletion_date, new.expiration_date, now)?;
     let max_access_count = match new.max_access_count {
         Some(count) => json!(usable_count(count)?),
         None => Value::Null,
@@ -611,8 +611,19 @@ fn usable_count(count: u32) -> Result<u32> {
     Ok(count)
 }
 
-/// The servers' rules for when a Send is deleted, checked here so that the answer comes
-/// before anything is encrypted or uploaded, and in the same words whichever server it is.
+/// Whether a Send can be deleted at `deletion` and, if it is to stop working sooner, expire
+/// at `expiration`, when it is `now`: all in seconds since the epoch. These are the
+/// servers' rules, checked here so that the answer comes before anything is encrypted or
+/// uploaded, and in the same words whichever server it is. Whatever takes the times from
+/// someone asks here as well, before it asks anything of the vault.
+pub fn check_send_times(deletion: u64, expiration: Option<u64>, now: u64) -> Result<()> {
+    check_deletion_date(deletion, now)?;
+    match expiration {
+        Some(expiration) => check_expiration_date(expiration, deletion, now),
+        None => Ok(()),
+    }
+}
+
 fn check_deletion_date(deletion: u64, now: u64) -> Result<()> {
     if deletion <= now {
         return Err(Error::InvalidInput(

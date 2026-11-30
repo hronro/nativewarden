@@ -95,12 +95,12 @@ pub(crate) enum Action {
         /// Remove your notes
         #[arg(long)]
         no_notes: bool,
-        /// Delete the Send this many days from now, 31 at the most
-        #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(u32).range(1..=31))]
+        /// Delete the Send this many days from now
+        #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(u32).range(1..=MOST_DAYS))]
         days: Option<u32>,
         /// Stop handing the Send out this many days from now
         #[arg(long, value_name = "DAYS", conflicts_with = "no_expiry",
-              value_parser = clap::value_parser!(u32).range(1..=31))]
+              value_parser = clap::value_parser!(u32).range(1..=MOST_DAYS))]
         expire_days: Option<u32>,
         /// Hand the Send out for as long as it exists
         #[arg(long)]
@@ -149,12 +149,12 @@ pub(crate) enum Action {
 /// What can be said about a Send when it is made.
 #[derive(clap::Args)]
 pub(crate) struct Options {
-    /// Delete the Send after this many days, 31 at the most
-    #[arg(long, value_name = "DAYS", default_value_t = 7,
-          value_parser = clap::value_parser!(u32).range(1..=31))]
+    /// Delete the Send after this many days
+    #[arg(long, value_name = "DAYS", default_value_t = USUAL_DAYS,
+          value_parser = clap::value_parser!(u32).range(1..=MOST_DAYS))]
     days: u32,
     /// Stop handing the Send out after this many days, before it is deleted
-    #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(u32).range(1..=31))]
+    #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(u32).range(1..=MOST_DAYS))]
     expire_days: Option<u32>,
     /// How many times the Send can be opened
     #[arg(long, value_name = "TIMES", value_parser = clap::value_parser!(u32).range(1..))]
@@ -196,18 +196,17 @@ impl Options {
         password: Option<String>,
     ) -> Result<NewSend, Problem> {
         let now = now();
-        if self.expire_days.is_some_and(|days| days > self.days) {
-            return Err(invalid(
-                "a Send cannot expire after it has been deleted: --expire-days is more than \
-                 --days",
-            ));
-        }
+        let deletion_date = in_days(now, self.days);
+        let expiration_date = self.expire_days.map(|days| in_days(now, days));
+        // Whether those two go together is the core's to say, and it is asked here so that
+        // the answer comes before anything is asked of the vault.
+        nw_core::check_send_times(deletion_date, expiration_date, now)?;
         Ok(NewSend {
             name,
             notes: self.notes,
             content,
-            deletion_date: in_days(now, self.days),
-            expiration_date: self.expire_days.map(|days| in_days(now, days)),
+            deletion_date,
+            expiration_date,
             max_access_count: self.max_opens,
             password,
             hide_email: self.hide_email,
@@ -467,6 +466,11 @@ fn now() -> u64 {
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or_default()
 }
+
+/// How many days a Send lasts unless something else is said, and how many it can at the
+/// most. Both are the core's to say, which counts in seconds.
+const USUAL_DAYS: u32 = (nw_core::DEFAULT_SEND_LIFETIME_SECS / SECONDS_IN_A_DAY) as u32;
+const MOST_DAYS: i64 = (nw_core::MAX_SEND_LIFETIME_SECS / SECONDS_IN_A_DAY) as i64;
 
 fn in_days(now: u64, days: u32) -> u64 {
     now + u64::from(days) * SECONDS_IN_A_DAY

@@ -903,6 +903,29 @@ impl Core {
         Ok(unlocked.summaries.clone())
     }
 
+    /// The outline of the items someone asked to see listed, sorted by name: those that
+    /// are not in the trash, or with `trash` those that are as well. With `address`, only
+    /// the logins that would be offered to fill in at that address, by the rules filling
+    /// in goes by.
+    pub fn list_matching(&self, trash: bool, address: Option<&str>) -> Result<Vec<ItemSummary>> {
+        let offered = match address {
+            Some(address) => {
+                Some(self.fill_candidates(&[crate::FillTarget::Url(address.to_owned())], "")?)
+            }
+            None => None,
+        };
+        Ok(self
+            .list()?
+            .into_iter()
+            .filter(|item| trash || !item.trashed)
+            .filter(|item| {
+                offered
+                    .as_ref()
+                    .is_none_or(|offered| offered.iter().any(|login| login.id == item.id))
+            })
+            .collect())
+    }
+
     /// Finds one item and decrypts it. See [`ItemQuery`] for how the match is made.
     pub fn get(&self, query: &ItemQuery) -> Result<Item> {
         let mut state = self.state();
@@ -2372,7 +2395,20 @@ mod tests {
         let mut wrong = NewItem::named(ItemKind::Login, "X");
         wrong.ssh_key = Some(SshKeyInput { ..key.clone() });
         refused(make(&wrong), "only an SSH key item");
-        refused(make(&NewItem::named(ItemKind::SshKey, "X")), "needs a key");
+        // An SSH key item that is given no key is made a new one, whoever asks for it: no
+        // caller has to know that one is needed.
+        let keyed = make(&NewItem::named(ItemKind::SshKey, "X")).unwrap();
+        let made = read_back(&keys, &keyed).ssh_key.unwrap();
+        assert!(made.public_key.unwrap().starts_with("ssh-ed25519 "));
+        assert!(made.private_key.unwrap().contains("OPENSSH PRIVATE KEY"));
+        assert!(made.fingerprint.unwrap().starts_with("SHA256:"));
+        // One that is given a key without the key in it is still refused.
+        let mut hollow = NewItem::named(ItemKind::SshKey, "X");
+        hollow.ssh_key = Some(SshKeyInput {
+            private_key: String::new(),
+            ..key.clone()
+        });
+        refused(make(&hollow), "needs a key");
         refused(make(&NewItem::named(ItemKind::Other, "X")), "does not know");
         refused(make(&NewItem::named(ItemKind::Card, "  ")), "needs a name");
         let card = make(&NewItem::named(ItemKind::Card, "X")).unwrap();
