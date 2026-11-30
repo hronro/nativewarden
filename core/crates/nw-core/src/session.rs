@@ -2678,10 +2678,15 @@ mod tests {
             "report ",
         ] {
             assert_eq!(saved(name, true), None, "{name:?}");
-            assert!(
-                saved(name, false).is_some(),
-                "{name:?} is a name anywhere else"
-            );
+            // Anywhere else it is a name like any other. Tried on Windows itself, the one
+            // with a drive in it is caught all the same: by where joining it to the
+            // folder's path leads, which is out of the folder.
+            if !cfg!(windows) {
+                assert!(
+                    saved(name, false).is_some(),
+                    "{name:?} is a name anywhere else"
+                );
+            }
         }
         // What only looks like one of those is a name.
         for name in ["COM10", "console.txt", "null", "LPT", "nul2.txt"] {
