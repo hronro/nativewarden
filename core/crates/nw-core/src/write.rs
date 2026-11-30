@@ -428,10 +428,58 @@ pub enum Change {
     SshKey(SshKeyInput),
 }
 
-/// Builds the request that creates an item in the user's own vault.
+/// The oldest server that keeps the key of an item that has one of its own, by the version
+/// it says it is: the one Bitwarden's clients go by, for the same question.
+const KEEPS_ITEM_KEYS_FROM: (u64, u64, u64) = (2024, 2, 0);
+
+/// Whether a server keeps the key of an item that has one of its own, going by what it says
+/// about itself: `config` is its answer to being asked.
 ///
-/// `crypto` must be for the user's key. The item is not given a key of its own: every client
-/// reads items without one, whereas items with one depend on what the server supports.
+/// An item with a key of its own has every field encrypted under that key, and the key
+/// under the user's. A server from before there was such a thing takes the item, leaves
+/// the key out, and what it then holds can never be read. So an item is given a key only
+/// where the server is known to keep it, and a server that does not say what it is, or
+/// says something that is no version, is taken for one that does not.
+pub(crate) fn keeps_item_keys(config: &Value) -> bool {
+    let Some(version) = config.get("version").and_then(Value::as_str) else {
+        return false;
+    };
+    // The three numbers it starts with, whatever follows them.
+    let mut numbers = version
+        .split(|character: char| !character.is_ascii_digit())
+        .map(str::parse::<u64>);
+    match (numbers.next(), numbers.next(), numbers.next()) {
+        (Some(Ok(year)), Some(Ok(month)), Some(Ok(patch))) => {
+            (year, month, patch) >= KEEPS_ITEM_KEYS_FROM
+        }
+        _ => false,
+    }
+}
+
+/// Builds the request that creates an item in the user's own vault, under a key of its own:
+/// see [`keeps_item_keys`] for when. `crypto` must be for the user's key.
+///
+/// With its own key an item's fields are bound to it: none of them can be moved to another
+/// item, and an address is kept with a hash that says it is an address and that one, which
+/// a reader then insists on. See `Cipher::keeps_address`.
+pub(crate) fn new_item_with_its_own_key(
+    new: &NewItem,
+    crypto: &ItemCrypto<'_>,
+    folder_id: Option<&str>,
+    user_id: &str,
+) -> Result<Value> {
+    let (wrapped_key, own) = crypto.new_item_key()?;
+    let mut item = new_item(new, &own, folder_id, user_id)?;
+    item.as_object_mut()
+        .ok_or_else(unexpected_shape)?
+        .insert("key".into(), json!(wrapped_key));
+    Ok(item)
+}
+
+/// Builds the request that creates an item in the user's own vault, with no key of its own:
+/// its fields are encrypted under `crypto`'s key, which must be the user's. Every client
+/// and every server reads such an item. It is how an item is made for a server that would
+/// not keep its key: see [`keeps_item_keys`].
 pub(crate) fn new_item(
     new: &NewItem,
     crypto: &ItemCrypto<'_>,
@@ -879,6 +927,35 @@ fn unexpected_shape() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_item_gets_a_key_of_its_own_only_from_a_server_known_to_keep_one() {
+        let says = |version: &str| keeps_item_keys(&json!({ "version": version }));
+        // From the version Bitwarden's clients go by, and whatever follows its numbers.
+        assert!(says("2024.2.0"));
+        assert!(says("2024.2.1"));
+        assert!(says("2024.10.0"));
+        assert!(says("2026.6.0"));
+        assert!(says("2025.1.3-beta"));
+        // Not before it.
+        assert!(!says("2024.1.9"));
+        assert!(!says("2023.12.1"));
+        // And not from a server that says nothing, or nothing that is a version: an item
+        // whose key is not kept can never be read again.
+        for unclear in [
+            "",
+            "latest",
+            "2024",
+            "2024.2",
+            "v2026.6.0x",
+            "two.three.four",
+        ] {
+            assert!(!says(unclear), "{unclear}");
+        }
+        assert!(!keeps_item_keys(&json!({})));
+        assert!(!keeps_item_keys(&json!({ "version": 2026 })));
+        assert!(!keeps_item_keys(&json!(null)));
+    }
 
     #[test]
     fn the_table_of_parts_is_in_the_order_of_the_parts() {

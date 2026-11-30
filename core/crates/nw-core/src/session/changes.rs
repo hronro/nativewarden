@@ -29,6 +29,12 @@ impl Core {
     pub async fn create_item(&self, new: NewItem) -> Result<ItemSummary> {
         let _network = self.network.lock().await;
         let api = self.api(self.account()?.server)?;
+        // Whether the item is given a key of its own depends on whether the server keeps
+        // one, which it is asked. A server that cannot be asked gets an item without.
+        let own_key = self
+            .authorized(&api, Call::Config)
+            .await
+            .is_ok_and(|config| write::keeps_item_keys(&config));
         let request = {
             let state = self.state();
             let (unlocked, user_id) = state.writable()?;
@@ -37,7 +43,11 @@ impl Core {
                 None => None,
             };
             let crypto = unlocked.keys.for_item(None, None)?;
-            write::new_item(&new, &crypto, folder_id.as_deref(), user_id)?
+            if own_key {
+                write::new_item_with_its_own_key(&new, &crypto, folder_id.as_deref(), user_id)?
+            } else {
+                write::new_item(&new, &crypto, folder_id.as_deref(), user_id)?
+            }
         };
         let created = self.authorized(&api, Call::CreateItem(&request)).await?;
         self.sync_with(&api).await?;
@@ -262,6 +272,59 @@ mod tests {
         stored["id"] = json!("an-id");
         let cipher: Cipher = serde_json::from_value(stored).unwrap();
         cipher.item(keys, &Directory::default()).unwrap()
+    }
+
+    #[test]
+    fn a_new_item_with_its_own_key_holds_on_to_what_is_in_it() {
+        let keys = keys_of(include_str!(
+            "../../tests/vectors/bitwarden/users/v1-pbkdf2-password.json"
+        ));
+        let crypto = keys.for_item(None, None).unwrap();
+        let mut new = NewItem::named(crate::ItemKind::Login, "Site");
+        new.username = Some("someone".into());
+        new.password = Some("a password that looks like a.host".into());
+        new.uris = vec!["https://site.example".into()];
+
+        // Made for a server that keeps item keys: the key is there, wrapped, and the item
+        // reads back as it was written.
+        let keyed = write::new_item_with_its_own_key(&new, &crypto, None, "user").unwrap();
+        assert!(
+            keyed["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("2."))
+        );
+        let made = read_back(&keys, &keyed).login.unwrap();
+        assert_eq!(made.username.as_deref(), Some("someone"));
+        assert_eq!(made.uris, ["https://site.example"]);
+        // Two items made alike are under two keys.
+        let again = write::new_item_with_its_own_key(&new, &crypto, None, "user").unwrap();
+        assert_ne!(keyed["key"], again["key"]);
+
+        // What a server does to have a password shown, searched and looked up as an
+        // address: it puts the password's ciphertext where the address is. The item has a
+        // key, so an address is only taken with the hash that says it is that address, and
+        // this one has the hash of another.
+        let mut swapped = keyed.clone();
+        swapped["login"]["uris"][0]["uri"] = swapped["login"]["password"].clone();
+        assert!(read_back(&keys, &swapped).login.unwrap().uris.is_empty());
+        // Nor does a field of another item fit: it is under another key, and an item with
+        // such a field in it is not read at all.
+        let mut borrowed = keyed.clone();
+        borrowed["login"]["uris"][0] = again["login"]["uris"][0].clone();
+        borrowed["id"] = json!("an-id");
+        let borrowed: Cipher = serde_json::from_value(borrowed).unwrap();
+        assert!(borrowed.item(&keys, &Directory::default()).is_err());
+
+        // An item made without a key, as for a server that would not keep one, has no such
+        // hold on its fields, which is why it is made that way only then.
+        let keyless = write::new_item(&new, &crypto, None, "user").unwrap();
+        assert!(keyless["key"].is_null());
+        let mut swapped = keyless.clone();
+        swapped["login"]["uris"][0]["uri"] = swapped["login"]["password"].clone();
+        assert_eq!(
+            read_back(&keys, &swapped).login.unwrap().uris,
+            ["a password that looks like a.host"]
+        );
     }
 
     #[test]

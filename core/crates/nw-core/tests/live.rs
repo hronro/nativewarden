@@ -782,6 +782,14 @@ async fn an_item_can_be_created_changed_trashed_restored_and_deleted() {
         .unwrap();
     assert_eq!(created.name, "New site");
     assert_eq!(created.folder.as_deref(), Some("Work"));
+    // This server keeps the key of an item that has one of its own, and says so by its
+    // version: so the item was given one, as Bitwarden's own clients give their items.
+    assert!(
+        account.item(&created.id).await["key"]
+            .as_str()
+            .is_some_and(|key| !key.is_empty()),
+        "the new item has a key of its own"
+    );
     assert_eq!(created.uris, ["https://new.example/login"]);
     assert!(created.favorite);
 

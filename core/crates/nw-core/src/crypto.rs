@@ -305,6 +305,25 @@ impl ItemCrypto<'_> {
             .map_err(crypto_error("could not decrypt the attachment"))
     }
 
+    /// A key for a new item to be kept under, as current clients give every item one: the
+    /// key wrapped with this one, which is the user's, for the server to keep, and what
+    /// encrypts the item's fields with it.
+    pub(crate) fn new_item_key(&self) -> Result<(String, Self)> {
+        let key =
+            SymmetricKey::generate().map_err(crypto_error("could not make a key for the item"))?;
+        let wrapped = self
+            .key
+            .wrap_key(&key)
+            .map_err(crypto_error("could not encrypt the item's key"))?;
+        Ok((
+            wrapped,
+            Self {
+                key: Arc::new(key),
+                ring: PhantomData,
+            },
+        ))
+    }
+
     /// What a new attachment is encrypted with: a key of its own, as current clients give
     /// one, wrapped with the item's key for the server to keep, and what encrypts the file
     /// with it.

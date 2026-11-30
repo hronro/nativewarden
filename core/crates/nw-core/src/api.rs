@@ -143,6 +143,8 @@ pub(crate) enum Authorized<T> {
 pub(crate) enum Call<'a> {
     /// Download the whole vault, still encrypted.
     Sync,
+    /// What the server says about itself: which version it is, among other things.
+    Config,
     /// Fetch one item as the server currently has it.
     Item(&'a str),
     /// Create an item in the user's own vault.
@@ -388,6 +390,7 @@ impl Api {
     ) -> Result<Authorized<Value>> {
         let request = match call {
             Call::Sync => self.http.get(format!("{}/sync", self.urls.api)),
+            Call::Config => self.http.get(format!("{}/config", self.urls.api)),
             Call::Item(id) => self.http.get(self.item_url(id, "")),
             Call::CreateItem(item) => self
                 .http
