@@ -1843,6 +1843,10 @@ fn openssh(program: &str, socket: &str, args: &[&str]) -> Command {
 #[tokio::test]
 #[ignore = "needs NW_TEST_SERVER"]
 async fn openssh_uses_the_keys_in_the_vault() {
+    if Command::new("ssh-add").arg("-h").output().is_err() {
+        eprintln!("skipped: there is no ssh-add on this machine");
+        return;
+    }
     let account = account_with_github().await;
     let profile = Profile::new();
     profile.login(&account).ok();
