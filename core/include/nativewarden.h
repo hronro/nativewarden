@@ -3138,8 +3138,9 @@ const char *nw_snapshot_detail_field_opens(const struct NwSnapshot *snapshot, si
 enum NwFieldGroup nw_snapshot_detail_field_group(const struct NwSnapshot *snapshot, size_t index);
 
 /**
- * Whether values like a field's are typed or compared character by character, and so read
- * better with every character as wide as the next.
+ * Whether a field's value reads better with every character as wide as the next: one of a
+ * kind that is typed or compared character by character, and any that is concealed. A
+ * shell goes by this alone to choose how the value is set.
  *
  * # Safety
  *

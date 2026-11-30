@@ -468,8 +468,9 @@ pub unsafe extern "C" fn nw_snapshot_detail_field_group(
     }
 }
 
-/// Whether values like a field's are typed or compared character by character, and so read
-/// better with every character as wide as the next.
+/// Whether a field's value reads better with every character as wide as the next: one of a
+/// kind that is typed or compared character by character, and any that is concealed. A
+/// shell goes by this alone to choose how the value is set.
 ///
 /// # Safety
 ///
@@ -487,7 +488,7 @@ pub unsafe extern "C" fn nw_snapshot_detail_field_fixed_width(
                 .detail
                 .as_ref()
                 .and_then(|detail| detail.fields.get(index))
-                .is_some_and(|field| field.role.fixed_width())
+                .is_some_and(|field| field.fixed_width())
         })
     }
 }

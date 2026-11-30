@@ -976,7 +976,7 @@ final class FieldRowView: NSView {
         case .totp: .monospacedDigitSystemFont(ofSize: 20, weight: .medium)
         case .sshPublicKey, .sshPrivateKey, .sshFingerprint:
             .monospacedSystemFont(ofSize: 11, weight: .regular)
-        case _ where field.isFixedWidth || field.isConcealed:
+        case _ where field.isFixedWidth:
             .monospacedSystemFont(ofSize: 13, weight: .regular)
         default: .systemFont(ofSize: 13)
         }

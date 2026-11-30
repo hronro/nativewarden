@@ -200,6 +200,15 @@ pub struct DetailField {
     pub matching: UriMatch,
 }
 
+impl DetailField {
+    /// Whether the value reads better with every character as wide as the next: one of a
+    /// kind that is typed or compared character by character, and any that is concealed,
+    /// which is read off character by character once it is shown.
+    pub fn fixed_width(&self) -> bool {
+        self.role.fixed_width() || self.concealed
+    }
+}
+
 /// The item being looked at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Detail {
@@ -730,6 +739,10 @@ mod tests {
         for secret in ["hunter2", "GEZDGNBV", "1234"] {
             assert!(!everything.contains(secret), "the view leaks {secret}");
         }
+        // What is typed or compared character by character is set with every character as
+        // wide as the next, and so is whatever is concealed, the hidden field included.
+        let fixed: Vec<bool> = detail.fields.iter().map(DetailField::fixed_width).collect();
+        assert_eq!(fixed, [false, true, true, false, false, false, true, false]);
     }
 
     #[test]
