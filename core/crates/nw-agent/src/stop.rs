@@ -97,10 +97,10 @@ pub fn stop_serving(
     Ok(Stopped::Agent)
 }
 
-/// The name of the program a process runs, where the system says: for telling whether a
-/// process is the one it is taken for before it is ended.
-pub fn program_of(process_id: u32) -> Option<String> {
-    crate::process::program_of(process_id)
+/// Whether a process runs the program this one does, where the system says what each runs:
+/// for telling whether a process is the one it is taken for before it is ended.
+pub fn runs_this_program(process_id: u32) -> Option<bool> {
+    crate::process::runs_this_program(process_id)
 }
 
 #[cfg(unix)]

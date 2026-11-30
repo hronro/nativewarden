@@ -36,11 +36,37 @@ pub fn keep_memory_out_of_core_files() {
         };
         let _ = setrlimit(Resource::Core, none);
     }
+    // Linux hands the memory of a crashed process to a program where one is set up to take
+    // it, as most desktop systems have one, and the limit above does not hold for what is
+    // handed over that way. A process marked as not to be dumped is not handed over at all.
+    // The mark also closes its memory to the other processes of the same user, which can no
+    // longer attach to it as a debugger does: what an SSH agent does for the same reason.
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+        let _ = set_dumpable_behavior(DumpableBehavior::NotDumpable);
+    }
 }
 
-/// The name of the program a process runs, where the system says.
-pub(crate) fn program_of(process_id: u32) -> Option<String> {
-    platform::name_of(process_id)
+/// Whether a process runs the program this one does, where the system says what each runs.
+pub(crate) fn runs_this_program(process_id: u32) -> Option<bool> {
+    let theirs = platform::name_of(process_id)?;
+    let ours = platform::name_of(std::process::id())?;
+    Some(is_this_program(&theirs, &ours))
+}
+
+/// Whether the name the system gives another process is the name of this one.
+fn is_this_program(theirs: &str, ours: &str) -> bool {
+    // On Linux a process that keeps its memory to itself, as the agent does, has the file it
+    // runs kept from every other process as well, and is known to them only by the name it
+    // goes by, which the system cuts short.
+    #[cfg(target_os = "linux")]
+    if theirs.len() == platform::LONGEST_SHORT_NAME
+        && ours.as_bytes().starts_with(theirs.as_bytes())
+    {
+        return true;
+    }
+    theirs == ours
 }
 
 /// The name of a program, out of the path of its file.
@@ -55,9 +81,13 @@ fn file_name(path: &std::path::Path) -> Option<String> {
 mod platform {
     use std::{fs, path::Path};
 
+    /// How many bytes of the name a process goes by the system keeps.
+    pub(super) const LONGEST_SHORT_NAME: usize = 15;
+
     pub(super) fn name_of(process_id: u32) -> Option<String> {
         // The file the process runs, or failing that the name it goes by, which the system
-        // cuts short.
+        // cuts short. The file of a process that is not to be dumped is not said to anyone
+        // but that process.
         fs::read_link(format!("/proc/{process_id}/exe"))
             .ok()
             .and_then(|path| {
@@ -192,6 +222,40 @@ mod tests {
         // A process that is not there has no name, and nothing goes wrong asking.
         let nobody = peer(u32::MAX - 7);
         assert_eq!(nobody, SshPeer::default());
+        assert_eq!(runs_this_program(u32::MAX - 7), None);
+
+        // This process runs what it runs, and the one that started the test does not.
+        assert_eq!(runs_this_program(std::process::id()), Some(true));
+        if let Some(parent) = platform::parent_of(std::process::id()) {
+            assert_ne!(runs_this_program(parent), Some(true));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_that_keeps_its_memory_out_of_core_files_is_not_to_be_dumped() {
+        use rustix::process::{DumpableBehavior, dumpable_behavior};
+        // The mark stays on this process, which is all the tests here. None of them minds:
+        // a process is always told what it is itself.
+        keep_memory_out_of_core_files();
+        assert_eq!(dumpable_behavior().unwrap(), DumpableBehavior::NotDumpable);
+        assert_eq!(runs_this_program(std::process::id()), Some(true));
+        let own = std::env::current_exe().unwrap();
+        assert_eq!(platform::name_of(std::process::id()), file_name(&own));
+    }
+
+    #[test]
+    fn a_program_known_by_its_short_name_is_still_told_to_be_this_one() {
+        assert!(is_this_program("nw", "nw"));
+        assert!(!is_this_program("sleep", "nw"));
+        assert!(!is_this_program("nw", "nw-something-else"));
+        // Fifteen bytes are all Linux says of a process that keeps its file to itself.
+        assert_eq!(
+            is_this_program("nativewarden-cl", "nativewarden-cli"),
+            cfg!(target_os = "linux")
+        );
+        assert!(!is_this_program("nativewarden-cl", "nativewarden"));
+        assert!(!is_this_program("nativewarden", "nativewarden-cli"));
     }
 
     #[test]

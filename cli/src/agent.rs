@@ -205,14 +205,9 @@ fn close_inherited_descriptors() {
 /// was said does not, so the process is also looked at: what this ends is this same
 /// program, started as the agent.
 pub(crate) fn stop(paths: &Paths) -> Result<ExitCode, Problem> {
-    let this_program = nw_agent::program_of(std::process::id());
     let stopped = nw_agent::stop_serving(paths, |greeting| {
-        !greeting.in_app
-            && match (nw_agent::program_of(greeting.pid), &this_program) {
-                (Some(theirs), Some(ours)) => theirs == *ours,
-                // Where the system does not say what a process is, there is only its word.
-                _ => true,
-            }
+        // Where the system does not say what a process is, there is only its word.
+        !greeting.in_app && nw_agent::runs_this_program(greeting.pid).unwrap_or(true)
     });
     match stopped {
         Ok(nw_agent::Stopped::Nothing) => println!("No agent is running."),

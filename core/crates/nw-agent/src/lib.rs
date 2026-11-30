@@ -42,4 +42,4 @@ pub use server::{
     FillListener, FillPeer, FillPeerCheck, ServeError, listen_for_fills, serve, serve_fills,
     serve_standalone,
 };
-pub use stop::{StopError, Stopped, program_of, stop_serving};
+pub use stop::{StopError, Stopped, runs_this_program, stop_serving};
