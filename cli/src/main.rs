@@ -1096,12 +1096,9 @@ fn login(
 
         match failure.code {
             ErrorCode::TwoFactorRequired if request.two_factor.is_none() => {
-                let offered: Vec<TwoFactorProvider> = failure
-                    .two_factor_providers
-                    .iter()
-                    .copied()
-                    .filter(|provider| provider.is_supported())
-                    .collect();
+                // Which of the account's methods a login can go on with, and what to say if
+                // none can, is the core's.
+                let offered = TwoFactorProvider::usable(&failure.two_factor_providers)?;
                 let provider = choose_method(&offered, method, interactive && code.is_none())?;
                 let answer = match code.take() {
                     Some(code) => code,
@@ -1178,13 +1175,7 @@ fn choose_method(
         _ => "authenticator",
     };
     let Some(first) = offered.first().copied() else {
-        return Err(Problem {
-            code: ErrorCode::Unsupported,
-            message: "the account's two-step login methods all need a browser or a security \
-                      key, which this client cannot use yet"
-                .into(),
-            candidates: Vec::new(),
-        });
+        return Err(internal("no two-step login method to choose".to_owned()));
     };
     if let Some(wanted) = wanted {
         let wanted = wanted.provider();

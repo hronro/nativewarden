@@ -2537,7 +2537,9 @@ impl App {
                 };
                 let challenge = match &result {
                     Err(Error::TwoFactorRequired(providers)) => {
-                        Some(Challenge::TwoFactor(providers.clone()))
+                        // Which of the account's methods to show is said here, once, for
+                        // every shell.
+                        Some(Challenge::TwoFactor(TwoFactorProvider::offered(providers)))
                     }
                     Err(Error::DeviceVerificationRequired) => Some(Challenge::DeviceVerification),
                     _ => None,

@@ -103,15 +103,15 @@ final class ScreenTests: XCTestCase {
         stage.render(as: "login-empty")
     }
 
-    func testTheMethodsOfferedForATwoStepLoginAreTheOnesThatCanBeUsed() {
-        XCTAssertEqual(
-            SecondStep.providers(toOfferFrom: [.authenticator, .email, .webAuthn, .duo]),
-            [.authenticator, .email])
-        XCTAssertEqual(SecondStep.providers(toOfferFrom: [.yubiKey]), [.yubiKey])
-        // An account with none that can be used: they are listed all the same, so that the
-        // user sees why the login goes no further.
-        XCTAssertEqual(
-            SecondStep.providers(toOfferFrom: [.webAuthn, .duo]), [.webAuthn, .duo])
+    func testWhichTwoStepMethodsCanBeUsedIsTheCoresToSay() {
+        // Which methods are listed is decided in the core, and tested there. What is asked
+        // here is whether a code can be typed for one, to enable the field for it.
+        for usable: TwoFactorProvider in [.authenticator, .email, .yubiKey] {
+            XCTAssertTrue(usable.isSupported, "\(usable)")
+        }
+        for other: TwoFactorProvider in [.duo, .organizationDuo, .webAuthn, .other] {
+            XCTAssertFalse(other.isSupported, "\(other)")
+        }
     }
 
     func testTheSecondStepOfALoginFitsTheMethodChosen() {

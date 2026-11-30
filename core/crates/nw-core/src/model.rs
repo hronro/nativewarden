@@ -655,6 +655,39 @@ impl TwoFactorProvider {
                 | TwoFactorProvider::Yubikey
         )
     }
+
+    /// Which of an account's methods to show where the second step of a login is asked for:
+    /// the ones this client can complete a login with or, if the account has none of those,
+    /// all of them, so that whoever is logging in sees why it goes no further. In the order
+    /// the server gave them.
+    pub fn offered(account_has: &[TwoFactorProvider]) -> Vec<TwoFactorProvider> {
+        let usable: Vec<_> = account_has
+            .iter()
+            .copied()
+            .filter(|provider| provider.is_supported())
+            .collect();
+        if usable.is_empty() {
+            account_has.to_vec()
+        } else {
+            usable
+        }
+    }
+
+    /// The methods a login can go on with, for a client that has nowhere to show the others:
+    /// the ones [`TwoFactorProvider::offered`] gives if any of them can be used, and an
+    /// error that says why not otherwise.
+    pub fn usable(account_has: &[TwoFactorProvider]) -> Result<Vec<TwoFactorProvider>> {
+        let offered = Self::offered(account_has);
+        if offered.iter().any(|provider| provider.is_supported()) {
+            Ok(offered)
+        } else {
+            Err(Error::Unsupported(
+                "the account's two-step login methods all need a browser or a security key, \
+                 which this client cannot use yet"
+                    .into(),
+            ))
+        }
+    }
 }
 
 /// The user's answer to a two-step login challenge.
@@ -1539,5 +1572,33 @@ mod tests {
         refused(&own, cipher(None, None, "a1"));
         // Another item altogether.
         refused(&own, cipher(None, Some("2.one|two|three"), "b2"));
+    }
+
+    #[test]
+    fn the_methods_offered_for_the_second_step_are_the_ones_that_can_be_used() {
+        use TwoFactorProvider::*;
+        assert_eq!(
+            TwoFactorProvider::offered(&[Authenticator, Email, WebAuthn, Duo]),
+            [Authenticator, Email]
+        );
+        assert_eq!(TwoFactorProvider::offered(&[Yubikey]), [Yubikey]);
+        // An account with none that can be used: they are shown all the same, so that
+        // whoever is logging in sees why this goes no further.
+        assert_eq!(
+            TwoFactorProvider::offered(&[WebAuthn, Duo]),
+            [WebAuthn, Duo]
+        );
+        assert_eq!(TwoFactorProvider::offered(&[]), []);
+        // A client with nowhere to show them says so instead.
+        assert_eq!(
+            TwoFactorProvider::usable(&[WebAuthn, Email]).unwrap(),
+            [Email]
+        );
+        for none in [&[WebAuthn, Duo][..], &[]] {
+            assert!(matches!(
+                TwoFactorProvider::usable(none),
+                Err(Error::Unsupported(_))
+            ));
+        }
     }
 }

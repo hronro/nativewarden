@@ -924,6 +924,15 @@ void nw_app_free(struct NwApp *app);
 void nw_string_free(char *string);
 
 /**
+ * Whether a login can be completed with a two-step method: one of `NwTwoFactorProvider`.
+ * It can with the ones where a code is typed. The others need a browser or a hardware
+ * protocol, and are among what `nw_snapshot_two_factor_provider` lists only for an account
+ * that has no method this client can use, so that a shell can say why the login goes no
+ * further.
+ */
+bool nw_two_factor_can_complete(uint32_t provider);
+
+/**
  * Starts logging in. The outcome is `NW_SCREEN_UNLOCKED`, a challenge, or a problem.
  *
  * A server whose address is plain HTTP and is not this machine, which is what

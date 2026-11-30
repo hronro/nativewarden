@@ -220,7 +220,8 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     private func startStep(for challenge: Challenge?) {
         codeField.stringValue = ""
         if case .twoFactor(let providers) = challenge {
-            offeredProviders = SecondStep.providers(toOfferFrom: providers)
+            // Which of the account's methods to list, the core has already decided.
+            offeredProviders = providers
         } else {
             offeredProviders = []
         }
@@ -305,14 +306,6 @@ struct SecondStep: Equatable {
     let offersEmail: Bool
     /// Whether a code can be entered at all. Not for a method the core cannot use.
     let takesCode: Bool
-
-    /// The methods to list for a two-step login: the ones the core can complete a login
-    /// with or, if the account has none of those, all of them, so that the user can see why
-    /// this goes no further.
-    static func providers(toOfferFrom providers: [TwoFactorProvider]) -> [TwoFactorProvider] {
-        let supported = providers.filter(\.isSupported)
-        return supported.isEmpty ? providers : supported
-    }
 
     init(challenge: Challenge, offered: [TwoFactorProvider], chosen: TwoFactorProvider?) {
         switch challenge {

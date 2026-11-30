@@ -195,14 +195,6 @@ enum TwoFactorProvider: Equatable, Sendable {
     case organizationDuo
     case webAuthn
     case other
-
-    /// Whether the core can complete a login with this provider.
-    var isSupported: Bool {
-        switch self {
-        case .authenticator, .email, .yubiKey: true
-        case .duo, .organizationDuo, .webAuthn, .other: false
-        }
-    }
 }
 
 /// What the server wants before it completes a login.

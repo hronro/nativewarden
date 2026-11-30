@@ -1009,6 +1009,13 @@ extension Problem.Kind {
 }
 
 extension TwoFactorProvider {
+    /// Whether a login can be completed with this method, which the core says: with the
+    /// ones where a code is typed. The others are listed only for an account that has none
+    /// of those, to say why the login goes no further.
+    var isSupported: Bool {
+        nw_two_factor_can_complete(wireValue)
+    }
+
     fileprivate init(_ provider: NwTwoFactorProvider) {
         self =
             switch provider {
