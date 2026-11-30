@@ -96,6 +96,9 @@ namespace winrt::NativeWarden::implementation
             AddAgentSetup(agent);
         }
 
+        auto app = AddGroup(L"SettingsApp");
+        AddSetting(app, NW_SETTING_STATUS_ICON);
+
         m_isBuilding = false;
         m_hasBuilt = true;
     }
@@ -259,9 +262,12 @@ namespace winrt::NativeWarden::implementation
         texts.Children().Append(example);
         line.Children().Append(texts);
 
+        StackPanel buttons;
+        buttons.Orientation(Orientation::Horizontal);
+        buttons.Spacing(8);
+        buttons.VerticalAlignment(VerticalAlignment::Center);
         Button another;
         another.Content(box_value(nw::Word(L"SettingsAnother")));
-        another.VerticalAlignment(VerticalAlignment::Center);
         AutomationProperties::SetAutomationId(another, L"GeneratorAnother");
         another.Click([this, example](auto&&, auto&&)
         {
@@ -270,8 +276,21 @@ namespace winrt::NativeWarden::implementation
                 example.Text(m_core->GeneratePassword().value_or(std::wstring{}));
             }
         });
-        Grid::SetColumn(another, 1);
-        line.Children().Append(another);
+        buttons.Children().Append(another);
+        // The example is a password like any other, to use: copied as a secret is.
+        Button copy;
+        copy.Content(box_value(nw::Word(L"ActionCopy")));
+        AutomationProperties::SetAutomationId(copy, L"GeneratorCopy");
+        copy.Click([this, example](auto&&, auto&&)
+        {
+            if (m_core)
+            {
+                nw::Copy(example.Text(), true, m_core->ClearClipboardSeconds());
+            }
+        });
+        buttons.Children().Append(copy);
+        Grid::SetColumn(buttons, 1);
+        line.Children().Append(buttons);
         rows.Children().Append(line);
     }
 }

@@ -656,6 +656,8 @@ Invoke-Test $Platform $Configuration {
     Invoke-Pressed 'GeneratorAnother'
     Wait-Until 'another password' { (Get-Said 'GeneratorExample') -ne $example } 10
     Assert-True ((Get-Said 'GeneratorExample') -match '^[A-Za-z0-9]{32}$') 'the other is made the same way'
+    Invoke-Pressed 'GeneratorCopy'
+    Wait-Until 'the password on the clipboard' { (Get-Copied) -eq (Get-Said 'GeneratorExample') } 10
 
     Step 'turning the icons of websites off, and on again'
     Assert-True (Test-Ticked 'Setting3') 'the icons are shown unless that is turned off'

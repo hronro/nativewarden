@@ -810,7 +810,7 @@
     <value>Leave out characters that look alike: l, I, O, 1 and 0</value>
   </data>
   <data name="SettingStatusIcon" xml:space="preserve">
-    <value>Keep NativeWarden in the notification area</value>
+    <value>Keep NativeWarden in the notification area, and running when its window is closed</value>
   </data>
   <data name="SettingCharacters" xml:space="preserve">
     <value>{0} characters</value>
@@ -925,6 +925,21 @@
   </data>
   <data name="SshSetupDone" xml:space="preserve">
     <value>Done</value>
+  </data>
+  <data name="TrayTip" xml:space="preserve">
+    <value>NativeWarden</value>
+  </data>
+  <data name="TrayOpen" xml:space="preserve">
+    <value>Open NativeWarden</value>
+  </data>
+  <data name="TrayLock" xml:space="preserve">
+    <value>Lock</value>
+  </data>
+  <data name="TrayQuit" xml:space="preserve">
+    <value>Quit</value>
+  </data>
+  <data name="SettingsApp" xml:space="preserve">
+    <value>This app</value>
   </data>
   <data name="ActionCopy" xml:space="preserve">
     <value>Copy</value>

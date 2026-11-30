@@ -705,6 +705,12 @@ unlocking will come to. The settings show where the agent listens and copy the l
 point `ssh` at it, and an SSH key item has the lines that make `ssh` use that key for one
 server. Whether to ask, how, and what the lines are, the core says.
 
+It is one app however often it is started: a second start brings the first one's window
+forward. Unless the settings say otherwise it keeps an icon in the notification area, and
+then closing its window does not end it. It goes on holding the vault for `nw` and for
+`ssh`, and is found again by the icon, whose menu opens it, locks the vault and quits.
+Started with `--quit`, it tells the copy that is running to end.
+
 The settings are a page of the navigation pane, where Windows apps have them: when the vault
 locks, how long a copied secret stays on the clipboard, how often the vault is fetched
 again, whether the icons of websites are shown, what a generated password is made of, with an
@@ -1418,16 +1424,19 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the SSH agent](#the-ssh-agent).
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
-  which it has. The Windows app shows a vault and what its items hold, makes, edits and
-  deletes items of every kind, folders and Sends, and has its settings. Its settings are
-  reached only while the vault is open; a request to use an SSH key is put in words only,
-  since nothing here has the device vouch for its user yet;
-  it has no Windows Hello, no icon of its own, no tray icon, no SSH agent of its own and no
-  installer. Locking when the PC is left was tried by telling the app what the system tells
-  it, not by locking the screen of the machine it was tested on. It has been run against
-  Vaultwarden only, not against Bitwarden's own server. The Linux app has not been started.
-  The core's side of unlocking with the device is there for Windows Hello and the like to
-  use.
+  which it has. The Windows app shows a vault, makes, edits and deletes items of every
+  kind, folders and Sends, has its settings, is an SSH agent and keeps an icon in the
+  notification area. It lacks Windows Hello: a request to use an SSH key is put in words
+  only, and the vault is unlocked with the master password only. It fills nothing in in
+  other programs, and does not start with Windows by itself. Its settings are reached only
+  while the vault is open. It has no icon of
+  its own, and draws the one in the notification area from the system's icon font. It is
+  not packaged or signed: a build is a folder that runs where it is put. The icon in the
+  notification area was looked at by hand, and its menu was not tried; locking when the PC
+  is left was tried by telling the app what the system tells it, not by locking the screen
+  of the machine it was tested on. It has been run against Vaultwarden only, not against
+  Bitwarden's own server. The Linux app has not been started. The core's side of unlocking
+  with the device is there for Windows Hello and the like to use.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the

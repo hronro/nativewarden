@@ -50,4 +50,44 @@ Invoke-Test $Platform $Configuration {
     Assert-True (-not (Test-Shown 'Code')) 'a login that never began asks for no code'
     Save-Picture 'login-problem'
 }
-Write-Host 'The app starts, shows the login form, and says what the core says.'
+
+# The app as it is unless told otherwise: with an icon in the notification area, by which
+# it is found while it has no window. Closing its window then does not end it, starting it
+# again brings the window back and starts no second copy, and it ends when it is told to.
+$failure = $null
+$script:Step = 'starting the app'
+try {
+    Start-App $Platform $Configuration @{ status_icon = $true }
+    Wait-Until 'the login form' { Find 'Submit' }
+    # Not called after the window: the name would be the one the helpers keep theirs under.
+    $shown = $script:App.MainWindowHandle
+
+    Step 'closing the window of an app that keeps an icon to be found by'
+    $script:App.CloseMainWindow() | Out-Null
+    Start-Sleep -Seconds 3
+    $script:App.Refresh()
+    Assert-True (-not $script:App.HasExited) 'the app goes on without its window'
+    Assert-True (-not [NwWindow]::IsWindowVisible($shown)) 'the window is gone from the screen'
+
+    Step 'starting the app again, which brings the one that is running forward'
+    $again = Start-Process -FilePath $script:AppPath -PassThru
+    Assert-True ($again.WaitForExit(20000)) 'the second copy ends by itself'
+    Wait-Until 'the window back on the screen' { [NwWindow]::IsWindowVisible($shown) } 10
+    Assert-True (Find 'Submit') 'it is the same window, with the same form'
+
+    Step 'telling the app to end'
+    $told = Start-Process -FilePath $script:AppPath -ArgumentList '--quit' -PassThru
+    Assert-True ($told.WaitForExit(20000)) 'the copy that told it ends by itself'
+    Assert-True ($script:App.WaitForExit(20000)) 'the app ends when it is told to'
+    Assert-Equal $script:App.ExitCode 0 'The exit code of the app when it is told to end'
+} catch {
+    $failure = "While $($script:Step): $($_.Exception.Message)"
+    try { Save-Picture 'failed' } catch {}
+} finally {
+    Stop-App | Out-Null
+}
+if ($failure) {
+    Write-Host "::error::$failure"
+    exit 1
+}
+Write-Host 'The app starts, shows the login form, says what the core says, and is one app that stays while it keeps its icon.'

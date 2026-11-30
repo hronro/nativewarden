@@ -34,11 +34,14 @@ $script:Tree = [Windows.Automation.TreeScope]
 function Start-App([string]$Platform, [string]$Configuration = 'Release', [hashtable]$Settings = @{}) {
     $app = Join-Path $PSScriptRoot "..\$Platform\$Configuration\NativeWarden\NativeWarden.exe"
     if (-not (Test-Path $app)) { throw "The app is not at $app. Build it first." }
+    $script:AppPath = $app
     $script:Profile = Join-Path ([IO.Path]::GetTempPath()) ("nw-test-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-    if ($Settings.Count -gt 0) {
-        New-Item -ItemType Directory -Force $script:Profile | Out-Null
-        [IO.File]::WriteAllText((Join-Path $script:Profile 'settings.json'), ($Settings | ConvertTo-Json))
-    }
+    # An app that keeps an icon in the notification area stays when its window is closed.
+    # The tests close the window to end the app, so theirs keeps none unless a test says so.
+    $written = @{ status_icon = $false }
+    foreach ($name in $Settings.Keys) { $written[$name] = $Settings[$name] }
+    New-Item -ItemType Directory -Force $script:Profile | Out-Null
+    [IO.File]::WriteAllText((Join-Path $script:Profile 'settings.json'), ($written | ConvertTo-Json))
     $env:NW_DATA_DIR = $script:Profile
     $script:App = Start-Process -FilePath $app -PassThru
     $deadline = (Get-Date).AddSeconds(60)
