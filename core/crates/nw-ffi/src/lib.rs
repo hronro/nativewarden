@@ -42,7 +42,7 @@ use std::{
     time::Duration,
 };
 
-use nw_agent::{Client, ServeError, protocol::Request};
+use nw_agent::ServeError;
 use nw_core::{
     Activity, App, Challenge, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind, Paths, Scope,
     Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider, UriMatch, View, keep_house,
@@ -3755,21 +3755,26 @@ impl Hooks {
 
 /// Answers the command line from this process, and keeps the core's house.
 ///
-/// If a background agent is already serving the profile, it is asked to stop: two processes
+/// If a background agent is already serving the profile, it is made to stop: two processes
 /// each holding their own unlocked copy of one vault would only disagree with each other.
+/// How that is done is `nw_agent::stop_serving`'s to say, the same as for the command
+/// line's `agent stop`. One thing is not made to stop: another app, of another version.
+/// Then this one goes without answering the command line, and says why where an app's
+/// complaints go.
 async fn host_agent(core: Arc<Core>) {
+    // The agent that was asked to stop may take a moment to let go of the profile.
     for _ in 0..50 {
         match nw_agent::serve(core.clone()).await {
             Err(ServeError::AlreadyRunning) => {
                 let paths = core.paths().clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    if let Ok(mut client) = Client::connect(&paths)
-                        && client.is_compatible()
-                    {
-                        let _ = client.call(Request::Stop);
-                    }
+                let stopped = tokio::task::spawn_blocking(move || {
+                    nw_agent::stop_serving(&paths, |agent| !agent.in_app)
                 })
                 .await;
+                if let Ok(Err(error)) = stopped {
+                    eprintln!("cannot answer the command line from this app: {error}");
+                    break;
+                }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             Err(error) => {

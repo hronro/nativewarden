@@ -20,6 +20,11 @@ pub(crate) fn peer(process_id: u32) -> SshPeer {
     }
 }
 
+/// The name of the program a process runs, where the system says.
+pub(crate) fn program_of(process_id: u32) -> Option<String> {
+    platform::name_of(process_id)
+}
+
 /// The name of a program, out of the path of its file.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn file_name(path: &std::path::Path) -> Option<String> {

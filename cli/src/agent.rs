@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nw_agent::{Client, ServeError, protocol::Request};
+use nw_agent::{Client, ServeError};
 use nw_core::{Core, Paths, create_private_dir};
 
 use crate::{Problem, internal};
@@ -51,12 +51,22 @@ fn compatible(client: Client) -> Result<Client, Problem> {
     if client.is_compatible() {
         return Ok(client);
     }
-    Err(internal(format!(
-        "the running agent is version {} and cannot be used by this version; \
-         stop it with `{} agent stop` and try again",
-        client.greeting().version,
-        crate::NAME
-    )))
+    let greeting = client.greeting();
+    // An agent that is in an app is the app, and is not stopped from here.
+    Err(internal(if greeting.in_app {
+        format!(
+            "this profile is being served by an app of another version of nativewarden ({}), \
+             which this version cannot use; quit that app, or update it, and try again",
+            greeting.version
+        )
+    } else {
+        format!(
+            "the running agent is version {} and cannot be used by this version; \
+             stop it with `{} agent stop` and try again",
+            greeting.version,
+            crate::NAME
+        )
+    }))
 }
 
 fn start_in_background(paths: &Paths) -> Result<(), Problem> {
@@ -196,69 +206,26 @@ fn close_inherited_descriptors() {
 }
 
 /// Stops the running agent, whatever its version.
+///
+/// One of another version cannot be asked to stop, and its process is ended instead. Not if
+/// it is an app, though, which is the agent among other things and would take with it
+/// whatever was being typed into it. An app says that it is one. An app from before that
+/// was said does not, so the process is also looked at: what this ends is this same
+/// program, started as the agent.
 pub(crate) fn stop(paths: &Paths) -> Result<ExitCode, Problem> {
-    let Ok(mut client) = Client::connect(paths) else {
-        println!("No agent is running.");
-        return Ok(ExitCode::SUCCESS);
-    };
-
-    if client.is_compatible() {
-        client
-            .call(Request::Stop)
-            .map_err(|error| internal(format!("cannot reach the agent: {error}")))?;
-    } else {
-        // An agent from another version may not understand a stop request, but it always says
-        // which process it is.
-        terminate(client.greeting().pid)?;
+    let this_program = nw_agent::program_of(std::process::id());
+    let stopped = nw_agent::stop_serving(paths, |greeting| {
+        !greeting.in_app
+            && match (nw_agent::program_of(greeting.pid), &this_program) {
+                (Some(theirs), Some(ours)) => theirs == *ours,
+                // Where the system does not say what a process is, there is only its word.
+                _ => true,
+            }
+    });
+    match stopped {
+        Ok(nw_agent::Stopped::Nothing) => println!("No agent is running."),
+        Ok(nw_agent::Stopped::Agent) => println!("The agent has stopped."),
+        Err(error) => return Err(internal(error.to_string())),
     }
-    drop(client);
-
-    let deadline = Instant::now() + START_TIMEOUT;
-    while Client::connect(paths).is_ok() {
-        if Instant::now() >= deadline {
-            return Err(internal("the agent did not stop".to_owned()));
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    println!("The agent has stopped.");
     Ok(ExitCode::SUCCESS)
-}
-
-#[cfg(unix)]
-fn terminate(pid: u32) -> Result<(), Problem> {
-    let pid = i32::try_from(pid)
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-        .ok_or_else(|| {
-            internal("the agent reported a process id that makes no sense".to_owned())
-        })?;
-    rustix::process::kill_process(pid, rustix::process::Signal::TERM)
-        .map_err(|error| internal(format!("cannot stop the agent: {error}")))
-}
-
-#[cfg(windows)]
-fn terminate(pid: u32) -> Result<(), Problem> {
-    use windows_sys::Win32::{
-        Foundation::CloseHandle,
-        System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess},
-    };
-    // SAFETY: plain calls on a handle that is checked before use and closed afterwards.
-    let stopped = unsafe {
-        let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
-        if process.is_null() {
-            false
-        } else {
-            let terminated = TerminateProcess(process, 1) != 0;
-            CloseHandle(process);
-            terminated
-        }
-    };
-    if stopped {
-        Ok(())
-    } else {
-        Err(internal(format!(
-            "cannot stop the agent: {}",
-            std::io::Error::last_os_error()
-        )))
-    }
 }

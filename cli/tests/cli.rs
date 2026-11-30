@@ -351,44 +351,81 @@ fn an_agent_from_another_version_is_reported_and_can_still_be_stopped() {
     use std::{
         os::unix::net::UnixListener,
         sync::{
-            Arc,
+            Arc, Mutex,
             atomic::{AtomicBool, Ordering},
         },
     };
 
     let profile = Profile::new();
     let socket = profile.dir.path().join("agent.sock");
-    // A stand-in for an agent from some other release: a process to be stopped, and a socket
-    // that greets every connection with a protocol number this client does not speak.
-    let mut stand_in = Command::new("sleep").arg("60").spawn().expect("run sleep");
-    let greeting = format!(
-        "{{\"version\":\"9.9.9\",\"protocol\":999,\"pid\":{}}}\n",
-        stand_in.id()
-    );
+    // A stand-in for an agent from some other release: a socket that greets every connection
+    // with a protocol number this client does not speak, and says which process it is.
+    let greeting = Arc::new(Mutex::new(String::new()));
+    let says = |process: u32, in_app: bool| {
+        *greeting.lock().unwrap() = format!(
+            "{{\"version\":\"9.9.9\",\"protocol\":999,\"pid\":{process},\"in_app\":{in_app}}}\n"
+        );
+    };
     let listener = UnixListener::bind(&socket).expect("bind the stand-in socket");
     listener.set_nonblocking(true).expect("non-blocking");
     let closing = Arc::new(AtomicBool::new(false));
     let greeter = {
-        let closing = closing.clone();
+        let (closing, greeting) = (closing.clone(), greeting.clone());
         std::thread::spawn(move || {
             while !closing.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.write_all(greeting.as_bytes());
+                        let line = greeting.lock().unwrap().clone();
+                        let _ = stream.write_all(line.as_bytes());
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(5)),
                 }
             }
         })
     };
+    // What an agent from another release is: this same program, started as the agent, here
+    // for a profile of its own so that it does not get in the way of the stand-in.
+    let elsewhere = Profile::new();
+    let mut agent = elsewhere
+        .command(&["agent"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("run nw agent");
+    // And something that is not: whatever else might be the process a greeting names.
+    let mut bystander = Command::new("sleep").arg("60").spawn().expect("run sleep");
 
     // An ordinary command refuses to talk to it and says how to get out of the situation.
+    says(agent.id(), false);
     let run = profile.nw(&["status"]).failed_with(1);
     assert!(run.stderr.contains("9.9.9"), "{}", run.stderr);
     assert!(run.stderr.contains("agent stop"), "{}", run.stderr);
 
-    // `agent stop` cannot ask this agent to stop, so it signals the process it named.
+    // `agent stop` cannot ask such an agent to stop, so it ends the process. Not any
+    // process, though. One that is an app is the app, with whatever was being typed into
+    // it: that is said, the way out is to quit the app, and nothing is ended.
+    says(agent.id(), true);
+    let run = profile.nw(&["status"]).failed_with(1);
+    assert!(run.stderr.contains("quit that app"), "{}", run.stderr);
+    assert!(!run.stderr.contains("agent stop"), "{}", run.stderr);
+    let run = profile.nw(&["agent", "stop"]).failed_with(1);
+    assert!(run.stderr.contains("quit that app"), "{}", run.stderr);
+    // Nor one that is some other program, as an app from before apps said what they are
+    // would be.
+    says(bystander.id(), false);
+    let run = profile.nw(&["agent", "stop"]).failed_with(1);
+    assert!(
+        run.stderr.contains("could not be asked to stop"),
+        "{}",
+        run.stderr
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(agent.try_wait().expect("poll the agent").is_none());
+    assert!(bystander.try_wait().expect("poll the bystander").is_none());
+
+    // This same program, started as the agent, is what it ends.
+    says(agent.id(), false);
     let stopping = profile
         .command(&["agent", "stop"])
         .stdout(Stdio::piped())
@@ -396,10 +433,10 @@ fn an_agent_from_another_version_is_reported_and_can_still_be_stopped() {
         .spawn()
         .expect("run nw");
     let deadline = Instant::now() + Duration::from_secs(10);
-    while stand_in.try_wait().expect("poll the stand-in").is_none() {
+    while agent.try_wait().expect("poll the agent").is_none() {
         assert!(
             Instant::now() < deadline,
-            "the stand-in agent was never signalled"
+            "the agent of another version was never ended"
         );
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -409,6 +446,8 @@ fn an_agent_from_another_version_is_reported_and_can_still_be_stopped() {
     std::fs::remove_file(&socket).expect("remove the stand-in socket");
     let run = Run::from(stopping.wait_with_output().expect("wait for nw")).ok();
     assert!(run.stdout.contains("stopped"), "{}", run.stdout);
+    let _ = bystander.kill();
+    let _ = bystander.wait();
 }
 
 #[cfg(unix)]

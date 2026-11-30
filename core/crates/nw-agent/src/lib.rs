@@ -9,6 +9,7 @@
 //! - [`serve`] is the agent's side, for an app that hosts it, and [`serve_standalone`] the
 //!   same for a process that is nothing but the agent. Both need a Tokio runtime.
 //! - [`Client`] is the client's side. It is synchronous and needs none.
+//! - [`stop_serving`] has whoever serves a profile make way.
 //! - [`listen_for_fills`] and [`serve_fills`] are a second, narrower socket, for whatever
 //!   fills logins in.
 //!
@@ -24,6 +25,7 @@ mod process;
 pub mod protocol;
 mod server;
 mod ssh;
+mod stop;
 
 #[cfg(unix)]
 #[path = "unix.rs"]
@@ -37,3 +39,4 @@ pub use server::{
     FillListener, FillPeer, FillPeerCheck, ServeError, listen_for_fills, serve, serve_fills,
     serve_standalone,
 };
+pub use stop::{StopError, Stopped, program_of, stop_serving};
