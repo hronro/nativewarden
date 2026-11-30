@@ -238,7 +238,7 @@ final class ItemDetailViewController: NSViewController {
         // Fields that follow one another under the same heading share a box.
         var group: (title: String?, card: CardView)?
         for (index, field) in detail.fields.enumerated() {
-            let title = field.role.groupTitle
+            let title = field.group.title
             if group == nil || group?.title != title {
                 if let finished = group?.card {
                     content.setCustomSpacing(18, after: finished)
@@ -968,7 +968,7 @@ final class FieldRowView: NSView {
         case .totp: .monospacedDigitSystemFont(ofSize: 20, weight: .medium)
         case .sshPublicKey, .sshPrivateKey, .sshFingerprint:
             .monospacedSystemFont(ofSize: 11, weight: .regular)
-        case let role where role.prefersFixedWidth || field.isConcealed:
+        case _ where field.isFixedWidth || field.isConcealed:
             .monospacedSystemFont(ofSize: 13, weight: .regular)
         default: .systemFont(ofSize: 13)
         }

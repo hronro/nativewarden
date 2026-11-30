@@ -706,6 +706,113 @@ pub struct Detail {
     pub password_history: Vec<Option<u64>>,
 }
 
+/// The heading that a field is shown and edited under. Fields that follow one another
+/// under the same heading make one group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldGroup {
+    /// None: what an item is first of all.
+    Main,
+    /// The addresses a login is for.
+    Websites,
+    /// The numbers of an identity's papers.
+    Identification,
+    /// How to reach an identity.
+    Contact,
+    /// Where an identity lives.
+    Address,
+    /// The fields the user added.
+    Custom,
+    /// The notes.
+    Notes,
+    /// How a Send is shared: its link, how long it lasts, who may open it.
+    Sharing,
+}
+
+impl FieldRole {
+    /// The heading that fields of this kind go under.
+    pub fn group(self) -> FieldGroup {
+        use FieldRole::*;
+        match self {
+            Uri => FieldGroup::Websites,
+            IdentitySsn | IdentityPassportNumber | IdentityLicenseNumber => {
+                FieldGroup::Identification
+            }
+            IdentityEmail | IdentityPhone => FieldGroup::Contact,
+            IdentityAddress1 | IdentityAddress2 | IdentityAddress3 | IdentityCity
+            | IdentityState | IdentityPostalCode | IdentityCountry => FieldGroup::Address,
+            Custom | CustomBoolean | CustomLinked => FieldGroup::Custom,
+            Notes => FieldGroup::Notes,
+            SendLink | SendDeletion | SendExpiration | SendAccessCount | SendMaxAccessCount
+            | SendPassword | SendHideEmail | SendDisabled => FieldGroup::Sharing,
+            Username | Password | Totp | CardholderName | CardBrand | CardNumber
+            | CardExpiryMonth | CardExpiryYear | CardSecurityCode | IdentityTitle
+            | IdentityFirstName | IdentityMiddleName | IdentityLastName | IdentityUsername
+            | IdentityCompany | SshPublicKey | SshFingerprint | SshPrivateKey | SendText
+            | SendFile => FieldGroup::Main,
+        }
+    }
+
+    /// Whether values of this kind are typed or compared character by character, and so
+    /// read better with every character as wide as the next.
+    pub fn fixed_width(self) -> bool {
+        matches!(
+            self,
+            FieldRole::Password
+                | FieldRole::Totp
+                | FieldRole::CardNumber
+                | FieldRole::CardSecurityCode
+                | FieldRole::SshPublicKey
+                | FieldRole::SshFingerprint
+                | FieldRole::SshPrivateKey
+        )
+    }
+}
+
+/// What a field of an item being edited is edited with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// A line of text.
+    Text,
+    /// A line of text that is concealed while it is typed.
+    Secret,
+    /// Text of as many lines as it takes.
+    Lines,
+    /// The same, out of sight until it is asked for.
+    SecretLines,
+    /// One of [`DraftField::choices`], or nothing unless [`DraftField::required`].
+    Choice,
+    /// A yes or a no, which the value has as `true` or `false`.
+    YesOrNo,
+    /// A file, chosen from those on the machine: the value is its path.
+    File,
+    /// Nothing: the value follows from something else, and is only shown.
+    Shown,
+}
+
+/// Fields of an item being edited that go together under one heading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftGroup {
+    /// The heading.
+    pub group: FieldGroup,
+    /// Where its fields are in [`Draft::fields`], in order. None for a group that is there
+    /// for its first field to be added to.
+    pub fields: Vec<usize>,
+    /// Whether another field can be added to it: an address to the websites, a field of
+    /// the user's own to the custom fields. Fields of such a group can be taken away too.
+    pub adds: bool,
+}
+
+/// Something an item has besides its fields, which not everything that is edited has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftPart {
+    /// A folder it is filed in.
+    Folder,
+    /// Being a favourite.
+    Favorite,
+    /// Asking for the master password again.
+    Reprompt,
+}
+
 /// One field of an item that is being edited.
 #[derive(Clone, PartialEq, Eq)]
 pub struct DraftField {
@@ -726,6 +833,9 @@ pub struct DraftField {
     /// Whether the value follows from another field and is only shown: the public key and
     /// the fingerprint of an SSH key, which follow from the private key.
     pub fixed: bool,
+    /// For a field that is one of a few things, whether one of them has to be chosen: when
+    /// a Send that does not exist yet is to go. Elsewhere nothing can be chosen too.
+    pub required: bool,
 }
 
 impl DraftField {
@@ -739,7 +849,36 @@ impl DraftField {
             concealed,
             matching: UriMatch::Default,
             fixed: matches!(role, FieldRole::SshPublicKey | FieldRole::SshFingerprint),
+            required: false,
         }
+    }
+
+    /// What the field is edited with.
+    pub fn control(&self) -> Control {
+        match self.role {
+            FieldRole::Notes | FieldRole::SendText => Control::Lines,
+            FieldRole::SshPrivateKey => Control::SecretLines,
+            FieldRole::SendFile if !self.fixed => Control::File,
+            FieldRole::SendHideEmail | FieldRole::SendDisabled | FieldRole::CustomBoolean => {
+                Control::YesOrNo
+            }
+            _ if self.fixed => Control::Shown,
+            _ if !self.choices.is_empty() => Control::Choice,
+            _ if self.concealed => Control::Secret,
+            _ => Control::Text,
+        }
+    }
+
+    /// Whether the field has a name of its own, which is edited along with its value: the
+    /// fields the user added.
+    pub fn named(&self) -> bool {
+        self.role.group() == FieldGroup::Custom
+    }
+
+    /// Whether it is for the user to say if the value is concealed: of a custom field that
+    /// is text, and of the text a Send shares.
+    pub fn conceals(&self) -> bool {
+        matches!(self.role, FieldRole::Custom | FieldRole::SendText)
     }
 }
 
@@ -881,6 +1020,67 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// Whether what is being edited has this besides its fields. An item of the vault has
+    /// all of them. A Send has none: it is not filed, is nobody's favourite, and whoever has
+    /// its link has it, master password or no.
+    pub fn has(&self, _part: DraftPart) -> bool {
+        self.send.is_none()
+    }
+
+    /// The fields as the groups they are edited in, in the order to show them: fields that
+    /// follow one another under the same heading, and a group for the addresses and one
+    /// for the custom fields even while there are none, where one could be added.
+    pub fn groups(&self) -> Vec<DraftGroup> {
+        let mut groups: Vec<DraftGroup> = Vec::new();
+        for (index, field) in self.fields.iter().enumerate() {
+            let group = field.role.group();
+            match groups.last_mut() {
+                Some(last) if last.group == group => last.fields.push(index),
+                _ => groups.push(DraftGroup {
+                    group,
+                    fields: vec![index],
+                    adds: false,
+                }),
+            }
+        }
+        let mut addable =
+            |group: FieldGroup, role: FieldRole, place: fn(&[DraftGroup]) -> usize| {
+                if !self.can_add(role) {
+                    return;
+                }
+                match groups.iter_mut().find(|found| found.group == group) {
+                    Some(found) => found.adds = true,
+                    None => {
+                        let position = place(&groups).min(groups.len());
+                        groups.insert(
+                            position,
+                            DraftGroup {
+                                group,
+                                fields: Vec::new(),
+                                adds: true,
+                            },
+                        );
+                    }
+                }
+            };
+        // The addresses go after what else a login has, which comes first.
+        addable(FieldGroup::Websites, FieldRole::Uri, |groups| {
+            usize::from(
+                groups
+                    .first()
+                    .is_some_and(|first| first.group == FieldGroup::Main),
+            )
+        });
+        // The custom fields go where the first of them would: before the notes.
+        addable(FieldGroup::Custom, FieldRole::Custom, |groups| {
+            groups
+                .iter()
+                .position(|found| found.group == FieldGroup::Notes)
+                .unwrap_or(groups.len())
+        });
+        groups
+    }
+
     /// Whether another field of this kind can be added: an address to a login, and a
     /// custom field to anything.
     pub fn can_add(&self, role: FieldRole) -> bool {
@@ -3337,6 +3537,56 @@ mod tests {
             original: draft.clone(),
             draft,
         }
+    }
+
+    #[test]
+    fn a_draft_says_which_groups_its_fields_are_edited_in() {
+        let shape = |draft: &Draft| -> Vec<(FieldGroup, usize, bool)> {
+            draft
+                .groups()
+                .into_iter()
+                .map(|group| (group.group, group.fields.len(), group.adds))
+                .collect()
+        };
+        use FieldGroup::{Custom, Main, Notes, Websites};
+
+        // A new login: what it is, a first address to fill in, a place for custom fields
+        // though there are none, and the notes.
+        let login = Draft::new(ItemKind::Login, Vec::new(), None);
+        assert_eq!(
+            shape(&login),
+            [
+                (Main, 3, false),
+                (Websites, 1, true),
+                (Custom, 0, true),
+                (Notes, 1, false)
+            ]
+        );
+        // Every field is in one group, and in the order of the fields.
+        let placed: Vec<usize> = login
+            .groups()
+            .into_iter()
+            .flat_map(|group| group.fields)
+            .collect();
+        assert_eq!(placed, (0..login.fields.len()).collect::<Vec<_>>());
+
+        // A note has nothing first of all, and no addresses.
+        let note = Draft::new(ItemKind::SecureNote, Vec::new(), None);
+        assert_eq!(shape(&note), [(Custom, 0, true), (Notes, 1, false)]);
+
+        // A login that has lost its last address keeps the place for one, after what else
+        // it has.
+        let mut bare = login.clone();
+        bare.fields.retain(|field| field.role != FieldRole::Uri);
+        assert_eq!(
+            shape(&bare),
+            [
+                (Main, 3, false),
+                (Websites, 0, true),
+                (Custom, 0, true),
+                (Notes, 1, false)
+            ]
+        );
     }
 
     /// The field of a draft with this role, the first if there are several.

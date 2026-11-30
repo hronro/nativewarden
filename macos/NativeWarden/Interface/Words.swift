@@ -68,47 +68,26 @@ extension FieldRole {
         default: label
         }
     }
+}
 
-    /// Whether values of this kind read better in a fixed-width font: things that are typed
-    /// or compared character by character.
-    var prefersFixedWidth: Bool {
+extension FieldGroup {
+    /// The heading that fields of this group are shown under. `nil` for what an item is
+    /// first of all, which needs no heading. Which fields are in which group, the core says.
+    var title: String? {
         switch self {
-        case .password, .totp, .cardNumber, .cardSecurityCode, .sshPublicKey, .sshFingerprint,
-            .sshPrivateKey:
-            true
-        default:
-            false
+        case .main: nil
+        case .websites: String(localized: "Websites")
+        case .identification: String(localized: "Identification")
+        case .contact: String(localized: "Contact")
+        case .address: String(localized: "Address")
+        case .custom: String(localized: "Custom Fields")
+        case .notes: String(localized: "Notes")
+        case .sharing: String(localized: "Sharing")
         }
     }
 }
 
 extension FieldRole {
-    /// The heading that fields of this kind are shown under, where an item is looked at.
-    /// Fields that follow one another under the same heading make one group. `nil` for
-    /// what an item is first of all, which needs no heading.
-    var groupTitle: String? {
-        switch self {
-        case .uri: String(localized: "Websites")
-        case .identitySSN, .identityPassportNumber, .identityLicenseNumber:
-            String(localized: "Identification")
-        case .identityEmail, .identityPhone: String(localized: "Contact")
-        case .identityAddress1, .identityAddress2, .identityAddress3, .identityCity,
-            .identityState, .identityPostalCode, .identityCountry:
-            String(localized: "Address")
-        case .custom, .customBoolean, .customLinked: String(localized: "Custom Fields")
-        case .notes: String(localized: "Notes")
-        case .sendLink, .sendDeletion, .sendExpiration, .sendAccessCount, .sendMaxAccessCount,
-            .sendPassword, .sendHideEmail, .sendDisabled:
-            String(localized: "Sharing")
-        default: nil
-        }
-    }
-
-    /// Whether a field of this kind is a yes or a no, which is edited as a checkbox.
-    var isYesOrNo: Bool {
-        self == .sendHideEmail || self == .sendDisabled
-    }
-
     /// What choosing nothing is called for a field of this kind, where it is one of a few
     /// things: for when a Send goes, it means to leave that as it is.
     var noChoiceLabel: String {

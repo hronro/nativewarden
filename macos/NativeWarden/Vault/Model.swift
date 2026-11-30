@@ -411,6 +411,34 @@ enum ValueKind: Sendable {
     case standsFor
 }
 
+/// The heading that a field is shown and edited under, which the core says. Fields that
+/// follow one another under the same heading make one group.
+enum FieldGroup: Equatable, Sendable {
+    /// None: what an item is first of all.
+    case main
+    case websites, identification, contact, address, custom, notes, sharing
+}
+
+/// What a field of an item being edited is edited with, which the core says.
+enum Control: Equatable, Sendable {
+    /// A line of text.
+    case text
+    /// A line of text that is concealed while it is typed.
+    case secret
+    /// Text of as many lines as it takes.
+    case lines
+    /// The same, out of sight until it is asked for.
+    case secretLines
+    /// One of the field's choices.
+    case choice
+    /// A yes or a no.
+    case yesOrNo
+    /// A file to choose.
+    case file
+    /// Nothing: the value is only shown.
+    case shown
+}
+
 /// One field of the item being looked at.
 struct ItemField: Equatable, Sendable {
     let role: FieldRole
@@ -429,6 +457,10 @@ struct ItemField: Equatable, Sendable {
     let opens: URL?
     /// For an address, how it is matched.
     let matching: UriMatch
+    /// The heading it goes under.
+    let group: FieldGroup
+    /// Whether values like this one read better with every character as wide as the next.
+    let isFixedWidth: Bool
 }
 
 /// What a character of a password is, for showing the kinds apart.
@@ -495,6 +527,29 @@ struct DraftField: Equatable {
     /// Whether the value follows from another field and is only shown, as the public key of
     /// an SSH key follows from the private key.
     let isFixed: Bool
+    /// What it is edited with.
+    let control: Control
+    /// The heading it goes under.
+    let group: FieldGroup
+    /// For a field that is one of a few things, whether one of them has to be chosen.
+    let isRequired: Bool
+    /// Whether it has a name of its own, which is edited along with its value.
+    let isNamed: Bool
+    /// Whether it is for the user to say if the value is concealed.
+    let conceals: Bool
+    /// Whether values like this one read better with every character as wide as the next.
+    let isFixedWidth: Bool
+}
+
+/// Fields of an item being edited that go together under one heading. Which they are, and
+/// in what order the groups come, the core says.
+struct DraftGroup: Equatable {
+    let group: FieldGroup
+    /// Where its fields are among the draft's. None, for a group that is there for its
+    /// first field to be added to.
+    let fields: [Int]
+    /// Whether another field can be added to it, and its fields taken away again.
+    let adds: Bool
 }
 
 /// An item as it is being edited, copied out of the core.
@@ -510,17 +565,20 @@ struct Draft: Equatable {
     /// Every field that can be edited, in the order to show them. A field with no value is
     /// among them all the same. A field's position here is how the core knows it.
     let fields: [DraftField]
+    /// The groups the fields are edited in, in the order to show them.
+    let groups: [DraftGroup]
     /// The folders there are to choose from.
     let folders: [String]
-    /// Whether another address can be added, which only a login has.
-    let canAddWebsite: Bool
-    /// Whether another custom field can be added.
-    let canAddField: Bool
     /// Whether a custom field can be added that stands for one of the item's own, which
     /// takes an item that has fields to stand for.
     let canAddLinkedField: Bool
     /// Whether the item asks for the master password again before its secrets are shown.
     let asksForPassword: Bool
+    /// Whether what is being edited is filed in a folder, can be a favourite, and can ask
+    /// for the master password again. An item of the vault is and can; a Send not.
+    let isFiled: Bool
+    let canBeFavorite: Bool
+    let canAskAgain: Bool
 }
 
 /// The account that is logged in.

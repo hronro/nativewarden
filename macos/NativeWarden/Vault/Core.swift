@@ -872,7 +872,9 @@ extension Snapshot {
                         copies: nw_snapshot_detail_field_copies(raw, index),
                         opens: string(nw_snapshot_detail_field_opens(raw, index))
                             .flatMap(URL.init(string:)),
-                        matching: UriMatch(nw_snapshot_detail_field_matching(raw, index)))
+                        matching: UriMatch(nw_snapshot_detail_field_matching(raw, index)),
+                        group: FieldGroup(nw_snapshot_detail_field_group(raw, index)),
+                        isFixedWidth: nw_snapshot_detail_field_fixed_width(raw, index))
                 },
                 icon: string(nw_snapshot_detail_icon(raw)),
                 attachments: (0..<nw_snapshot_detail_attachment_count(raw)).map { index in
@@ -914,15 +916,62 @@ extension Draft {
                 choices: (0..<nw_draft_field_choice_count(raw, index)).compactMap { choice in
                     string(nw_draft_field_choice(raw, index, choice))
                 },
-                isFixed: nw_draft_field_fixed(raw, index))
+                isFixed: nw_draft_field_fixed(raw, index),
+                control: Control(nw_draft_field_control(raw, index)),
+                group: FieldGroup(nw_draft_field_group(raw, index)),
+                isRequired: nw_draft_field_required(raw, index),
+                isNamed: nw_draft_field_named(raw, index),
+                conceals: nw_draft_field_conceals(raw, index),
+                isFixedWidth: nw_draft_field_fixed_width(raw, index))
         }
         folders = (0..<nw_draft_folder_count(raw)).compactMap { index in
             string(nw_draft_folder_name(raw, index))
         }
-        canAddWebsite = nw_draft_can_add(raw, NW_FIELD_ROLE_URI.rawValue)
-        canAddField = nw_draft_can_add(raw, NW_FIELD_ROLE_CUSTOM.rawValue)
+        groups = (0..<nw_draft_group_count(raw)).map { group in
+            DraftGroup(
+                group: FieldGroup(nw_draft_group(raw, group)),
+                fields: (0..<nw_draft_group_field_count(raw, group)).map {
+                    nw_draft_group_field(raw, group, $0)
+                },
+                adds: nw_draft_group_adds(raw, group))
+        }
         canAddLinkedField = nw_draft_can_add(raw, NW_FIELD_ROLE_CUSTOM_LINKED.rawValue)
         asksForPassword = nw_draft_reprompt(raw)
+        isFiled = nw_draft_has(raw, NW_DRAFT_PART_FOLDER.rawValue)
+        canBeFavorite = nw_draft_has(raw, NW_DRAFT_PART_FAVORITE.rawValue)
+        canAskAgain = nw_draft_has(raw, NW_DRAFT_PART_REPROMPT.rawValue)
+    }
+}
+
+extension FieldGroup {
+    fileprivate init(_ group: NwFieldGroup) {
+        self =
+            switch group {
+            case NW_FIELD_GROUP_WEBSITES: .websites
+            case NW_FIELD_GROUP_IDENTIFICATION: .identification
+            case NW_FIELD_GROUP_CONTACT: .contact
+            case NW_FIELD_GROUP_ADDRESS: .address
+            case NW_FIELD_GROUP_CUSTOM: .custom
+            case NW_FIELD_GROUP_NOTES: .notes
+            case NW_FIELD_GROUP_SHARING: .sharing
+            default: .main
+            }
+    }
+}
+
+extension Control {
+    fileprivate init(_ control: NwControl) {
+        self =
+            switch control {
+            case NW_CONTROL_SECRET: .secret
+            case NW_CONTROL_LINES: .lines
+            case NW_CONTROL_SECRET_LINES: .secretLines
+            case NW_CONTROL_CHOICE: .choice
+            case NW_CONTROL_YES_OR_NO: .yesOrNo
+            case NW_CONTROL_FILE: .file
+            case NW_CONTROL_SHOWN: .shown
+            default: .text
+            }
     }
 }
 

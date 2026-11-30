@@ -1520,6 +1520,64 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
         assert_eq!(nw_draft_field_matching(draft, 0), NwUriMatch::Default);
         assert_eq!(nw_draft_field_choice_count(draft, 0), 0);
         assert!(!nw_draft_field_fixed(draft, 0));
+        // What each field is edited with, and under which heading, the core says.
+        assert_eq!(nw_draft_field_control(draft, 0), NwControl::Text);
+        assert_eq!(nw_draft_field_control(draft, 1), NwControl::Secret);
+        assert_eq!(nw_draft_field_group(draft, 0), NwFieldGroup::Main);
+        assert_eq!(
+            nw_draft_field_group(draft, first_address),
+            NwFieldGroup::Websites
+        );
+        assert!(!nw_draft_field_fixed_width(draft, 0) && nw_draft_field_fixed_width(draft, 1));
+        assert!(!nw_draft_field_named(draft, 0) && !nw_draft_field_conceals(draft, 1));
+        let last = nw_draft_field_count(draft) - 1;
+        assert_eq!(nw_draft_field_control(draft, last), NwControl::Lines);
+        assert_eq!(nw_draft_field_group(draft, last), NwFieldGroup::Notes);
+        // An item of the vault is filed, can be a favourite, and can ask again.
+        for part in [
+            NwDraftPart::Folder,
+            NwDraftPart::Favorite,
+            NwDraftPart::Reprompt,
+        ] {
+            assert!(nw_draft_has(draft, part as u32));
+        }
+        assert!(!nw_draft_has(draft, 99));
+        // The groups the fields are edited in, each with where its fields are.
+        let groups: Vec<(NwFieldGroup, Vec<usize>, bool)> = (0..nw_draft_group_count(draft))
+            .map(|group| {
+                let fields = (0..nw_draft_group_field_count(draft, group))
+                    .map(|index| nw_draft_group_field(draft, group, index))
+                    .collect();
+                (
+                    nw_draft_group(draft, group),
+                    fields,
+                    nw_draft_group_adds(draft, group),
+                )
+            })
+            .collect();
+        // What a login is first of all, its two addresses, the two fields of its own, and
+        // its notes.
+        assert_eq!(
+            groups,
+            [
+                (NwFieldGroup::Main, (0..first_address).collect(), false),
+                (
+                    NwFieldGroup::Websites,
+                    vec![first_address, first_address + 1],
+                    true
+                ),
+                (
+                    NwFieldGroup::Custom,
+                    (first_address + 2..last).collect(),
+                    true
+                ),
+                (NwFieldGroup::Notes, vec![last], false),
+            ]
+        );
+        assert_eq!(nw_draft_group_field(draft, 0, 99), usize::MAX);
+        assert_eq!(nw_draft_group_field(draft, 99, 0), usize::MAX);
+        assert_eq!(nw_draft_group(draft, 99), NwFieldGroup::Main);
+        assert!(!nw_draft_group_adds(draft, 99));
     });
     shell.read(|snapshot| unsafe { assert!(nw_snapshot_draft_can_save(snapshot)) });
     unsafe { nw_app_save(app) };
@@ -1591,6 +1649,11 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
         assert_eq!(nw_draft_field_choice_count(draft, 2), 0);
         assert!(nw_draft_field_choice(draft, 99, 0).is_null());
         assert!(nw_draft_field_concealed(draft, 2) && nw_draft_field_concealed(draft, 5));
+        // A brand is one of a few things or none of them; a number is a secret line.
+        assert_eq!(nw_draft_field_control(draft, 1), NwControl::Choice);
+        assert!(!nw_draft_field_required(draft, 1));
+        assert_eq!(nw_draft_field_control(draft, 2), NwControl::Secret);
+        assert!(nw_draft_field_fixed_width(draft, 2));
     });
     let (name, brand, no_brand, number, month) = (
         c("Visa"),
@@ -1678,6 +1741,9 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
             assert!(!nw_draft_field_fixed(draft, 0));
             assert!(nw_draft_field_fixed(draft, 1) && nw_draft_field_fixed(draft, 2));
             assert!(nw_draft_field_concealed(draft, 0));
+            assert_eq!(nw_draft_field_control(draft, 0), NwControl::SecretLines);
+            assert_eq!(nw_draft_field_control(draft, 1), NwControl::Shown);
+            assert_eq!(nw_draft_field_control(draft, 2), NwControl::Shown);
             [0, 1, 2].map(|index| string(nw_draft_field_value(draft, index)).unwrap())
         })
     };
@@ -1882,6 +1948,17 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
         assert_eq!(nw_draft_field_choice_count(no_draft, 0), 0);
         assert!(nw_draft_field_choice(no_draft, 0, 0).is_null());
         assert!(!nw_draft_field_fixed(no_draft, 0));
+        assert_eq!(nw_draft_field_control(no_draft, 0), NwControl::Text);
+        assert_eq!(nw_draft_field_group(no_draft, 0), NwFieldGroup::Main);
+        assert!(!nw_draft_field_required(no_draft, 0));
+        assert!(!nw_draft_field_named(no_draft, 0));
+        assert!(!nw_draft_field_conceals(no_draft, 0));
+        assert!(!nw_draft_field_fixed_width(no_draft, 0));
+        assert!(!nw_draft_has(no_draft, NwDraftPart::Folder as u32));
+        assert_eq!(nw_draft_group_count(no_draft), 0);
+        assert_eq!(nw_draft_group_field_count(no_draft, 0), 0);
+        assert_eq!(nw_snapshot_detail_field_group(none, 0), NwFieldGroup::Main);
+        assert!(!nw_snapshot_detail_field_fixed_width(none, 0));
     }
 }
 
@@ -1959,6 +2036,25 @@ fn a_send_is_made_shown_changed_and_deleted_through_the_c_abi() {
             Some("never")
         );
         assert_eq!(nw_draft_field_choice_count(draft, 5), 2);
+        // The text is as many lines as it takes, and whether it is concealed is for the
+        // user to say. When a new Send goes has to be chosen: there is nothing to leave as
+        // it is. What is a yes or a no is edited as one.
+        assert_eq!(nw_draft_field_control(draft, 0), NwControl::Lines);
+        assert!(nw_draft_field_conceals(draft, 0));
+        assert_eq!(nw_draft_field_group(draft, 0), NwFieldGroup::Main);
+        assert_eq!(nw_draft_field_control(draft, 1), NwControl::Choice);
+        assert!(nw_draft_field_required(draft, 1) && nw_draft_field_required(draft, 2));
+        assert_eq!(nw_draft_field_group(draft, 1), NwFieldGroup::Sharing);
+        assert_eq!(nw_draft_field_control(draft, 5), NwControl::YesOrNo);
+        assert!(!nw_draft_field_named(draft, 5));
+        // A Send is not filed, is nobody's favourite, and does not ask again.
+        for part in [
+            NwDraftPart::Folder,
+            NwDraftPart::Favorite,
+            NwDraftPart::Reprompt,
+        ] {
+            assert!(!nw_draft_has(draft, part as u32));
+        }
     });
     shell.read(|snapshot| unsafe {
         assert_eq!(nw_snapshot_editing(snapshot), NwEditing::NewItem);
@@ -2411,6 +2507,16 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
             Some("false")
         );
         assert_eq!(nw_draft_field_choice_count(draft, checkbox), 2);
+        // The fields the user added have names of their own, whatever they are edited with.
+        assert_eq!(nw_draft_field_control(draft, checkbox), NwControl::YesOrNo);
+        assert_eq!(nw_draft_field_control(draft, link), NwControl::Choice);
+        assert!(nw_draft_field_named(draft, checkbox) && nw_draft_field_named(draft, link));
+        assert_eq!(nw_draft_field_group(draft, checkbox), NwFieldGroup::Custom);
+        assert!(!nw_draft_field_conceals(draft, checkbox));
+        assert!(
+            nw_draft_field_conceals(draft, checkbox - 1),
+            "a field of text"
+        );
         // What a login has for a field to stand for: its username and its password.
         assert_eq!(nw_draft_field_choice_count(draft, link), 2);
         assert_eq!(

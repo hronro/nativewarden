@@ -55,10 +55,6 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         }
     }
 
-    /// Whether the editor is on something that exists, where a field that is chosen from
-    /// can be left as it is.
-    private var isEditingExisting = false
-
     /// What to do once the rows have been built again after a change the user asked for.
     private enum Afterwards {
         case focusLastWebsite
@@ -226,48 +222,6 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
 
     // MARK: The form
 
-    /// The fields of a draft as the groups they are edited in: fields that follow one
-    /// another under the same heading, and a group for the addresses and one for the custom
-    /// fields even when there are none yet, if one could be added.
-    private struct Group {
-        var title: String?
-        var fields: [Int] = []
-        var adds: FieldRole?
-    }
-
-    private static func groups(of draft: Draft) -> [Group] {
-        var groups: [Group] = []
-        for (index, field) in draft.fields.enumerated() {
-            let title = field.role.groupTitle
-            if groups.isEmpty || groups[groups.count - 1].title != title {
-                groups.append(Group(title: title))
-            }
-            groups[groups.count - 1].fields.append(index)
-        }
-        let websites = FieldRole.uri.groupTitle
-        let custom = FieldRole.custom.groupTitle
-        let notes = FieldRole.notes.groupTitle
-        if draft.canAddWebsite {
-            if let index = groups.firstIndex(where: { $0.title == websites }) {
-                groups[index].adds = .uri
-            } else {
-                // After what else a login has, which comes first.
-                let position = groups.first?.title == nil ? 1 : 0
-                groups.insert(Group(title: websites, adds: .uri), at: min(position, groups.count))
-            }
-        }
-        if draft.canAddField {
-            if let index = groups.firstIndex(where: { $0.title == custom }) {
-                groups[index].adds = .custom
-            } else {
-                // Where the first one would go: before the notes.
-                let position = groups.firstIndex { $0.title == notes } ?? groups.count
-                groups.insert(Group(title: custom, adds: .custom), at: position)
-            }
-        }
-        return groups
-    }
-
     private func rebuild(from draft: Draft, editing: Editing?) {
         // Where the cursor was, to put it back: the rows are about to be made anew.
         let focused = focusedField()
@@ -289,14 +243,14 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         inputs = [nameField]
         roles = draft.fields.map(\.role)
         folders = draft.folders
-        isEditingExisting = editing == .item
 
         let header = header(for: draft, editing: editing)
         add(header)
         form.setCustomSpacing(20, after: header)
 
-        for group in Self.groups(of: draft) {
-            if let title = group.title {
+        // Which fields go together, under which heading and in what order, the core says.
+        for group in draft.groups {
+            if let title = group.group.title {
                 let heading = NSTextField.heading(title)
                 form.addArrangedSubview(heading)
                 heading.translatesAutoresizingMaskIntoConstraints = false
@@ -307,28 +261,36 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             // A group whose rows can be taken away keeps a place at the front of each row
             // for the button that does it.
             let card = CardView()
-            for index in group.fields {
-                card.add(fieldRow(for: draft.fields[index], at: index, removable: group.adds != nil))
+            for index in group.fields where draft.fields.indices.contains(index) {
+                card.add(fieldRow(for: draft.fields[index], at: index, removable: group.adds))
             }
-            switch group.adds {
-            case .uri:
-                card.add(
-                    addRow(
-                        String(localized: "Add Website"), named: "editor.addWebsite",
-                        #selector(addWebsite)))
-            case .custom:
-                card.add(addFieldRow(for: draft))
-            default:
-                break
+            // What is added to a group that can be added to: an address to the websites,
+            // and to the custom fields one of the kinds there are.
+            if group.adds {
+                if group.group == .websites {
+                    card.add(
+                        addRow(
+                            String(localized: "Add Website"), named: "editor.addWebsite",
+                            #selector(addWebsite)))
+                } else {
+                    card.add(addFieldRow(for: draft))
+                }
             }
             add(card)
             form.setCustomSpacing(18, after: card)
         }
 
-        // A Send is not filed: folders are for the items of the vault. Nor does it ask
-        // for the master password: whoever has its link has it.
-        if !draft.kind.isSend {
-            add(CardView(rows: [folderRow(for: draft), askAgainRow(for: draft)]))
+        // What an item has besides its fields, the core says: a Send is not filed, and
+        // does not ask for the master password.
+        var extras: [NSView] = []
+        if draft.isFiled {
+            extras.append(folderRow(for: draft))
+        }
+        if draft.canAskAgain {
+            extras.append(askAgainRow(for: draft))
+        }
+        if !extras.isEmpty {
+            add(CardView(rows: extras))
         }
 
         let done = afterwards
@@ -337,10 +299,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         case .focusLastWebsite:
             focusValue(ofFieldAt: draft.fields.lastIndex { $0.role == .uri })
         case .focusLastCustomField:
-            let isCustom = { (role: FieldRole) in
-                role == .custom || role == .customBoolean || role == .customLinked
-            }
-            if let last = draft.fields.lastIndex(where: { isCustom($0.role) }),
+            if let last = draft.fields.lastIndex(where: \.isNamed),
                 let label = labelField(forFieldAt: last)
             {
                 view.window?.makeFirstResponder(label)
@@ -406,8 +365,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         favorite.setAccessibilityLabel(marking)
         favorite.setContentHuggingPriority(.required, for: .horizontal)
         favorite.named("editor.favorite")
-        // Nor is a Send a favourite.
-        favorite.isHidden = draft.kind.isSend
+        favorite.isHidden = !draft.canBeFavorite
         inputs.append(favorite)
 
         let naming = NSStackView(views: [titleLabel, nameField])
@@ -555,29 +513,30 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     /// One field of the draft as controls.
     private func fieldRow(for field: DraftField, at index: Int, removable: Bool) -> NSView {
         let name = "editor.field.\(index)"
-        if field.role == .notes {
-            return notesRow(for: field, at: index, named: name)
-        }
-        if field.role == .sshPrivateKey {
+        // What a field is edited with is the core's to say. Some controls take a row of
+        // their own making.
+        switch field.control {
+        case .lines:
+            // Where it is for the user to say whether the text is concealed, that is asked
+            // under it.
+            return field.conceals
+                ? sharedTextRow(for: field, at: index, named: name)
+                : notesRow(for: field, at: index, named: name)
+        case .secretLines:
             return privateKeyRow(for: field, at: index, named: name)
-        }
-        if field.role == .sendText {
-            return sharedTextRow(for: field, at: index, named: name)
-        }
-        if field.role == .sendFile, !field.isFixed {
+        case .file:
             return fileRow(for: field, at: index, named: name)
-        }
-        if field.role.isYesOrNo {
+        case .yesOrNo where !field.isNamed:
             return yesOrNoRow(for: field, at: index, named: name)
+        default:
+            break
         }
 
-        // What the row is called: its own name for a custom field, which is edited like
-        // its value, and the name of its kind for anything else.
+        // What the row is called: its own name for a field that has one, which is edited
+        // like its value, and the name of its kind for anything else.
         let label: NSView
         let described: String
-        let isCustom =
-            field.role == .custom || field.role == .customBoolean || field.role == .customLinked
-        if isCustom {
+        if field.isNamed {
             let labelField = plainField(field.label, placeholder: String(localized: "Field Name"))
             labelField.textColor = .secondaryLabelColor
             labelField.setAccessibilityLabel(String(localized: "Field Name"))
@@ -593,7 +552,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
 
         var trailing: [NSView] = []
         let control: NSView
-        if field.role == .customBoolean {
+        if field.control == .yesOrNo {
             // A checkbox of the user's own: ticked or not, under the name beside it.
             let box = NSButton(
                 checkboxWithTitle: "", target: self, action: #selector(yesOrNoToggled(_:)))
@@ -603,10 +562,10 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             box.named(name)
             inputs.append(box)
             control = row([box, spacer()])
-        } else if field.isFixed {
+        } else if field.control == .shown {
             // What follows from another field is shown, and can be copied from.
             let shown = NSTextField(wrappingLabelWithString: field.value)
-            if field.role != .sendFile {
+            if field.isFixedWidth {
                 shown.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
             }
             shown.textColor = .secondaryLabelColor
@@ -615,9 +574,9 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             shown.setAccessibilityLabel(described)
             shown.named(name)
             control = shown
-        } else if !field.choices.isEmpty {
+        } else if field.control == .choice {
             control = choiceControl(for: field, at: index, named: name, described: described)
-        } else if field.isConcealed {
+        } else if field.control == .secret {
             let secret = SecretField(
                 value: field.value, named: name, described: described, delegate: self)
             for inner in secret.fields {
@@ -634,9 +593,9 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             trailing.append(reveal)
         } else {
             let value = plainField(
-                field.value, placeholder: field.role == .custom ? String(localized: "Value") : "")
+                field.value, placeholder: field.isNamed ? String(localized: "Value") : "")
             value.setAccessibilityLabel(described)
-            if field.role.prefersFixedWidth {
+            if field.isFixedWidth {
                 value.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
             }
             value.named(name)
@@ -664,7 +623,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         if field.role == .uri {
             trailing.append(matchingControl(for: field, at: index, named: name + ".matching"))
         }
-        if field.role == .custom {
+        if field.conceals {
             let conceal = String(localized: "Conceal the Value")
             let concealed = NSButton(
                 image: Symbol.unlocked.image(conceal) ?? NSImage(), target: self,
@@ -705,10 +664,8 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     ) -> NSView {
         let popUp = NSPopUpButton()
         popUp.isBordered = false
-        // Nothing can be chosen too, except where something has to be: when a Send that is
-        // not there yet is to go.
-        let isLifetime = field.role == .sendDeletion || field.role == .sendExpiration
-        if !isLifetime || isEditingExisting {
+        // Nothing can be chosen too, except where the core says something has to be.
+        if !field.isRequired {
             popUp.addItem(withTitle: field.role.noChoiceLabel)
             popUp.menu?.addItem(.separator())
         }

@@ -44,10 +44,10 @@ use std::{
 
 use nw_agent::ServeError;
 use nw_core::{
-    Activity, App, Challenge, CharacterKind, Command, Core, DeviceAnswer, Draft, Editing,
-    ErrorCode, FieldRole, ItemKind, Paths, Scope, Screen, SendKind, ServerUrls, Setting,
-    SettingKind, SshQuestion, SshUse, TwoFactorProvider, UriMatch, ValueKind, View, Wanted,
-    keep_house, linked_role,
+    Activity, App, Challenge, CharacterKind, Command, Control, Core, DeviceAnswer, Draft,
+    DraftField, DraftGroup, DraftPart, Editing, ErrorCode, FieldGroup, FieldRole, ItemKind, Paths,
+    Scope, Screen, SendKind, ServerUrls, Setting, SettingKind, SshQuestion, SshUse,
+    TwoFactorProvider, UriMatch, ValueKind, View, Wanted, keep_house, linked_role,
 };
 use zeroize::Zeroize;
 
@@ -144,6 +144,8 @@ pub struct NwDraft {
     /// For each field, what it can be, if it is one of a few things.
     choices: Vec<Vec<CString>>,
     folders: Vec<CString>,
+    /// The groups the fields are edited in.
+    groups: Vec<DraftGroup>,
 }
 
 /// How to create the app. Zero it and fill in what is needed.
@@ -203,6 +205,64 @@ pub enum NwActivity {
     Downloading = 5,
     /// The master password is being checked, for an item that asks for it again.
     Verifying = 6,
+}
+
+/// The heading that a field is shown and edited under. Fields that follow one another under
+/// the same heading make one group, and a shell has the words for each.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwFieldGroup {
+    /// None: what an item is first of all.
+    Main = 0,
+    /// The addresses a login is for.
+    Websites = 1,
+    /// The numbers of an identity's papers.
+    Identification = 2,
+    /// How to reach an identity.
+    Contact = 3,
+    /// Where an identity lives.
+    Address = 4,
+    /// The fields the user added.
+    Custom = 5,
+    /// The notes.
+    Notes = 6,
+    /// How a Send is shared.
+    Sharing = 7,
+}
+
+/// What a field of the item being edited is edited with: see `nw_draft_field_control`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwControl {
+    /// A line of text.
+    Text = 0,
+    /// A line of text that is concealed while it is typed.
+    Secret = 1,
+    /// Text of as many lines as it takes.
+    Lines = 2,
+    /// The same, out of sight until it is asked for.
+    SecretLines = 3,
+    /// One of the field's choices, or nothing unless `nw_draft_field_required`.
+    Choice = 4,
+    /// A yes or a no, which the value has as `true` or `false`.
+    YesOrNo = 5,
+    /// A file, chosen from those on the machine: the value is its path.
+    File = 6,
+    /// Nothing: the value follows from something else, and is only shown.
+    Shown = 7,
+}
+
+/// Something an item has besides its fields, which not everything that is edited has: see
+/// `nw_draft_has`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwDraftPart {
+    /// A folder it is filed in.
+    Folder = 0,
+    /// Being a favourite.
+    Favorite = 1,
+    /// Asking for the master password again.
+    Reprompt = 2,
 }
 
 /// What the number that a setting is stands for: see `nw_setting_kind`.
@@ -1991,6 +2051,7 @@ pub unsafe extern "C" fn nw_app_draft(app: *const NwApp) -> *mut NwDraft {
                 .map(|field| field.choices.iter().map(|choice| text(choice)).collect())
                 .collect(),
             folders: draft.folders.iter().map(|folder| text(folder)).collect(),
+            groups: draft.groups(),
             draft,
         }))
     })
@@ -2308,6 +2369,243 @@ pub unsafe extern "C" fn nw_draft_field_fixed(draft: *const NwDraft, index: usiz
                 .fields
                 .get(index)
                 .is_some_and(|field| field.fixed)
+        })
+    }
+}
+
+/// How many groups the fields of the item being edited are edited in. A shell shows them in
+/// order, each under its heading, and does not work out for itself what goes with what: a
+/// group may be there with no field in it yet, for the first one to be added to.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_group_count(draft: *const NwDraft) -> usize {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe { read_draft(draft, 0, |draft| draft.groups.len()) }
+}
+
+/// The heading of one of those groups.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_group(draft: *const NwDraft, group: usize) -> NwFieldGroup {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, NwFieldGroup::Main, |draft| {
+            draft
+                .groups
+                .get(group)
+                .map_or(NwFieldGroup::Main, |found| field_group(found.group))
+        })
+    }
+}
+
+/// How many fields one of those groups has.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_group_field_count(draft: *const NwDraft, group: usize) -> usize {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, 0, |draft| {
+            draft
+                .groups
+                .get(group)
+                .map_or(0, |found| found.fields.len())
+        })
+    }
+}
+
+/// Where one of the fields of a group is among the fields of the item being edited: the
+/// position that the `nw_draft_field_*` functions take. `SIZE_MAX` if there is no such
+/// field.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_group_field(
+    draft: *const NwDraft,
+    group: usize,
+    index: usize,
+) -> usize {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, usize::MAX, |draft| {
+            draft
+                .groups
+                .get(group)
+                .and_then(|found| found.fields.get(index))
+                .copied()
+                .unwrap_or(usize::MAX)
+        })
+    }
+}
+
+/// Whether another field can be added to one of those groups, and its fields taken away
+/// again: an address to the websites, a field of the user's own to the custom fields.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_group_adds(draft: *const NwDraft, group: usize) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, false, |draft| {
+            draft.groups.get(group).is_some_and(|found| found.adds)
+        })
+    }
+}
+
+/// What a field of the item being edited is edited with. A shell makes the control this
+/// says, and does not work one out from what the field is.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_control(draft: *const NwDraft, index: usize) -> NwControl {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, NwControl::Text, |draft| {
+            match draft.draft.fields.get(index).map(DraftField::control) {
+                Some(Control::Secret) => NwControl::Secret,
+                Some(Control::Lines) => NwControl::Lines,
+                Some(Control::SecretLines) => NwControl::SecretLines,
+                Some(Control::Choice) => NwControl::Choice,
+                Some(Control::YesOrNo) => NwControl::YesOrNo,
+                Some(Control::File) => NwControl::File,
+                Some(Control::Shown) => NwControl::Shown,
+                Some(Control::Text) | None => NwControl::Text,
+            }
+        })
+    }
+}
+
+/// The heading a field of the item being edited goes under.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_group(draft: *const NwDraft, index: usize) -> NwFieldGroup {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, NwFieldGroup::Main, |draft| {
+            draft
+                .draft
+                .fields
+                .get(index)
+                .map_or(NwFieldGroup::Main, |field| field_group(field.role.group()))
+        })
+    }
+}
+
+/// Whether a field of the item being edited that is one of a few things has to be one of
+/// them. Where it does not, a shell offers nothing as a choice too.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_required(draft: *const NwDraft, index: usize) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, false, |draft| {
+            draft
+                .draft
+                .fields
+                .get(index)
+                .is_some_and(|field| field.required)
+        })
+    }
+}
+
+/// Whether a field of the item being edited has a name of its own, which is edited along
+/// with its value: the fields the user added.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_named(draft: *const NwDraft, index: usize) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, false, |draft| {
+            draft.draft.fields.get(index).is_some_and(DraftField::named)
+        })
+    }
+}
+
+/// Whether it is for the user to say if a field's value is concealed, with
+/// `nw_app_draft_set_concealed`: a custom field that is text, and the text a Send shares.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_conceals(draft: *const NwDraft, index: usize) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, false, |draft| {
+            draft
+                .draft
+                .fields
+                .get(index)
+                .is_some_and(DraftField::conceals)
+        })
+    }
+}
+
+/// Whether values like a field's are typed or compared character by character, and so read
+/// better with every character as wide as the next.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_field_fixed_width(draft: *const NwDraft, index: usize) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, false, |draft| {
+            draft
+                .draft
+                .fields
+                .get(index)
+                .is_some_and(|field| field.role.fixed_width())
+        })
+    }
+}
+
+/// Whether what is being edited has something besides its fields: `part` is one of
+/// `NwDraftPart`. An item of the vault has all of them, and a Send none. A shell shows a
+/// control for each one there is.
+///
+/// # Safety
+///
+/// `draft` must be null or a draft that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_draft_has(draft: *const NwDraft, part: u32) -> bool {
+    // SAFETY: the caller promises `draft` is null or valid.
+    unsafe {
+        read_draft(draft, false, |draft| {
+            let part = if part == NwDraftPart::Folder as u32 {
+                DraftPart::Folder
+            } else if part == NwDraftPart::Favorite as u32 {
+                DraftPart::Favorite
+            } else if part == NwDraftPart::Reprompt as u32 {
+                DraftPart::Reprompt
+            } else {
+                return false;
+            };
+            draft.draft.has(part)
         })
     }
 }
@@ -4104,6 +4402,53 @@ pub extern "C" fn nw_character_kind(character: u32) -> NwCharacterKind {
     }
 }
 
+/// The heading a field of the selected item goes under.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_group(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> NwFieldGroup {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwFieldGroup::Main, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.fields.get(index))
+                .map_or(NwFieldGroup::Main, |field| field_group(field.role.group()))
+        })
+    }
+}
+
+/// Whether values like a field's are typed or compared character by character, and so read
+/// better with every character as wide as the next.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_fixed_width(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.fields.get(index))
+                .is_some_and(|field| field.role.fixed_width())
+        })
+    }
+}
+
 /// Whether a field's value is a secret that stays hidden until the user asks to see it.
 ///
 /// # Safety
@@ -4714,6 +5059,19 @@ fn item_kind(kind: ItemKind) -> NwItemKind {
         ItemKind::Identity => NwItemKind::Identity,
         ItemKind::SshKey => NwItemKind::SshKey,
         ItemKind::Other => NwItemKind::Other,
+    }
+}
+
+fn field_group(group: FieldGroup) -> NwFieldGroup {
+    match group {
+        FieldGroup::Main => NwFieldGroup::Main,
+        FieldGroup::Websites => NwFieldGroup::Websites,
+        FieldGroup::Identification => NwFieldGroup::Identification,
+        FieldGroup::Contact => NwFieldGroup::Contact,
+        FieldGroup::Address => NwFieldGroup::Address,
+        FieldGroup::Custom => NwFieldGroup::Custom,
+        FieldGroup::Notes => NwFieldGroup::Notes,
+        FieldGroup::Sharing => NwFieldGroup::Sharing,
     }
 }
 

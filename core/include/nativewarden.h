@@ -191,6 +191,83 @@ typedef enum NwUriMatch {
 } NwUriMatch;
 
 /**
+ * The heading that a field is shown and edited under. Fields that follow one another under
+ * the same heading make one group, and a shell has the words for each.
+ */
+typedef enum NwFieldGroup {
+  /**
+   * None: what an item is first of all.
+   */
+  NW_FIELD_GROUP_MAIN = 0,
+  /**
+   * The addresses a login is for.
+   */
+  NW_FIELD_GROUP_WEBSITES = 1,
+  /**
+   * The numbers of an identity's papers.
+   */
+  NW_FIELD_GROUP_IDENTIFICATION = 2,
+  /**
+   * How to reach an identity.
+   */
+  NW_FIELD_GROUP_CONTACT = 3,
+  /**
+   * Where an identity lives.
+   */
+  NW_FIELD_GROUP_ADDRESS = 4,
+  /**
+   * The fields the user added.
+   */
+  NW_FIELD_GROUP_CUSTOM = 5,
+  /**
+   * The notes.
+   */
+  NW_FIELD_GROUP_NOTES = 6,
+  /**
+   * How a Send is shared.
+   */
+  NW_FIELD_GROUP_SHARING = 7,
+} NwFieldGroup;
+
+/**
+ * What a field of the item being edited is edited with: see `nw_draft_field_control`.
+ */
+typedef enum NwControl {
+  /**
+   * A line of text.
+   */
+  NW_CONTROL_TEXT = 0,
+  /**
+   * A line of text that is concealed while it is typed.
+   */
+  NW_CONTROL_SECRET = 1,
+  /**
+   * Text of as many lines as it takes.
+   */
+  NW_CONTROL_LINES = 2,
+  /**
+   * The same, out of sight until it is asked for.
+   */
+  NW_CONTROL_SECRET_LINES = 3,
+  /**
+   * One of the field's choices, or nothing unless `nw_draft_field_required`.
+   */
+  NW_CONTROL_CHOICE = 4,
+  /**
+   * A yes or a no, which the value has as `true` or `false`.
+   */
+  NW_CONTROL_YES_OR_NO = 5,
+  /**
+   * A file, chosen from those on the machine: the value is its path.
+   */
+  NW_CONTROL_FILE = 6,
+  /**
+   * Nothing: the value follows from something else, and is only shown.
+   */
+  NW_CONTROL_SHOWN = 7,
+} NwControl;
+
+/**
  * Which screen a shell should be showing.
  */
 typedef enum NwScreen {
@@ -890,6 +967,25 @@ typedef enum NwSshAsk {
    */
   NW_SSH_ASK_NEVER = 2,
 } NwSshAsk;
+
+/**
+ * Something an item has besides its fields, which not everything that is edited has: see
+ * `nw_draft_has`.
+ */
+typedef enum NwDraftPart {
+  /**
+   * A folder it is filed in.
+   */
+  NW_DRAFT_PART_FOLDER = 0,
+  /**
+   * Being a favourite.
+   */
+  NW_DRAFT_PART_FAVORITE = 1,
+  /**
+   * Asking for the master password again.
+   */
+  NW_DRAFT_PART_REPROMPT = 2,
+} NwDraftPart;
 
 /**
  * The app: the core, its background threads, and the state a shell draws.
@@ -1928,6 +2024,126 @@ const char *nw_draft_field_choice(const struct NwDraft *draft, size_t index, siz
 bool nw_draft_field_fixed(const struct NwDraft *draft, size_t index);
 
 /**
+ * How many groups the fields of the item being edited are edited in. A shell shows them in
+ * order, each under its heading, and does not work out for itself what goes with what: a
+ * group may be there with no field in it yet, for the first one to be added to.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+size_t nw_draft_group_count(const struct NwDraft *draft);
+
+/**
+ * The heading of one of those groups.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+enum NwFieldGroup nw_draft_group(const struct NwDraft *draft, size_t group);
+
+/**
+ * How many fields one of those groups has.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+size_t nw_draft_group_field_count(const struct NwDraft *draft, size_t group);
+
+/**
+ * Where one of the fields of a group is among the fields of the item being edited: the
+ * position that the `nw_draft_field_*` functions take. `SIZE_MAX` if there is no such
+ * field.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+size_t nw_draft_group_field(const struct NwDraft *draft, size_t group, size_t index);
+
+/**
+ * Whether another field can be added to one of those groups, and its fields taken away
+ * again: an address to the websites, a field of the user's own to the custom fields.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_group_adds(const struct NwDraft *draft, size_t group);
+
+/**
+ * What a field of the item being edited is edited with. A shell makes the control this
+ * says, and does not work one out from what the field is.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+enum NwControl nw_draft_field_control(const struct NwDraft *draft, size_t index);
+
+/**
+ * The heading a field of the item being edited goes under.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+enum NwFieldGroup nw_draft_field_group(const struct NwDraft *draft, size_t index);
+
+/**
+ * Whether a field of the item being edited that is one of a few things has to be one of
+ * them. Where it does not, a shell offers nothing as a choice too.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_field_required(const struct NwDraft *draft, size_t index);
+
+/**
+ * Whether a field of the item being edited has a name of its own, which is edited along
+ * with its value: the fields the user added.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_field_named(const struct NwDraft *draft, size_t index);
+
+/**
+ * Whether it is for the user to say if a field's value is concealed, with
+ * `nw_app_draft_set_concealed`: a custom field that is text, and the text a Send shares.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_field_conceals(const struct NwDraft *draft, size_t index);
+
+/**
+ * Whether values like a field's are typed or compared character by character, and so read
+ * better with every character as wide as the next.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_field_fixed_width(const struct NwDraft *draft, size_t index);
+
+/**
+ * Whether what is being edited has something besides its fields: `part` is one of
+ * `NwDraftPart`. An item of the vault has all of them, and a Send none. A shell shows a
+ * control for each one there is.
+ *
+ * # Safety
+ *
+ * `draft` must be null or a draft that has not been freed.
+ */
+bool nw_draft_has(const struct NwDraft *draft, uint32_t part);
+
+/**
  * Returns the value of one field of an item, by the field's position in the item's detail.
  * This is how a concealed value is shown or copied. For an authenticator field the result is
  * the current code.
@@ -2844,6 +3060,25 @@ const char *nw_generator_symbols(void);
  * one is a digit in the next. A number that is no scalar value is `NW_CHARACTER_KIND_OTHER`.
  */
 enum NwCharacterKind nw_character_kind(uint32_t character);
+
+/**
+ * The heading a field of the selected item goes under.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwFieldGroup nw_snapshot_detail_field_group(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Whether values like a field's are typed or compared character by character, and so read
+ * better with every character as wide as the next.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_field_fixed_width(const struct NwSnapshot *snapshot, size_t index);
 
 /**
  * Whether a field's value is a secret that stays hidden until the user asks to see it.

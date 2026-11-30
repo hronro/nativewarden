@@ -129,6 +129,7 @@ fn field(role: FieldRole, value: &str, concealed: bool) -> DraftField {
         matching: UriMatch::Default,
         choices: Vec::new(),
         fixed: false,
+        required: false,
     }
 }
 
@@ -161,10 +162,19 @@ fn draft(
     expiration: &str,
 ) -> Draft {
     let mut fields = vec![shared];
-    fields.push(chosen(FieldRole::SendDeletion, deletion, lifetimes()));
+    // A Send that does not exist yet has nothing to leave as it is: when it goes, and
+    // whether it stops working before, has to be chosen.
+    let required = send.is_none();
+    fields.push(DraftField {
+        required,
+        ..chosen(FieldRole::SendDeletion, deletion, lifetimes())
+    });
     let mut expirations = vec![NEVER.to_owned()];
     expirations.extend(lifetimes());
-    fields.push(chosen(FieldRole::SendExpiration, expiration, expirations));
+    fields.push(DraftField {
+        required,
+        ..chosen(FieldRole::SendExpiration, expiration, expirations)
+    });
     let most = send.and_then(|send| send.max_access_count);
     fields.push(field(
         FieldRole::SendMaxAccessCount,
