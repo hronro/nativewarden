@@ -146,6 +146,52 @@ function Test-Selected([string]$List, [string]$Name, [string]$Like = '*') {
     [bool]($row -and $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected)
 }
 
+# A control of a kind, by what it is called, which is what a screen reader reads for it:
+# the heading over a box to type in, for one. Nothing if there is none.
+function Find-Called([string]$Name, [Windows.Automation.ControlType]$Kind) {
+    $called = New-Object Windows.Automation.AndCondition `
+        (New-Object Windows.Automation.PropertyCondition ($script:Element::NameProperty), $Name),
+        (New-Object Windows.Automation.PropertyCondition ($script:Element::ControlTypeProperty), $Kind)
+    $found = $script:Window.FindFirst($script:Tree::Descendants, $called)
+    if ($found) { return $found }
+    $ours = New-Object Windows.Automation.PropertyCondition ($script:Element::ProcessIdProperty), $script:App.Id
+    foreach ($window in $script:Element::RootElement.FindAll($script:Tree::Children, $ours)) {
+        $found = $window.FindFirst($script:Tree::Descendants, $called)
+        if ($found) { return $found }
+    }
+}
+
+# Types into the box that is called something.
+function Set-TypedCalled([string]$Name, [string]$Text) {
+    $box = Find-Called $Name ([Windows.Automation.ControlType]::Edit)
+    if (-not $box) { throw "There is no box called '$Name' on the screen." }
+    $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
+}
+
+# Chooses one of the things a box of choices offers, by what the choice is called: opens
+# the box, takes the choice, as a click on it does.
+function Select-Chosen($Box, [string]$Choice) {
+    if ($Box -is [string]) { $Box = Need $Box }
+    $opens = $Box.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $opens.Expand()
+    $offered = $null
+    $deadline = (Get-Date).AddSeconds(10)
+    while (-not $offered) {
+        $offered = Find-Called $Choice ([Windows.Automation.ControlType]::ListItem)
+        if ($offered) { break }
+        if ((Get-Date) -gt $deadline) { throw "The box of choices does not offer '$Choice'." }
+        Start-Sleep -Milliseconds 150
+    }
+    $offered.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    try { $opens.Collapse() } catch {}
+}
+
+# Whether a control can be used just now.
+function Test-Enabled([string]$Id) {
+    $control = Find $Id
+    [bool]($control -and $control.Current.IsEnabled)
+}
+
 # What is on the clipboard, as text, or nothing. The clipboard is one program's at a time,
 # so it is asked again when another has it.
 function Get-Copied {

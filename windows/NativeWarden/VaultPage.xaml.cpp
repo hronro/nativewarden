@@ -78,6 +78,27 @@ namespace winrt::NativeWarden::implementation
                 self->FollowPasswordAsk(self->m_core->Take());
             }
         });
+        // What can be made: the kinds the core lists, in the order it lists them.
+        NewMenu().Items().Clear();
+        auto kinds = nw_item_kind_count();
+        for (size_t at = 0; at < kinds; ++at)
+        {
+            auto kind = nw_item_kind(at);
+            MenuFlyoutItem make;
+            make.Text(nw::Name(kind));
+            FontIcon icon;
+            icon.Glyph(nw::Glyph(kind));
+            make.Icon(icon);
+            AutomationProperties::SetAutomationId(make, hstring{ L"New" + std::wstring{ nw::Tag(kind) } });
+            make.Click([this, kind](auto&&, auto&&)
+            {
+                if (m_core)
+                {
+                    m_core->NewItem(kind);
+                }
+            });
+            NewMenu().Items().Append(make);
+        }
         m_following = m_core->Follow([this] { Update(); });
         Update();
     }
@@ -216,13 +237,31 @@ namespace winrt::NativeWarden::implementation
             button.Visibility(snapshot.Offers(command) ? Visibility::Visible : Visibility::Collapsed);
             button.IsEnabled(snapshot.Can(command));
         };
+        show(CommandEdit(), NW_COMMAND_EDIT);
         show(CommandFavorite(), NW_COMMAND_TOGGLE_FAVORITE);
         show(CommandAttach(), NW_COMMAND_ATTACH_FILE);
         show(CommandTrash(), NW_COMMAND_MOVE_TO_TRASH);
         show(CommandRestore(), NW_COMMAND_RESTORE);
         show(CommandDelete(), NW_COMMAND_DELETE);
-        ItemCommands().Visibility(snapshot.HasDetail() ? Visibility::Visible : Visibility::Collapsed);
         CommandFavorite().IsChecked(snapshot.HasDetail() && nw_snapshot_detail_favorite(snapshot.get()));
+        NewButton().IsEnabled(snapshot.Can(NW_COMMAND_NEW_ITEM));
+        // Whether another place can be gone to just now. The places are told one by one:
+        // the pane they are in holds everything else on the page as well.
+        auto canChoosePlace = snapshot.Can(NW_COMMAND_CHOOSE_PLACE);
+        for (auto const& place : m_places)
+        {
+            place.IsEnabled(canChoosePlace);
+        }
+
+        // While the editor is open it is there in place of the item, and the core holds
+        // the selection where it is: the list is not chosen from.
+        auto isEditing = nw_snapshot_editing(snapshot.get()) != NW_EDITING_NONE;
+        auto shows = [](bool is) { return is ? Visibility::Visible : Visibility::Collapsed; };
+        Editor().Visibility(shows(isEditing));
+        ItemCommands().Visibility(shows(snapshot.HasDetail() && !isEditing));
+        DetailScroll().Visibility(shows(snapshot.HasDetail() && !isEditing));
+        NoSelection().Visibility(shows(!snapshot.HasDetail() && !isEditing));
+        Items().IsEnabled(!isEditing);
         for (auto const& button : m_saveButtons)
         {
             button.IsEnabled(snapshot.Can(NW_COMMAND_SAVE_ATTACHMENT));
@@ -314,7 +353,7 @@ namespace winrt::NativeWarden::implementation
             icon.Glyph(nw::Glyph(scope, kind));
             place.Icon(icon);
             InfoBadge items;
-            items.Style(Resources().Lookup(box_value(L"PlaceCount")).as<Microsoft::UI::Xaml::Style>());
+            items.Style(nw::Styled(L"PlaceCount"));
             items.Value(static_cast<int32_t>(nw_snapshot_place_items(raw, index)));
             place.InfoBadge(items);
             place.Tag(box_value(static_cast<uint32_t>(index)));
@@ -373,8 +412,6 @@ namespace winrt::NativeWarden::implementation
 
         auto isAnother = m_itemId != (snapshot.HasDetail() ? snapshot.DetailId() : std::wstring{});
         m_itemId = snapshot.HasDetail() ? snapshot.DetailId() : std::wstring{};
-        DetailScroll().Visibility(snapshot.HasDetail() ? Visibility::Visible : Visibility::Collapsed);
-        NoSelection().Visibility(snapshot.HasDetail() ? Visibility::Collapsed : Visibility::Visible);
         if (!snapshot.HasDetail())
         {
             return;
@@ -383,7 +420,7 @@ namespace winrt::NativeWarden::implementation
         {
             DetailScroll().ChangeView(nullptr, 0.0, nullptr, true);
         }
-        auto style = [this](wchar_t const* name) { return Resources().Lookup(box_value(name)).as<Microsoft::UI::Xaml::Style>(); };
+        auto style = [](wchar_t const* name) { return nw::Styled(name); };
 
         // What it is: its picture, its name, and a line that says its kind and where it is kept.
         auto kind = nw_snapshot_detail_kind(raw);
@@ -402,7 +439,7 @@ namespace winrt::NativeWarden::implementation
         StackPanel titles;
         TextBlock name;
         name.Text(nw::Wide(nw_snapshot_detail_name(raw)));
-        name.Style(Application::Current().Resources().Lookup(box_value(L"SubtitleTextBlockStyle")).as<Microsoft::UI::Xaml::Style>());
+        name.Style(nw::Styled(L"SubtitleTextBlockStyle"));
         name.TextWrapping(TextWrapping::Wrap);
         AutomationProperties::SetAutomationId(name, L"DetailName");
         titles.Children().Append(name);
@@ -527,7 +564,7 @@ namespace winrt::NativeWarden::implementation
 
     StackPanel VaultPage::AddCard(hstring const& title)
     {
-        auto style = [this](wchar_t const* name) { return Resources().Lookup(box_value(name)).as<Microsoft::UI::Xaml::Style>(); };
+        auto style = [](wchar_t const* name) { return nw::Styled(name); };
         TextBlock heading;
         heading.Text(title);
         heading.Style(style(L"GroupHeading"));
@@ -543,7 +580,7 @@ namespace winrt::NativeWarden::implementation
     void VaultPage::AddDivider(StackPanel const& rows)
     {
         Border divider;
-        divider.Style(Resources().Lookup(box_value(L"FieldDivider")).as<Microsoft::UI::Xaml::Style>());
+        divider.Style(nw::Styled(L"FieldDivider"));
         rows.Children().Append(divider);
     }
 
@@ -552,7 +589,7 @@ namespace winrt::NativeWarden::implementation
     void VaultPage::AddAttachment(StackPanel const& rows, nw::Snapshot const& snapshot, size_t index)
     {
         auto raw = snapshot.get();
-        auto style = [this](wchar_t const* name) { return Resources().Lookup(box_value(name)).as<Microsoft::UI::Xaml::Style>(); };
+        auto style = [](wchar_t const* name) { return nw::Styled(name); };
         auto named = [index](wchar_t const* part) { return hstring{ L"Attachment" + std::to_wstring(index) + L"." + part }; };
 
         Grid line;
@@ -607,7 +644,7 @@ namespace winrt::NativeWarden::implementation
     void VaultPage::AddPastPassword(StackPanel const& rows, nw::Snapshot const& snapshot, size_t index)
     {
         auto raw = snapshot.get();
-        auto style = [this](wchar_t const* name) { return Resources().Lookup(box_value(name)).as<Microsoft::UI::Xaml::Style>(); };
+        auto style = [](wchar_t const* name) { return nw::Styled(name); };
         auto named = [index](wchar_t const* part) { return hstring{ L"Past" + std::to_wstring(index) + L"." + part }; };
 
         Grid line;
@@ -744,6 +781,12 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
+    void VaultPage::OnEdit(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        // The editor shows every secret the item has, so it is wanted like any of them.
+        Want(NW_WANTED_EDITOR);
+    }
+
     void VaultPage::OnFavorite(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
     {
         if (m_core)
@@ -800,7 +843,7 @@ namespace winrt::NativeWarden::implementation
     void VaultPage::AddField(StackPanel const& rows, nw::Snapshot const& snapshot, size_t index)
     {
         auto raw = snapshot.get();
-        auto style = [this](wchar_t const* name) { return Resources().Lookup(box_value(name)).as<Microsoft::UI::Xaml::Style>(); };
+        auto style = [](wchar_t const* name) { return nw::Styled(name); };
         auto named = [index](wchar_t const* part) { return hstring{ L"Field" + std::to_wstring(index) + L"." + part }; };
 
         FieldRow row;
@@ -1054,7 +1097,7 @@ namespace winrt::NativeWarden::implementation
             m_core->DeleteSelected();
             break;
         case NW_WANTED_EDITOR:
-            // Not something this app asks for yet.
+            m_core->EditSelected();
             break;
         }
     }

@@ -536,6 +536,189 @@
   <data name="DetailChanged" xml:space="preserve">
     <value>Changed {0}</value>
   </data>
+  <data name="CommandEdit.Label" xml:space="preserve">
+    <value>Edit</value>
+  </data>
+  <data name="NewButtonText.Text" xml:space="preserve">
+    <value>New</value>
+  </data>
+  <data name="EditorSave.Content" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="EditorCancel.Content" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="EditorName" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="EditorNewLogin" xml:space="preserve">
+    <value>New login</value>
+  </data>
+  <data name="EditorEditLogin" xml:space="preserve">
+    <value>Edit login</value>
+  </data>
+  <data name="EditorNewSecureNote" xml:space="preserve">
+    <value>New secure note</value>
+  </data>
+  <data name="EditorEditSecureNote" xml:space="preserve">
+    <value>Edit secure note</value>
+  </data>
+  <data name="EditorNewCard" xml:space="preserve">
+    <value>New card</value>
+  </data>
+  <data name="EditorEditCard" xml:space="preserve">
+    <value>Edit card</value>
+  </data>
+  <data name="EditorNewIdentity" xml:space="preserve">
+    <value>New identity</value>
+  </data>
+  <data name="EditorEditIdentity" xml:space="preserve">
+    <value>Edit identity</value>
+  </data>
+  <data name="EditorNewSshKey" xml:space="preserve">
+    <value>New SSH key</value>
+  </data>
+  <data name="EditorEditSshKey" xml:space="preserve">
+    <value>Edit SSH key</value>
+  </data>
+  <data name="EditorNewTextSend" xml:space="preserve">
+    <value>New text Send</value>
+  </data>
+  <data name="EditorEditTextSend" xml:space="preserve">
+    <value>Edit text Send</value>
+  </data>
+  <data name="EditorNewFileSend" xml:space="preserve">
+    <value>New file Send</value>
+  </data>
+  <data name="EditorEditFileSend" xml:space="preserve">
+    <value>Edit file Send</value>
+  </data>
+  <data name="EditorNewOther" xml:space="preserve">
+    <value>New item</value>
+  </data>
+  <data name="EditorEditOther" xml:space="preserve">
+    <value>Edit item</value>
+  </data>
+  <data name="EditingTotp" xml:space="preserve">
+    <value>Authenticator key</value>
+  </data>
+  <data name="EditingValue" xml:space="preserve">
+    <value>Value</value>
+  </data>
+  <data name="EditingChecked" xml:space="preserve">
+    <value>Checked</value>
+  </data>
+  <data name="EditingSendDeletion" xml:space="preserve">
+    <value>Delete after</value>
+  </data>
+  <data name="EditingSendExpiration" xml:space="preserve">
+    <value>Stop working after</value>
+  </data>
+  <data name="EditingSendMaxAccessCount" xml:space="preserve">
+    <value>Opens allowed</value>
+  </data>
+  <data name="EditingSendPassword" xml:space="preserve">
+    <value>Password to open it</value>
+  </data>
+  <data name="EditingSendHideEmail" xml:space="preserve">
+    <value>Hide my email address from whoever opens it</value>
+  </data>
+  <data name="EditingSendDisabled" xml:space="preserve">
+    <value>Switch it off, so that nobody can open it</value>
+  </data>
+  <data name="EditorFieldName" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="EditorGenerate" xml:space="preserve">
+    <value>Generate</value>
+  </data>
+  <data name="EditorGenerateKey" xml:space="preserve">
+    <value>Generate new key</value>
+  </data>
+  <data name="EditorConceal" xml:space="preserve">
+    <value>Hide the value</value>
+  </data>
+  <data name="EditorMatching" xml:space="preserve">
+    <value>Match</value>
+  </data>
+  <data name="EditorChooseFile" xml:space="preserve">
+    <value>Choose file…</value>
+  </data>
+  <data name="EditorNoFile" xml:space="preserve">
+    <value>No file chosen</value>
+  </data>
+  <data name="EditorHidden" xml:space="preserve">
+    <value>Hidden. Choose Show to see or change it.</value>
+  </data>
+  <data name="EditorFolder" xml:space="preserve">
+    <value>Folder</value>
+  </data>
+  <data name="EditorNoFolder" xml:space="preserve">
+    <value>No folder</value>
+  </data>
+  <data name="EditorFavorite" xml:space="preserve">
+    <value>Favorite</value>
+  </data>
+  <data name="EditorReprompt" xml:space="preserve">
+    <value>Ask for the master password before showing this item’s secrets</value>
+  </data>
+  <data name="AddWebsite" xml:space="preserve">
+    <value>Add website</value>
+  </data>
+  <data name="AddField" xml:space="preserve">
+    <value>Add field</value>
+  </data>
+  <data name="AddCheckbox" xml:space="preserve">
+    <value>Add checkbox</value>
+  </data>
+  <data name="AddLinkedField" xml:space="preserve">
+    <value>Add linked field</value>
+  </data>
+  <data name="ChoiceNone" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="ChoiceLeave" xml:space="preserve">
+    <value>Leave as it is</value>
+  </data>
+  <data name="LifetimeNever" xml:space="preserve">
+    <value>Never</value>
+  </data>
+  <data name="LifetimeHour" xml:space="preserve">
+    <value>1 hour</value>
+  </data>
+  <data name="LifetimeHours" xml:space="preserve">
+    <value>{0} hours</value>
+  </data>
+  <data name="LifetimeDay" xml:space="preserve">
+    <value>1 day</value>
+  </data>
+  <data name="LifetimeDays" xml:space="preserve">
+    <value>{0} days</value>
+  </data>
+  <data name="MatchDefault" xml:space="preserve">
+    <value>Default</value>
+  </data>
+  <data name="MatchDomain" xml:space="preserve">
+    <value>Base domain</value>
+  </data>
+  <data name="MatchHost" xml:space="preserve">
+    <value>Host</value>
+  </data>
+  <data name="MatchStartsWith" xml:space="preserve">
+    <value>Starts with</value>
+  </data>
+  <data name="MatchExact" xml:space="preserve">
+    <value>Exact</value>
+  </data>
+  <data name="MatchRegularExpression" xml:space="preserve">
+    <value>Regular expression</value>
+  </data>
+  <data name="MatchNever" xml:space="preserve">
+    <value>Never</value>
+  </data>
+  <data name="NewButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>New</value>
+  </data>
   <data name="ActionCopy" xml:space="preserve">
     <value>Copy</value>
   </data>

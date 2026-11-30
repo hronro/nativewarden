@@ -292,6 +292,103 @@ namespace nw
         nw_app_note_away(m_app);
     }
 
+    void Core::NewItem(NwItemKind kind)
+    {
+        nw_app_new_item(m_app, kind);
+    }
+
+    void Core::EditSelected()
+    {
+        nw_app_edit_selected(m_app);
+    }
+
+    void Core::Save()
+    {
+        nw_app_save(m_app);
+    }
+
+    void Core::CancelEdit()
+    {
+        nw_app_cancel_edit(m_app);
+    }
+
+    std::optional<Draft> Core::TakeDraft()
+    {
+        auto draft = nw_app_draft(m_app);
+        if (!draft)
+        {
+            return std::nullopt;
+        }
+        return std::optional<Draft>{ std::in_place, draft };
+    }
+
+    void Core::SetDraftName(std::wstring_view name)
+    {
+        nw_app_draft_set_name(m_app, Narrow{ name }.get());
+    }
+
+    void Core::SetDraftValue(size_t field, std::wstring_view value)
+    {
+        nw_app_draft_set_value(m_app, field, Narrow{ value }.get());
+    }
+
+    void Core::SetDraftLabel(size_t field, std::wstring_view label)
+    {
+        nw_app_draft_set_label(m_app, field, Narrow{ label }.get());
+    }
+
+    void Core::SetDraftConcealed(size_t field, bool isConcealed)
+    {
+        nw_app_draft_set_concealed(m_app, field, isConcealed);
+    }
+
+    void Core::SetDraftMatching(size_t field, NwUriMatch matching)
+    {
+        nw_app_draft_set_matching(m_app, field, matching);
+    }
+
+    void Core::AddDraftField(NwFieldRole role)
+    {
+        nw_app_draft_add_field(m_app, role);
+    }
+
+    void Core::RemoveDraftField(size_t field)
+    {
+        nw_app_draft_remove_field(m_app, field);
+    }
+
+    void Core::SetDraftFolder(std::optional<std::wstring> const& folder)
+    {
+        if (folder)
+        {
+            nw_app_draft_set_folder(m_app, Narrow{ *folder }.get());
+        }
+        else
+        {
+            nw_app_draft_set_folder(m_app, nullptr);
+        }
+    }
+
+    void Core::SetDraftFavorite(bool isFavorite)
+    {
+        nw_app_draft_set_favorite(m_app, isFavorite);
+    }
+
+    void Core::SetDraftReprompt(bool asksAgain)
+    {
+        nw_app_draft_set_reprompt(m_app, asksAgain);
+    }
+
+    void Core::GenerateDraftPassword()
+    {
+        nw_app_draft_generate_password(m_app);
+    }
+
+    void Core::GenerateDraftSshKey()
+    {
+        nw_app_draft_generate_ssh_key(m_app);
+    }
+
     // Called by the core on one of its own threads, to have `function(argument)` run on ours.
     void Core::Dispatch(void* context, void (*function)(void*), void* argument)
     {

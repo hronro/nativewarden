@@ -6,6 +6,7 @@
 
 #include <winrt/Microsoft.Windows.ApplicationModel.Resources.h>
 #include <winrt/Windows.Globalization.DateTimeFormatting.h>
+#include <winrt/Windows.Globalization.h>
 
 namespace nw
 {
@@ -351,5 +352,171 @@ namespace nw
             break;
         }
         return {};
+    }
+
+    winrt::Microsoft::UI::Xaml::Style Styled(wchar_t const* name)
+    {
+        using namespace winrt::Microsoft::UI::Xaml;
+        return Application::Current().Resources().Lookup(winrt::box_value(name)).as<Style>();
+    }
+
+    winrt::hstring EditorTitle(NwItemKind kind, bool isNew)
+    {
+        switch (kind)
+        {
+        case NW_ITEM_KIND_LOGIN: return Word(isNew ? L"EditorNewLogin" : L"EditorEditLogin");
+        case NW_ITEM_KIND_SECURE_NOTE: return Word(isNew ? L"EditorNewSecureNote" : L"EditorEditSecureNote");
+        case NW_ITEM_KIND_CARD: return Word(isNew ? L"EditorNewCard" : L"EditorEditCard");
+        case NW_ITEM_KIND_IDENTITY: return Word(isNew ? L"EditorNewIdentity" : L"EditorEditIdentity");
+        case NW_ITEM_KIND_SSH_KEY: return Word(isNew ? L"EditorNewSshKey" : L"EditorEditSshKey");
+        case NW_ITEM_KIND_TEXT_SEND: return Word(isNew ? L"EditorNewTextSend" : L"EditorEditTextSend");
+        case NW_ITEM_KIND_FILE_SEND: return Word(isNew ? L"EditorNewFileSend" : L"EditorEditFileSend");
+        case NW_ITEM_KIND_OTHER_SEND:
+        case NW_ITEM_KIND_OTHER: break;
+        }
+        return Word(isNew ? L"EditorNewOther" : L"EditorEditOther");
+    }
+
+    winrt::hstring EditingLabel(NwFieldRole role)
+    {
+        switch (role)
+        {
+        case NW_FIELD_ROLE_TOTP: return Word(L"EditingTotp");
+        case NW_FIELD_ROLE_CUSTOM:
+        case NW_FIELD_ROLE_CUSTOM_LINKED: return Word(L"EditingValue");
+        case NW_FIELD_ROLE_CUSTOM_BOOLEAN: return Word(L"EditingChecked");
+        case NW_FIELD_ROLE_SEND_DELETION: return Word(L"EditingSendDeletion");
+        case NW_FIELD_ROLE_SEND_EXPIRATION: return Word(L"EditingSendExpiration");
+        case NW_FIELD_ROLE_SEND_MAX_ACCESS_COUNT: return Word(L"EditingSendMaxAccessCount");
+        case NW_FIELD_ROLE_SEND_PASSWORD: return Word(L"EditingSendPassword");
+        case NW_FIELD_ROLE_SEND_HIDE_EMAIL: return Word(L"EditingSendHideEmail");
+        case NW_FIELD_ROLE_SEND_DISABLED: return Word(L"EditingSendDisabled");
+        default: break;
+        }
+        return Label(role);
+    }
+
+    winrt::hstring ChoiceLabel(NwFieldRole role, std::wstring_view choice)
+    {
+        auto number = [&choice]() -> std::optional<long long>
+        {
+            std::wstring text{ choice };
+            wchar_t* end = nullptr;
+            auto value = std::wcstoll(text.c_str(), &end, 10);
+            return (!text.empty() && end == text.c_str() + text.size()) ? std::optional<long long>{ value } : std::nullopt;
+        }();
+        switch (role)
+        {
+        case NW_FIELD_ROLE_CARD_EXPIRY_MONTH:
+            // A month by its number and its name, as the system names months here.
+            if (number && *number >= 1 && *number <= 12)
+            {
+                winrt::Windows::Globalization::Calendar calendar;
+                calendar.Month(static_cast<int32_t>(*number));
+                wchar_t digits[8]{};
+                swprintf_s(digits, L"%02lld", *number);
+                return winrt::hstring{ std::wstring{ digits } + L" \u2013 " + std::wstring{ calendar.MonthAsSoloString() } };
+            }
+            break;
+        case NW_FIELD_ROLE_CUSTOM_LINKED:
+            // One of the item's own fields, by the number the core knows it by.
+            if (number)
+            {
+                auto stood = nw_linked_field_role(static_cast<uint32_t>(*number));
+                if (stood != NW_FIELD_ROLE_CUSTOM)
+                {
+                    return Label(stood);
+                }
+            }
+            break;
+        case NW_FIELD_ROLE_SEND_DELETION:
+        case NW_FIELD_ROLE_SEND_EXPIRATION:
+            // How long from now, which the core gives in seconds: said in hours up to a
+            // day, and in days from there.
+            if (choice == L"never")
+            {
+                return Word(L"LifetimeNever");
+            }
+            if (number && *number > 0)
+            {
+                auto isHours = *number < 86400;
+                auto count = *number / (isHours ? 3600 : 86400);
+                if (count == 1)
+                {
+                    return Word(isHours ? L"LifetimeHour" : L"LifetimeDay");
+                }
+                return Word(isHours ? L"LifetimeHours" : L"LifetimeDays", std::to_wstring(count));
+            }
+            break;
+        default: break;
+        }
+        return winrt::hstring{ choice };
+    }
+
+    winrt::hstring NoChoiceLabel(NwFieldRole role)
+    {
+        switch (role)
+        {
+        case NW_FIELD_ROLE_SEND_DELETION:
+        case NW_FIELD_ROLE_SEND_EXPIRATION: return Word(L"ChoiceLeave");
+        default: break;
+        }
+        return Word(L"ChoiceNone");
+    }
+
+    winrt::hstring AddLabel(NwFieldRole role)
+    {
+        switch (role)
+        {
+        case NW_FIELD_ROLE_URI: return Word(L"AddWebsite");
+        case NW_FIELD_ROLE_CUSTOM_BOOLEAN: return Word(L"AddCheckbox");
+        case NW_FIELD_ROLE_CUSTOM_LINKED: return Word(L"AddLinkedField");
+        default: break;
+        }
+        return Word(L"AddField");
+    }
+
+    winrt::hstring Name(NwUriMatch matching)
+    {
+        switch (matching)
+        {
+        case NW_URI_MATCH_DOMAIN: return Word(L"MatchDomain");
+        case NW_URI_MATCH_HOST: return Word(L"MatchHost");
+        case NW_URI_MATCH_STARTS_WITH: return Word(L"MatchStartsWith");
+        case NW_URI_MATCH_EXACT: return Word(L"MatchExact");
+        case NW_URI_MATCH_REGULAR_EXPRESSION: return Word(L"MatchRegularExpression");
+        case NW_URI_MATCH_NEVER: return Word(L"MatchNever");
+        case NW_URI_MATCH_DEFAULT: break;
+        }
+        return Word(L"MatchDefault");
+    }
+
+    std::wstring_view Tag(NwItemKind kind)
+    {
+        switch (kind)
+        {
+        case NW_ITEM_KIND_LOGIN: return L"Login";
+        case NW_ITEM_KIND_SECURE_NOTE: return L"SecureNote";
+        case NW_ITEM_KIND_CARD: return L"Card";
+        case NW_ITEM_KIND_IDENTITY: return L"Identity";
+        case NW_ITEM_KIND_SSH_KEY: return L"SshKey";
+        case NW_ITEM_KIND_TEXT_SEND: return L"TextSend";
+        case NW_ITEM_KIND_FILE_SEND: return L"FileSend";
+        case NW_ITEM_KIND_OTHER_SEND:
+        case NW_ITEM_KIND_OTHER: break;
+        }
+        return L"Other";
+    }
+
+    std::wstring_view Tag(NwFieldRole role)
+    {
+        switch (role)
+        {
+        case NW_FIELD_ROLE_URI: return L"Website";
+        case NW_FIELD_ROLE_CUSTOM_BOOLEAN: return L"Checkbox";
+        case NW_FIELD_ROLE_CUSTOM_LINKED: return L"LinkedField";
+        default: break;
+        }
+        return L"Field";
     }
 }

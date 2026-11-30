@@ -9,44 +9,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:NativeWarden"
     Loaded="OnLoaded" Unloaded="OnUnloaded">
-    <UserControl.Resources>
-        <!-- A group of fields shares a card, as the rows of a settings page do. -->
-        <Style x:Key="FieldCard" TargetType="Border">
-            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
-        </Style>
-        <Style x:Key="FieldDivider" TargetType="Border">
-            <Setter Property="Height" Value="1" />
-            <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
-        </Style>
-        <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
-            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
-        </Style>
-        <Style x:Key="FieldValue" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="IsTextSelectionEnabled" Value="True" />
-        </Style>
-        <Style x:Key="FieldValueFixed" TargetType="TextBlock" BasedOn="{StaticResource FieldValue}">
-            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
-        </Style>
-        <Style x:Key="GroupHeading" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
-            <Setter Property="Margin" Value="0,8,0,0" />
-        </Style>
-        <!-- How many items a place has: a number beside it, not something that calls for attention. -->
-        <Style x:Key="PlaceCount" TargetType="InfoBadge">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
-        </Style>
-        <Style x:Key="FieldButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="Padding" Value="8" />
-            <Setter Property="MinWidth" Value="36" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-    </UserControl.Resources>
 
     <NavigationView x:Name="Places" PaneDisplayMode="Left" OpenPaneLength="240"
                     IsSettingsVisible="False" IsBackButtonVisible="Collapsed"
@@ -74,7 +36,22 @@
 
             <!-- The items of the place that is chosen. -->
             <Grid Grid.Row="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,1,0">
-                <ListView x:Name="Items" SelectionMode="Single" SelectionChanged="OnItemChosen"
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <!-- What can be made, of the kinds the core lists, in its order. -->
+                <DropDownButton x:Name="NewButton" x:Uid="NewButton" Margin="12,8,12,4"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE710;" FontSize="14" />
+                        <TextBlock x:Uid="NewButtonText" />
+                    </StackPanel>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout x:Name="NewMenu" Placement="BottomEdgeAlignedLeft" />
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+                <ListView x:Name="Items" Grid.Row="1" SelectionMode="Single" SelectionChanged="OnItemChosen"
                           KeyDown="OnListKey" Padding="0,4,0,4">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:ItemRow">
@@ -96,7 +73,7 @@
                     </ListView.ItemTemplate>
                 </ListView>
                 <!-- What is said where there is nothing to list. -->
-                <TextBlock x:Name="NothingListed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <TextBlock x:Name="NothingListed" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
                            TextAlignment="Center" TextWrapping="Wrap" Margin="24" Visibility="Collapsed"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </Grid>
@@ -110,6 +87,12 @@
                 <!-- Which of these an item has, and which can be done just now, the core says. -->
                 <CommandBar x:Name="ItemCommands" DefaultLabelPosition="Right" Background="Transparent"
                             IsOpen="False" HorizontalAlignment="Right" Margin="0,4,12,0" Visibility="Collapsed">
+                    <AppBarButton x:Name="CommandEdit" x:Uid="CommandEdit" Click="OnEdit">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE70F;" /></AppBarButton.Icon>
+                        <AppBarButton.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="E" Modifiers="Control" />
+                        </AppBarButton.KeyboardAccelerators>
+                    </AppBarButton>
                     <AppBarToggleButton x:Name="CommandFavorite" x:Uid="CommandFavorite" Click="OnFavorite">
                         <AppBarToggleButton.Icon><FontIcon Glyph="&#xE734;" /></AppBarToggleButton.Icon>
                     </AppBarToggleButton>
@@ -138,6 +121,8 @@
                 <TextBlock x:Name="NoSelection" x:Uid="VaultNoSelection" Grid.RowSpan="2"
                            HorizontalAlignment="Center" VerticalAlignment="Center"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <!-- The editor, in place of the item while one is being made or changed. -->
+                <local:ItemEditor x:Name="Editor" Grid.RowSpan="2" Visibility="Collapsed" />
             </Grid>
         </Grid>
     </NavigationView>

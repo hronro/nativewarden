@@ -13,6 +13,25 @@ namespace nw
     // Text from the core, which is UTF-8, as Windows has it. Nothing for a null.
     std::wstring Wide(char const* text);
 
+    // An item as it is being edited, copied out of the core. It holds the item's secrets,
+    // which are written over when it is let go of.
+    class Draft
+    {
+    public:
+        explicit Draft(NwDraft* draft) noexcept : m_draft(draft) {}
+        Draft(Draft&& other) noexcept : m_draft(std::exchange(other.m_draft, nullptr)) {}
+        Draft(Draft const&) = delete;
+        Draft& operator=(Draft const&) = delete;
+        Draft& operator=(Draft&&) = delete;
+        ~Draft() { nw_draft_free(m_draft); }
+
+        // For the accessors of the core's header, each of which takes a draft.
+        NwDraft const* get() const noexcept { return m_draft; }
+
+    private:
+        NwDraft* m_draft;
+    };
+
     // A picture of everything there is to draw, which does not change once it is taken. It
     // is given back to the core when it is let go of.
     class Snapshot
@@ -170,6 +189,33 @@ namespace nw
         // Says that the machine has been left. Whether the vault is then locked is the
         // core's to say.
         void NoteAway();
+
+        // The editor. It is opened on an item that does not exist yet, of a kind, or on
+        // the selected one; what is in it is saved, or it is closed, which the core asks
+        // about first if something would be lost.
+        void NewItem(NwItemKind kind);
+        void EditSelected();
+        void Save();
+        void CancelEdit();
+        // The item as it is being edited, to draw the editor from. Nothing if no editor is
+        // open. It holds the item's secrets: it is let go of as soon as it has been drawn.
+        std::optional<Draft> TakeDraft();
+        // What is typed and chosen in the editor, each passed on as it happens. A field
+        // is told by its place among the draft's fields.
+        void SetDraftName(std::wstring_view name);
+        void SetDraftValue(size_t field, std::wstring_view value);
+        void SetDraftLabel(size_t field, std::wstring_view label);
+        void SetDraftConcealed(size_t field, bool isConcealed);
+        void SetDraftMatching(size_t field, NwUriMatch matching);
+        void AddDraftField(NwFieldRole role);
+        void RemoveDraftField(size_t field);
+        // Into the folder of this name, or into none.
+        void SetDraftFolder(std::optional<std::wstring> const& folder);
+        void SetDraftFavorite(bool isFavorite);
+        void SetDraftReprompt(bool asksAgain);
+        // Has the core make what it says it can make for a field.
+        void GenerateDraftPassword();
+        void GenerateDraftSshKey();
 
     private:
         Core() = default;

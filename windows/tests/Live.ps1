@@ -40,6 +40,7 @@ $aPlace = 'Place*'
 $concealed = [string][char]0x2022 * 8
 $middleDot = [char]0x00B7
 $openQuote = [char]0x201C
+$enDash = [char]0x2013
 $closeQuote = [char]0x201D
 # How long a secret is left on the clipboard in this test, in seconds: a setting of the
 # profile, which the core tells the app.
@@ -361,13 +362,190 @@ Invoke-Test $Platform $Configuration {
     Start-Sleep -Seconds 1
     Assert-Equal ((Get-Listed 'Items') -join ', ') 'GitHub, Sealed, Wifi' 'What is listed after the question was not answered'
 
+    Step 'making a login'
+    Assert-True (-not (Test-Shown 'Save')) 'no editor is open'
+    Invoke-Pressed 'NewButton'
+    Wait-Until 'the kinds there are to make' { Find 'NewLogin' } 10
+    foreach ($kind in 'NewSecureNote', 'NewCard', 'NewIdentity', 'NewSshKey') {
+        Assert-True (Find $kind) "the menu offers $kind"
+    }
+    Invoke-Pressed 'NewLogin'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'New login' } 15
+    Assert-True (-not (Test-Enabled 'Save')) 'an item with nothing in it is not saved'
+    Assert-True (-not (Test-Shown 'CommandEdit')) 'the editor is there in place of the item'
+    Set-Typed 'Field0' 'me@example.com'
+    Assert-True (-not (Test-Enabled 'Save')) 'an item without a name is not saved'
+    Set-Typed 'EditorName' 'Bank'
+    Wait-Until 'something to save' { Test-Enabled 'Save' } 10
+    Set-Typed 'Field1' 'first password'
+    Set-Typed 'Field3' 'https://bank.example'
+
+    Step 'adding an address, a field of its own and a checkbox, and taking one away again'
+    Assert-True (-not (Find 'Field4.Remove')) 'there is one address to begin with'
+    Invoke-Pressed 'AddWebsite'
+    Wait-Until 'a second address' { Find 'Field4.Remove' } 10
+    Set-Typed 'Field4' 'https://login.bank.example'
+    Select-Chosen 'Field4.Matching' 'Exact'
+    Invoke-Pressed 'AddField'
+    Wait-Until 'a field of its own' { Find 'Field5.Name' } 10
+    Set-Typed 'Field5.Name' 'PIN'
+    Set-Typed 'Field5' '1234'
+    Assert-True (-not (Find 'Field5.Reveal')) 'a field of text is typed in the open'
+    Invoke-Pressed 'Field5.Conceal'
+    Wait-Until 'the field hidden as it is typed' { Find 'Field5.Reveal' } 10
+    Invoke-Pressed 'AddCheckbox'
+    Wait-Until 'a checkbox' { Find 'Field6.Name' } 10
+    Set-Typed 'Field6.Name' 'Paperless'
+    Invoke-Pressed 'Field6'
+    Invoke-Pressed 'AddWebsite'
+    Wait-Until 'a third address' { Find 'Field5.Matching' } 10
+    Invoke-Pressed 'Field5.Remove'
+    Wait-Until 'the third address gone' { -not (Find 'Field5.Matching') } 10
+    Assert-Equal (Get-Said 'Field5.Name') 'PIN' 'The field after the one that was taken away'
+
+    Step 'filing it, marking it, and saving it'
+    Select-Chosen 'EditorFolder' 'Work'
+    Invoke-Pressed 'EditorFavorite'
+    Save-Picture 'editor-new'
+    Invoke-Pressed 'Save'
+    Wait-Until 'the item that was made' { (Get-Said 'DetailName') -eq 'Bank' } 60
+    Assert-True (-not (Test-Shown 'Save')) 'the editor has closed'
+    Assert-Equal ((Get-Listed 'Items') -join ', ') 'Bank, GitHub, Sealed, Wifi' 'The items, with the new one among them'
+    Assert-True (Test-Selected 'Items' 'Bank') 'the item that was made is the one selected'
+    Assert-Equal (Get-Said 'DetailPlace') "Login $middleDot Work" 'What it is and where it was filed'
+    Assert-True (Test-Ticked 'CommandFavorite') 'it is a favourite'
+    Assert-Equal (Get-Said 'Field0.Value') 'me@example.com' 'The username'
+    Assert-Equal (Get-Said 'Field1.Value') $concealed 'The password'
+    Assert-Equal (Get-Said 'Field2.Value') 'https://bank.example' 'The first address'
+    Assert-Equal (Get-Said 'Field3.Value') 'https://login.bank.example' 'The second address'
+    Assert-Equal (Get-Said 'Field4.Label') 'PIN' 'The field of its own'
+    Assert-Equal (Get-Said 'Field4.Value') $concealed 'A field that was said to be hidden'
+    Assert-Equal (Get-Said 'Field5.Label') 'Paperless' 'The checkbox'
+    Assert-Equal (Get-Said 'Field5.Value') 'Yes' 'What a ticked checkbox says'
+    Invoke-Pressed 'Field1.Reveal'
+    Wait-Until 'the password that was typed' { (Get-Said 'Field1.Value') -eq 'first password' } 10
+
+    Step 'having a password made, which the item then had another before'
+    Invoke-Pressed 'CommandEdit'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'Edit login' } 15
+    Assert-Equal (Get-Said 'EditorName') 'Bank' 'The name to edit'
+    Assert-Equal (Get-Said 'Field0') 'me@example.com' 'The username to edit'
+    Assert-True (-not (Test-Enabled 'Save')) 'nothing has changed yet'
+    Invoke-Pressed 'Field1.Generate'
+    Wait-Until 'something to save' { Test-Enabled 'Save' } 10
+    Save-Picture 'editor-edit'
+    Invoke-Pressed 'Save'
+    Wait-Until 'the password it had before' { Find 'Past0.Value' } 60
+    Invoke-Pressed 'Field1.Reveal'
+    Wait-Until 'the password that was made' { (Get-Said 'Field1.Value') -ne $concealed } 10
+    $made = Get-Said 'Field1.Value'
+    Assert-True ($made.Length -ge 8 -and $made -ne 'first password') 'a password was made'
+    Invoke-Pressed 'Past0.Reveal'
+    Wait-Until 'the password it had' { (Get-Said 'Past0.Value') -eq 'first password' } 10
+
+    Step 'giving up an edit, which is asked about when something would be lost'
+    Invoke-Pressed 'CommandEdit'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'Edit login' } 15
+    Invoke-Pressed 'Cancel'
+    Wait-Until 'the item again' { Test-Shown 'CommandEdit' } 10
+    Assert-True (-not (Find 'PrimaryButton')) 'nothing was changed, so nothing was asked'
+    Invoke-Pressed 'CommandEdit'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'Edit login' } 15
+    Set-Typed 'EditorName' 'Bank (renamed)'
+    Wait-Until 'something to save' { Test-Enabled 'Save' } 10
+    Invoke-Pressed 'Cancel'
+    Wait-Until 'the question' { Find 'PrimaryButton' } 10
+    Assert-Equal (Get-Said 'PrimaryButton') 'Discard' 'The button that says yes'
+    Assert-Equal (Get-Said 'CloseButton') 'Keep editing' 'The button that says no'
+    Save-Picture 'discard'
+    Invoke-Pressed 'CloseButton'
+    Wait-Until 'the question to go' { -not (Find 'PrimaryButton') } 10
+    Assert-Equal (Get-Said 'EditorName') 'Bank (renamed)' 'What was typed, after a no'
+    Invoke-Pressed 'Cancel'
+    Wait-Until 'the question' { Find 'PrimaryButton' } 10
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the item as it was' { (Get-Said 'DetailName') -eq 'Bank' } 15
+
+    Step 'telling an item to ask for the master password again'
+    Invoke-Pressed 'CommandEdit'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'Edit login' } 15
+    Invoke-Pressed 'EditorReprompt'
+    Wait-Until 'something to save' { Test-Enabled 'Save' } 10
+    Invoke-Pressed 'Save'
+    Wait-Until 'the item again' { Test-Shown 'CommandEdit' } 60
+    Select-Listed 'Items' 'Wifi'
+    Wait-Until 'another item' { (Get-Said 'DetailName') -eq 'Wifi' } 15
+    Select-Listed 'Items' 'Bank'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'Bank' } 15
+    Invoke-Pressed 'CommandEdit'
+    Wait-Until 'the question for the master password' { Find 'AskPassword' } 10
+    Set-Typed 'AskPassword' $password
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the editor, which is what was wanted' { (Get-Said 'EditorTitle') -eq 'Edit login' } 60
+    Invoke-Pressed 'Cancel'
+    Wait-Until 'the item again' { Test-Shown 'CommandEdit' } 10
+
+    Step 'making a note, a card, an identity and an SSH key'
+    $edit = [Windows.Automation.ControlType]::Edit
+    $choices = [Windows.Automation.ControlType]::ComboBox
+    Invoke-Pressed 'NewButton'
+    Wait-Until 'the kinds there are to make' { Find 'NewSecureNote' } 10
+    Invoke-Pressed 'NewSecureNote'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'New secure note' } 15
+    Set-Typed 'EditorName' 'Recipe'
+    Set-TypedCalled 'Notes' 'Flour, water, salt.'
+    Wait-Until 'something to save' { Test-Enabled 'Save' } 10
+    Invoke-Pressed 'Save'
+    Wait-Until 'the note' { (Get-Said 'DetailName') -eq 'Recipe' } 60
+    Assert-Equal (Get-Said 'DetailPlace') 'Secure note' 'What was made'
+    Assert-Equal (Get-Said 'Field0.Value') 'Flour, water, salt.' 'What the note says'
+
+    Invoke-Pressed 'NewButton'
+    Wait-Until 'the kinds there are to make' { Find 'NewCard' } 10
+    Invoke-Pressed 'NewCard'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'New card' } 15
+    Set-Typed 'EditorName' 'Visa'
+    Set-TypedCalled 'Cardholder name' 'A Holder'
+    Select-Chosen (Find-Called 'Brand' $choices) 'Visa'
+    Select-Chosen (Find-Called 'Expiry month' $choices) ("03 $enDash " + (Get-Culture).DateTimeFormat.GetMonthName(3))
+    Save-Picture 'editor-card'
+    Invoke-Pressed 'Save'
+    Wait-Until 'the card' { (Get-Said 'DetailName') -eq 'Visa' } 60
+    Assert-Equal (Get-Said 'DetailPlace') 'Card' 'What was made'
+    Assert-Equal (Get-Said 'Field0.Value') 'A Holder' 'Whose card it is'
+    Assert-Equal (Get-Said 'Field1.Value') 'Visa' 'The brand that was chosen'
+
+    Invoke-Pressed 'NewButton'
+    Wait-Until 'the kinds there are to make' { Find 'NewIdentity' } 10
+    Invoke-Pressed 'NewIdentity'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'New identity' } 15
+    Set-Typed 'EditorName' 'Me'
+    Set-TypedCalled 'First name' 'Ada'
+    Set-TypedCalled 'City' 'London'
+    Invoke-Pressed 'Save'
+    Wait-Until 'the identity' { (Get-Said 'DetailName') -eq 'Me' } 60
+    Assert-Equal (Get-Said 'DetailPlace') 'Identity' 'What was made'
+
+    Invoke-Pressed 'NewButton'
+    Wait-Until 'the kinds there are to make' { Find 'NewSshKey' } 10
+    Invoke-Pressed 'NewSshKey'
+    Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'New SSH key' } 15
+    Set-Typed 'EditorName' 'Deploy key'
+    Save-Picture 'editor-ssh-key'
+    Wait-Until 'something to save' { Test-Enabled 'Save' } 10
+    Invoke-Pressed 'Save'
+    Wait-Until 'the key' { (Get-Said 'DetailName') -eq 'Deploy key' } 60
+    Assert-Equal (Get-Said 'DetailPlace') 'SSH key' 'What was made'
+    Assert-True ((Get-Said 'Field0.Value') -like 'ssh-ed25519 *') 'the key the core made has a public half to show'
+    Assert-Equal ((Get-Listed 'Items') -join ', ') 'Bank, Deploy key, GitHub, Me, Recipe, Sealed, Visa, Wifi' 'Everything there is now'
+
     Step 'being locked out when the PC is left'
     Send-SessionLocked
     Wait-Until 'the locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20
     Set-Typed 'Password' $password
     Invoke-Pressed 'Submit'
     Wait-Until 'the open vault' { Find 'Items' } 60
-    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 3 } 30
+    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 8 } 30
 
     Step 'locking the vault'
     Invoke-Pressed 'AccountButton'
@@ -390,7 +568,7 @@ Invoke-Test $Platform $Configuration {
     Set-Typed 'Password' $password
     Invoke-Pressed 'Submit'
     Wait-Until 'the open vault' { Find 'Items' } 60
-    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 3 } 30
+    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 8 } 30
 
     Step 'being asked before logging out, and saying no'
     Invoke-Pressed 'AccountButton'

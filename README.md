@@ -677,22 +677,28 @@ the sensor and the watch.
 
 ## The Windows app
 
-It has been started. It reads a vault, and changes one as far as that needs no editor. It
-logs in, with the second step where an account has one, locks, unlocks and logs out. An open
-vault has its places down the side, by kind and by folder and with how many items each has;
-the items of the place that is chosen; and the item that is selected, with its fields in
-groups, its files, the passwords it had before, and the collections it is in. A field that
-is concealed is shown when asked for, a code from an authenticator is shown as it changes
-with the time it has left, a field is copied with a button beside it, and an address of a
-website is opened in the browser. An item is marked as a favourite, moved to the trash and
-taken out again, and deleted for good; a file is attached to it, saved from it and taken off
-it. A secret that was copied is kept out of the clipboard's history, and taken off the
-clipboard again after the time the settings give it, or when the app is closed before that,
-if nothing else has been copied since. The search is in the title bar, with the account and
-what is done with it: syncing, locking and logging out. One line under the places says what
-the app is busy with or when the vault was last fetched, and what went wrong is said in a
-bar above the list. The vault is locked when the PC goes to sleep, its screen is locked or
-the session is switched away from, if the settings say so.
+It has been started, and reads and changes a vault. It logs in, with the second step where
+an account has one, locks, unlocks and logs out. An open vault has its places down the side,
+by kind and by folder and with how many items each has; the items of the place that is
+chosen; and the item that is selected, with its fields in groups, its files, the passwords
+it had before, and the collections it is in. A field that is concealed is shown when asked
+for, a code from an authenticator is shown as it changes with the time it has left, a field
+is copied with a button beside it, and an address of a website is opened in the browser.
+
+An item of any kind is made and edited in a form the core describes: its fields in groups,
+each with the control the core says it is edited with, addresses and fields of the user's
+own added and taken away, a password or an SSH key made on the spot, a folder to file it
+in, and whether it is a favourite and asks for the master password again. Nothing changes
+until it is saved. An item is marked as a favourite, moved to the trash and taken out
+again, and deleted for good; a file is attached to it, saved from it and taken off it.
+
+A secret that was copied is kept out of the clipboard's history, and taken off the clipboard
+again after the time the settings give it, or when the app is closed before that, if nothing
+else has been copied since. The search is in the title bar, with the account and what is
+done with it: syncing, locking and logging out. One line under the places says what the app
+is busy with or when the vault was last fetched, and what went wrong is said in a bar above
+the list. The vault is locked when the PC goes to sleep, its screen is locked or the session
+is switched away from, if the settings say so.
 
 An item that asks for the master password again asks before it gives up anything it
 conceals, and before it is thrown away. What cannot be taken back is asked about first:
@@ -1390,9 +1396,10 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the SSH agent](#the-ssh-agent).
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
-  which it has. The Windows app shows a vault and what its items hold, and does to an item
-  what needs no editor. It does not make or edit an item, a folder or a Send; it shows no
-  website icons; it has no settings window, so the settings are those of `settings.json`;
+  which it has. The Windows app shows a vault and what its items hold, and makes, edits and
+  deletes items of every kind. It does not make a folder or a Send; it shows no website
+  icons; what a generated password is made of cannot be chosen in it; it has no settings
+  window, so the settings are those of `settings.json`;
   it has no Windows Hello, no icon of its own, no tray icon, no SSH agent of its own and no
   installer. Locking when the PC is left was tried by telling the app what the system tells
   it, not by locking the screen of the machine it was tested on. It has been run against

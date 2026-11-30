@@ -204,6 +204,7 @@ namespace winrt::NativeWarden::implementation
                 Search().Text(snapshot.Search());
             }
             AccountName().Text(snapshot.Email());
+            Search().IsEnabled(snapshot.Can(NW_COMMAND_FIND));
             AccountSync().IsEnabled(snapshot.Can(NW_COMMAND_SYNC));
             AccountLock().IsEnabled(snapshot.Can(NW_COMMAND_LOCK));
             AccountLogOut().IsEnabled(snapshot.Can(NW_COMMAND_LOG_OUT));

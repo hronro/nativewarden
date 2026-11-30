@@ -6,6 +6,8 @@
 // the user, and in which language, is the app's, and is kept in Strings\<language>\Resources.resw.
 namespace nw
 {
+    // One of the styles the app keeps in its resources, or the system's, by name.
+    winrt::Microsoft::UI::Xaml::Style Styled(wchar_t const* name);
     // The text kept under a name.
     winrt::hstring Word(std::wstring_view name);
     // The same, with `{0}` in it replaced.
@@ -52,4 +54,19 @@ namespace nw
         winrt::hstring no;
     };
     Question Asked(NwConfirm what, std::wstring_view subject);
+
+    // The editor's words. What it is called over an item of a kind, new or not; what a
+    // field is called where it is edited; what one of the things a field can be is called
+    // where it is chosen, and what choosing none of them is called; what adding a field of
+    // a kind is called; and what a way of matching an address is called.
+    winrt::hstring EditorTitle(NwItemKind kind, bool isNew);
+    winrt::hstring EditingLabel(NwFieldRole role);
+    winrt::hstring ChoiceLabel(NwFieldRole role, std::wstring_view choice);
+    winrt::hstring NoChoiceLabel(NwFieldRole role);
+    winrt::hstring AddLabel(NwFieldRole role);
+    winrt::hstring Name(NwUriMatch matching);
+    // A name for a kind of item or of field that is not shown to anybody: what a control
+    // made for it is named after, so that a test and a screen reader's script can find it.
+    std::wstring_view Tag(NwItemKind kind);
+    std::wstring_view Tag(NwFieldRole role);
 }
