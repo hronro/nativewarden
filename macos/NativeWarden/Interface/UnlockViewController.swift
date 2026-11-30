@@ -195,7 +195,11 @@ final class UnlockViewController: NSViewController {
         // asked for in so many words, and giving it is also the yes to the request.
         let waiting = core.snapshot.sshRequest
         deviceAskedAbout = waiting?.id
-        let reason = waiting?.proofReason ?? String(localized: "unlock your vault")
+        // A request that has to be answered in words is not what the proof is for: the
+        // proof opens the vault, and the question follows.
+        let reason =
+            waiting.flatMap { $0.inWords ? nil : $0.proofReason }
+            ?? String(localized: "unlock your vault")
         Task { @MainActor [weak self, core, deviceUnlocker] in
             var failure: String?
             do {
@@ -205,7 +209,10 @@ final class UnlockViewController: NSViewController {
                     core.unlock(withDeviceSecret: secret)
                 }
                 secret.resetBytes(in: 0..<secret.count)
-                if let waiting, core.snapshot.screen == .unlocked,
+                // The proof is also the yes to what was waiting for it, where the core
+                // lets a proof be one. Otherwise the vault is open now, and the question is
+                // put in words by what asks such questions.
+                if let waiting, !waiting.inWords, core.snapshot.screen == .unlocked,
                     core.snapshot.sshRequest?.id == waiting.id
                 {
                     core.answer(sshRequest: waiting.id, allow: true)

@@ -58,8 +58,14 @@ final class SshAgentTests: XCTestCase {
     }
 
     /// Asks the agent to sign a login as `git` with the key, on a connection of its own.
-    private func askToLogIn() throws -> (client: SshAgentClient, answer: SshAnswer) {
+    private func askToLogIn(fromAnotherMachine: Bool = false) throws -> (
+        client: SshAgentClient, answer: SshAnswer
+    ) {
         let client = try sshClient(for: core)
+        if fromAnotherMachine {
+            // What ssh says first on a connection it forwards the agent over.
+            _ = client.ask(SshAgentClient.bind(forwarding: true))
+        }
         let request = SshAgentClient.sign(
             with: key.blob, SshAgentClient.login(as: "git", with: key.blob))
         return (client, client.askInBackground(request))
@@ -216,7 +222,10 @@ final class SshAgentTests: XCTestCase {
         // for the sensor here answers at once, so the request is gone as soon as it came.
         let first = try askToLogIn()
         XCTAssertTrue(SshAgentClient.isSignature(value(of: first.answer)))
-        XCTAssertEqual(device.reasons, ["use the SSH key “Deploy key”"])
+        // All the system's prompt says is this sentence, so who asks and what for are in it.
+        XCTAssertEqual(
+            device.reasons,
+            ["let “NativeWarden” log in to a server as “git” with the SSH key “Deploy key”"])
         XCTAssertTrue(asked.isEmpty, "no second question in a sheet")
         waitForNoRequest()
 
@@ -239,6 +248,63 @@ final class SshAgentTests: XCTestCase {
         asked[0].answer(true)
         XCTAssertTrue(SshAgentClient.isSignature(value(of: third.answer)))
         XCTAssertEqual(device.reasons.count, 3, "the device is asked once for each request")
+    }
+
+    func testWhatAnotherMachineAsksIsPutInWordsAndAFingerprintIsNoAnswer() throws {
+        try open()
+        try XCTUnwrap(setting("settings.unlock.fingerprint", as: NSButton.self)).performClick(nil)
+        // Set never to ask, which is about programs on this Mac.
+        core.set(.sshAgentAsk, to: 2)
+        XCTAssertTrue(SshAgentClient.isSignature(value(of: try askToLogIn().answer)))
+        XCTAssertTrue(asked.isEmpty)
+        XCTAssertTrue(device.reasons.isEmpty)
+
+        // A request that comes over a forwarded connection is asked about all the same,
+        // and in words: the device is not asked, since a touch says nothing about having
+        // read where this comes from.
+        let forwarded = try askToLogIn(fromAnotherMachine: true)
+        let request = try XCTUnwrap(waitForRequest())
+        XCTAssertTrue(request.isForwarded)
+        XCTAssertTrue(request.needsApproval)
+        XCTAssertTrue(request.inWords)
+        waitForQuestions(1)
+        XCTAssertEqual(asked.map(\.request), [request])
+        XCTAssertTrue(device.reasons.isEmpty)
+        XCTAssertNil(forwarded.answer.value)
+        asked[0].answer(true)
+        XCTAssertTrue(SshAgentClient.isSignature(value(of: forwarded.answer)))
+        waitForNoRequest()
+
+        // With the vault locked, the lock screen says that unlocking is not yet the yes,
+        // and what there is to be wary of. A fingerprint opens the vault and no more: its
+        // prompt says nothing of the key, and the question follows.
+        lock()
+        // What stands in for the sensor answers at once; calling the first asking off
+        // leaves the lock screen there to be read.
+        device.nextFailure = .cancelled
+        let waiting = try askToLogIn(fromAnotherMachine: true)
+        let second = try XCTUnwrap(waitForRequest())
+        waitUntil("the device asked to unlock") { !device.reasons.isEmpty }
+        XCTAssertEqual(device.reasons, ["unlock your vault"])
+        let screen = try XCTUnwrap(stage.controller.root.current as? UnlockViewController)
+        waitUntil("the asking called off") { !screen.isAskingDevice }
+        waitUntil("the lock screen saying what is waiting") {
+            stage.find("unlock.sshRequest") != nil
+        }
+        let note = try XCTUnwrap(stage.text("unlock.sshRequest"))
+        XCTAssertTrue(note.contains("to be asked whether it may use the SSH key"), note)
+        XCTAssertTrue(note.contains("another computer"), note)
+        XCTAssertEqual(core.snapshot.screen, .locked)
+
+        stage.click("unlock.device")
+        wait(for: core, toShow: "the open vault") { $0.screen == .unlocked }
+        XCTAssertEqual(device.reasons, ["unlock your vault", "unlock your vault"])
+        waitForQuestions(2)
+        XCTAssertEqual(asked.last?.request, second)
+        XCTAssertNil(waiting.answer.value, "the fingerprint was not the yes")
+        asked[1].answer(false)
+        XCTAssertEqual(value(of: waiting.answer), SshAgentClient.failure)
+        XCTAssertEqual(device.reasons.count, 2)
     }
 
     func testALockedVaultSaysWhatIsWaitingAndUnlockingIsNotYetAYes() throws {
@@ -305,7 +371,9 @@ final class SshAgentTests: XCTestCase {
         // the one proof opens the vault and allows the key.
         let waiting = try askToLogIn()
         XCTAssertTrue(SshAgentClient.isSignature(value(of: waiting.answer)))
-        XCTAssertEqual(device.reasons, ["use the SSH key “Deploy key”"])
+        XCTAssertEqual(
+            device.reasons,
+            ["let “NativeWarden” log in to a server as “git” with the SSH key “Deploy key”"])
         XCTAssertEqual(core.snapshot.screen, .unlocked)
         XCTAssertTrue(asked.isEmpty)
         waitForNoRequest()
@@ -394,7 +462,8 @@ final class SshAgentTests: XCTestCase {
         ) -> SshRequest {
             SshRequest(
                 id: 1, itemID: "an-id", keyName: "Deploy key", fingerprint: "SHA256:abc", use: use,
-                process: process, parent: parent, isForwarded: forwarded, needsApproval: true)
+                process: process, parent: parent, isForwarded: forwarded, needsApproval: true,
+                inWords: forwarded)
         }
         XCTAssertEqual(
             request(.login(user: "git")).purpose,
@@ -411,11 +480,31 @@ final class SshAgentTests: XCTestCase {
             request(.unknown, process: nil, parent: "zsh").purpose,
             "A program on this Mac wants a signature, and does not say what for.")
         XCTAssertNil(request(.git).forwardedWarning)
-        XCTAssertEqual(request(.git).proofReason, "use the SSH key “Deploy key”")
+        // What a fingerprint is asked for says as much, in the one sentence there is room
+        // for: it finishes "NativeWarden is trying to…".
+        XCTAssertEqual(
+            request(.git).proofReason,
+            "let “ssh”, started by “git”, sign a commit or a tag for git with the SSH key “Deploy key”")
+        XCTAssertEqual(
+            request(.login(user: "root"), parent: nil).proofReason,
+            "let “ssh” log in to a server as “root” with the SSH key “Deploy key”")
+        XCTAssertEqual(
+            request(.unknown, process: nil, parent: nil).proofReason,
+            "let a program on this Mac make a signature with the SSH key “Deploy key”")
+        // Where the question waits for the vault to be unlocked, one that will be put in
+        // words says so, and why.
+        XCTAssertTrue(
+            request(.git).waitingNote.contains("Unlock the vault to let it use the SSH key"))
+        let fromAfar = request(.git, forwarded: true).waitingNote
+        XCTAssertTrue(fromAfar.contains("to be asked whether it may use the SSH key"), fromAfar)
+        XCTAssertTrue(fromAfar.contains("another computer"), fromAfar)
 
         let prompt = NSAlert.sshRequestPrompt(request(.login(user: "root")))
         XCTAssertEqual(prompt.messageText, "Allow the SSH key “Deploy key” to be used?")
-        XCTAssertEqual(prompt.buttons.map(\.title), ["Allow", "Deny"])
+        // The question comes up over whatever was being done. Return says no, as Escape
+        // does, and yes takes a click.
+        XCTAssertEqual(prompt.buttons.map(\.title), ["Deny", "Allow"])
+        XCTAssertEqual(prompt.buttons.map(\.keyEquivalent), ["\r", ""])
         XCTAssertEqual(
             prompt.informativeText,
             "“ssh”, started by “git”, wants to log in to a server as “root”.\n\nSHA256:abc")

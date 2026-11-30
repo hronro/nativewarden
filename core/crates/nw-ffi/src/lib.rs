@@ -2642,6 +2642,30 @@ pub unsafe extern "C" fn nw_snapshot_ssh_request_needs_approval(
     }
 }
 
+/// Whether the yes to the waiting request has to be a yes to the question as the shell puts
+/// it in words: who asks, what for, and the warning that goes with a request from another
+/// machine. Where this is false, a shell that can have the device vouch for the person,
+/// with a fingerprint for one, may take that for the yes, and so may unlocking the vault
+/// that way while the request waits. Where it is true, neither is a yes: the shell asks,
+/// and answers with what was said.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_in_words(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .ssh_request
+                .as_ref()
+                .is_some_and(|request| request.in_words)
+        })
+    }
+}
+
 /// The id of the item whose key the waiting request is for. Null if none is waiting.
 ///
 /// # Safety

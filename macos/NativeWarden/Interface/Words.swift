@@ -415,17 +415,53 @@ extension SshRequest {
     }
 
     /// What is said where the vault is locked and the request waits for that to change.
+    /// One that will be asked about in words once the vault is open says so, with the
+    /// warning that goes with it: unlocking is then not yet a yes.
     var waitingNote: String {
-        String(
+        if inWords {
+            return [
+                String(
+                    localized:
+                        "\(purpose) Unlock the vault to be asked whether it may use the SSH key “\(keyName)”, or leave it locked to refuse."
+                ), forwardedWarning,
+            ]
+            .compactMap { $0 }.joined(separator: " ")
+        }
+        return String(
             localized:
                 "\(purpose) Unlock the vault to let it use the SSH key “\(keyName)”, or leave it locked to refuse."
         )
     }
 
     /// What the system is told a fingerprint, or a press on the watch, is for: it finishes
-    /// the system's sentence "NativeWarden is trying to…".
+    /// the system's sentence "NativeWarden is trying to…", and is all that sentence says,
+    /// so it says who asks and what for as well as which key.
     var proofReason: String {
-        String(localized: "use the SSH key “\(keyName)”")
+        let asker =
+            switch (process, parent) {
+            case (let process?, let parent?) where parent != process:
+                String(localized: "“\(process)”, started by “\(parent)”,")
+            case (let process?, _): "“\(process)”"
+            default: String(localized: "a program on this Mac")
+            }
+        return switch use {
+        case .login(let user) where !user.isEmpty:
+            String(
+                localized:
+                    "let \(asker) log in to a server as “\(user)” with the SSH key “\(keyName)”")
+        case .login:
+            String(localized: "let \(asker) log in to a server with the SSH key “\(keyName)”")
+        case .git:
+            String(
+                localized: "let \(asker) sign a commit or a tag for git with the SSH key “\(keyName)”")
+        case .signature(let namespace) where !namespace.isEmpty:
+            String(
+                localized:
+                    "let \(asker) sign something of the kind “\(namespace)” with the SSH key “\(keyName)”"
+            )
+        case .signature, .unknown:
+            String(localized: "let \(asker) make a signature with the SSH key “\(keyName)”")
+        }
     }
 
     /// The warning that goes with a request from another machine.
@@ -447,8 +483,13 @@ extension NSAlert {
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: "\n\n")
-        alert.addButton(withTitle: String(localized: "Allow"))
-        alert.addButton(withTitle: String(localized: "Deny"))
+        // The question comes up over whatever was being done, and Return may have been on
+        // its way to something else. So Return says no, and yes is a click on the button
+        // that says so.
+        let deny = alert.addButton(withTitle: String(localized: "Deny"))
+        deny.keyEquivalent = "\r"
+        let allow = alert.addButton(withTitle: String(localized: "Allow"))
+        allow.keyEquivalent = ""
         if request.isForwarded {
             alert.alertStyle = .critical
         }

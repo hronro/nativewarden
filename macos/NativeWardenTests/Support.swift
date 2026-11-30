@@ -619,6 +619,19 @@ final class SshAgentClient: @unchecked Sendable {
         return message
     }
 
+    /// What `ssh` tells the agent when it opens a connection to a server: which server,
+    /// which connection, and whether the agent is being forwarded to that server, so that
+    /// what follows comes from there.
+    static func bind(forwarding: Bool) -> Data {
+        var message = Data([27])
+        message.append(string("session-bind@openssh.com"))
+        for part in ["the server's key", "what names the connection", "the server's signature"] {
+            message.append(string(part))
+        }
+        message.append(forwarding ? 1 : 0)
+        return message
+    }
+
     /// What `ssh` asks to have signed in order to log in as `user` with the key `blob`.
     static func login(as user: String, with blob: Data) -> Data {
         var data = string("what names the connection")

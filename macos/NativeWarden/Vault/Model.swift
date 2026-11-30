@@ -95,6 +95,9 @@ struct SshRequest: Equatable, Sendable {
     /// Whether the user is to say yes or no. If not, it waits only for the vault to be
     /// unlocked, and goes ahead when it is.
     let needsApproval: Bool
+    /// Whether the yes has to be a yes to the question in words, as the core decides: a
+    /// fingerprint is then no answer, and neither is unlocking the vault with one.
+    let inWords: Bool
 }
 
 /// How to point `ssh` at the SSH agent.

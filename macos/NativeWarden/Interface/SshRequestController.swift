@@ -33,9 +33,10 @@ final class SshRequestController {
         let alert = NSAlert.sshRequestPrompt(request)
         alert.beginSheetModal(for: window) { response in
             // Taken away, a sheet ends with a response of its own that is neither button.
+            // The first button is the one that Return presses, and says no.
             switch response {
-            case .alertFirstButtonReturn: answer(true)
-            case .alertSecondButtonReturn: answer(false)
+            case .alertFirstButtonReturn: answer(false)
+            case .alertSecondButtonReturn: answer(true)
             default: break
             }
         }
@@ -99,7 +100,9 @@ final class SshRequestController {
         guard let request = snapshot.sshRequest, request.id == id, request.needsApproval,
             snapshot.screen == .unlocked, asking == nil, askingDevice == nil
         else { return }
-        if !askedDevice.contains(id), let handle = usableDeviceHandle {
+        // Whether a proof from the device will do for a yes is the core's to say. Where the
+        // question has to be put in words, it is, with all there is to say about it.
+        if !request.inWords, !askedDevice.contains(id), let handle = usableDeviceHandle {
             askDevice(about: request, handle: handle)
         } else {
             askWithSheet(request)

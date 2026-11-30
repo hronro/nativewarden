@@ -86,6 +86,13 @@ pub struct SshRequest {
     /// Whether the user is to say yes or no. If not, the request waits only for the vault
     /// to be unlocked, and goes ahead when it is.
     pub needs_approval: bool,
+    /// Whether the yes has to be a yes to the question as it is put in words: who asks,
+    /// what for, and what there is to be wary of. A shell that can have the device vouch
+    /// for the person, with a fingerprint for one, takes that for a yes where this is
+    /// false. Where it is true it does not, and unlocking the vault that way is no yes
+    /// either: a touch on a sensor answers a prompt that has room for a few words, and a
+    /// request from another machine is not to be allowed by someone who was not told so.
+    pub in_words: bool,
 }
 
 /// How the SSH agent stands: what a shell without a screen of its own tells the user.
@@ -378,6 +385,7 @@ impl Core {
                         purpose: ssh_agent::purpose(data),
                         peer,
                         needs_approval,
+                        in_words: needs_approval && peer_forwarded,
                     },
                     answer: Some(answer),
                 });
@@ -686,6 +694,8 @@ mod tests {
         assert_eq!(shown.purpose, SshUse::Login { user: "git".into() });
         assert_eq!(shown.peer, someone());
         assert!(shown.needs_approval);
+        // From a program on this machine, a proof that the person is there will do.
+        assert!(!shown.in_words);
         // Whoever draws from the core is told that there is something to show.
         assert!(changes.has_changed().unwrap());
         changes.mark_unchanged();
@@ -826,6 +836,8 @@ mod tests {
             let shown = waiting(&core).await;
             assert!(shown.needs_approval);
             assert!(shown.peer.forwarded);
+            // And it is a question to put in words, not one a fingerprint answers.
+            assert!(shown.in_words);
             assert!(core.answer_ssh_request(shown.id, true));
             assert_eq!(request.await.unwrap().unwrap(), signed_by(&key, data, 0));
         }
