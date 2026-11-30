@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -170,6 +170,11 @@ pub enum Request {
         /// The master password, for an item that asks for it again.
         #[serde(default)]
         password: Option<Zeroizing<String>>,
+        /// Whether the login's code, if it has one, is also to be put on the clipboard by
+        /// whoever holds the vault, for pasting where nothing asks for it. See
+        /// `Core::hand_to_clipboard`.
+        #[serde(default)]
+        copy_code: bool,
     },
     /// Ask whoever holds the vault to unlock it with the device: with a fingerprint, for
     /// one. Answered at once with [`Reply::Status`], which says how the vault stands now

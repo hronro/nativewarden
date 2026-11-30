@@ -643,6 +643,10 @@ struct Snapshot: Equatable, Sendable {
     /// The request to use an SSH key that is waiting for the user, the oldest if there are
     /// several. While the vault is locked it waits for that to change.
     var sshRequest: SshRequest?
+    /// How often something has handed the core a secret for the clipboard: the AutoFill
+    /// extension, with the code that goes with a password. What was handed over is taken
+    /// with `Core.takeForClipboard`.
+    var clipboardAsked: UInt64
     /// How that request is to be put to the user just now, if at all.
     var sshQuestion: SshQuestion
     /// The master password being asked for again, for the selected item. When to ask, and

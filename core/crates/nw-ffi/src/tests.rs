@@ -3502,7 +3502,7 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
     unsafe {
         assert_eq!(nw_filler_state(lost), NwFillerState::Unreachable);
         assert_eq!(nw_filler_unlock(lost, c("x").as_ptr()), NwProblem::Network);
-        assert!(nw_filler_candidates(lost, ptr::null()).is_null());
+        assert!(nw_filler_candidates(lost, ptr::null(), false).is_null());
         assert!(nw_filler_message(lost).is_null());
         nw_filler_free(lost);
     }
@@ -3528,7 +3528,7 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
             .collect()
     };
     unsafe { nw_filler_add_target(filler, c("https://github.com/session").as_ptr(), true) };
-    let offered = unsafe { nw_filler_candidates(filler, ptr::null()) };
+    let offered = unsafe { nw_filler_candidates(filler, ptr::null(), false) };
     assert_eq!(names(offered), ["GitHub"]);
     let id = unsafe {
         assert_eq!(
@@ -3546,19 +3546,40 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
     let elsewhere = unsafe { nw_filler_new(path.as_ptr(), None, ptr::null_mut()) };
     unsafe {
         nw_filler_add_target(elsewhere, c("example.org").as_ptr(), false);
-        let offered = nw_filler_candidates(elsewhere, ptr::null());
+        let offered = nw_filler_candidates(elsewhere, ptr::null(), false);
         assert!(!offered.is_null());
         assert_eq!(nw_fill_candidates_count(offered), 0);
         nw_fill_candidates_free(offered);
         // Looked for, it is found whatever asks.
-        let found = nw_filler_candidates(elsewhere, c("octo").as_ptr());
+        let found = nw_filler_candidates(elsewhere, c("octo").as_ptr(), false);
         assert_eq!(names(found), ["GitHub"]);
         nw_fill_candidates_free(found);
+        // An app that is there is not waited for.
+        assert_eq!(nw_filler_wait_for_app(elsewhere), NwFillerState::Unlocked);
+    }
+    // Where a code is what is wanted, only what has one is offered: which that is, is not
+    // for what fills in to work out. Here is a login that has none.
+    let (plain, its_password) = (c("Plain login"), c("no code goes with this"));
+    unsafe {
+        nw_app_new_item(app, NwItemKind::Login as u32);
+        nw_app_draft_set_name(app, plain.as_ptr());
+        nw_app_draft_set_value(app, 1, its_password.as_ptr());
+        nw_app_save(app);
+    }
+    assert_eq!(shell.settled("a login without a code"), NwProblem::None);
+    unsafe {
+        let everything = nw_filler_candidates(elsewhere, c("i").as_ptr(), false);
+        let with_code = nw_filler_candidates(elsewhere, c("i").as_ptr(), true);
+        assert_eq!(names(everything), ["GitHub", "Plain login"]);
+        assert_eq!(names(with_code), ["GitHub"]);
+        nw_fill_candidates_free(everything);
+        nw_fill_candidates_free(with_code);
     }
 
     // The login is given whole, with the code for now.
     let mut problem = NwProblem::Internal;
-    let given = unsafe { nw_filler_credential(filler, id.as_ptr(), ptr::null(), &mut problem) };
+    let given =
+        unsafe { nw_filler_credential(filler, id.as_ptr(), ptr::null(), false, &mut problem) };
     assert_eq!(problem, NwProblem::None);
     unsafe {
         assert_eq!(
@@ -3577,11 +3598,35 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
         );
         nw_fill_credential_free(given);
     }
+    // Nothing was handed over for the clipboard, since nothing asked for that.
+    let handed = || shell.read(|snapshot| unsafe { nw_snapshot_clipboard_asked(snapshot) });
+    assert_eq!(handed(), 0);
+    unsafe { assert!(nw_app_take_for_clipboard(app).is_null()) };
+    // Asked to, the app is handed the code along with the login being given, to put on the
+    // clipboard itself: what fills in never touches one.
+    let given =
+        unsafe { nw_filler_credential(filler, id.as_ptr(), ptr::null(), true, &mut problem) };
+    assert_eq!(problem, NwProblem::None);
+    shell.until("the code handed over", |snapshot| unsafe {
+        nw_snapshot_clipboard_asked(snapshot) == 1
+    });
+    unsafe {
+        let code = string(nw_fill_credential_code(given)).unwrap();
+        let taken = nw_app_take_for_clipboard(app);
+        assert_eq!(string(taken).as_deref(), Some(code.as_str()));
+        nw_string_free(taken);
+        // Taken, it is kept no longer.
+        assert!(nw_app_take_for_clipboard(app).is_null());
+        assert!(nw_app_take_for_clipboard(ptr::null()).is_null());
+        assert_eq!(nw_snapshot_clipboard_asked(ptr::null()), 0);
+        nw_fill_credential_free(given);
+    }
     let missing = unsafe {
         nw_filler_credential(
             filler,
             c("no such item").as_ptr(),
             ptr::null(),
+            false,
             &mut problem,
         )
     };
@@ -3605,8 +3650,10 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
         // how things stand, and asking for it says so.
         assert!(!nw_filler_device_unlock(filler));
         assert_eq!(nw_filler_ask_device_unlock(filler), NwProblem::Unsupported);
-        assert!(nw_filler_candidates(filler, ptr::null()).is_null());
-        assert!(nw_filler_credential(filler, id.as_ptr(), ptr::null(), &mut problem).is_null());
+        assert!(nw_filler_candidates(filler, ptr::null(), false).is_null());
+        assert!(
+            nw_filler_credential(filler, id.as_ptr(), ptr::null(), false, &mut problem).is_null()
+        );
         assert_eq!(problem, NwProblem::Locked);
         assert_eq!(
             nw_filler_unlock(filler, c("not the password").as_ptr()),
@@ -3622,7 +3669,7 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
     shell.until("the open vault", |snapshot| unsafe {
         nw_snapshot_screen(snapshot) == NwScreen::Unlocked
     });
-    let offered = unsafe { nw_filler_candidates(filler, ptr::null()) };
+    let offered = unsafe { nw_filler_candidates(filler, ptr::null(), false) };
     assert_eq!(names(offered), ["GitHub"]);
     unsafe {
         nw_fill_candidates_free(offered);
@@ -3697,7 +3744,7 @@ fn each_side_of_filling_in_asks_the_shell_whether_the_other_is_its_own() {
             nw_filler_unlock(wary, c("the master password").as_ptr()),
             NwProblem::Network
         );
-        assert!(nw_filler_candidates(wary, ptr::null()).is_null());
+        assert!(nw_filler_candidates(wary, ptr::null(), false).is_null());
         nw_filler_free(wary);
     }
 
@@ -3748,14 +3795,15 @@ fn filling_in_is_answered_with_nulls_where_there_is_nothing_to_ask() {
         );
         assert_eq!(nw_snapshot_device_unlock_asked(ptr::null()), 0);
         nw_filler_add_target(ptr::null(), ptr::null(), true);
-        assert!(nw_filler_candidates(ptr::null(), ptr::null()).is_null());
+        assert!(nw_filler_candidates(ptr::null(), ptr::null(), false).is_null());
         assert_eq!(nw_fill_candidates_count(ptr::null()), 0);
         assert!(nw_fill_candidates_username(ptr::null(), 0).is_null());
         assert!(!nw_fill_candidates_reprompt(ptr::null(), 0));
         nw_fill_candidates_free(ptr::null_mut());
         let mut problem = NwProblem::None;
         assert!(
-            nw_filler_credential(ptr::null(), ptr::null(), ptr::null(), &mut problem).is_null()
+            nw_filler_credential(ptr::null(), ptr::null(), ptr::null(), false, &mut problem)
+                .is_null()
         );
         assert_eq!(problem, NwProblem::InvalidInput);
         assert!(nw_fill_credential_password(ptr::null()).is_null());

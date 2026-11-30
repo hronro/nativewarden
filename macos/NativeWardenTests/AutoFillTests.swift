@@ -15,6 +15,8 @@ final class AutoFillTests: XCTestCase {
     private var core: Core!
     private var socket: URL!
     private var pasteboard: NSPasteboard!
+    /// What the app has for putting on its clipboard what the extension hands over.
+    private var fillClipboard: FillClipboard?
     private var password = ""
     private var outcomes: [FillViewController.Outcome] = []
     private var shown: FillViewController?
@@ -30,7 +32,11 @@ final class AutoFillTests: XCTestCase {
         // A short path of its own, as the place the app shares with its extension is.
         socket = FileManager.default.temporaryDirectory
             .appendingPathComponent("nwf-\(UUID().uuidString.prefix(8)).sock")
+        // The app's clipboard, on a pasteboard of the test's own. The extension has none:
+        // a code it wants copied, it hands to the app.
         pasteboard = NSPasteboard(name: NSPasteboard.Name("nativewarden-tests-\(UUID().uuidString)"))
+        fillClipboard = FillClipboard(
+            core: core, clipboard: Clipboard(pasteboard: pasteboard, clearsAfter: nil))
         outcomes = []
     }
 
@@ -38,6 +44,7 @@ final class AutoFillTests: XCTestCase {
         window?.close()
         window = nil
         shown = nil
+        fillClipboard = nil
         pasteboard?.releaseGlobally()
         pasteboard = nil
         if let socket {
@@ -66,8 +73,7 @@ final class AutoFillTests: XCTestCase {
         Task {
             answer.given = .some(
                 await FillViewController.withoutInterface(
-                    filler: filler, wanted: wanted, record: record, pasteboard: pasteboard,
-                    copiesCode: copiesCode))
+                    filler: filler, wanted: wanted, record: record, copiesCode: copiesCode))
         }
         waitUntil("the extension answers") { answer.given != nil }
         return answer.given ?? nil
@@ -94,7 +100,6 @@ final class AutoFillTests: XCTestCase {
         ) { [unowned self] outcome in
             outcomes.append(outcome)
         }
-        fill.pasteboard = pasteboard
         fill.copiesCode = false
         let window = NSWindow(contentViewController: fill)
         window.isReleasedWhenClosed = false
@@ -194,9 +199,10 @@ final class AutoFillTests: XCTestCase {
         waitUntil("the login is given") { !self.outcomes.isEmpty }
         XCTAssertEqual(
             outcomes, [.password(username: "me@example.com", password: "example-password")])
-        // The code, to paste where the site asks for it next, as something that clipboard
-        // managers are asked not to keep.
-        XCTAssertTrue(isCode(pasteboard.string(forType: .string)))
+        // The code, to paste where the site asks for it next. It is the app that put it
+        // there, as it puts every secret: as something clipboard managers are asked not to
+        // keep.
+        waitUntil("the app copied the code") { self.isCode(self.pasteboard.string(forType: .string)) }
         XCTAssertNotNil(pasteboard.string(forType: .concealed))
 
         // A login with no authenticator key leaves the clipboard as it was.
@@ -360,7 +366,7 @@ final class AutoFillTests: XCTestCase {
         XCTAssertEqual(
             quietly(filler, .password, record: FillLogins.example, copiesCode: true),
             .password(username: "me@example.com", password: "example-password"))
-        XCTAssertTrue(isCode(pasteboard.string(forType: .string)))
+        waitUntil("the app copied the code") { self.isCode(self.pasteboard.string(forType: .string)) }
 
         // On a system that asks for the code by itself, that is what it is given.
         guard case .code(let code) = quietly(filler, .code, record: FillLogins.example) else {

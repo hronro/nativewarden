@@ -114,15 +114,17 @@ final class Filler: @unchecked Sendable {
 
     /// Asks the app how things stand.
     func state() async -> FillerState {
-        await run { pointer in
-            switch nw_filler_state(pointer) {
-            case NW_FILLER_STATE_INCOMPATIBLE: .incompatible
-            case NW_FILLER_STATE_LOGGED_OUT: .loggedOut
-            case NW_FILLER_STATE_LOCKED: .locked
-            case NW_FILLER_STATE_UNLOCKED: .unlocked
-            case NW_FILLER_STATE_UNTRUSTED: .untrusted
-            default: .unreachable
-            }
+        await run { Self.state(nw_filler_state($0)) }
+    }
+
+    private static func state(_ state: NwFillerState) -> FillerState {
+        switch state {
+        case NW_FILLER_STATE_INCOMPATIBLE: .incompatible
+        case NW_FILLER_STATE_LOGGED_OUT: .loggedOut
+        case NW_FILLER_STATE_LOCKED: .locked
+        case NW_FILLER_STATE_UNLOCKED: .unlocked
+        case NW_FILLER_STATE_UNTRUSTED: .untrusted
+        default: .unreachable
         }
     }
 
@@ -155,11 +157,18 @@ final class Filler: @unchecked Sendable {
         }
     }
 
+    /// Waits for the app to be there after it was asked to start, and says how things
+    /// stand once it is. How long is waited, the core decides.
+    func waitForApp() async -> FillerState {
+        await run { Self.state(nw_filler_wait_for_app($0)) }
+    }
+
     /// The logins to offer, by name: those for what asks, or, with `search`, those anywhere
-    /// in the vault that it finds. Nil if the app gave none, as it does not while locked.
-    func candidates(search: String = "") async -> [FillCandidate]? {
+    /// in the vault that it finds. With `withCode`, only those that have a verification
+    /// code. Nil if the app gave none, as it does not while locked.
+    func candidates(search: String = "", withCode: Bool = false) async -> [FillCandidate]? {
         await run { pointer in
-            guard let list = nw_filler_candidates(pointer, search) else { return nil }
+            guard let list = nw_filler_candidates(pointer, search, withCode) else { return nil }
             defer { nw_fill_candidates_free(list) }
             return (0..<nw_fill_candidates_count(list)).map { index in
                 FillCandidate(
@@ -174,11 +183,15 @@ final class Filler: @unchecked Sendable {
     }
 
     /// The login with this id, to be filled in. `password` is the master password, for an
-    /// item that asks for it again.
-    func credential(id: String, password: String? = nil) async -> Result<FillCredential, FillProblem> {
+    /// item that asks for it again. With `copyingCode`, the app is asked to put the login's
+    /// code on the clipboard as well, if it has one: the app does that, not this.
+    func credential(
+        id: String, password: String? = nil, copyingCode: Bool = false
+    ) async -> Result<FillCredential, FillProblem> {
         await run { pointer in
             var problem = NW_PROBLEM_NONE
-            guard let given = nw_filler_credential(pointer, id, password, &problem) else {
+            guard let given = nw_filler_credential(pointer, id, password, copyingCode, &problem)
+            else {
                 return .failure(Self.problem(problem, on: pointer))
             }
             defer { nw_fill_credential_free(given) }

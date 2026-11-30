@@ -98,6 +98,7 @@ fn the_socket_for_filling_in_answers_what_filling_in_takes_and_nothing_else() {
         .call(Request::FillCredential {
             id: "an id".into(),
             password: None,
+            copy_code: false,
         })
         .unwrap();
     assert_eq!(refusal(asked).0, ErrorCode::NotLoggedIn);

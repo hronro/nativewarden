@@ -160,6 +160,13 @@ struct State {
     /// How often it was asked that the vault be unlocked with the device. See
     /// [`Core::ask_device_unlock`].
     device_unlock_asked: u64,
+    /// Whether whoever holds this core has a clipboard to put things on. See
+    /// [`Core::set_copies`].
+    copies: bool,
+    /// What is waiting to be put on the clipboard, and how often something was. See
+    /// [`Core::hand_to_clipboard`].
+    for_clipboard: Option<Zeroizing<String>>,
+    clipboard_asked: u64,
 }
 
 impl State {
@@ -297,6 +304,9 @@ impl Core {
                 ssh: ssh::SshState::default(),
                 asks_device: false,
                 device_unlock_asked: 0,
+                copies: false,
+                for_clipboard: None,
+                clipboard_asked: 0,
             }),
             network: tokio::sync::Mutex::new(()),
             changes: tokio::sync::watch::Sender::new(0),
@@ -491,6 +501,45 @@ impl Core {
     /// do that watches this go up.
     pub fn device_unlock_asked(&self) -> u64 {
         self.state().device_unlock_asked
+    }
+
+    /// Says whether whoever holds this core has a clipboard, and puts on it what it is
+    /// handed: see [`Core::hand_to_clipboard`]. An app has. The command line's agent has
+    /// not, and says nothing, which is no.
+    pub fn set_copies(&self, copies: bool) {
+        self.state().copies = copies;
+    }
+
+    /// Hands a secret to whoever holds the vault, to be put on the clipboard as that puts
+    /// its own secrets there: marked as one, taken off again after a while, and kept to
+    /// this machine. This is for something that has no business with the clipboard itself:
+    /// what fills logins in, which hands over the code that goes with a password so that
+    /// it can be pasted where the system has not asked for it.
+    ///
+    /// Returns whether anyone is there to take it. The one waiting is the last that was
+    /// handed over, and a vault that is locked hands none on.
+    pub fn hand_to_clipboard(&self, secret: &str) -> bool {
+        {
+            let mut state = self.state();
+            if !state.copies || state.unlocked.is_none() {
+                return false;
+            }
+            state.for_clipboard = Some(Zeroizing::new(secret.to_owned()));
+            state.clipboard_asked += 1;
+        }
+        self.announce_change();
+        true
+    }
+
+    /// How often something was handed over for the clipboard. A shell that has one watches
+    /// this go up, and takes what there is with [`Core::take_for_clipboard`].
+    pub fn clipboard_asked(&self) -> u64 {
+        self.state().clipboard_asked
+    }
+
+    /// What is waiting to be put on the clipboard, which is then no longer kept here.
+    pub fn take_for_clipboard(&self) -> Option<Zeroizing<String>> {
+        self.state().for_clipboard.take()
     }
 
     /// Asks whoever holds the vault to unlock it with the device: with a fingerprint, for
@@ -730,6 +779,8 @@ impl Core {
         }
         state.ssh.locking();
         state.unlocked = None;
+        // What nobody came for is not kept past the vault being open.
+        state.for_clipboard = None;
     }
 
     /// Logs out and removes the account's data from this machine.
@@ -739,6 +790,7 @@ impl Core {
         state.vault = None;
         state.account = None;
         state.device_unlock = None;
+        state.for_clipboard = None;
         state.ssh.logged_out();
         drop(state);
         self.announce_change();

@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     private(set) var fillSuggestions: FillSuggestions?
     /// What unlocks the vault with the device when the AutoFill extension asks for it.
     private(set) var fillUnlocker: FillUnlocker?
+    private var fillClipboard: FillClipboard?
     /// What the settings were when the menu bar was last brought in line with them.
     private var appliedSettings: UInt64?
 
@@ -91,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         mainWindow = MainWindowController(
             core: core, clipboard: clipboard, deviceUnlocker: self.deviceUnlocker)
         fillUnlocker = FillUnlocker(core: core, deviceUnlocker: self.deviceUnlocker)
+        fillClipboard = FillClipboard(core: core, clipboard: clipboard)
         statusItem.clicked = { [weak self] in self?.showMainWindow(nil) }
         statusItem.menu = { [weak core] in
             StatusItemController.menu(offeringToLock: core?.snapshot.can.contains(.lock) ?? false)

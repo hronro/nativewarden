@@ -55,12 +55,10 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     /// What asks, in a word or two, to say whose logins these are.
     private let subject: String?
 
-    /// Where a code is put for a system that cannot be given one with the password: see
-    /// `copiesCode`.
-    var pasteboard: NSPasteboard = .general
     /// Whether the code of a login that was filled in is copied, for the user to paste
     /// where the site asks for it next. That is for a system whose AutoFill has no place
-    /// for codes of its own.
+    /// for codes of its own. It is the app that copies it, when it gives the login: this
+    /// extension does not touch the clipboard.
     var copiesCode = FillViewController.systemHasNoCodes
     /// Starts the app, when the user asks for that. The extension knows how.
     var openApp: () -> Void = {}
@@ -409,7 +407,9 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     private func list(search: String) async {
-        guard let found = await filler.candidates(search: search) else {
+        // Where a code is what was asked for, the core gives only the logins that have one.
+        guard let found = await filler.candidates(search: search, withCode: wanted == .code)
+        else {
             // No list is what a vault gives that has been locked meanwhile, or an app that
             // has gone: asking how things stand says which.
             await refresh()
@@ -417,19 +417,19 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         }
         // The field may have moved on while the app was asked.
         guard search == searchField.stringValue else { return }
-        rows = wanted == .code ? found.filter(\.hasCode) : found
+        rows = found
         show(.list)
     }
 
     private func give(_ id: String, password: String?) async {
         setBusy(true)
-        switch await filler.credential(id: id, password: password) {
+        // With a password, the code that goes with it is copied where the system has no
+        // place for codes: by the app, which is asked to as it gives the login.
+        let copiesCode = wanted == .password && copiesCode
+        switch await filler.credential(id: id, password: password, copyingCode: copiesCode) {
         case .success(let credential):
             switch wanted {
             case .password:
-                if copiesCode, let code = credential.code {
-                    Self.copy(code: code, to: pasteboard)
-                }
                 finish(.password(username: credential.username, password: credential.password))
             case .code:
                 if let code = credential.code {
@@ -484,19 +484,14 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     /// place, so that is waited out as well.
     private func waitForApp() async {
         setBusy(true)
-        var last = FillerState.unreachable
-        for _ in 0..<40 {
-            last = await filler.state()
-            if last != .unreachable, last != .untrusted {
-                await refresh()
-                return
-            }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-        }
-        if last == .untrusted {
+        // How long the app is waited for is the core's to say.
+        switch await filler.waitForApp() {
+        case .untrusted:
             show(.untrusted)
-        } else {
+        case .unreachable:
             show(.unreachable, problem: String(localized: "NativeWarden did not start."))
+        default:
+            await refresh()
         }
     }
 
@@ -506,17 +501,15 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     /// app is not there to be asked. The system then asks again, with leave to show
     /// something.
     static func withoutInterface(
-        filler: Filler, wanted: Wanted, record: String, pasteboard: NSPasteboard = .general,
+        filler: Filler, wanted: Wanted, record: String,
         copiesCode: Bool = FillViewController.systemHasNoCodes
     ) async -> Outcome? {
         guard await filler.state() == .unlocked else { return nil }
-        switch await filler.credential(id: record) {
+        let copiesCode = wanted == .password && copiesCode
+        switch await filler.credential(id: record, copyingCode: copiesCode) {
         case .success(let credential):
             switch wanted {
             case .password:
-                if copiesCode, let code = credential.code {
-                    copy(code: code, to: pasteboard)
-                }
                 return .password(username: credential.username, password: credential.password)
             case .code:
                 return credential.code.map(Outcome.code) ?? .notFound
@@ -526,14 +519,6 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         case .failure:
             return nil
         }
-    }
-
-    /// Puts a code where the user can paste it from, marked as something that clipboard
-    /// managers are asked not to keep. It is good for half a minute at most.
-    static func copy(code: String, to pasteboard: NSPasteboard) {
-        pasteboard.clearContents()
-        pasteboard.setString(code, forType: .string)
-        pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
     }
 
     // MARK: What the user does

@@ -536,6 +536,35 @@ pub unsafe extern "C" fn nw_filler_state(filler: *const NwFiller) -> NwFillerSta
     })
 }
 
+/// How long an app that was asked to start is waited for, and how often it is looked for
+/// meanwhile.
+const APP_AWAITED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+const APP_LOOKED_FOR_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Waits for the app to be there after it was asked to start, and says how things stand
+/// once it is, or `NW_FILLER_STATE_UNREACHABLE` if it does not come. What answers in the
+/// app's place, if something does, is there until the app has taken the place, so that is
+/// waited out as well: if it is still what answers at the end, the state is
+/// `NW_FILLER_STATE_UNTRUSTED`. How long is waited is decided here. This blocks, and is
+/// called off the main thread.
+///
+/// # Safety
+///
+/// `filler` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_filler_wait_for_app(filler: *const NwFiller) -> NwFillerState {
+    let started = std::time::Instant::now();
+    loop {
+        // SAFETY: the caller promises `filler` is null or valid.
+        let state = unsafe { nw_filler_state(filler) };
+        let waiting = matches!(state, NwFillerState::Unreachable | NwFillerState::Untrusted);
+        if !waiting || filler.is_null() || started.elapsed() >= APP_AWAITED_FOR {
+            return state;
+        }
+        std::thread::sleep(APP_LOOKED_FOR_EVERY);
+    }
+}
+
 /// The email address of the account the app has open, as it said the last time it was
 /// asked how things stand or was unlocked. Null if it said none. The caller frees the
 /// result with `nw_string_free`.
@@ -694,6 +723,9 @@ impl From<FillCandidate> for CandidateRow {
 /// `search` is not empty, those anywhere in the vault that have it in their name, their
 /// username or one of their addresses.
 ///
+/// With `with_code`, only those that have a verification code: what is offered where a
+/// code is what was asked for.
+///
 /// Null if the app did not give any, which it does not while the vault is locked. The
 /// caller frees the result with `nw_fill_candidates_free`.
 ///
@@ -704,6 +736,7 @@ impl From<FillCandidate> for CandidateRow {
 pub unsafe extern "C" fn nw_filler_candidates(
     filler: *const NwFiller,
     search: *const c_char,
+    with_code: bool,
 ) -> *mut NwFillCandidates {
     guard(ptr::null_mut(), || {
         // SAFETY: the caller promises `filler` is null or valid.
@@ -722,7 +755,12 @@ pub unsafe extern "C" fn nw_filler_candidates(
         });
         match asked {
             Ok(Reply::Candidates(candidates)) => Box::into_raw(Box::new(NwFillCandidates {
-                rows: candidates.into_iter().map(CandidateRow::from).collect(),
+                rows: candidates
+                    .into_iter()
+                    // Where a code is what is wanted, a login without one is no candidate.
+                    .filter(|candidate| candidate.has_code || !with_code)
+                    .map(CandidateRow::from)
+                    .collect(),
             })),
             _ => ptr::null_mut(),
         }
@@ -876,6 +914,10 @@ pub struct NwFillCredential {
 /// vault says `NW_PROBLEM_LOCKED`, an item that is gone `NW_PROBLEM_NOT_FOUND`, and an app
 /// that does not answer `NW_PROBLEM_NETWORK`.
 ///
+/// With `copy_code`, the app is also asked to put the login's code on the clipboard, if it
+/// has one, for pasting where nothing asks for it. It is the app that does that, as it does
+/// with its own secrets: what fills logins in has no business with the clipboard.
+///
 /// Returns null if there is nothing to give, with `problem` saying why. The caller frees
 /// the result with `nw_fill_credential_free`, promptly.
 ///
@@ -888,6 +930,7 @@ pub unsafe extern "C" fn nw_filler_credential(
     filler: *const NwFiller,
     id: *const c_char,
     password: *const c_char,
+    copy_code: bool,
     problem: *mut NwProblem,
 ) -> *mut NwFillCredential {
     let (credential, why) = guard((ptr::null_mut(), NwProblem::Internal), || {
@@ -902,6 +945,7 @@ pub unsafe extern "C" fn nw_filler_credential(
             Request::FillCredential {
                 id: id.to_owned(),
                 password: password.map(|password| password.to_owned().into()),
+                copy_code,
             }
         });
         match asked {

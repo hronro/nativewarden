@@ -1310,6 +1310,19 @@ void nw_app_device_answered(const struct NwApp *app,
                             size_t secret_length);
 
 /**
+ * Returns what was handed over for the clipboard since `nw_snapshot_clipboard_asked` last
+ * went up, which the core then keeps no longer. A shell puts it on the clipboard as it puts
+ * its own secrets there: marked as one, taken off again after a while, and kept to this
+ * machine. Null if nothing is waiting. The caller frees the result with `nw_string_free`,
+ * promptly.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+char *nw_app_take_for_clipboard(const struct NwApp *app);
+
+/**
  * Locks the vault.
  *
  * # Safety
@@ -2440,6 +2453,17 @@ bool nw_snapshot_device_unlock(const struct NwSnapshot *snapshot);
 uint64_t nw_snapshot_device_unlock_asked(const struct NwSnapshot *snapshot);
 
 /**
+ * How often something has handed over a secret for the clipboard: what fills logins in,
+ * with the code that goes with a password it filled. A shell that sees this go up takes
+ * what there is with `nw_app_take_for_clipboard`.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_clipboard_asked(const struct NwSnapshot *snapshot);
+
+/**
  * Makes a password as the settings say one is made: the `NW_SETTING_GENERATOR_` ones. For a
  * shell to show and to copy. It is kept nowhere, and the next call makes another.
  *
@@ -3315,6 +3339,20 @@ void nw_filler_add_target(const struct NwFiller *filler, const char *value, bool
 enum NwFillerState nw_filler_state(const struct NwFiller *filler);
 
 /**
+ * Waits for the app to be there after it was asked to start, and says how things stand
+ * once it is, or `NW_FILLER_STATE_UNREACHABLE` if it does not come. What answers in the
+ * app's place, if something does, is there until the app has taken the place, so that is
+ * waited out as well: if it is still what answers at the end, the state is
+ * `NW_FILLER_STATE_UNTRUSTED`. How long is waited is decided here. This blocks, and is
+ * called off the main thread.
+ *
+ * # Safety
+ *
+ * `filler` must be null or valid.
+ */
+enum NwFillerState nw_filler_wait_for_app(const struct NwFiller *filler);
+
+/**
  * The email address of the account the app has open, as it said the last time it was
  * asked how things stand or was unlocked. Null if it said none. The caller frees the
  * result with `nw_string_free`.
@@ -3382,6 +3420,9 @@ enum NwProblem nw_filler_unlock(const struct NwFiller *filler, const char *passw
  * `search` is not empty, those anywhere in the vault that have it in their name, their
  * username or one of their addresses.
  *
+ * With `with_code`, only those that have a verification code: what is offered where a
+ * code is what was asked for.
+ *
  * Null if the app did not give any, which it does not while the vault is locked. The
  * caller frees the result with `nw_fill_candidates_free`.
  *
@@ -3389,7 +3430,9 @@ enum NwProblem nw_filler_unlock(const struct NwFiller *filler, const char *passw
  *
  * `filler` must be null or valid, and `search` null or a NUL-terminated string.
  */
-struct NwFillCandidates *nw_filler_candidates(const struct NwFiller *filler, const char *search);
+struct NwFillCandidates *nw_filler_candidates(const struct NwFiller *filler,
+                                              const char *search,
+                                              bool with_code);
 
 /**
  * How many there are.
@@ -3473,6 +3516,10 @@ void nw_fill_candidates_free(struct NwFillCandidates *candidates);
  * vault says `NW_PROBLEM_LOCKED`, an item that is gone `NW_PROBLEM_NOT_FOUND`, and an app
  * that does not answer `NW_PROBLEM_NETWORK`.
  *
+ * With `copy_code`, the app is also asked to put the login's code on the clipboard, if it
+ * has one, for pasting where nothing asks for it. It is the app that does that, as it does
+ * with its own secrets: what fills logins in has no business with the clipboard.
+ *
  * Returns null if there is nothing to give, with `problem` saying why. The caller frees
  * the result with `nw_fill_credential_free`, promptly.
  *
@@ -3484,6 +3531,7 @@ void nw_fill_candidates_free(struct NwFillCandidates *candidates);
 struct NwFillCredential *nw_filler_credential(const struct NwFiller *filler,
                                               const char *id,
                                               const char *password,
+                                              bool copy_code,
                                               enum NwProblem *problem);
 
 /**

@@ -218,6 +218,14 @@ final class Core {
         refresh()
     }
 
+    /// What was handed over for the clipboard since the snapshot's `clipboardAsked` last
+    /// went up, which the core then keeps no longer.
+    func takeForClipboard() -> String? {
+        guard let secret = nw_app_take_for_clipboard(handle.app) else { return nil }
+        defer { nw_string_free(secret) }
+        return String(cString: secret)
+    }
+
     /// Logs out, which removes the account's data from this Mac.
     func logOut() {
         nw_app_logout(handle.app)
@@ -783,6 +791,7 @@ extension Snapshot {
         } else {
             sshRequest = nil
         }
+        clipboardAsked = nw_snapshot_clipboard_asked(raw)
         sshQuestion =
             switch nw_snapshot_ssh_question(raw) {
             case NW_SSH_QUESTION_DEVICE: .device

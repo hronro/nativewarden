@@ -405,10 +405,21 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
         Request::FillCandidates { targets, search } => core
             .fill_candidates(&targets, &search)
             .map(Reply::Candidates),
-        Request::FillCredential { id, password } => core
+        Request::FillCredential {
+            id,
+            password,
+            copy_code,
+        } => core
             .fill_credential(&id, password.as_ref().map(|password| password.as_str()))
             .await
-            .map(Reply::Credential),
+            .map(|credential| {
+                // Whoever holds the vault has the clipboard, and puts the code there as it
+                // puts its own secrets: nothing that fills logins in touches it.
+                if let Some(code) = credential.code.as_deref().filter(|_| copy_code) {
+                    core.hand_to_clipboard(code);
+                }
+                Reply::Credential(credential)
+            }),
         Request::AskDeviceUnlock => core.ask_device_unlock().map(Reply::Status),
         Request::Logout => core.logout().map(|()| Reply::Done),
         Request::Stop => {

@@ -1457,6 +1457,11 @@ pub struct View {
     /// sees this go up while the vault is locked does what it does on its own lock screen,
     /// and need not show a window for it. See [`Core::ask_device_unlock`].
     pub device_unlock_asked: u64,
+    /// How often something has handed over a secret for the clipboard: what fills logins
+    /// in, with the code that goes with a password. A shell that sees this go up takes
+    /// what there is with [`App::take_for_clipboard`] and puts it on the clipboard as it
+    /// puts its own secrets there. See [`Core::hand_to_clipboard`].
+    pub clipboard_asked: u64,
     /// The items in the scope that match the search, sorted by name.
     pub items: Arc<Vec<Row>>,
     /// Goes up whenever `items` changes, so a shell can leave its list alone otherwise.
@@ -1794,6 +1799,7 @@ impl App {
                     settings_revision: 0,
                     device_unlock: false,
                     device_unlock_asked: 0,
+                    clipboard_asked: 0,
                     items: Arc::new(Vec::new()),
                     items_revision: 0,
                     detail: None,
@@ -1817,6 +1823,8 @@ impl App {
         app.core.set_ssh_can_ask(true);
         // And one that can have the device prove its owner is there, where it is able to.
         app.core.set_asks_device(true);
+        // And one with a clipboard.
+        app.core.set_copies(true);
         app.refresh();
 
         // Follow the core, whoever changes it. The task holds the app weakly so that it ends
@@ -1968,6 +1976,13 @@ impl App {
         let result = self.core.unlock_with_device(secret);
         self.ui().problem = result.as_ref().err().map(Problem::from);
         self.refresh();
+    }
+
+    /// What was handed over for the clipboard since [`View::clipboard_asked`] last went
+    /// up, which is then no longer kept here. A shell puts it on the clipboard as it puts
+    /// its own secrets there, and wipes its copy.
+    pub fn take_for_clipboard(&self) -> Option<zeroize::Zeroizing<String>> {
+        self.core.take_for_clipboard()
     }
 
     /// Locks the vault.
@@ -3106,6 +3121,7 @@ impl App {
                 settings_revision: ui.settings_revision,
                 device_unlock: status.device_unlock,
                 device_unlock_asked: self.core.device_unlock_asked(),
+                clipboard_asked: self.core.clipboard_asked(),
                 items: if items_changed {
                     Arc::new(rows)
                 } else {
