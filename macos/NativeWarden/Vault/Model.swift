@@ -335,8 +335,8 @@ struct ItemRow: Equatable, Sendable {
     let icon: String?
 }
 
-/// How one of a login's addresses is compared with the address of a page. Nothing here fills
-/// anything in, so this is only shown and set.
+/// How one of a login's addresses is compared with the address of a page. The comparing is
+/// the core's, where logins are offered to fill in. Here it is only shown and set.
 enum UriMatch: Equatable, Sendable, CaseIterable {
     /// However the user has said addresses are matched when nothing else is said.
     case `default`

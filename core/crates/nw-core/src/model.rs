@@ -320,9 +320,10 @@ impl ItemKind {
     }
 }
 
-/// How one of a login's addresses is compared with the address of a page, when something
-/// decides whether the login is for that page. This client fills nothing in, so here it is
-/// only kept: shown, set, and sent back as it came.
+/// How one of a login's addresses is compared with the address of a page, when it is
+/// decided whether the login is for that page: which this client decides when it offers
+/// logins to fill in, by the rules in `autofill`. It is also shown, set, and sent back as
+/// it came.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UriMatch {

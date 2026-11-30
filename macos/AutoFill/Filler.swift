@@ -21,8 +21,6 @@ struct FillCandidate: Equatable, Sendable {
     let id: String
     let name: String
     let username: String?
-    let hasPassword: Bool
-    let hasCode: Bool
     /// Whether it asks for the master password again before it gives anything.
     let asksAgain: Bool
 }
@@ -175,8 +173,6 @@ final class Filler: @unchecked Sendable {
                     id: String(cString: nw_fill_candidates_id(list, index)),
                     name: String(cString: nw_fill_candidates_name(list, index)),
                     username: nw_fill_candidates_username(list, index).map { String(cString: $0) },
-                    hasPassword: nw_fill_candidates_has_password(list, index),
-                    hasCode: nw_fill_candidates_has_code(list, index),
                     asksAgain: nw_fill_candidates_reprompt(list, index))
             }
         }
