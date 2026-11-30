@@ -23,7 +23,7 @@ final class GeneratorOptionsView: NSView {
         (.generatorUppercase, "A–Z"),
         (.generatorLowercase, "a–z"),
         (.generatorDigits, "0–9"),
-        (.generatorSymbols, "!@#$%^&*"),
+        (.generatorSymbols, Core.generatorSymbols),
     ]
 
     init(core: Core) {

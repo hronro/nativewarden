@@ -176,9 +176,6 @@ extension UriMatch {
 }
 
 extension ItemKind {
-    /// The kinds of item that can be made, in the order they are offered.
-    static let creatable: [ItemKind] = [.login, .card, .identity, .secureNote, .sshKey]
-
     /// The symbol that stands for this kind of item.
     var mark: Symbol {
         switch self {
@@ -335,31 +332,18 @@ extension Setting {
     /// What one of its values is called: a length of time in words, and for never, what
     /// never means for this setting.
     func valueLabel(_ value: UInt64) -> String {
-        if self == .sshAgentAsk {
-            return switch value {
-            case 1: String(localized: "The First Time After Unlocking")
-            case 2: String(localized: "Never")
-            default: String(localized: "Every Time")
-            }
-        }
-        guard value > 0 else {
-            return switch self {
-            case .lockTimeout: String(localized: "Never")
-            case .syncInterval: String(localized: "Only When Asked")
-            case .clearClipboard: String(localized: "Never")
-            case .lockWhenAway, .websiteIcons, .sshAgent, .sshAgentAsk, .generatorLength,
-                .generatorLowercase, .generatorUppercase, .generatorDigits, .generatorSymbols,
-                .generatorAvoidAmbiguous, .statusIcon:
-                String(localized: "No")
-            }
-        }
-        switch self {
-        case .lockWhenAway, .websiteIcons, .sshAgent, .generatorLowercase, .generatorUppercase,
-            .generatorDigits, .generatorSymbols, .generatorAvoidAmbiguous, .statusIcon:
-            return String(localized: "Yes")
-        case .generatorLength:
+        // What the number stands for, the core says: the words for it are found here.
+        switch kind {
+        case .sshAsk:
+            return SshAsk(number: value).label
+        case .yesOrNo:
+            return value != 0 ? String(localized: "Yes") : String(localized: "No")
+        case .count:
             return String(localized: "\(value) characters")
-        default:
+        case .duration where value == 0:
+            return self == .syncInterval
+                ? String(localized: "Only When Asked") : String(localized: "Never")
+        case .duration:
             break
         }
         let formatter = DateComponentsFormatter()
@@ -370,6 +354,17 @@ extension Setting {
             value.isMultiple(of: 86_400)
             ? [.day] : value.isMultiple(of: 3_600) ? [.hour] : value.isMultiple(of: 60) ? [.minute] : [.second]
         return formatter.string(from: TimeInterval(value)) ?? "\(value)"
+    }
+}
+
+extension SshAsk {
+    /// What it is called, where it is chosen.
+    var label: String {
+        switch self {
+        case .always: String(localized: "Every Time")
+        case .untilLocked: String(localized: "The First Time After Unlocking")
+        case .never: String(localized: "Never")
+        }
     }
 }
 

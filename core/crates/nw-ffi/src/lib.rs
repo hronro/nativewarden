@@ -46,8 +46,8 @@ use nw_agent::ServeError;
 use nw_core::{
     Activity, App, Challenge, CharacterKind, Command, Core, DeviceAnswer, Draft, Editing,
     ErrorCode, FieldRole, ItemKind, Paths, Scope, Screen, SendKind, ServerUrls, Setting,
-    SshQuestion, SshUse, TwoFactorProvider, UriMatch, ValueKind, View, Wanted, keep_house,
-    linked_role,
+    SettingKind, SshQuestion, SshUse, TwoFactorProvider, UriMatch, ValueKind, View, Wanted,
+    keep_house, linked_role,
 };
 use zeroize::Zeroize;
 
@@ -205,8 +205,35 @@ pub enum NwActivity {
     Verifying = 6,
 }
 
+/// What the number that a setting is stands for: see `nw_setting_kind`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwSettingKind {
+    /// A yes or a no: one or zero.
+    YesOrNo = 0,
+    /// A length of time in seconds, where zero is never.
+    Duration = 1,
+    /// A count of characters.
+    Count = 2,
+    /// When the SSH agent asks before it uses a key: one of `NwSshAsk`.
+    SshAsk = 3,
+}
+
+/// When the SSH agent asks before it uses a key: what the number of
+/// `NW_SETTING_SSH_AGENT_ASK` stands for.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwSshAsk {
+    /// Every time.
+    Always = 0,
+    /// The first time for each key after the vault is unlocked.
+    UntilLocked = 1,
+    /// Never.
+    Never = 2,
+}
+
 /// Something about how the app behaves that the user decides. Each is a number: of seconds,
-/// where zero means never, or for a yes or a no, one or zero.
+/// where zero means never, or for a yes or a no, one or zero. `nw_setting_kind` says which.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NwSetting {
@@ -4025,6 +4052,44 @@ pub unsafe extern "C" fn nw_snapshot_detail_field_opens(
                 .map_or(ptr::null(), optional)
         })
     }
+}
+
+/// What the number of a setting, one of `NwSetting`, stands for, which says how a shell
+/// words it and what it is chosen with. A number that is no setting is a yes or a no.
+#[unsafe(no_mangle)]
+pub extern "C" fn nw_setting_kind(setting: u32) -> NwSettingKind {
+    match setting_of(setting).map(Setting::kind) {
+        Some(SettingKind::Duration) => NwSettingKind::Duration,
+        Some(SettingKind::Count) => NwSettingKind::Count,
+        Some(SettingKind::SshAsk) => NwSettingKind::SshAsk,
+        Some(SettingKind::YesOrNo) | None => NwSettingKind::YesOrNo,
+    }
+}
+
+/// How many kinds of item there are to look among and to make: see `nw_item_kind`.
+#[unsafe(no_mangle)]
+pub extern "C" fn nw_item_kind_count() -> usize {
+    nw_core::item_kinds().len()
+}
+
+/// One of the kinds of item there are to look among and to make, in the order a shell
+/// offers them: in a menu of new items, and in one of places to go to. A position past the
+/// last is `NW_ITEM_KIND_OTHER`.
+#[unsafe(no_mangle)]
+pub extern "C" fn nw_item_kind(index: usize) -> NwItemKind {
+    nw_core::item_kinds()
+        .get(index)
+        .map_or(NwItemKind::Other, |kind| item_kind(*kind))
+}
+
+/// The symbols a generated password is made with, for a shell to show where that is chosen.
+/// The text belongs to the library and is not freed.
+#[unsafe(no_mangle)]
+pub extern "C" fn nw_generator_symbols() -> *const c_char {
+    static SYMBOLS: std::sync::OnceLock<CString> = std::sync::OnceLock::new();
+    SYMBOLS
+        .get_or_init(|| text(nw_core::generator_symbols()))
+        .as_ptr()
 }
 
 /// Which kind of character a Unicode scalar value is, for showing a password with its

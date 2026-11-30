@@ -44,8 +44,8 @@ enum Setting: CaseIterable, Sendable {
     case websiteIcons
     /// Whether the app is an SSH agent, which lets `ssh` and `git` use the vault's SSH keys.
     case sshAgent
-    /// When the SSH agent asks before it uses a key: zero for every time, one for the first
-    /// time for each key after the vault is unlocked, two for never.
+    /// When the SSH agent asks before it uses a key: an `SshAsk`, as the number the core
+    /// has for it.
     case sshAgentAsk
     /// How many characters a generated password has.
     case generatorLength
@@ -61,6 +61,25 @@ enum Setting: CaseIterable, Sendable {
     /// Whether the app keeps an icon in the menu bar, by which it is found while it has no
     /// window open.
     case statusIcon
+}
+
+/// When the SSH agent asks before it uses a key.
+enum SshAsk: Equatable, Sendable {
+    case always
+    /// The first time for each key after the vault is unlocked.
+    case untilLocked
+    case never
+}
+
+/// What the number that a setting is stands for. The core says which, for each setting.
+enum SettingKind: Equatable, Sendable {
+    case yesOrNo
+    /// A length of time in seconds, where zero is never.
+    case duration
+    /// A count of characters.
+    case count
+    /// When the SSH agent asks: an `SshAsk`, as the number the core has for it.
+    case sshAsk
 }
 
 /// What a signature the SSH agent was asked for is wanted for, as far as the request says.

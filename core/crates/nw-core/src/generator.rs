@@ -152,6 +152,12 @@ impl Random {
     }
 }
 
+/// The symbols a password is made with, for a shell to show where that is chosen.
+pub fn symbols() -> &'static str {
+    // Bytes of ASCII, every one.
+    std::str::from_utf8(SYMBOLS).unwrap_or_default()
+}
+
 /// What is asked of one password, over what the settings say a password is made of: each
 /// is as the settings have it unless it is said here.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -43,13 +43,15 @@ pub use api::ServerUrls;
 pub use app::{
     AccountView, Activity, App, Challenge, Command, Commands, Detail, DetailField, DeviceAnswer,
     Draft, DraftField, Editing, FieldRole, PasswordAsk, Place, Problem, Row, Scope, Screen,
-    Setting, SshHostSetup, SshQuestion, SshSetup, TotpCode, ValueKind, View, Wanted, linked_role,
+    Setting, SettingKind, SshHostSetup, SshQuestion, SshSetup, TotpCode, ValueKind, View, Wanted,
+    item_kinds, linked_role,
 };
 pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget};
 pub use crypto::{generate_ssh_key, read_ssh_key};
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{
     CharacterKind, PasswordOptions, PasswordWishes, character_kind, generate_password,
+    symbols as generator_symbols,
 };
 pub use housekeeping::keep_house;
 pub use icons::Icon;

@@ -324,7 +324,42 @@ pub enum Setting {
     StatusIcon,
 }
 
+/// What the number that a [`Setting`] is stands for, which says how a shell words it and
+/// what it is chosen with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingKind {
+    /// A yes or a no: one or zero.
+    YesOrNo,
+    /// A length of time in seconds, where zero is never.
+    Duration,
+    /// A count of characters.
+    Count,
+    /// When the SSH agent asks before it uses a key: [`SshAsk`] as a number, which
+    /// [`SshAsk::as_number`] and [`SshAsk::from_number`] go between.
+    SshAsk,
+}
+
 impl Setting {
+    /// What its number stands for.
+    pub fn kind(self) -> SettingKind {
+        match self {
+            Setting::LockTimeout | Setting::SyncInterval | Setting::ClearClipboard => {
+                SettingKind::Duration
+            }
+            Setting::LockWhenAway
+            | Setting::WebsiteIcons
+            | Setting::SshAgent
+            | Setting::GeneratorLowercase
+            | Setting::GeneratorUppercase
+            | Setting::GeneratorDigits
+            | Setting::GeneratorSymbols
+            | Setting::GeneratorAvoidAmbiguous
+            | Setting::StatusIcon => SettingKind::YesOrNo,
+            Setting::SshAgentAsk => SettingKind::SshAsk,
+            Setting::GeneratorLength => SettingKind::Count,
+        }
+    }
+
     /// What a shell offers to choose from, in the order to offer it.
     fn offered(self) -> &'static [u64] {
         match self {
@@ -353,11 +388,7 @@ impl Setting {
             Setting::ClearClipboard => settings.clear_clipboard_secs,
             Setting::WebsiteIcons => u64::from(settings.website_icons),
             Setting::SshAgent => u64::from(settings.ssh_agent),
-            Setting::SshAgentAsk => match settings.ssh_agent_ask {
-                SshAsk::Always => 0,
-                SshAsk::UntilLocked => 1,
-                SshAsk::Never => 2,
-            },
+            Setting::SshAgentAsk => settings.ssh_agent_ask.as_number(),
             Setting::GeneratorLength => settings.generator.length as u64,
             Setting::GeneratorLowercase => u64::from(settings.generator.lowercase),
             Setting::GeneratorUppercase => u64::from(settings.generator.uppercase),
@@ -377,12 +408,8 @@ impl Setting {
             Setting::WebsiteIcons => settings.website_icons = value != 0,
             Setting::SshAgent => settings.ssh_agent = value != 0,
             Setting::SshAgentAsk => {
-                settings.ssh_agent_ask = match value {
-                    1 => SshAsk::UntilLocked,
-                    2 => SshAsk::Never,
-                    // Anything that is not one of the three is the careful one.
-                    _ => SshAsk::Always,
-                }
+                // Anything that is not one of the three is the careful one.
+                settings.ssh_agent_ask = SshAsk::from_number(value).unwrap_or(SshAsk::Always);
             }
             Setting::GeneratorLength => {
                 settings.generator.length = usize::try_from(value).unwrap_or(usize::MAX)
@@ -2981,6 +3008,12 @@ const KINDS: [ItemKind; 5] = [
     ItemKind::SecureNote,
     ItemKind::SshKey,
 ];
+
+/// The kinds of item there are to look among and to make, in the order a shell offers
+/// them: in a menu of new items, for one, and in one of places to go to.
+pub fn item_kinds() -> &'static [ItemKind] {
+    &KINDS
+}
 
 /// The places there are to look in, with how many items, or Sends, each has. A vault that
 /// is not open has none.

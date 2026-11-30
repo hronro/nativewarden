@@ -1104,7 +1104,42 @@ extension TwoFactorProvider {
     }
 }
 
+extension Setting {
+    /// What the setting's number stands for, which the core says.
+    var kind: SettingKind {
+        switch nw_setting_kind(wireValue) {
+        case NW_SETTING_KIND_DURATION: .duration
+        case NW_SETTING_KIND_COUNT: .count
+        case NW_SETTING_KIND_SSH_ASK: .sshAsk
+        default: .yesOrNo
+        }
+    }
+}
+
+extension SshAsk {
+    /// The one that a number of the setting stands for, by the numbers the core has.
+    init(number: UInt64) {
+        self =
+            switch number {
+            case UInt64(NW_SSH_ASK_UNTIL_LOCKED.rawValue): .untilLocked
+            case UInt64(NW_SSH_ASK_NEVER.rawValue): .never
+            default: .always
+            }
+    }
+}
+
+extension Core {
+    /// The symbols a generated password is made with, as the core has them.
+    static var generatorSymbols: String {
+        String(cString: nw_generator_symbols())
+    }
+}
+
 extension ItemKind {
+    /// The kinds of item there are to look among and to make, in the order the core says
+    /// to offer them.
+    static let creatable: [ItemKind] = (0..<nw_item_kind_count()).map { ItemKind(nw_item_kind($0)) }
+
     fileprivate init(_ kind: NwItemKind) {
         self =
             switch kind {

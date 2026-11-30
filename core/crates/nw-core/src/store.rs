@@ -128,6 +128,25 @@ pub enum SshAsk {
     Never,
 }
 
+impl SshAsk {
+    /// The number that stands for it where a setting is a number: what a shell is given,
+    /// and gives back, for the one the user chose.
+    pub fn as_number(self) -> u64 {
+        match self {
+            SshAsk::Always => 0,
+            SshAsk::UntilLocked => 1,
+            SshAsk::Never => 2,
+        }
+    }
+
+    /// What a number stands for, if it stands for anything.
+    pub fn from_number(number: u64) -> Option<SshAsk> {
+        [SshAsk::Always, SshAsk::UntilLocked, SshAsk::Never]
+            .into_iter()
+            .find(|ask| ask.as_number() == number)
+    }
+}
+
 pub(crate) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

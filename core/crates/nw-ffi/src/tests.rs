@@ -2163,6 +2163,34 @@ fn a_send_is_made_shown_changed_and_deleted_through_the_c_abi() {
 
 #[test]
 fn the_settings_are_read_offered_and_changed_through_the_c_abi() {
+    // What the number of each setting stands for, the kinds of item there are, and the
+    // symbols a password is made with are the core's to say, with no vault behind them.
+    let kind = |setting: NwSetting| nw_setting_kind(setting as u32);
+    assert_eq!(kind(NwSetting::LockTimeout), NwSettingKind::Duration);
+    assert_eq!(kind(NwSetting::SyncInterval), NwSettingKind::Duration);
+    assert_eq!(kind(NwSetting::ClearClipboard), NwSettingKind::Duration);
+    assert_eq!(kind(NwSetting::LockWhenAway), NwSettingKind::YesOrNo);
+    assert_eq!(kind(NwSetting::SshAgent), NwSettingKind::YesOrNo);
+    assert_eq!(kind(NwSetting::SshAgentAsk), NwSettingKind::SshAsk);
+    assert_eq!(kind(NwSetting::GeneratorLength), NwSettingKind::Count);
+    assert_eq!(kind(NwSetting::GeneratorSymbols), NwSettingKind::YesOrNo);
+    assert_eq!(nw_setting_kind(999), NwSettingKind::YesOrNo);
+
+    let kinds: Vec<NwItemKind> = (0..nw_item_kind_count())
+        .map(|index| nw_item_kind(index))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            NwItemKind::Login,
+            NwItemKind::Card,
+            NwItemKind::Identity,
+            NwItemKind::SecureNote,
+            NwItemKind::SshKey
+        ]
+    );
+    assert_eq!(nw_item_kind(kinds.len()), NwItemKind::Other);
+    assert_eq!(string(nw_generator_symbols()).as_deref(), Some("!@#$%^&*"));
     let shell = Shell::new(false);
     let app = shell.app;
     let value = |setting: NwSetting| unsafe { nw_app_setting(app, setting as u32) };

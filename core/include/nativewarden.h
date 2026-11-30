@@ -534,6 +534,28 @@ typedef enum NwValueKind {
 } NwValueKind;
 
 /**
+ * What the number that a setting is stands for: see `nw_setting_kind`.
+ */
+typedef enum NwSettingKind {
+  /**
+   * A yes or a no: one or zero.
+   */
+  NW_SETTING_KIND_YES_OR_NO = 0,
+  /**
+   * A length of time in seconds, where zero is never.
+   */
+  NW_SETTING_KIND_DURATION = 1,
+  /**
+   * A count of characters.
+   */
+  NW_SETTING_KIND_COUNT = 2,
+  /**
+   * When the SSH agent asks before it uses a key: one of `NwSshAsk`.
+   */
+  NW_SETTING_KIND_SSH_ASK = 3,
+} NwSettingKind;
+
+/**
  * What a character of a password is, for a shell that shows the kinds apart.
  */
 typedef enum NwCharacterKind {
@@ -586,7 +608,7 @@ typedef enum NwFillerState {
 
 /**
  * Something about how the app behaves that the user decides. Each is a number: of seconds,
- * where zero means never, or for a yes or a no, one or zero.
+ * where zero means never, or for a yes or a no, one or zero. `nw_setting_kind` says which.
  */
 typedef enum NwSetting {
   /**
@@ -849,6 +871,25 @@ typedef enum NwDeviceAnswer {
    */
   NW_DEVICE_ANSWER_UNAVAILABLE = 3,
 } NwDeviceAnswer;
+
+/**
+ * When the SSH agent asks before it uses a key: what the number of
+ * `NW_SETTING_SSH_AGENT_ASK` stands for.
+ */
+typedef enum NwSshAsk {
+  /**
+   * Every time.
+   */
+  NW_SSH_ASK_ALWAYS = 0,
+  /**
+   * The first time for each key after the vault is unlocked.
+   */
+  NW_SSH_ASK_UNTIL_LOCKED = 1,
+  /**
+   * Never.
+   */
+  NW_SSH_ASK_NEVER = 2,
+} NwSshAsk;
 
 /**
  * The app: the core, its background threads, and the state a shell draws.
@@ -2772,6 +2813,30 @@ bool nw_snapshot_detail_field_copies(const struct NwSnapshot *snapshot, size_t i
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 const char *nw_snapshot_detail_field_opens(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * What the number of a setting, one of `NwSetting`, stands for, which says how a shell
+ * words it and what it is chosen with. A number that is no setting is a yes or a no.
+ */
+enum NwSettingKind nw_setting_kind(uint32_t setting);
+
+/**
+ * How many kinds of item there are to look among and to make: see `nw_item_kind`.
+ */
+size_t nw_item_kind_count(void);
+
+/**
+ * One of the kinds of item there are to look among and to make, in the order a shell
+ * offers them: in a menu of new items, and in one of places to go to. A position past the
+ * last is `NW_ITEM_KIND_OTHER`.
+ */
+enum NwItemKind nw_item_kind(size_t index);
+
+/**
+ * The symbols a generated password is made with, for a shell to show where that is chosen.
+ * The text belongs to the library and is not freed.
+ */
+const char *nw_generator_symbols(void);
 
 /**
  * Which kind of character a Unicode scalar value is, for showing a password with its
