@@ -52,16 +52,30 @@
                     IsSettingsVisible="False" IsBackButtonVisible="Collapsed"
                     IsPaneToggleButtonVisible="False" IsTitleBarAutoPaddingEnabled="False"
                     SelectionChanged="OnPlaceChosen">
+        <!-- The one line about the vault as a whole: what it is busy with, or when it was last fetched. -->
+        <NavigationView.PaneFooter>
+            <TextBlock x:Name="Status" Margin="16,8,16,12" TextWrapping="Wrap"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </NavigationView.PaneFooter>
         <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="340" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
+            <!-- What went wrong, said where it happened. -->
+            <InfoBar x:Name="ProblemBar" Grid.ColumnSpan="2" Severity="Error" IsClosable="False"
+                     IsOpen="False" />
+
             <!-- The items of the place that is chosen. -->
-            <Grid BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,1,0">
+            <Grid Grid.Row="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,1,0">
                 <ListView x:Name="Items" SelectionMode="Single" SelectionChanged="OnItemChosen"
-                          Padding="0,4,0,4">
+                          KeyDown="OnListKey" Padding="0,4,0,4">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:ItemRow">
                             <Grid ColumnSpacing="12" Padding="0,8,0,8">
@@ -87,19 +101,44 @@
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </Grid>
 
-            <!-- The item that is selected. -->
-            <ScrollViewer x:Name="DetailScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto"
-                          Visibility="Collapsed">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" MaxWidth="760" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel x:Name="Detail" Spacing="8" Padding="24,20,24,32" />
-                </Grid>
-            </ScrollViewer>
-            <TextBlock x:Name="NoSelection" x:Uid="VaultNoSelection" Grid.Column="1"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <!-- The item that is selected: what can be done with it, and what it holds. -->
+            <Grid Grid.Row="1" Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <!-- Which of these an item has, and which can be done just now, the core says. -->
+                <CommandBar x:Name="ItemCommands" DefaultLabelPosition="Right" Background="Transparent"
+                            IsOpen="False" HorizontalAlignment="Right" Margin="0,4,12,0" Visibility="Collapsed">
+                    <AppBarToggleButton x:Name="CommandFavorite" x:Uid="CommandFavorite" Click="OnFavorite">
+                        <AppBarToggleButton.Icon><FontIcon Glyph="&#xE734;" /></AppBarToggleButton.Icon>
+                    </AppBarToggleButton>
+                    <AppBarButton x:Name="CommandAttach" x:Uid="CommandAttach" Click="OnAttach">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE723;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton x:Name="CommandTrash" x:Uid="CommandTrash" Click="OnTrash">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton x:Name="CommandRestore" x:Uid="CommandRestore" Click="OnRestore">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE7A7;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton x:Name="CommandDelete" x:Uid="CommandDelete" Click="OnDelete">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                </CommandBar>
+                <ScrollViewer x:Name="DetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                              Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" MaxWidth="760" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel x:Name="Detail" Spacing="8" Padding="24,8,24,32" />
+                    </Grid>
+                </ScrollViewer>
+                <TextBlock x:Name="NoSelection" x:Uid="VaultNoSelection" Grid.RowSpan="2"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Grid>
         </Grid>
     </NavigationView>
 </UserControl>

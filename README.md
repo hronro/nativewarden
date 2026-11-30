@@ -677,6 +677,264 @@ the sensor and the watch.
 
 ## The Windows app
 
+It has been started. It reads a vault, and changes one as far as that needs no editor. It
+logs in, with the second step where an account has one, locks, unlocks and logs out. An open
+vault has its places down the side, by kind and by folder and with how many items each has;
+the items of the place that is chosen; and the item that is selected, with its fields in
+groups, its files, the passwords it had before, and the collections it is in. A field that
+is concealed is shown when asked for, a code from an authenticator is shown as it changes
+with the time it has left, a field is copied with a button beside it, and an address of a
+website is opened in the browser. An item is marked as a favourite, moved to the trash and
+taken out again, and deleted for good; a file is attached to it, saved from it and taken off
+it. A secret that was copied is kept out of the clipboard's history, and taken off the
+clipboard again after the time the settings give it, or when the app is closed before that,
+if nothing else has been copied since. The search is in the title bar, with the account and
+what is done with it: syncing, locking and logging out. One line under the places says what
+the app is busy with or when the vault was last fetched, and what went wrong is said in a
+bar above the list. The vault is locked when the PC goes to sleep, its screen is locked or
+the session is switched away from, if the settings say so.
+
+An item that asks for the master password again asks before it gives up anything it
+conceals, and before it is thrown away. What cannot be taken back is asked about first:
+when to ask either is the core's to say, and the app only puts the question.
+
+What it does not do yet is under [what is missing](#what-is-missing).
+
+The app is AppKit, written in Swift, with its interface made in code. It holds no logic: it
+draws what the core's snapshot says and passes on what the user does. That goes for editing
+too. The item being edited is kept in the core, which says what fields it has, whether
+anything has changed and whether it can be saved; the app puts a control on each field. What
+the app adds is what only a shell can know: the words for things, where the windows are, the
+clipboard.
+
+A build is signed with an Apple Development certificate if the Mac that builds it has one, and
+ad hoc, "to run locally", if it has none. Nothing has to be set up for either: before each
+build `macos/detect-signing.sh` looks in the keychain, and Xcode reads what it found. The team
+is read from the certificate, so the repository names none, and what was found is kept in
+files that git ignores. A Mac with certificates from more than one team has to be told which
+to use, in `macos/Signing.local.xcconfig`, which is ignored as well:
+
+```
+DEVELOPMENT_TEAM = ABCDE12345
+```
+
+A build machine says the same in the environment, as `NW_SIGNING_TEAM`. Run by hand, the script
+says what it decided and why. `macos/Signing.xcconfig` has the details.
+
+Not there yet: an icon, and a first release to download. The workflow that signs and
+notarises one is there, and no version has been tagged yet.
+
+Not yet tried on a real screen: the icon in the menu bar, leaving the Dock and coming back to
+it, and opening at login. Their tests go as far as the menu, the settings and the rule that
+says when the app belongs in the Dock, without putting anything in the menu bar, moving the
+app in or out of the Dock, or adding to what the Mac opens at login, since doing any of those
+to the machine the tests run on would be doing it to whoever sits at it. An account on
+Bitwarden's newer encryption
+is read and not changed, here as in `nw`. The app is not sandboxed, because it shares its
+files and its socket with `nw`.
+
+### AutoFill
+
+The system's own AutoFill can take its logins from NativeWarden: in Safari and in Mac apps, a
+field that asks for a username or a password offers the logins the vault has for that site,
+under the field, and choosing one fills it in. From the system's list of passwords, "NativeWarden…"
+brings up all the logins there are for the page, with a search of the whole vault for the one
+that was not among them.
+
+- **Which logins are offered** is each login's own to say, by how its addresses are matched:
+  by domain unless it says otherwise, which is what Bitwarden's clients do, so a login is
+  offered in the same places here as there. `nw list --for ADDRESS` says which they are for
+  an address.
+- **Verification codes.** On macOS 15 and later the system asks for the code itself where a
+  site wants one, and is given it. Older systems have no place for codes from an app like this
+  one, so there the code is put on the clipboard when the login is filled in, to be pasted
+  where the site asks for it next. It is the app that puts it there, on the extension's word,
+  as it puts every secret it copies: marked as something clipboard managers are asked not to
+  keep, kept to this Mac, and taken off again after the time set in Settings. The extension
+  itself never touches the clipboard.
+- **A locked vault** is unlocked right where the login is asked for: with the master
+  password, or with Touch ID or Apple Watch where the vault is set up for them. It is the app
+  that asks the device, on the extension's word, and that holds what comes of it, so the
+  system's prompt is NativeWarden's. That unlocks the app and `nw` too: there is one vault,
+  and a vault that is unlocked somewhere else meanwhile, in the app's window for one, is
+  noticed there and not asked about any longer. A login that asks for the master password
+  again asks for that, and the device will not do.
+- **NativeWarden has to be running**, since it is the app that holds the vault: what the
+  system talks to is a small extension inside the app, which the system keeps in a sandbox,
+  with no vault and no keys of its own. It asks the app, over a socket in the one directory
+  the two share, and that socket answers nothing but what filling in takes. If the app is not
+  running the extension says so and offers to start it. It then starts without a window, so
+  that the one place that asks for the vault to be unlocked is where the login was asked for.
+  Opening the app at login keeps it there.
+- **The two talk to each other and to nothing else.** Anything you run could reach that
+  socket, or could have got to the place first and be answering there, and what is typed into
+  the extension includes the master password. So before a word is said, each end asks the
+  system whose code the process at the other end is running, and goes on only if Apple
+  vouches that it was signed by the same developer as itself, and as the other half of
+  NativeWarden: the app answers its extension and the extension asks its app, and no other
+  program of that developer's is taken for either. The app takes the place over
+  when it starts, whatever was there. If something else does answer, the extension says so,
+  sends it nothing, and offers to open the app. Only on that socket, where it knows who asks,
+  does the app put up its Touch ID prompt on another process's word.
+- **What the system is told** so that it can suggest logins by itself: for each login with a
+  username and a password, the site it belongs to and the username, and nothing else. The
+  list is kept up while the vault is open, left as it is while it is locked, and emptied when
+  you log out.
+- **Turning it on** is done in System Settings, under General, AutoFill & Passwords. The
+  app's own Settings say whether it is on and lead there.
+
+Where it does not reach: Firefox does not use the system's AutoFill, and as far as could be
+found neither do Chrome and its relatives, for passwords. Passkeys are not provided yet: the
+vault's are kept as they are and not read.
+
+#### Building with AutoFill
+
+The system only loads the extension from an app that was signed for it. Apple's AutoFill
+capability is one that a provisioning profile has to grant, to the app and to the extension
+each, and a profile names a team, so none can be kept in this repository. As it stands here
+the extension is built, to show that it still builds, and left out of the app, which then
+says in its Settings that it was built without AutoFill.
+
+What it takes is an Apple Developer account, and in it, under Certificates, Identifiers &
+Profiles, two App IDs and a profile for each. The Account Holder or an Admin can make them.
+
+**The two App IDs.** For each of `app.nativewarden` and `app.nativewarden.autofill`:
+
+1. Click Identifiers in the sidebar, then the add button (+).
+2. Select App IDs and continue, and continue again with the type App.
+3. Enter a description, select Explicit App ID, and enter the bundle ID exactly as above.
+4. Under Capabilities, check **AutoFill Credential Provider**. Check **App Groups** as well:
+   the app and its extension share a directory, and no group has to be made or assigned for
+   it, since theirs is named after the team.
+5. Continue, then Register.
+
+An App ID that exists already is given the capabilities by selecting it there and clicking
+Edit. Profiles made before that stop being valid and have to be made again.
+
+**The two profiles**, one for each App ID. Click Profiles in the sidebar, then the add
+button (+), and choose the kind:
+
+- **Developer ID**, under Distribution, for a copy to hand out, which is also what a build
+  machine makes. It asks for the App ID and for the Developer ID Application certificate.
+- **Mac App Development**, under Development, to run the app from Xcode on your own Mac. It
+  asks for the App ID, a development certificate, and the Macs it is for, which have to be
+  registered under Devices first: an Apple silicon Mac by its Provisioning UDID, which System
+  Information shows under Hardware.
+
+Give each a name, generate it and download it.
+
+**On a build machine**, the signed builds have AutoFill once the repository has two more
+secrets, each the contents of one of the Developer ID profiles in base64:
+
+```
+base64 -i the-app-profile.provisionprofile | gh secret set PROVISIONING_PROFILE_APP
+base64 -i the-extension-profile.provisionprofile | gh secret set PROVISIONING_PROFILE_AUTOFILL
+```
+
+The first is the profile for `app.nativewarden`, the second the one for
+`app.nativewarden.autofill`. A release, and "Build on push" when it is run by hand, then
+build with AutoFill, and say so. Before a profile is used the build checks that it is for
+the right App ID and the right team, grants the capability, is of the Developer ID kind and
+has not expired, and says which of these is wrong. Afterwards it checks that the extension
+is in the app and that both were signed for AutoFill. With neither secret set, a signed
+build is made as before, without AutoFill. A build on a push is never signed and never has
+it.
+
+**On your own Mac**, open the two development profiles, which installs them, and say in
+`macos/Signing.local.xcconfig`, which is never committed:
+
+```
+NW_AUTOFILL = YES
+NW_APP_PROFILE = the name of the profile for app.nativewarden
+NW_AUTOFILL_PROFILE = the name of the profile for app.nativewarden.autofill
+```
+
+together with the team, as `DEVELOPMENT_TEAM`, if it is not found by itself. Then build and
+run the app from Xcode.
+
+Either way, turn NativeWarden on in System Settings, under General, AutoFill & Passwords.
+`codesign -d --entitlements - NativeWarden.app` should list
+`com.apple.developer.authentication-services.autofill-credential-provider` and an app group
+that begins with the team's identifier, and so should the extension inside it, at
+`Contents/PlugIns/NativeWardenAutoFill.appex`, together with the sandbox.
+
+A copy signed this way on the build machine has been tried on a Mac with macOS 27: it is
+listed under AutoFill & Passwords, its logins are offered under the field in Safari, and the
+extension reaches the app. What the tests cover they cover with a test in the system's place.
+
+### Touch ID and Apple Watch
+
+Two switches in Settings, each turned on with the vault open: a fingerprint unlocks the
+vault from then on, or an Apple Watch does, or either. The master password always does, and
+is what everything falls back to.
+
+The Mac's own password is not offered as a third, and will not be. It is often short and
+sometimes shared, and it would be all that stood between whoever knows it and the vault.
+
+How it works: the app has the Secure Enclave make a key that can only be used after a
+fingerprint has been recognised, or a watch has approved, and that never leaves the enclave.
+That key and a second, ordinary one agree on a secret, in the way two parties to a key
+exchange do. When a switch is turned on, the secret is worked out from the ordinary key's
+side, the core wraps your user key with a key derived from it, and the ordinary key's private
+half is thrown away. After that the only way to the secret is from the enclave's side, with a
+finger on the sensor or a press on the watch. On disk are the wrapped user key, the enclave's
+key in a form only this Mac's enclave can use, and the ordinary key's public half. None of it
+opens anything on another machine, or on this one without the proof.
+
+There is one key, whose rule is "a fingerprint", "a watch" or "either", so changing what is
+turned on makes a new key and throws the old one away. That takes the open vault and the
+master password, which is asked for in a sheet: it decides who can open the vault from then
+on, and an open vault is not proof of who is sitting at it. Turning the last one off takes
+neither.
+
+What follows from that:
+
+- **A fingerprint is tied to the fingerprints there were.** Add or remove one and it stops
+  working, so that a fingerprint enrolled by somebody who knows the Mac's password does not
+  open the vault. Unlock with the master password and turn Touch ID on again.
+- **A watch is not tied in that way.** The key answers to whichever Apple Watch macOS lets
+  approve for this Mac: one that is unlocked, on your wrist, signed in to your Apple Account,
+  and allowed to in System Settings. There is no saying "this watch and no other". That is
+  looser than a fingerprint, which is why it is a switch of its own and off until you turn it
+  on, and much tighter than the Mac's password.
+- **It is tied to the account's keys.** If they change, as when the master password's
+  encryption key is rotated, what was kept is thrown away and the master password is asked
+  for.
+- **`nw` does not use it.** `nw unlock` asks for the master password. A vault unlocked in the
+  app is unlocked for `nw` too, as always.
+- **What is kept is good for this Mac's enclave, whoever asks it.** The enclave's key is kept
+  in `device-unlock.json` in a form that only this Mac's Secure Enclave can use, and that is
+  the whole of its tie to anything: the key belongs to no app. A program that runs as you
+  can read that file and ask the enclave itself. What it cannot do is give the proof. It
+  would have to get your finger or your watch, asked for under its own name and not
+  NativeWarden's. A prompt for a fingerprint that you did not ask for is one to call off.
+  Keeping the key where only NativeWarden can reach it would take a signed build with a
+  provisioning profile, which is what this way of doing it avoids.
+- **An item that asks for the master password again** still asks for the master password.
+- It needs nothing from Apple beyond what an ordinary build has: no entitlement and no
+  provisioning profile.
+- It needs a Mac with a Secure Enclave, which every Mac with Apple silicon has and the
+  later Intel Macs do. An Apple Watch does not make up for a Mac without one, since the
+  enclave is what keeps the key.
+
+When you are asked: when the app is opened on a locked vault, when you come back to the app
+and find it locked, and when you press the button. If you call it off, or it fails, it does
+not ask again by itself. The button stays where it is while what you set up cannot be used,
+as when the watch is not on your wrist, and pressing it says why.
+
+The split is the usual one. The core does not know what Touch ID or a watch is: it is given a
+secret and something to keep, and decides what is stored, what it is bound to and when it
+stops being good. The app knows nothing of vaults: it comes by the secret. A Windows or Linux
+app would bring Windows Hello or a hardware key to the same few functions.
+
+**Not tried with a finger or a watch yet.** The Mac this was written on had no usable sensor
+and no watch in reach, so the moment of the proof itself is the one part that has not been
+run. Everything around it has: the tests use keys in the real Secure Enclave, one that is
+the same but for asking and one for a watch that is made and never used, and a stand-in for
+the sensor and the watch.
+
+## The Windows app
+
 It has been started, and reads a vault without yet changing one. It logs in, with the second
 step where an account has one, locks, unlocks and logs out. An open vault has its places down
 the side, by kind and by folder and with how many items each has; the items of the place that
@@ -726,7 +984,9 @@ reader does: nothing is typed or clicked with the real keyboard and mouse. They 
 desktop to show a window on. The rest of the tests log in through the screen to an account
 with two-step login, go through the vault and what is done with an item, the item that asks
 for the master password among them, and then lock, unlock and log out. They copy to the
-clipboard of whoever runs them, and replace what is on it. They need the test server of
+clipboard of whoever runs them, and replace what is on it; they attach a file and save one
+through the system's own dialogs; and they write their files to the temporary folder. They
+need the test server of
 [building and testing](#building-and-testing), started on a machine that has Docker with
 `NW_TEST_BIND` set to an address this one can reach:
 
@@ -1130,15 +1390,15 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the SSH agent](#the-ssh-agent).
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
-  which it has. The Windows app logs in, locks and unlocks, and shows a vault and what its
-  items hold. It does not make, edit, move, trash or delete an item, mark a favourite, or
-  make a Send; it shows no attachments, past passwords or collections of an item, and no
+  which it has. The Windows app shows a vault and what its items hold, and does to an item
+  what needs no editor. It does not make or edit an item, a folder or a Send; it shows no
   website icons; it has no settings window, so the settings are those of `settings.json`;
-  it does not lock by itself when the machine sleeps or its screen is locked, only by the
-  time; it has no Windows Hello, no icon of its own, no tray icon, no SSH agent of its own
-  and no installer. It has been run against Vaultwarden only, not against Bitwarden's own
-  server. The Linux app has not been started. The core's side of unlocking with the device
-  is there for Windows Hello and the like to use.
+  it has no Windows Hello, no icon of its own, no tray icon, no SSH agent of its own and no
+  installer. Locking when the PC is left was tried by telling the app what the system tells
+  it, not by locking the screen of the machine it was tested on. It has been run against
+  Vaultwarden only, not against Bitwarden's own server. The Linux app has not been started.
+  The core's side of unlocking with the device is there for Windows Hello and the like to
+  use.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the

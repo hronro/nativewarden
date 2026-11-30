@@ -8,6 +8,7 @@
 #include <winrt/Windows.System.h>
 
 #include "Clipboard.h"
+#include "Desktop.h"
 #include "Words.h"
 
 using namespace winrt;
@@ -200,7 +201,68 @@ namespace winrt::NativeWarden::implementation
         m_hasShown = true;
         m_isApplying = false;
 
+        ShowCommands(snapshot);
+        ShowStatus(snapshot);
         FollowPasswordAsk(snapshot);
+    }
+
+    // Which commands the selected item has at all, and which of them can be done just
+    // now, are the core's to say: a button is there for the first and enabled for the
+    // second.
+    void VaultPage::ShowCommands(nw::Snapshot const& snapshot)
+    {
+        auto show = [&snapshot](Microsoft::UI::Xaml::Controls::Control const& button, NwCommand command)
+        {
+            button.Visibility(snapshot.Offers(command) ? Visibility::Visible : Visibility::Collapsed);
+            button.IsEnabled(snapshot.Can(command));
+        };
+        show(CommandFavorite(), NW_COMMAND_TOGGLE_FAVORITE);
+        show(CommandAttach(), NW_COMMAND_ATTACH_FILE);
+        show(CommandTrash(), NW_COMMAND_MOVE_TO_TRASH);
+        show(CommandRestore(), NW_COMMAND_RESTORE);
+        show(CommandDelete(), NW_COMMAND_DELETE);
+        ItemCommands().Visibility(snapshot.HasDetail() ? Visibility::Visible : Visibility::Collapsed);
+        CommandFavorite().IsChecked(snapshot.HasDetail() && nw_snapshot_detail_favorite(snapshot.get()));
+        for (auto const& button : m_saveButtons)
+        {
+            button.IsEnabled(snapshot.Can(NW_COMMAND_SAVE_ATTACHMENT));
+        }
+        for (auto const& button : m_removeButtons)
+        {
+            button.IsEnabled(snapshot.Can(NW_COMMAND_REMOVE_ATTACHMENT));
+        }
+    }
+
+    // What there is to say about the vault as a whole. Which of those things goes in the
+    // one line for it is the core's to say; what went wrong is said in a bar of its own.
+    void VaultPage::ShowStatus(nw::Snapshot const& snapshot)
+    {
+        hstring line;
+        switch (snapshot.Status())
+        {
+        case NW_STATUS_LINE_BUSY:
+            line = nw::Name(snapshot.Activity());
+            break;
+        case NW_STATUS_LINE_SYNCED:
+            line = nw::Word(L"StatusSynced", nw::Moment(nw_snapshot_last_sync(snapshot.get())));
+            break;
+        case NW_STATUS_LINE_PROBLEM:
+        case NW_STATUS_LINE_NOTHING:
+            break;
+        }
+        Status().Text(line);
+
+        auto problem = snapshot.Problem();
+        if (problem == NW_PROBLEM_NONE)
+        {
+            ProblemBar().IsOpen(false);
+        }
+        else
+        {
+            ProblemBar().Title(nw::Summary(problem));
+            ProblemBar().Message(snapshot.ProblemDetail());
+            ProblemBar().IsOpen(true);
+        }
     }
 
     // The places under their headings. Which part of the list a place is in, and the order
@@ -304,6 +366,9 @@ namespace winrt::NativeWarden::implementation
         m_confirming.Stop();
         m_copied = nullptr;
         m_fields.clear();
+        m_past.clear();
+        m_saveButtons.clear();
+        m_removeButtons.clear();
         Detail().Children().Clear();
 
         auto isAnother = m_itemId != (snapshot.HasDetail() ? snapshot.DetailId() : std::wstring{});
@@ -394,6 +459,342 @@ namespace winrt::NativeWarden::implementation
             }
             AddField(rows, snapshot, index);
         }
+
+        // What else the item has: files, the passwords it had before, the collections it
+        // is in, and when it was made and last changed. Each is there if the core lists any.
+        if (auto files = nw_snapshot_detail_attachment_count(raw); files > 0)
+        {
+            auto card = AddCard(nw::Word(L"GroupAttachments"));
+            for (size_t index = 0; index < files; ++index)
+            {
+                if (index > 0)
+                {
+                    AddDivider(card);
+                }
+                AddAttachment(card, snapshot, index);
+            }
+        }
+        if (auto past = nw_snapshot_detail_past_password_count(raw); past > 0)
+        {
+            auto card = AddCard(nw::Word(L"GroupPasswordHistory"));
+            for (size_t index = 0; index < past; ++index)
+            {
+                if (index > 0)
+                {
+                    AddDivider(card);
+                }
+                AddPastPassword(card, snapshot, index);
+            }
+        }
+        if (auto collections = nw_snapshot_detail_collection_count(raw); collections > 0)
+        {
+            auto card = AddCard(nw::Word(L"GroupCollections"));
+            for (size_t index = 0; index < collections; ++index)
+            {
+                if (index > 0)
+                {
+                    AddDivider(card);
+                }
+                TextBlock collection;
+                collection.Text(nw::Wide(nw_snapshot_detail_collection_name(raw, index)));
+                collection.Style(style(L"FieldValue"));
+                collection.Margin(Thickness{ 16, 12, 16, 12 });
+                AutomationProperties::SetAutomationId(collection, L"Collection" + to_hstring(static_cast<uint32_t>(index)));
+                card.Children().Append(collection);
+            }
+        }
+        std::wstring dates;
+        if (auto created = nw_snapshot_detail_created(raw); created > 0)
+        {
+            dates = nw::Word(L"DetailCreated", nw::Moment(created));
+        }
+        if (auto revised = nw_snapshot_detail_revised(raw); revised > 0)
+        {
+            dates += dates.empty() ? L"" : L" \u00B7 ";
+            dates += nw::Word(L"DetailChanged", nw::Moment(revised));
+        }
+        if (!dates.empty())
+        {
+            TextBlock when;
+            when.Text(dates);
+            when.Style(style(L"FieldLabel"));
+            when.Margin(Thickness{ 0, 8, 0, 0 });
+            when.TextWrapping(TextWrapping::Wrap);
+            AutomationProperties::SetAutomationId(when, L"DetailDates");
+            Detail().Children().Append(when);
+        }
+    }
+
+    StackPanel VaultPage::AddCard(hstring const& title)
+    {
+        auto style = [this](wchar_t const* name) { return Resources().Lookup(box_value(name)).as<Microsoft::UI::Xaml::Style>(); };
+        TextBlock heading;
+        heading.Text(title);
+        heading.Style(style(L"GroupHeading"));
+        Detail().Children().Append(heading);
+        StackPanel rows;
+        Border card;
+        card.Style(style(L"FieldCard"));
+        card.Child(rows);
+        Detail().Children().Append(card);
+        return rows;
+    }
+
+    void VaultPage::AddDivider(StackPanel const& rows)
+    {
+        Border divider;
+        divider.Style(Resources().Lookup(box_value(L"FieldDivider")).as<Microsoft::UI::Xaml::Style>());
+        rows.Children().Append(divider);
+    }
+
+    // One of the item's files: its name and size, and buttons to save a copy of it and to
+    // take it off the item.
+    void VaultPage::AddAttachment(StackPanel const& rows, nw::Snapshot const& snapshot, size_t index)
+    {
+        auto raw = snapshot.get();
+        auto style = [this](wchar_t const* name) { return Resources().Lookup(box_value(name)).as<Microsoft::UI::Xaml::Style>(); };
+        auto named = [index](wchar_t const* part) { return hstring{ L"Attachment" + std::to_wstring(index) + L"." + part }; };
+
+        Grid line;
+        line.Padding(Thickness{ 16, 10, 8, 10 });
+        line.ColumnSpacing(8);
+        line.ColumnDefinitions().Append(ColumnDefinition{});
+        ColumnDefinition narrow;
+        narrow.Width(GridLengthHelper::Auto());
+        line.ColumnDefinitions().Append(narrow);
+
+        StackPanel texts;
+        texts.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock name;
+        name.Text(nw::Wide(nw_snapshot_detail_attachment_name(raw, index)));
+        name.Style(style(L"FieldValue"));
+        AutomationProperties::SetAutomationId(name, named(L"Name"));
+        texts.Children().Append(name);
+        if (auto bytes = nw_snapshot_detail_attachment_size(raw, index); bytes >= 0)
+        {
+            TextBlock size;
+            size.Text(nw::Size(bytes));
+            size.Style(style(L"FieldLabel"));
+            AutomationProperties::SetAutomationId(size, named(L"Size"));
+            texts.Children().Append(size);
+        }
+        line.Children().Append(texts);
+
+        StackPanel buttons;
+        buttons.Orientation(Orientation::Horizontal);
+        buttons.Spacing(2);
+        if (snapshot.Offers(NW_COMMAND_SAVE_ATTACHMENT))
+        {
+            auto save = PictureButton(L"\uE74E", nw::Word(L"ActionSaveCopy"), named(L"Save"), style(L"FieldButton"));
+            save.Click([this, index](auto&&, auto&&) { Want(NW_WANTED_SAVE_ATTACHMENT, index); });
+            buttons.Children().Append(save);
+            m_saveButtons.push_back(save);
+        }
+        if (snapshot.Offers(NW_COMMAND_REMOVE_ATTACHMENT))
+        {
+            auto remove = PictureButton(L"\uE74D", nw::Word(L"ActionRemove"), named(L"Remove"), style(L"FieldButton"));
+            remove.Click([this, index](auto&&, auto&&) { Want(NW_WANTED_REMOVE_ATTACHMENT, index); });
+            buttons.Children().Append(remove);
+            m_removeButtons.push_back(remove);
+        }
+        Grid::SetColumn(buttons, 1);
+        line.Children().Append(buttons);
+        rows.Children().Append(line);
+    }
+
+    // One of the passwords the item had before: until when it had it, the password, which
+    // is kept back until it is asked for, and buttons to show and to copy it.
+    void VaultPage::AddPastPassword(StackPanel const& rows, nw::Snapshot const& snapshot, size_t index)
+    {
+        auto raw = snapshot.get();
+        auto style = [this](wchar_t const* name) { return Resources().Lookup(box_value(name)).as<Microsoft::UI::Xaml::Style>(); };
+        auto named = [index](wchar_t const* part) { return hstring{ L"Past" + std::to_wstring(index) + L"." + part }; };
+
+        Grid line;
+        line.Padding(Thickness{ 16, 10, 8, 10 });
+        line.ColumnSpacing(8);
+        line.ColumnDefinitions().Append(ColumnDefinition{});
+        ColumnDefinition narrow;
+        narrow.Width(GridLengthHelper::Auto());
+        line.ColumnDefinitions().Append(narrow);
+
+        PastRow row;
+        StackPanel texts;
+        texts.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock label;
+        auto replaced = nw_snapshot_detail_past_password_date(raw, index);
+        label.Text(replaced >= 0 ? nw::Word(L"PastUntil", nw::Moment(replaced)) : nw::Word(L"PastEarlier"));
+        label.Style(style(L"FieldLabel"));
+        AutomationProperties::SetAutomationId(label, named(L"Label"));
+        texts.Children().Append(label);
+        row.value = TextBlock{};
+        row.value.Text(Concealed);
+        row.value.Style(style(L"FieldValueFixed"));
+        AutomationProperties::SetAutomationId(row.value, named(L"Value"));
+        texts.Children().Append(row.value);
+        line.Children().Append(texts);
+
+        StackPanel buttons;
+        buttons.Orientation(Orientation::Horizontal);
+        buttons.Spacing(2);
+        row.revealButton = PictureButton(L"\uE7B3", nw::Word(L"ActionShow"), named(L"Reveal"), style(L"FieldButton"));
+        row.revealIcon = row.revealButton.Content().as<FontIcon>();
+        row.revealButton.Click([this, index](auto&&, auto&&)
+        {
+            if (index < m_past.size() && m_past[index].isRevealed)
+            {
+                // Hidden again, which is asked of nobody.
+                m_past[index].isRevealed = false;
+                m_past[index].value.Text(Concealed);
+                m_past[index].revealIcon.Glyph(L"\uE7B3");
+                auto does = nw::Word(L"ActionShow");
+                ToolTipService::SetToolTip(m_past[index].revealButton, box_value(does));
+                AutomationProperties::SetName(m_past[index].revealButton, does);
+                return;
+            }
+            Want(NW_WANTED_SHOW_PAST_PASSWORD, index);
+        });
+        buttons.Children().Append(row.revealButton);
+        row.copyButton = PictureButton(CopyGlyph, nw::Word(L"ActionCopy"), named(L"Copy"), style(L"FieldButton"));
+        row.copyButton.Click([this, index](auto&&, auto&&) { Want(NW_WANTED_COPY_PAST_PASSWORD, index); });
+        buttons.Children().Append(row.copyButton);
+        Grid::SetColumn(buttons, 1);
+        line.Children().Append(buttons);
+        rows.Children().Append(line);
+        m_past.push_back(std::move(row));
+    }
+
+    void VaultPage::ShowPast(size_t index)
+    {
+        if (index >= m_past.size())
+        {
+            return;
+        }
+        if (auto password = m_core->PastPassword(m_itemId, index))
+        {
+            auto& row = m_past[index];
+            row.isRevealed = true;
+            row.value.Text(*password);
+            row.revealIcon.Glyph(L"\uED1A");
+            auto does = nw::Word(L"ActionHide");
+            ToolTipService::SetToolTip(row.revealButton, box_value(does));
+            AutomationProperties::SetName(row.revealButton, does);
+        }
+    }
+
+    void VaultPage::CopyPast(size_t index)
+    {
+        if (index >= m_past.size())
+        {
+            return;
+        }
+        auto password = m_core->PastPassword(m_itemId, index);
+        if (password && nw::Copy(*password, true, m_core->ClearClipboardSeconds()))
+        {
+            ConfirmCopied(m_past[index].copyButton);
+        }
+    }
+
+    // Asks where to put a copy of one of the item's files, and has the core put it there.
+    // The name to suggest is the core's to say: what the file was attached as could be a
+    // path. Where the core has none, this app has a word for one.
+    void VaultPage::SaveAttachment(size_t index)
+    {
+        auto raw = m_core->Take();
+        if (index >= nw_snapshot_detail_attachment_count(raw.get()))
+        {
+            return;
+        }
+        auto name = nw::Wide(nw_snapshot_detail_attachment_save_name(raw.get(), index));
+        if (name.empty())
+        {
+            name = nw::Word(L"AttachmentFallbackName");
+        }
+        // The system's dialog holds up whoever puts it up until it is answered. It is put
+        // up once the press of the button is over, so that what pressed the button, a
+        // screen reader for one, is not held up with it.
+        DispatcherQueue().TryEnqueue([weak = get_weak(), index, name, itemId = m_itemId]
+        {
+            auto self = weak.get();
+            if (!self || !self->m_core || self->m_itemId != itemId)
+            {
+                return;
+            }
+            if (auto path = nw::ChooseWhereToSave(name))
+            {
+                // Saved only if the item is still the one the file was asked of.
+                if (self->m_core && self->m_itemId == itemId)
+                {
+                    self->m_core->SaveAttachment(index, *path);
+                }
+            }
+        });
+    }
+
+    // What the user does with the item as a whole
+
+    void VaultPage::OnListKey(Windows::Foundation::IInspectable const&, Input::KeyRoutedEventArgs const& args)
+    {
+        // Delete on the list is the command that moves an item to the trash, where the
+        // core says that can be done.
+        if (args.Key() == Windows::System::VirtualKey::Delete && m_core && m_core->Take().Can(NW_COMMAND_MOVE_TO_TRASH))
+        {
+            args.Handled(true);
+            Want(NW_WANTED_TRASH);
+        }
+    }
+
+    void VaultPage::OnFavorite(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_core)
+        {
+            // The other of what it is, which the core says.
+            auto snapshot = m_core->Take();
+            m_core->SetFavorite(!nw_snapshot_detail_favorite(snapshot.get()));
+        }
+    }
+
+    void VaultPage::OnAttach(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!m_core)
+        {
+            return;
+        }
+        // Put up once the press of the button is over: see `SaveAttachment`.
+        DispatcherQueue().TryEnqueue([weak = get_weak(), itemId = m_itemId]
+        {
+            auto self = weak.get();
+            if (!self || !self->m_core || self->m_itemId != itemId)
+            {
+                return;
+            }
+            if (auto path = nw::ChooseFileToOpen())
+            {
+                // Attached only to the item the file was chosen for.
+                if (self->m_core && self->m_itemId == itemId)
+                {
+                    self->m_core->AttachFile(*path);
+                }
+            }
+        });
+    }
+
+    void VaultPage::OnTrash(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        Want(NW_WANTED_TRASH);
+    }
+
+    void VaultPage::OnRestore(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_core)
+        {
+            m_core->RestoreSelected();
+        }
+    }
+
+    void VaultPage::OnDelete(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        Want(NW_WANTED_DELETE);
     }
 
     void VaultPage::AddField(StackPanel const& rows, nw::Snapshot const& snapshot, size_t index)
@@ -632,8 +1033,28 @@ namespace winrt::NativeWarden::implementation
         case NW_WANTED_COPY_FIELD:
             CopyField(index);
             break;
-        default:
-            // Nothing this app asks for yet.
+        case NW_WANTED_SHOW_PAST_PASSWORD:
+            ShowPast(index);
+            break;
+        case NW_WANTED_COPY_PAST_PASSWORD:
+            CopyPast(index);
+            break;
+        case NW_WANTED_SAVE_ATTACHMENT:
+            SaveAttachment(index);
+            break;
+        case NW_WANTED_REMOVE_ATTACHMENT:
+            // The core asks whether it is meant before it takes the file off.
+            m_core->RemoveAttachment(index);
+            break;
+        case NW_WANTED_TRASH:
+            m_core->TrashSelected();
+            break;
+        case NW_WANTED_DELETE:
+            // The core asks whether it is meant before it deletes.
+            m_core->DeleteSelected();
+            break;
+        case NW_WANTED_EDITOR:
+            // Not something this app asks for yet.
             break;
         }
     }

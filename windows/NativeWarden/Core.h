@@ -55,6 +55,11 @@ namespace nw
         bool Can(NwCommand command) const noexcept { return nw_snapshot_can(m_snapshot, command); }
         // The text the list is filtered by.
         std::wstring Search() const { return Wide(nw_snapshot_search(m_snapshot)); }
+        // Whether what is selected has a command at all, done just now or not: a shell
+        // makes the buttons beside an item from this.
+        bool Offers(NwCommand command) const noexcept { return nw_snapshot_offers(m_snapshot, command); }
+        // Which of the things there are to say about the vault goes in the one line for it.
+        NwStatusLine Status() const noexcept { return nw_snapshot_status(m_snapshot); }
         // The item that is selected, if one is: what the detail shows.
         bool HasDetail() const noexcept { return nw_snapshot_has_detail(m_snapshot); }
         std::wstring DetailId() const { return Wide(nw_snapshot_detail_id(m_snapshot)); }
@@ -146,6 +151,25 @@ namespace nw
 
         // How long a secret that was copied may stay on the clipboard, or zero for ever.
         uint32_t ClearClipboardSeconds() const;
+
+        // What is done to the selected item. Moving it to the trash and deleting it are
+        // said to be wanted first, with `ReadyFor`; deleting, and taking a file off it,
+        // the core then asks about, and does on a yes.
+        void SetFavorite(bool isFavorite);
+        void TrashSelected();
+        void RestoreSelected();
+        void DeleteSelected();
+        // One of the passwords the item had before, by its place among them.
+        std::optional<std::wstring> PastPassword(std::wstring_view itemId, size_t index);
+        // The item's files, each by its place among them: fetched and written to a path,
+        // taken off the item, and a file at a path attached to it.
+        void SaveAttachment(size_t index, std::wstring_view path);
+        void RemoveAttachment(size_t index);
+        void AttachFile(std::wstring_view path);
+
+        // Says that the machine has been left. Whether the vault is then locked is the
+        // core's to say.
+        void NoteAway();
 
     private:
         Core() = default;

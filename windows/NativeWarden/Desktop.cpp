@@ -1,0 +1,113 @@
+#include "pch.h"
+#include "Desktop.h"
+
+#include <commctrl.h>
+#include <microsoft.ui.xaml.window.h>
+#include <shobjidl.h>
+#include <wtsapi32.h>
+
+#include "Core.h"
+
+#pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "wtsapi32.lib")
+
+namespace nw
+{
+    namespace
+    {
+        HWND s_window{ nullptr };
+        std::weak_ptr<Core> s_told;
+
+        // Sees what the system tells the window about the session and the machine's power.
+        LRESULT CALLBACK Watch(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR)
+        {
+            auto isLeft = false;
+            if (message == WM_WTSSESSION_CHANGE)
+            {
+                isLeft = wparam == WTS_SESSION_LOCK || wparam == WTS_CONSOLE_DISCONNECT || wparam == WTS_REMOTE_DISCONNECT;
+            }
+            else if (message == WM_POWERBROADCAST)
+            {
+                isLeft = wparam == PBT_APMSUSPEND;
+            }
+            if (isLeft)
+            {
+                if (auto core = s_told.lock())
+                {
+                    core->NoteAway();
+                }
+            }
+            return DefSubclassProc(window, message, wparam, lparam);
+        }
+
+        // Shows a dialog over the app's window and gives the path that was chosen in it.
+        std::optional<std::wstring> Chosen(IFileDialog* dialog)
+        {
+            if (FAILED(dialog->Show(s_window)))
+            {
+                // Closed without a choice.
+                return std::nullopt;
+            }
+            winrt::com_ptr<IShellItem> item;
+            PWSTR path = nullptr;
+            if (FAILED(dialog->GetResult(item.put())) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path)
+            {
+                return std::nullopt;
+            }
+            std::wstring chosen{ path };
+            CoTaskMemFree(path);
+            return chosen;
+        }
+    }
+
+    void MainWindowIs(winrt::Microsoft::UI::Xaml::Window const& window)
+    {
+        if (auto native = window.try_as<::IWindowNative>())
+        {
+            native->get_WindowHandle(&s_window);
+        }
+    }
+
+    HWND MainWindowHandle()
+    {
+        return s_window;
+    }
+
+    std::optional<std::wstring> ChooseFileToOpen()
+    {
+        winrt::com_ptr<IFileOpenDialog> dialog;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.put()))))
+        {
+            return std::nullopt;
+        }
+        FILEOPENDIALOGOPTIONS options{};
+        dialog->GetOptions(&options);
+        dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+        return Chosen(dialog.get());
+    }
+
+    std::optional<std::wstring> ChooseWhereToSave(std::wstring_view suggestedName)
+    {
+        winrt::com_ptr<IFileSaveDialog> dialog;
+        if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.put()))))
+        {
+            return std::nullopt;
+        }
+        FILEOPENDIALOGOPTIONS options{};
+        dialog->GetOptions(&options);
+        // The dialog asks before a file that is there is written over.
+        dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+        dialog->SetFileName(std::wstring{ suggestedName }.c_str());
+        return Chosen(dialog.get());
+    }
+
+    void TellWhenLeft(std::shared_ptr<Core> const& core)
+    {
+        s_told = core;
+        if (s_window && SetWindowSubclass(s_window, Watch, 1, 0))
+        {
+            // The system tells only a window that asks of the session's being locked.
+            WTSRegisterSessionNotification(s_window, NOTIFY_FOR_THIS_SESSION);
+        }
+    }
+}

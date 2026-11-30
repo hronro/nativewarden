@@ -23,6 +23,12 @@ namespace winrt::NativeWarden::implementation
         void OnUnloaded(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnPlaceChosen(Microsoft::UI::Xaml::Controls::NavigationView const&, Microsoft::UI::Xaml::Controls::NavigationViewSelectionChangedEventArgs const&);
         void OnItemChosen(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnListKey(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnFavorite(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnAttach(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnTrash(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnRestore(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnDelete(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     private:
         // One field of the selected item, as it is drawn.
@@ -44,7 +50,28 @@ namespace winrt::NativeWarden::implementation
             uint32_t secondsLeft{ 0 };
         };
 
+        // One of the passwords the item had before, as it is drawn.
+        struct PastRow
+        {
+            bool isRevealed{ false };
+            Microsoft::UI::Xaml::Controls::TextBlock value{ nullptr };
+            Microsoft::UI::Xaml::Controls::FontIcon revealIcon{ nullptr };
+            Microsoft::UI::Xaml::Controls::Button revealButton{ nullptr };
+            Microsoft::UI::Xaml::Controls::Button copyButton{ nullptr };
+        };
+
         void Update();
+        // The commands beside an item, the one line about the vault, and what went wrong.
+        void ShowCommands(nw::Snapshot const& snapshot);
+        void ShowStatus(nw::Snapshot const& snapshot);
+        // A card for a group of rows in the detail, under a heading, and a line between two rows.
+        Microsoft::UI::Xaml::Controls::StackPanel AddCard(hstring const& title);
+        void AddDivider(Microsoft::UI::Xaml::Controls::StackPanel const& rows);
+        void AddPastPassword(Microsoft::UI::Xaml::Controls::StackPanel const& rows, nw::Snapshot const& snapshot, size_t index);
+        void AddAttachment(Microsoft::UI::Xaml::Controls::StackPanel const& rows, nw::Snapshot const& snapshot, size_t index);
+        void ShowPast(size_t index);
+        void CopyPast(size_t index);
+        void SaveAttachment(size_t index);
         void ShowPlaces(nw::Snapshot const& snapshot);
         void ShowItems(nw::Snapshot const& snapshot);
         void ShowDetail(nw::Snapshot const& snapshot);
@@ -85,6 +112,10 @@ namespace winrt::NativeWarden::implementation
         // The selected item, and its fields as they are drawn.
         std::wstring m_itemId;
         std::vector<FieldRow> m_fields;
+        std::vector<PastRow> m_past;
+        // The buttons beside the item's files, which can be pressed when the core says so.
+        std::vector<Microsoft::UI::Xaml::Controls::Button> m_saveButtons;
+        std::vector<Microsoft::UI::Xaml::Controls::Button> m_removeButtons;
         Microsoft::UI::Xaml::DispatcherTimer m_clock{ nullptr };
         winrt::event_token m_tick{};
         // The button that says it copied, while it says so, and what ends that.

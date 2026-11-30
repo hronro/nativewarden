@@ -1,6 +1,9 @@
 #include "pch.h"
 #include "Words.h"
 
+#include <shlwapi.h>
+#pragma comment(lib, "shlwapi.lib")
+
 #include <winrt/Microsoft.Windows.ApplicationModel.Resources.h>
 #include <winrt/Windows.Globalization.DateTimeFormatting.h>
 
@@ -289,9 +292,7 @@ namespace nw
             {
                 return winrt::hstring{ value };
             }
-            auto moment = winrt::clock::from_time_t(static_cast<time_t>(seconds));
-            winrt::Windows::Globalization::DateTimeFormatting::DateTimeFormatter format{ L"shortdate shorttime" };
-            return format.Format(moment);
+            return Moment(seconds);
         }
         case NW_VALUE_KIND_TEXT:
         case NW_VALUE_KIND_COUNT:
@@ -313,6 +314,19 @@ namespace nw
         case NW_ACTIVITY_IDLE: break;
         }
         return {};
+    }
+
+    winrt::hstring Moment(int64_t seconds)
+    {
+        auto moment = winrt::clock::from_time_t(static_cast<time_t>(seconds));
+        winrt::Windows::Globalization::DateTimeFormatting::DateTimeFormatter format{ L"shortdate shorttime" };
+        return format.Format(moment);
+    }
+
+    winrt::hstring Size(int64_t bytes)
+    {
+        wchar_t written[32]{};
+        return StrFormatByteSizeW(bytes, written, ARRAYSIZE(written)) ? winrt::hstring{ written } : winrt::hstring{};
     }
 
     Question Asked(NwConfirm what, std::wstring_view subject)

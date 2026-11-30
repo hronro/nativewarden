@@ -488,6 +488,54 @@
   <data name="ValueStandsForAnother" xml:space="preserve">
     <value>Same as another field</value>
   </data>
+  <data name="CommandFavorite.Label" xml:space="preserve">
+    <value>Favorite</value>
+  </data>
+  <data name="CommandAttach.Label" xml:space="preserve">
+    <value>Attach file</value>
+  </data>
+  <data name="CommandTrash.Label" xml:space="preserve">
+    <value>Move to trash</value>
+  </data>
+  <data name="CommandRestore.Label" xml:space="preserve">
+    <value>Restore</value>
+  </data>
+  <data name="CommandDelete.Label" xml:space="preserve">
+    <value>Delete permanently</value>
+  </data>
+  <data name="GroupAttachments" xml:space="preserve">
+    <value>Attachments</value>
+  </data>
+  <data name="GroupPasswordHistory" xml:space="preserve">
+    <value>Password history</value>
+  </data>
+  <data name="GroupCollections" xml:space="preserve">
+    <value>Collections</value>
+  </data>
+  <data name="PastUntil" xml:space="preserve">
+    <value>Until {0}</value>
+  </data>
+  <data name="PastEarlier" xml:space="preserve">
+    <value>Earlier</value>
+  </data>
+  <data name="ActionSaveCopy" xml:space="preserve">
+    <value>Save a copy</value>
+  </data>
+  <data name="ActionRemove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="AttachmentFallbackName" xml:space="preserve">
+    <value>Attachment</value>
+  </data>
+  <data name="StatusSynced" xml:space="preserve">
+    <value>Synced {0}</value>
+  </data>
+  <data name="DetailCreated" xml:space="preserve">
+    <value>Created {0}</value>
+  </data>
+  <data name="DetailChanged" xml:space="preserve">
+    <value>Changed {0}</value>
+  </data>
   <data name="ActionCopy" xml:space="preserve">
     <value>Copy</value>
   </data>

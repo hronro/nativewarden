@@ -9,8 +9,9 @@
 //! output a `code` that completes one login if it is used within half a minute. That is for
 //! tests that cannot work out codes themselves, such as those of the macOS app.
 //!
-//! With `--guarded` it also gets a login, "Sealed", that asks for the master password again:
-//! for the tests of an app that cannot yet mark an item so itself.
+//! With `--guarded` it also gets a login, "Sealed", that asks for the master password again
+//! and has had another password before: for the tests of an app that cannot yet mark an
+//! item so, or change a password, itself.
 
 use nw_testkit::{LoginSpec, TestAccount, TestKdf};
 use serde_json::json;
@@ -32,6 +33,7 @@ async fn main() {
             folder_id: Some(&folder),
             item_key: true,
             reprompt: false,
+            past_passwords: &[],
         })
         .await;
     account
@@ -57,6 +59,7 @@ async fn main() {
                 username: Some("keeper"),
                 password: Some("under seal"),
                 reprompt: true,
+                past_passwords: &["under wraps"],
                 ..LoginSpec::default()
             })
             .await;

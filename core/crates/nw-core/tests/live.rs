@@ -60,6 +60,7 @@ async fn a_login_reads_every_part_of_a_login_item() {
             folder_id: Some(&folder),
             item_key: false,
             reprompt: false,
+            past_passwords: &[],
         })
         .await;
 

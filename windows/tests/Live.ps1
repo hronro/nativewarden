@@ -239,6 +239,136 @@ Invoke-Test $Platform $Configuration {
     Start-Sleep -Seconds 1
     Assert-Equal (Get-Copied) 'not the password' 'The clipboard, after a copy that was not allowed'
 
+    Step 'reading the one line about the vault'
+    Assert-True ((Get-Said 'Status') -like 'Synced *') 'the line says when the vault was last fetched'
+    Assert-True (-not (Get-Reported 'ProblemBar')) 'nothing has gone wrong'
+
+    Step 'marking an item as a favourite, and no longer'
+    Select-Listed 'Items' 'Example'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'Example' } 15
+    Assert-True (-not (Test-Ticked 'CommandFavorite')) 'it is no favourite to begin with'
+    Assert-True (-not (Test-Shown 'CommandRestore')) 'an item that is not in the trash offers no way out of it'
+    Assert-True (Test-Shown 'DetailDates') 'when it was made and changed is said'
+    Invoke-Pressed 'CommandFavorite'
+    Wait-Until 'the item to be a favourite' { Test-Ticked 'CommandFavorite' } 30
+    Select-Listed 'Places' 'Favorites' $aPlace
+    Wait-Until 'the favourites' { ((Get-Listed 'Items') -join ', ') -eq 'Example' } 10
+    Save-Picture 'vault-favorite'
+    Invoke-Pressed 'CommandFavorite'
+    Wait-Until 'no favourites' { (Get-Said 'NothingListed') -eq 'No favorites' -and (Test-Shown 'NothingListed') } 30
+    Select-Listed 'Places' 'All items' $aPlace
+    Wait-Until 'everything again' { (Get-Listed 'Items').Count -eq 4 } 10
+
+    Step 'attaching a file to an item, saving a copy of it, and taking it off'
+    $attached = Join-Path ([IO.Path]::GetTempPath()) ('nw-attached-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt')
+    $copy = Join-Path ([IO.Path]::GetTempPath()) ('nw-copy-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt')
+    [IO.File]::WriteAllText($attached, 'what the file says')
+    Select-Listed 'Items' 'GitHub'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'GitHub' } 15
+    Assert-True (-not (Find 'Attachment0.Name')) 'it has no files to begin with'
+    Invoke-Pressed 'CommandAttach'
+    Set-FileChosen $attached
+    Wait-Until 'the file on the item' { (Get-Said 'Attachment0.Name') -eq (Split-Path $attached -Leaf) } 60
+    Assert-True (Test-Shown 'Attachment0.Size') 'the size of the file is said'
+    Save-Picture 'vault-attachment'
+    Invoke-Pressed 'Attachment0.Save'
+    Set-FileChosen $copy
+    Wait-Until 'the copy' { (Test-Path $copy) -and ((Get-Content $copy -Raw) -eq 'what the file says') } 60
+    Invoke-Pressed 'Attachment0.Remove'
+    Wait-Until 'the question' { Find 'PrimaryButton' } 10
+    Assert-Equal (Get-Said 'PrimaryButton') 'Remove' 'The button that says yes'
+    Assert-True ((Get-Said 'ConfirmBody') -like ('*' + (Split-Path $attached -Leaf) + '*')) 'the question names the file'
+    Invoke-Pressed 'CloseButton'
+    Wait-Until 'the question to go' { -not (Find 'PrimaryButton') } 10
+    Assert-True (Find 'Attachment0.Name') 'a no leaves the file where it is'
+    Invoke-Pressed 'Attachment0.Remove'
+    Wait-Until 'the question' { Find 'PrimaryButton' } 10
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the file to go' { -not (Find 'Attachment0.Name') } 60
+    Remove-Item -LiteralPath $attached, $copy -Force -ErrorAction SilentlyContinue
+
+    Step 'looking at a password an item had before'
+    Select-Listed 'Items' 'Sealed'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'Sealed' } 15
+    Assert-True ((Get-Said 'Past0.Label') -like 'Until *') 'it says until when the item had it'
+    Assert-Equal (Get-Said 'Past0.Value') $concealed 'A past password, before it is asked for'
+    Invoke-Pressed 'Past0.Reveal'
+    Wait-Until 'the question for the master password' { Find 'AskPassword' } 10
+    Set-Typed 'AskPassword' $password
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the past password, which is what was wanted' { (Get-Said 'Past0.Value') -eq 'under wraps' } 60
+    Assert-Equal (Find 'Past0.Reveal').Current.Name 'Hide' 'What the button beside a shown past password does'
+    Save-Picture 'vault-history'
+    Invoke-Pressed 'Past0.Copy'
+    Wait-Until 'the past password on the clipboard' { (Get-Copied) -eq 'under wraps' } 10
+    Invoke-Pressed 'Past0.Reveal'
+    Wait-Until 'the past password hidden again' { (Get-Said 'Past0.Value') -eq $concealed } 10
+
+    Step 'moving an item to the trash, and taking it out again'
+    Select-Listed 'Items' 'Example'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'Example' } 15
+    Invoke-Pressed 'CommandTrash'
+    Wait-Until 'the item gone from the list' { ((Get-Listed 'Items') -join ', ') -eq 'GitHub, Sealed, Wifi' } 30
+    Assert-True (-not (Find 'PrimaryButton')) 'moving to the trash is not asked about'
+    Select-Listed 'Places' 'Trash' $aPlace
+    Wait-Until 'the item in the trash' { ((Get-Listed 'Items') -join ', ') -eq 'Example' } 10
+    Select-Listed 'Items' 'Example'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'Example' } 15
+    Assert-Equal (Get-Said 'DetailPlace') "Login $middleDot In trash" 'What the item is and where it is'
+    Assert-True (Test-Shown 'CommandRestore') 'an item in the trash can be taken out of it'
+    Assert-True (Test-Shown 'CommandDelete') 'and deleted for good'
+    Assert-True (-not (Test-Shown 'CommandTrash')) 'and not moved to where it is'
+    Assert-True (-not (Test-Shown 'CommandFavorite')) 'and is nobody''s favourite'
+    Save-Picture 'vault-trash'
+    Invoke-Pressed 'CommandRestore'
+    Wait-Until 'the empty trash' { (Get-Listed 'Items').Count -eq 0 } 30
+    Select-Listed 'Places' 'All items' $aPlace
+    Wait-Until 'everything again' { (Get-Listed 'Items').Count -eq 4 } 10
+
+    Step 'deleting an item for good, after being asked'
+    Select-Listed 'Items' 'Example'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'Example' } 15
+    Invoke-Pressed 'CommandTrash'
+    Wait-Until 'the item gone from the list' { (Get-Listed 'Items').Count -eq 3 } 30
+    Select-Listed 'Places' 'Trash' $aPlace
+    Wait-Until 'the item in the trash' { ((Get-Listed 'Items') -join ', ') -eq 'Example' } 10
+    Select-Listed 'Items' 'Example'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'Example' } 15
+    Invoke-Pressed 'CommandDelete'
+    Wait-Until 'the question' { Find 'PrimaryButton' } 10
+    Assert-Equal (Get-Said 'PrimaryButton') 'Delete' 'The button that says yes'
+    Assert-True ((Get-Said 'ConfirmBody') -like '*Example*') 'the question names the item'
+    Save-Picture 'delete'
+    Invoke-Pressed 'CloseButton'
+    Wait-Until 'the question to go' { -not (Find 'PrimaryButton') } 10
+    Assert-Equal ((Get-Listed 'Items') -join ', ') 'Example' 'What is in the trash after a no'
+    Invoke-Pressed 'CommandDelete'
+    Wait-Until 'the question' { Find 'PrimaryButton' } 10
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the empty trash' { (Get-Listed 'Items').Count -eq 0 } 30
+    Select-Listed 'Places' 'All items' $aPlace
+    Wait-Until 'what is left' { ((Get-Listed 'Items') -join ', ') -eq 'GitHub, Sealed, Wifi' } 10
+
+    Step 'being asked for the master password before an item that wants it is thrown away'
+    Select-Listed 'Items' 'Wifi'
+    Wait-Until 'another item' { (Get-Said 'DetailName') -eq 'Wifi' } 15
+    Select-Listed 'Items' 'Sealed'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'Sealed' } 15
+    Invoke-Pressed 'CommandTrash'
+    Wait-Until 'the question for the master password' { Find 'AskPassword' } 10
+    Invoke-Pressed 'CloseButton'
+    Wait-Until 'the question to go' { -not (Find 'AskPassword') } 10
+    Start-Sleep -Seconds 1
+    Assert-Equal ((Get-Listed 'Items') -join ', ') 'GitHub, Sealed, Wifi' 'What is listed after the question was not answered'
+
+    Step 'being locked out when the PC is left'
+    Send-SessionLocked
+    Wait-Until 'the locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20
+    Set-Typed 'Password' $password
+    Invoke-Pressed 'Submit'
+    Wait-Until 'the open vault' { Find 'Items' } 60
+    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 3 } 30
+
     Step 'locking the vault'
     Invoke-Pressed 'AccountButton'
     Wait-Until 'the account''s menu' { Find 'AccountLock' } 10
@@ -260,7 +390,7 @@ Invoke-Test $Platform $Configuration {
     Set-Typed 'Password' $password
     Invoke-Pressed 'Submit'
     Wait-Until 'the open vault' { Find 'Items' } 60
-    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 4 } 30
+    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 3 } 30
 
     Step 'being asked before logging out, and saying no'
     Invoke-Pressed 'AccountButton'

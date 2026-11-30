@@ -15,6 +15,12 @@ public static class NwWindow {
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int width, int height, bool repaint);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hwnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int size);
+  [DllImport("user32.dll", EntryPoint = "SendMessageW")] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
 }
 "@
 [NwWindow]::SetProcessDPIAware() | Out-Null
@@ -155,6 +161,83 @@ function Set-Copied([string]$Text) {
         try { Set-Clipboard $Text; return } catch { Start-Sleep -Milliseconds 50 }
     }
     throw 'The clipboard could not be written.'
+}
+
+# Answers the system's dialog for choosing a file, which the app has just put up: types the
+# path into it and presses its button. The dialog is a window of the app's own.
+function Set-FileChosen([string]$Path) {
+    $ours = New-Object Windows.Automation.PropertyCondition ($script:Element::ProcessIdProperty), $script:App.Id
+    $isDialog = New-Object Windows.Automation.PropertyCondition ($script:Element::ClassNameProperty), '#32770'
+    $dialog = $null
+    $deadline = (Get-Date).AddSeconds(20)
+    while (-not $dialog) {
+        # Where a dialog is in the tree depends on who made it: beside the window, or in it.
+        foreach ($window in $script:Element::RootElement.FindAll($script:Tree::Children, $ours)) {
+            if ($window.Current.ClassName -eq '#32770') { $dialog = $window; break }
+            $inside = $window.FindFirst($script:Tree::Descendants, $isDialog)
+            if ($inside) { $dialog = $inside; break }
+        }
+        if ($dialog) { break }
+        if ((Get-Date) -gt $deadline) { throw 'No dialog for choosing a file came up.' }
+        Start-Sleep -Milliseconds 150
+    }
+    # The dialog is made of the system's older controls, which say little of themselves to
+    # a screen reader's interface from here. They are found by what they are, and told what
+    # to do the way the system tells them. The box for the file's name is the edit box of a
+    # combo box that can be seen: the dialog has others, for the address and the search,
+    # that are hidden or are not of that kind. The button that says yes is the dialog's first.
+    $windows = {
+        param([string]$Class)
+        foreach ($part in $dialog.FindAll($script:Tree::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+            if ($part.Current.ClassName -eq $Class -and $part.Current.NativeWindowHandle -ne 0) {
+                [pscustomobject]@{ Handle = [IntPtr]$part.Current.NativeWindowHandle; Id = $part.Current.AutomationId }
+            }
+        }
+    }
+    $box = [IntPtr]::Zero
+    $deadline = (Get-Date).AddSeconds(10)
+    while ($box -eq [IntPtr]::Zero) {
+        foreach ($edit in (& $windows 'Edit')) {
+            $class = New-Object Text.StringBuilder 64
+            [NwWindow]::GetClassName([NwWindow]::GetParent($edit.Handle), $class, 64) | Out-Null
+            if ($class.ToString() -eq 'ComboBox' -and [NwWindow]::IsWindowVisible($edit.Handle)) { $box = $edit.Handle; break }
+        }
+        if ($box -ne [IntPtr]::Zero) { break }
+        if ((Get-Date) -gt $deadline) { throw 'The dialog for choosing a file has no box for the name.' }
+        Start-Sleep -Milliseconds 200
+    }
+    # Typed over what is there, a character at a time: a dialog that suggests a name goes
+    # by what was typed into the box, and not by what the box was merely told it holds.
+    $selectAll = 0x00B1
+    $typed = 0x0102
+    $click = 0x00F5
+    [NwWindow]::SendMessage($box, $selectAll, [IntPtr]::Zero, [IntPtr](-1)) | Out-Null
+    foreach ($character in $Path.ToCharArray()) {
+        [NwWindow]::SendMessage($box, $typed, [IntPtr][int]$character, [IntPtr]::Zero) | Out-Null
+    }
+    $button = (& $windows 'Button' | Where-Object { $_.Id -eq '1' } | Select-Object -First 1).Handle
+    if (-not $button) { throw 'The dialog for choosing a file has no button to press.' }
+    [NwWindow]::PostMessage($button, $click, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    # The dialog goes once it has what it asked for. One that stays wanted something else.
+    $deadline = (Get-Date).AddSeconds(10)
+    while ([NwWindow]::IsWindow($button)) {
+        if ((Get-Date) -gt $deadline) {
+            $parts = foreach ($part in $dialog.FindAll($script:Tree::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+                if ($part.Current.ClassName -in 'Edit', 'Button', 'ComboBox', 'Static') {
+                    '{0}#{1}"{2}"' -f $part.Current.ClassName, $part.Current.AutomationId, $part.Current.Name
+                }
+            }
+            throw "The dialog for choosing a file did not go when its button was pressed. It has: $(($parts | Select-Object -First 60) -join ' | ')"
+        }
+        Start-Sleep -Milliseconds 150
+    }
+}
+
+# Tells the app what the system tells a window when the session is locked.
+function Send-SessionLocked {
+    $changed = 0x02B1
+    $locked = 7
+    [NwWindow]::PostMessage($script:App.MainWindowHandle, $changed, [IntPtr]$locked, [IntPtr]::Zero) | Out-Null
 }
 
 # Types into the box that searches, which is a box inside the control of that name.

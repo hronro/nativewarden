@@ -72,6 +72,8 @@ pub struct LoginSpec<'a> {
     pub item_key: bool,
     /// Have the item ask for the master password again before it gives up its secrets.
     pub reprompt: bool,
+    /// Passwords the item is to have had before the one it has now, newest first.
+    pub past_passwords: &'a [&'a str],
 }
 
 /// An organisation created by a test account.
@@ -539,6 +541,10 @@ fn login_body(spec: &LoginSpec<'_>, owner_key: &SymmetricKey, user_id: &str) -> 
                 })
             }).collect::<Vec<_>>(),
         },
+        "passwordHistory": spec.past_passwords.iter().map(|password| json!({
+            "lastUsedDate": "2024-05-06T07:08:09.000Z",
+            "password": encrypt(password, key),
+        })).collect::<Vec<_>>(),
         "fields": spec.fields.iter().map(|(name, value, hidden)| json!({
             "type": if *hidden { 1 } else { 0 },
             "name": encrypt(name, key),

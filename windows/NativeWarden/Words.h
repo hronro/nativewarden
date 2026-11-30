@@ -37,6 +37,10 @@ namespace nw
     winrt::hstring Shown(std::wstring_view value, NwValueKind kind);
     // What the app is busy with.
     winrt::hstring Name(NwActivity activity);
+    // A moment, given in seconds since 1970, as the system writes a day and a time of day
+    // here; and a size in bytes, as the system writes one.
+    winrt::hstring Moment(int64_t seconds);
+    winrt::hstring Size(int64_t bytes);
     // The question for what the core asks before it does something that cannot be taken
     // back: its title, what it says, and what the buttons that say yes and no are called.
     // `subject` is what it would be done to, by name.

@@ -247,6 +247,51 @@ namespace nw
         return nw_app_clear_clipboard_seconds(m_app);
     }
 
+    void Core::SetFavorite(bool isFavorite)
+    {
+        nw_app_set_favorite(m_app, isFavorite);
+    }
+
+    void Core::TrashSelected()
+    {
+        nw_app_trash_selected(m_app);
+    }
+
+    void Core::RestoreSelected()
+    {
+        nw_app_restore_selected(m_app);
+    }
+
+    void Core::DeleteSelected()
+    {
+        nw_app_delete_selected(m_app);
+    }
+
+    std::optional<std::wstring> Core::PastPassword(std::wstring_view itemId, size_t index)
+    {
+        return Taken(nw_app_past_password(m_app, Narrow{ itemId }.get(), index));
+    }
+
+    void Core::SaveAttachment(size_t index, std::wstring_view path)
+    {
+        nw_app_save_attachment(m_app, index, Narrow{ path }.get());
+    }
+
+    void Core::RemoveAttachment(size_t index)
+    {
+        nw_app_remove_attachment(m_app, index);
+    }
+
+    void Core::AttachFile(std::wstring_view path)
+    {
+        nw_app_attach_file(m_app, Narrow{ path }.get());
+    }
+
+    void Core::NoteAway()
+    {
+        nw_app_note_away(m_app);
+    }
+
     // Called by the core on one of its own threads, to have `function(argument)` run on ours.
     void Core::Dispatch(void* context, void (*function)(void*), void* argument)
     {
