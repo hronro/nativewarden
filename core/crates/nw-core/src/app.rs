@@ -20,7 +20,10 @@
 //! it is not part of the view: the view says that there is one and when its rows change, and
 //! the shell fetches it with [`App::draft`].
 
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::{
+    sync::{Arc, Mutex, MutexGuard, Weak},
+    time::Duration,
+};
 
 use tokio::runtime::Handle;
 
@@ -1116,6 +1119,8 @@ struct Ui {
     /// A login that is waiting for a code. It keeps the password so that the user is not asked
     /// for it again, and is dropped as soon as the login succeeds or is cancelled.
     pending: Option<PendingLogin>,
+    /// How many logins have come to wait for a code, to tell one from the next.
+    attempts: u64,
     search: String,
     scope: Scope,
     selected: Option<String>,
@@ -1277,7 +1282,14 @@ fn by_id(id: &str, in_trash: bool) -> ItemQuery {
 struct PendingLogin {
     request: LoginRequest,
     challenge: Challenge,
+    /// Which attempt this is, so that what forgets it after a while forgets this one and
+    /// not one that was started since.
+    attempt: u64,
 }
+
+/// How long a login waits for its code. The master password is kept for that long, to be
+/// sent again with the code, and is not kept for as long as a window happens to stay open.
+const CODE_AWAITED_FOR: Duration = Duration::from_secs(10 * 60);
 
 impl App {
     /// Creates the app over `core`. `on_change` is called, from any thread, each time the view
@@ -1294,6 +1306,7 @@ impl App {
                 activity: Activity::Idle,
                 problem: None,
                 pending: None,
+                attempts: 0,
                 search: String::new(),
                 scope: Scope::All,
                 selected: None,
@@ -2288,24 +2301,51 @@ impl App {
                     device_verification_code: None,
                     ..request
                 };
-                match result {
-                    Ok(_) => ui.pending = None,
+                let challenge = match &result {
                     Err(Error::TwoFactorRequired(providers)) => {
-                        ui.pending = Some(PendingLogin {
-                            request: first_request,
-                            challenge: Challenge::TwoFactor(providers),
-                        });
+                        Some(Challenge::TwoFactor(providers.clone()))
                     }
-                    Err(Error::DeviceVerificationRequired) => {
-                        ui.pending = Some(PendingLogin {
-                            request: first_request,
-                            challenge: Challenge::DeviceVerification,
-                        });
-                    }
+                    Err(Error::DeviceVerificationRequired) => Some(Challenge::DeviceVerification),
+                    _ => None,
+                };
+                match (result, challenge) {
+                    (Ok(_), _) => ui.pending = None,
+                    (Err(_), Some(challenge)) => app.await_code(&mut ui, first_request, challenge),
                     // Anything else, a wrong code included, leaves a pending challenge in
                     // place so that the user can try again.
-                    Err(error) => ui.problem = Some(Problem::from(&error)),
+                    (Err(error), None) => ui.problem = Some(Problem::from(&error)),
                 }
+            }
+            app.refresh();
+        });
+    }
+
+    /// Keeps a login that the server wants a code for, to be made again with the code, and
+    /// sees to it that it is not kept for ever: the request holds the master password.
+    /// After [`CODE_AWAITED_FOR`] the attempt is forgotten, and the form is as it was before
+    /// anything was typed into it, with a word about why.
+    fn await_code(self: &Arc<Self>, ui: &mut Ui, request: LoginRequest, challenge: Challenge) {
+        ui.attempts += 1;
+        let attempt = ui.attempts;
+        ui.pending = Some(PendingLogin {
+            request,
+            challenge,
+            attempt,
+        });
+        let app = Arc::downgrade(self);
+        self.runtime.spawn(async move {
+            tokio::time::sleep(CODE_AWAITED_FOR).await;
+            let Some(app) = app.upgrade() else { return };
+            {
+                let mut ui = app.ui();
+                // Another attempt since, or none any more, is not this one's to forget.
+                if ui.pending.as_ref().map(|pending| pending.attempt) != Some(attempt) {
+                    return;
+                }
+                ui.pending = None;
+                ui.problem = Some(Problem::from(&Error::InvalidInput(
+                    "the login waited too long for its code; start again".into(),
+                )));
             }
             app.refresh();
         });
@@ -3652,5 +3692,76 @@ mod tests {
         let detail = detail_of(&item, true, false);
         assert_eq!(detail.fields.len(), 1);
         assert_eq!(detail.fields[0].role, FieldRole::Username);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_login_that_waits_for_its_code_is_forgotten_after_a_while() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = Arc::new(Core::open(crate::Paths::in_dir(directory.path())).unwrap());
+        let app = App::new(core, Handle::current(), || {});
+        let request = || LoginRequest {
+            server: "https://vault.example".into(),
+            email: "someone@example.com".into(),
+            password: "the master password".to_owned().into(),
+            allow_unencrypted: false,
+            two_factor: None,
+            device_verification_code: None,
+        };
+        let settle = || async {
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+        };
+        // The waiting counts from when it begins, which here is once what waits has had
+        // its first turn.
+        let waits = |app: Arc<App>| async move {
+            {
+                let mut ui = app.ui();
+                app.await_code(&mut ui, request(), Challenge::DeviceVerification);
+            }
+            app.refresh();
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+        };
+
+        // The server wants a code: the request is kept, master password and all, to be
+        // made again with the code.
+        waits(app.clone()).await;
+        assert_eq!(app.view().challenge, Some(Challenge::DeviceVerification));
+        assert!(app.pending_request().is_some());
+
+        // Not for ever. With nothing typed for long enough, it is as if nothing had been.
+        tokio::time::advance(CODE_AWAITED_FOR - Duration::from_secs(1)).await;
+        settle().await;
+        assert!(app.pending_request().is_some());
+        tokio::time::advance(Duration::from_secs(2)).await;
+        settle().await;
+        assert!(app.pending_request().is_none());
+        let view = app.view();
+        assert_eq!(view.challenge, None);
+        assert!(
+            view.problem
+                .as_ref()
+                .is_some_and(|problem| problem.message.contains("waited too long")),
+            "{:?}",
+            view.problem
+        );
+
+        // An attempt that was started since is not the old one's to forget: it has its
+        // own time.
+        waits(app.clone()).await;
+        tokio::time::advance(CODE_AWAITED_FOR - Duration::from_secs(60)).await;
+        settle().await;
+        waits(app.clone()).await;
+        tokio::time::advance(Duration::from_secs(120)).await;
+        settle().await;
+        assert!(
+            app.pending_request().is_some(),
+            "the newer attempt is still there"
+        );
+        tokio::time::advance(CODE_AWAITED_FOR).await;
+        settle().await;
+        assert!(app.pending_request().is_none());
     }
 }
