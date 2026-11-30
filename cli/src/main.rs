@@ -584,6 +584,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             let mut client = agent::connect(&Paths::from_env()?)?;
             if password_stdin {
                 let password = terminal::line_from_stdin()?;
+                let password = password.into();
                 status(call(&mut client, Request::Unlock { password })?)?;
             } else {
                 // Asking the agent first avoids prompting for a password nobody needs.
@@ -1070,7 +1071,7 @@ fn login(
     let mut request = LoginRequest {
         server: server.clone(),
         email: email.clone(),
-        password: password.clone(),
+        password: password.clone().into(),
         allow_unencrypted,
         two_factor: None,
         device_verification_code: None,
@@ -1112,7 +1113,7 @@ fn login(
                                 Request::RequestEmailCode {
                                     server: server.clone(),
                                     email: email.clone(),
-                                    password: password.clone(),
+                                    password: password.clone().into(),
                                 },
                             )?)?;
                         }
@@ -1248,6 +1249,7 @@ fn unlock_interactively(client: &mut Client, prompting: bool) -> Result<(), Prob
             ),
             candidates: Vec::new(),
         })?;
+        let password = password.into();
         match call(client, Request::Unlock { password })? {
             Reply::Failure(failure)
                 if failure.code == ErrorCode::WrongPassword && attempt < ATTEMPTS =>

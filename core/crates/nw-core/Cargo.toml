@@ -31,6 +31,9 @@ rustls-platform-verifier = "0.7"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 uuid = { workspace = true }
+# For the master password on its way to the key it is made into, and for a login that is
+# on its way to being filled in: both are wiped when they are let go of.
+zeroize = { version = "1", features = ["serde"] }
 url = "2.5.9"
 psl = "2.1.267"
 regex-lite = "0.1.9"

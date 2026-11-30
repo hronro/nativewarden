@@ -21,11 +21,9 @@ use nw_agent::{
     Client, FillPeer, FillPeerCheck,
     protocol::{Reply, Request},
 };
-use nw_core::{
-    ErrorCode, FillCandidate, FillCredential, FillIdentity, FillTarget, Status, VaultState,
-};
+use nw_core::{ErrorCode, FillCandidate, FillIdentity, FillTarget, Status, VaultState};
 
-use super::{NwApp, NwProblem, guard, problem_code, str_from, text};
+use super::{NwApp, NwProblem, SecretText, guard, problem_code, str_from, text};
 
 // ---------------------------------------------------------------------------------------------
 // Who is at the other end
@@ -649,7 +647,7 @@ pub unsafe extern "C" fn nw_filler_unlock(
         };
         let mut inner = filler.inner();
         let asked = inner.ask(&filler.socket, filler.peers.as_ref(), || Request::Unlock {
-            password: password.to_owned(),
+            password: password.to_owned().into(),
         });
         match asked {
             Ok(Reply::Status(status)) => {
@@ -861,9 +859,9 @@ pub unsafe extern "C" fn nw_fill_candidates_free(candidates: *mut NwFillCandidat
 
 /// A login to fill in. It holds secrets: see `nw_fill_credential_free`.
 pub struct NwFillCredential {
-    username: CString,
-    password: CString,
-    code: Option<CString>,
+    username: SecretText,
+    password: SecretText,
+    code: Option<SecretText>,
 }
 
 /// The login with this id, to be filled in: its username, its password, and its
@@ -900,20 +898,17 @@ pub unsafe extern "C" fn nw_filler_credential(
         let asked = inner.ask(&filler.socket, filler.peers.as_ref(), || {
             Request::FillCredential {
                 id: id.to_owned(),
-                password: password.map(str::to_owned),
+                password: password.map(|password| password.to_owned().into()),
             }
         });
         match asked {
-            Ok(Reply::Credential(credential)) => {
-                let FillCredential {
-                    username,
-                    password,
-                    code,
-                } = credential;
+            Ok(Reply::Credential(mut credential)) => {
+                // Each is taken over, and wiped where it was: what is left of the answer
+                // wipes itself when it goes.
                 let credential = NwFillCredential {
-                    username: text(&username),
-                    password: text(&password),
-                    code: code.as_deref().map(text),
+                    username: SecretText::from(std::mem::take(&mut credential.username)),
+                    password: SecretText::from(std::mem::take(&mut credential.password)),
+                    code: credential.code.take().map(SecretText::from),
                 };
                 (Box::into_raw(Box::new(credential)), NwProblem::None)
             }
@@ -981,15 +976,7 @@ pub unsafe extern "C" fn nw_fill_credential_free(credential: *mut NwFillCredenti
     if credential.is_null() {
         return;
     }
-    // SAFETY: the caller promises it came from `nw_filler_credential`.
-    let credential = unsafe { Box::from_raw(credential) };
-    let NwFillCredential {
-        username,
-        password,
-        code,
-    } = *credential;
-    for secret in [Some(username), Some(password), code].into_iter().flatten() {
-        let mut bytes = secret.into_bytes();
-        bytes.fill(0);
-    }
+    // SAFETY: the caller promises it came from `nw_filler_credential`. Each of its texts
+    // writes itself over as it goes.
+    drop(unsafe { Box::from_raw(credential) });
 }

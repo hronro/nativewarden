@@ -297,6 +297,9 @@ where
 
     let mut reader = BufReader::new(read);
     while let Some(line) = line_of(&mut reader, LONGEST_REQUEST).await? {
+        // A request may carry the master password. The line it came as is written over as
+        // soon as it has been read, whatever comes of it.
+        let line = zeroize::Zeroizing::new(line);
         let reply = match serde_json::from_str::<Envelope>(&line) {
             Ok(envelope)
                 if envelope.protocol == PROTOCOL
@@ -403,7 +406,7 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
             .fill_candidates(&targets, &search)
             .map(Reply::Candidates),
         Request::FillCredential { id, password } => core
-            .fill_credential(&id, password.as_deref())
+            .fill_credential(&id, password.as_ref().map(|password| password.as_str()))
             .await
             .map(Reply::Credential),
         Request::AskDeviceUnlock => core.ask_device_unlock().map(Reply::Status),

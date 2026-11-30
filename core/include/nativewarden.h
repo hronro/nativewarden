@@ -751,11 +751,16 @@ struct NwApp *nw_app_new(const struct NwAppOptions *options, char **error);
 void nw_app_free(struct NwApp *app);
 
 /**
- * Frees a string returned by `nw_app_new`, `nw_app_reveal` or `nw_app_totp`. Null is ignored.
+ * Frees a string that one of this library's functions returned for the caller to free:
+ * each such function says so. Null is ignored.
+ *
+ * Some of those strings are secrets: a field that was revealed, a password that was
+ * generated, a code. So the string is written over before it is freed. A shell frees it as
+ * soon as it has what it needs from it, and looks after its own copy.
  *
  * # Safety
  *
- * `string` must be null or a pointer returned by one of those functions, not yet freed.
+ * `string` must be null or a pointer returned by such a function, not yet freed.
  */
 void nw_string_free(char *string);
 
@@ -1384,7 +1389,8 @@ uint32_t nw_app_clear_clipboard_seconds(const struct NwApp *app);
 struct NwDraft *nw_app_draft(const struct NwApp *app);
 
 /**
- * Frees a draft, and with it every string its accessors returned. Null is ignored.
+ * Frees a draft, and with it every string its accessors returned. Null is ignored. The
+ * values in it, which include the item's secrets, are written over first.
  *
  * # Safety
  *

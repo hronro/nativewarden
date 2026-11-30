@@ -84,7 +84,8 @@ pub struct FillIdentity {
     pub has_code: bool,
 }
 
-/// What is filled in. It holds secrets, so it deliberately has no `Debug` implementation.
+/// What is filled in. It holds secrets, so it deliberately has no `Debug` implementation,
+/// and writes itself over when it is let go of.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct FillCredential {
     /// The username, which may be empty.
@@ -93,6 +94,15 @@ pub struct FillCredential {
     pub password: String,
     /// The authenticator's code for this moment, for a login that has an authenticator key.
     pub code: Option<String>,
+}
+
+impl Drop for FillCredential {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.username.zeroize();
+        self.password.zeroize();
+        self.code.zeroize();
+    }
 }
 
 /// The domains that count as one another: the groups the account has made and the ones the

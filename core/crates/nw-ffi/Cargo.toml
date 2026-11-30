@@ -16,6 +16,8 @@ doctest = false
 [dependencies]
 nw-agent = { workspace = true }
 nw-core = { workspace = true }
+# Wipes the text of a secret that was handed across the C boundary, when it is freed.
+zeroize = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 
 [dev-dependencies]

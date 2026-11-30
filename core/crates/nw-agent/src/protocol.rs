@@ -13,6 +13,7 @@ use nw_core::{
     SendView, SshAgentStatus, SshAsk, Status, TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
 pub const PROTOCOL: u32 = 10;
@@ -58,12 +59,12 @@ pub enum Request {
         /// The account's email address.
         email: String,
         /// The master password.
-        password: String,
+        password: Zeroizing<String>,
     },
     /// Unlock the vault with the master password.
     Unlock {
         /// The master password.
-        password: String,
+        password: Zeroizing<String>,
     },
     /// Forget the keys.
     Lock,
@@ -168,7 +169,7 @@ pub enum Request {
         id: String,
         /// The master password, for an item that asks for it again.
         #[serde(default)]
-        password: Option<String>,
+        password: Option<Zeroizing<String>>,
     },
     /// Ask whoever holds the vault to unlock it with the device: with a fingerprint, for
     /// one. Answered at once with [`Reply::Status`], which says how the vault stands now

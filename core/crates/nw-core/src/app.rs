@@ -1383,7 +1383,7 @@ impl App {
         let request = LoginRequest {
             server: server.to_owned(),
             email: email.to_owned(),
-            password: password.to_owned(),
+            password: password.to_owned().into(),
             allow_unencrypted,
             two_factor: None,
             device_verification_code: None,

@@ -21,6 +21,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     api::{Api, Authorized, Call, Device, ServerUrls},
@@ -90,8 +91,8 @@ pub struct LoginRequest {
     pub server: String,
     /// The account's email address.
     pub email: String,
-    /// The master password.
-    pub password: String,
+    /// The master password, in a string that writes itself over when it is let go of.
+    pub password: Zeroizing<String>,
     /// Whether the user has said that logging in over plain HTTP is meant. Without it, a
     /// login to a server whose address is plain HTTP, and is not this machine, is refused.
     #[serde(default)]
@@ -350,7 +351,7 @@ impl Core {
     pub async fn verify_password(&self, password: &str) -> Result<()> {
         let account = self.account()?;
         self.state().unlocked()?;
-        let master_key = derive(password.to_owned(), account.email.clone(), account.kdf).await?;
+        let master_key = derive(password, account.email.clone(), account.kdf).await?;
         let opened = KeyRing::unlock(&master_key, &account.protected_user_key)?;
         // The key that is kept under the password comes from the server, which sends it
         // again with every sync, and a server can wrap any key under any password. So it is
@@ -583,7 +584,7 @@ impl Core {
         let api = self.api(urls.clone())?;
 
         let kdf = api.prelogin(&email).await?;
-        let master_key = derive(request.password.clone(), email.clone(), kdf.clone()).await?;
+        let master_key = derive(&request.password, email.clone(), kdf.clone()).await?;
         let hash = master_key.server_hash(&request.password);
         let token = api
             .login(
@@ -652,7 +653,7 @@ impl Core {
         let email = normalize_email(email)?;
         let api = self.api(ServerUrls::from_base(server)?)?;
         let kdf = api.prelogin(&email).await?;
-        let master_key = derive(password.to_owned(), email.clone(), kdf).await?;
+        let master_key = derive(password, email.clone(), kdf).await?;
         api.send_email_code(&email, &master_key.server_hash(password))
             .await
     }
@@ -660,7 +661,7 @@ impl Core {
     /// Unlocks the vault with the master password. This works offline.
     pub async fn unlock(&self, password: &str) -> Result<Status> {
         let account = self.account()?;
-        let master_key = derive(password.to_owned(), account.email.clone(), account.kdf).await?;
+        let master_key = derive(password, account.email.clone(), account.kdf).await?;
         let keys = KeyRing::unlock(&master_key, &account.protected_user_key)?;
 
         let mut state = self.state();
@@ -1341,7 +1342,9 @@ fn device_binding(account: &Account) -> String {
 }
 
 /// Runs the KDF on a thread where blocking is allowed; it is meant to take a noticeable time.
-async fn derive(password: String, email: String, kdf: KdfParams) -> Result<MasterKey> {
+/// The copy of the password that goes there is written over when the work is done.
+async fn derive(password: &str, email: String, kdf: KdfParams) -> Result<MasterKey> {
+    let password = Zeroizing::new(password.to_owned());
     tokio::task::spawn_blocking(move || MasterKey::derive(&password, &email, &kdf))
         .await
         .map_err(|error| Error::Crypto(format!("key derivation did not finish: {error}")))?
@@ -2738,7 +2741,7 @@ mod tests {
         let request = |server: &str, allow_unencrypted| LoginRequest {
             server: server.to_owned(),
             email: "someone@example.com".into(),
-            password: "a password".into(),
+            password: "a password".to_owned().into(),
             allow_unencrypted,
             two_factor: None,
             device_verification_code: None,

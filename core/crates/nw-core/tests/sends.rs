@@ -27,7 +27,7 @@ async fn logged_in(account: &TestAccount, dir: &tempfile::TempDir) -> Core {
     core.login(LoginRequest {
         server: account.server.clone(),
         email: account.email.clone(),
-        password: account.password.clone(),
+        password: account.password.clone().into(),
         // The test server is wherever the tests were told it is, over plain HTTP.
         allow_unencrypted: true,
         two_factor: None,

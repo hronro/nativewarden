@@ -4,11 +4,12 @@
 //! and must not pay for an async runtime to send one line and read one back.
 
 use std::{
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, Read, Write},
     path::Path,
 };
 
 use nw_core::Paths;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     platform::{self, Stream},
@@ -17,8 +18,67 @@ use crate::{
 
 /// A connection to a running agent.
 pub struct Client {
-    reader: BufReader<Stream>,
+    reader: Lines,
     greeting: Greeting,
+}
+
+/// Reads the agent's answers a line at a time, and writes over what it has read once a line
+/// has been taken from it. An answer may be a password that was asked for, and whatever
+/// asks may be a process that is to keep nothing: so nothing of an answer is left lying in
+/// a buffer after it was used, as it would be in the standard library's reader.
+struct Lines {
+    stream: Stream,
+    /// What was read and not yet taken as a line.
+    pending: Zeroizing<Vec<u8>>,
+}
+
+impl Lines {
+    fn new(stream: Stream) -> Self {
+        Self {
+            stream,
+            pending: Zeroizing::new(Vec::new()),
+        }
+    }
+
+    /// The next line, without the newline that ends it.
+    fn next(&mut self) -> io::Result<Zeroizing<String>> {
+        let mut chunk = Zeroizing::new([0_u8; 16 * 1024]);
+        loop {
+            if let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
+                let line = Zeroizing::new(self.pending[..end].to_vec());
+                // What follows the line moves to the front, and where it was is cleared.
+                let rest = self.pending.len() - (end + 1);
+                self.pending.copy_within(end + 1.., 0);
+                self.pending[rest..].zeroize();
+                self.pending.truncate(rest);
+                return String::from_utf8(line.to_vec())
+                    .map(Zeroizing::new)
+                    .map_err(io::Error::other);
+            }
+            if self.pending.len() as u64 > LONGEST_REPLY {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the agent's answer is longer than any answer is",
+                ));
+            }
+            let read = self.stream.read(&mut chunk[..])?;
+            if read == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "the agent closed the connection",
+                ));
+            }
+            // Room is made by hand, in a new buffer, so that the old one is written over
+            // and not just handed back as it is, which is what growing a vector does.
+            if self.pending.capacity() - self.pending.len() < read {
+                let wanted = (self.pending.len() + read).next_power_of_two();
+                let mut larger = Zeroizing::new(Vec::with_capacity(wanted));
+                larger.extend_from_slice(&self.pending);
+                self.pending = larger;
+            }
+            self.pending.extend_from_slice(&chunk[..read]);
+        }
+    }
 }
 
 impl Client {
@@ -54,8 +114,8 @@ impl Client {
     }
 
     fn greeted(stream: Stream) -> io::Result<Self> {
-        let mut reader = BufReader::new(stream);
-        let greeting = serde_json::from_str(&read_line(&mut reader)?).map_err(io::Error::other)?;
+        let mut reader = Lines::new(stream);
+        let greeting = serde_json::from_str(&reader.next()?).map_err(io::Error::other)?;
         Ok(Self { reader, greeting })
     }
 
@@ -71,40 +131,22 @@ impl Client {
 
     /// Sends one request and waits for its reply.
     pub fn call(&mut self, request: Request) -> io::Result<Reply> {
-        let mut line = serde_json::to_vec(&Envelope {
-            protocol: PROTOCOL,
-            request,
-        })
-        .map_err(io::Error::other)?;
+        // A request may carry the master password, and an answer a password that was
+        // asked for. Each line is written over once it has been sent or read.
+        let mut line = Zeroizing::new(
+            serde_json::to_vec(&Envelope {
+                protocol: PROTOCOL,
+                request,
+            })
+            .map_err(io::Error::other)?,
+        );
         line.push(b'\n');
-        let stream = self.reader.get_mut();
-        stream.write_all(&line)?;
-        stream.flush()?;
-        serde_json::from_str(&read_line(&mut self.reader)?).map_err(io::Error::other)
+        self.reader.stream.write_all(&line)?;
+        self.reader.stream.flush()?;
+        serde_json::from_str(&self.reader.next()?).map_err(io::Error::other)
     }
 }
 
 /// The longest answer that is read: a list of every item in a very large vault is a few
 /// megabytes, and what goes on past this is not an answer.
 const LONGEST_REPLY: u64 = 256 * 1024 * 1024;
-
-fn read_line(reader: &mut BufReader<Stream>) -> io::Result<String> {
-    let mut line = Vec::new();
-    let read = reader
-        .by_ref()
-        .take(LONGEST_REPLY + 1)
-        .read_until(b'\n', &mut line)?;
-    if read == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "the agent closed the connection",
-        ));
-    }
-    if line.last() != Some(&b'\n') && line.len() as u64 > LONGEST_REPLY {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the agent's answer is longer than any answer is",
-        ));
-    }
-    String::from_utf8(line).map_err(io::Error::other)
-}

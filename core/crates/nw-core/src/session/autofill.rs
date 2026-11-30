@@ -336,7 +336,7 @@ mod tests {
         assert_eq!(given.username, "me@example.com");
         assert_eq!(given.password, "example-password");
         // The code is the one for now, which the authenticator's own tests check.
-        let code = given.code.unwrap();
+        let code = given.code.clone().unwrap();
         assert!(
             code.len() == 6 && code.chars().all(|it| it.is_ascii_digit()),
             "{code}"

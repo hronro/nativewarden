@@ -48,6 +48,7 @@ use nw_core::{
     Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider, UriMatch, View, keep_house,
     linked_role,
 };
+use zeroize::Zeroize;
 
 mod fill;
 #[cfg(test)]
@@ -133,8 +134,8 @@ pub struct NwDraft {
     draft: Draft,
     name: CString,
     folder: Option<CString>,
-    /// For each field, its label and its value.
-    fields: Vec<(CString, CString)>,
+    /// For each field, its label and its value. A value may be a secret.
+    fields: Vec<(CString, SecretText)>,
     /// For each field, what it can be, if it is one of a few things.
     choices: Vec<Vec<CString>>,
     folders: Vec<CString>,
@@ -656,17 +657,23 @@ pub unsafe extern "C" fn nw_app_free(app: *mut NwApp) {
     });
 }
 
-/// Frees a string returned by `nw_app_new`, `nw_app_reveal` or `nw_app_totp`. Null is ignored.
+/// Frees a string that one of this library's functions returned for the caller to free:
+/// each such function says so. Null is ignored.
+///
+/// Some of those strings are secrets: a field that was revealed, a password that was
+/// generated, a code. So the string is written over before it is freed. A shell frees it as
+/// soon as it has what it needs from it, and looks after its own copy.
 ///
 /// # Safety
 ///
-/// `string` must be null or a pointer returned by one of those functions, not yet freed.
+/// `string` must be null or a pointer returned by such a function, not yet freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nw_string_free(string: *mut c_char) {
     guard((), || {
         if !string.is_null() {
             // SAFETY: the caller promises the pointer came from `CString::into_raw` here.
-            drop(unsafe { CString::from_raw(string) });
+            let mut bytes = unsafe { CString::from_raw(string) }.into_bytes();
+            bytes.zeroize();
         }
     });
 }
@@ -1135,7 +1142,7 @@ pub unsafe extern "C" fn nw_app_past_password(
             return ptr::null_mut();
         };
         match app.past_password(item_id, index) {
-            Ok(password) => text(&password).into_raw(),
+            Ok(password) => SecretText::from(password).into_raw(),
             Err(_) => ptr::null_mut(),
         }
     })
@@ -1649,7 +1656,7 @@ pub unsafe extern "C" fn nw_app_draft(app: *const NwApp) -> *mut NwDraft {
             fields: draft
                 .fields
                 .iter()
-                .map(|field| (text(&field.label), text(&field.value)))
+                .map(|field| (text(&field.label), SecretText::from(field.value.clone())))
                 .collect(),
             choices: draft
                 .fields
@@ -1662,7 +1669,8 @@ pub unsafe extern "C" fn nw_app_draft(app: *const NwApp) -> *mut NwDraft {
     })
 }
 
-/// Frees a draft, and with it every string its accessors returned. Null is ignored.
+/// Frees a draft, and with it every string its accessors returned. Null is ignored. The
+/// values in it, which include the item's secrets, are written over first.
 ///
 /// # Safety
 ///
@@ -1672,7 +1680,10 @@ pub unsafe extern "C" fn nw_draft_free(draft: *mut NwDraft) {
     guard((), || {
         if !draft.is_null() {
             // SAFETY: the caller promises the pointer came from `nw_app_draft`.
-            drop(unsafe { Box::from_raw(draft) });
+            let mut draft = unsafe { Box::from_raw(draft) };
+            for field in &mut draft.draft.fields {
+                field.value.zeroize();
+            }
         }
     });
 }
@@ -2001,7 +2012,7 @@ pub unsafe extern "C" fn nw_app_reveal(
             return ptr::null_mut();
         };
         match app.reveal(item_id, field) {
-            Ok(value) => text(&value).into_raw(),
+            Ok(value) => SecretText::from(value).into_raw(),
             Err(_) => ptr::null_mut(),
         }
     })
@@ -2037,7 +2048,7 @@ pub unsafe extern "C" fn nw_app_totp(
                     // SAFETY: the caller promises `seconds_left` is writable.
                     unsafe { *seconds_left = u32::try_from(code.seconds_left).unwrap_or(u32::MAX) };
                 }
-                text(&code.code).into_raw()
+                SecretText::from(code.code).into_raw()
             }
             Err(_) => ptr::null_mut(),
         }
@@ -2583,7 +2594,7 @@ pub unsafe extern "C" fn nw_app_generate_password(app: *const NwApp) -> *mut c_c
             return ptr::null_mut();
         };
         match app.generate_password() {
-            Ok(password) => text(&password).into_raw(),
+            Ok(password) => SecretText::from(password).into_raw(),
             Err(_) => ptr::null_mut(),
         }
     })
@@ -4031,6 +4042,43 @@ unsafe fn str_from<'a>(pointer: *const c_char) -> Option<&'a str> {
 /// Text as a C string. A NUL inside it cannot be represented and is dropped.
 fn text(text: &str) -> CString {
     CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
+/// The text of a secret as a C string, which is wiped when it is let go of: here, if it
+/// never leaves, or by `nw_string_free` once it has been handed to a shell.
+///
+/// Wiping is for what happens to memory after it was freed: it may be handed out again
+/// without being cleared, written to a swap file, or read out of a process that crashed.
+/// What is wiped is this copy. A shell that turns it into a string of its own has made
+/// another, which is the shell's to look after.
+pub(crate) struct SecretText(CString);
+
+impl SecretText {
+    /// Takes `secret` over: it is copied once, into a buffer that will not have to grow,
+    /// and what it was copied from is wiped.
+    pub(crate) fn from(mut secret: String) -> Self {
+        let mut bytes = Vec::with_capacity(secret.len() + 1);
+        // A NUL inside it cannot be represented and is dropped.
+        bytes.extend(secret.bytes().filter(|byte| *byte != 0));
+        secret.zeroize();
+        Self(CString::new(bytes).unwrap_or_default())
+    }
+
+    pub(crate) fn as_ptr(&self) -> *const c_char {
+        self.0.as_ptr()
+    }
+
+    /// Hands the text to the caller, who frees it with `nw_string_free`.
+    pub(crate) fn into_raw(mut self) -> *mut c_char {
+        std::mem::take(&mut self.0).into_raw()
+    }
+}
+
+impl Drop for SecretText {
+    fn drop(&mut self) {
+        let mut bytes = std::mem::take(&mut self.0).into_bytes();
+        bytes.zeroize();
+    }
 }
 
 /// A text of the waiting request to use an SSH key, or null if there is no request or it

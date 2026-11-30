@@ -26,7 +26,7 @@ fn request(account: &TestAccount) -> LoginRequest {
     LoginRequest {
         server: account.server.clone(),
         email: account.email.clone(),
-        password: account.password.clone(),
+        password: account.password.clone().into(),
         // The test server is wherever the tests were told it is, over plain HTTP.
         allow_unencrypted: true,
         two_factor: None,
@@ -501,7 +501,7 @@ async fn wrong_credentials_and_two_step_login() {
     let core = open(&dir);
 
     let mut wrong = request(&account);
-    wrong.password = "not the password".into();
+    wrong.password = "not the password".to_owned().into();
     assert!(matches!(
         core.login(wrong).await,
         Err(Error::InvalidCredentials)
@@ -573,7 +573,7 @@ async fn an_unreachable_server_is_a_network_error() {
             // Nothing listens on port 9, the discard port.
             server: "http://127.0.0.1:9".into(),
             email: "nobody@example.com".into(),
-            password: "x".into(),
+            password: "x".to_owned().into(),
             allow_unencrypted: false,
             two_factor: None,
             device_verification_code: None,
