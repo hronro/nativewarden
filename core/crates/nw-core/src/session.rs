@@ -433,7 +433,18 @@ impl Core {
     ///
     /// What is kept is useless without the device and its owner. It is removed when the
     /// account is logged out, and when it turns out no longer to open the vault.
-    pub fn enable_device_unlock(&self, secret: &[u8], handle: &[u8]) -> Result<()> {
+    ///
+    /// It takes the master password, although the vault is open. This decides who can open
+    /// the vault from now on, and an open vault is not proof of who is sitting at it:
+    /// someone who came upon one, and knows enough to add a fingerprint of their own to the
+    /// machine, would otherwise make themselves a way in that outlasts the moment.
+    pub async fn enable_device_unlock(
+        &self,
+        secret: &[u8],
+        handle: &[u8],
+        password: &str,
+    ) -> Result<()> {
+        self.verify_password(password).await?;
         let mut state = self.state();
         let account = state.account.as_ref().ok_or(Error::NotLoggedIn)?;
         let wrapped_user_key = state
@@ -2390,7 +2401,7 @@ mod tests {
         assert!(!core.status().device_unlock);
         assert_eq!(core.device_unlock_handle(), None);
         assert!(matches!(
-            core.enable_device_unlock(&secret, handle),
+            core.enable_device_unlock(&secret, handle, &password).await,
             Err(Error::Locked)
         ));
         invalid(core.unlock_with_device(&secret), "has not been set up");
@@ -2399,12 +2410,15 @@ mod tests {
         assert!(items > 0);
         // A secret shorter than the key it stands in for is no secret.
         assert!(matches!(
-            core.enable_device_unlock(&secret[..31], handle),
+            core.enable_device_unlock(&secret[..31], handle, &password)
+                .await,
             Err(Error::InvalidInput(_))
         ));
         assert!(!core.status().device_unlock);
 
-        core.enable_device_unlock(&secret, handle).unwrap();
+        core.enable_device_unlock(&secret, handle, &password)
+            .await
+            .unwrap();
         assert!(core.status().device_unlock);
         assert_eq!(core.device_unlock_handle().as_deref(), Some(handle));
         // What is kept holds neither the secret nor the user key as it is.
@@ -2472,7 +2486,9 @@ mod tests {
 
         // Logging out takes it along.
         core.unlock(&password).await.unwrap();
-        core.enable_device_unlock(&secret, handle).unwrap();
+        core.enable_device_unlock(&secret, handle, &password)
+            .await
+            .unwrap();
         core.logout().unwrap();
         assert!(!core.status().device_unlock);
         assert!(!paths.device_unlock_file().exists());
@@ -2495,7 +2511,9 @@ mod tests {
         let secret = [7_u8; 32];
         let core = Core::open(paths.clone()).unwrap();
         core.unlock(&password).await.unwrap();
-        core.enable_device_unlock(&secret, b"handle").unwrap();
+        core.enable_device_unlock(&secret, b"handle", &password)
+            .await
+            .unwrap();
         drop(core);
 
         // The account's keys were changed from somewhere else: what the server now has is
@@ -2523,7 +2541,9 @@ mod tests {
         let _ = account_on_disk(CLASSIC, &paths);
         let core = Core::open(paths.clone()).unwrap();
         core.unlock(&password).await.unwrap();
-        core.enable_device_unlock(&secret, b"handle").unwrap();
+        core.enable_device_unlock(&secret, b"handle", &password)
+            .await
+            .unwrap();
         let kept = std::fs::read(paths.device_unlock_file()).unwrap();
         drop(core);
         let mut account = store::load_account(&paths).unwrap().unwrap();

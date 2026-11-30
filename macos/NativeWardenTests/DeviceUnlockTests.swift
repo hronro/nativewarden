@@ -24,6 +24,27 @@ final class DeviceUnlockTests: XCTestCase {
         settings = SettingsWindowController(
             core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard,
             loginItem: FakeLoginItem(), autoFill: FakeAutoFill())
+        // Turning a proof on takes the master password. The test gives it, as the user
+        // would in a sheet.
+        typed = password
+        passwordsAskedFor = 0
+        settings.askForPassword = { [unowned self] _, answer in
+            passwordsAskedFor += 1
+            answer(typed)
+        }
+    }
+
+    /// What is typed when the settings ask for the master password, or `nil` to call the
+    /// asking off, and how often they asked.
+    private var typed: String?
+    private var passwordsAskedFor = 0
+
+    /// Clicks the box of a proof, and waits for what follows: the core checks the master
+    /// password before it changes who can open the vault, which takes as long as unlocking.
+    private func toggle(_ proof: DeviceProof) throws {
+        try box(proof).performClick(nil)
+        wait(for: core, toShow: "the proofs settled", timeout: 60) { $0.activity == .idle }
+        settle(0.05)
     }
 
     override func tearDown() async throws {
@@ -88,13 +109,34 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertTrue(try note(.fingerprint).contains("Secure Enclave"))
         XCTAssertTrue(try note(.fingerprint).contains("The master password always works."))
 
-        // Turning it on asks nothing of the user: the device makes a secret, and the core
-        // keeps the vault's key under it, and what the device needs to make it again.
-        box.performClick(nil)
+        // Turning it on takes the master password, though the vault is open: this decides
+        // who can open the vault from now on, and an open vault is not proof of who is
+        // sitting at it. Called off, nothing is asked of the device and nothing is set up.
+        typed = nil
+        try toggle(.fingerprint)
+        XCTAssertEqual(passwordsAskedFor, 1)
+        XCTAssertFalse(core.snapshot.deviceUnlock)
+        XCTAssertTrue(device.enrolments.isEmpty)
+        XCTAssertEqual(box.state, .off, "the box says what is so, not what was clicked")
+        // With some other password the core sets nothing up, and the box says why.
+        typed = "not the master password"
+        try toggle(.fingerprint)
+        XCTAssertFalse(core.snapshot.deviceUnlock)
+        XCTAssertNil(core.deviceUnlockHandle)
+        XCTAssertEqual(box.state, .off)
+        XCTAssertEqual(try note(.fingerprint), "That is not the master password.")
+        XCTAssertEqual(core.snapshot.problem?.kind, .wrongPassword)
+
+        // With the right one, no finger is asked for: the device makes a secret, and the
+        // core keeps the vault's key under it, and what the device needs to make it again.
+        // (The key that was made for the attempt before was kept nowhere.)
+        typed = password
+        try toggle(.fingerprint)
+        XCTAssertEqual(passwordsAskedFor, 3)
         XCTAssertTrue(core.snapshot.deviceUnlock)
         XCTAssertNil(core.snapshot.problem)
-        XCTAssertEqual(device.enrolments, [[.fingerprint]])
-        XCTAssertEqual(core.deviceUnlockHandle, Data("handle 1".utf8))
+        XCTAssertEqual(device.enrolments, [[.fingerprint], [.fingerprint]])
+        XCTAssertEqual(core.deviceUnlockHandle, Data("handle 2".utf8))
         XCTAssertEqual(box.state, .on)
         XCTAssertEqual(try self.box(.watch).state, .off)
         XCTAssertTrue(device.reasons.isEmpty)
@@ -115,8 +157,10 @@ final class DeviceUnlockTests: XCTestCase {
         settle()
         XCTAssertEqual(stage.namesListed().count, 5)
 
-        // Turned off again, it is not offered, and what was kept is gone.
-        box.performClick(nil)
+        // Turned off again, it is not offered, and what was kept is gone. That narrows who
+        // can open the vault, and takes no password.
+        try toggle(.fingerprint)
+        XCTAssertEqual(passwordsAskedFor, 3)
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertNil(core.deviceUnlockHandle)
         lock()
@@ -140,7 +184,7 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertTrue(try note(.watch).contains("side button"))
         XCTAssertTrue(try note(.watch).contains("The master password always works."))
 
-        box.performClick(nil)
+        try toggle(.watch)
         XCTAssertTrue(core.snapshot.deviceUnlock)
         XCTAssertNil(core.snapshot.problem)
         XCTAssertEqual(device.enrolments, [[.watch]])
@@ -171,9 +215,9 @@ final class DeviceUnlockTests: XCTestCase {
     /// to what is on makes a new key, and what the old one was kept under is good no more.
     func testOneKeyAnswersToEveryProofThatIsOn() throws {
         try open()
-        try box(.fingerprint).performClick(nil)
+        try toggle(.fingerprint)
         let first = try XCTUnwrap(core.deviceUnlockHandle)
-        try box(.watch).performClick(nil)
+        try toggle(.watch)
         XCTAssertEqual(device.enrolments, [[.fingerprint], [.fingerprint, .watch]])
         let second = try XCTUnwrap(core.deviceUnlockHandle)
         XCTAssertNotEqual(first, second)
@@ -214,7 +258,7 @@ final class DeviceUnlockTests: XCTestCase {
 
         // One is turned off: a key for the other alone.
         XCTAssertTrue(try box(.fingerprint).isEnabled)
-        try box(.fingerprint).performClick(nil)
+        try toggle(.fingerprint)
         XCTAssertEqual(device.enrolments.last, [.watch])
         XCTAssertEqual(try box(.fingerprint).state, .off)
         XCTAssertEqual(try box(.watch).state, .on)
@@ -226,7 +270,7 @@ final class DeviceUnlockTests: XCTestCase {
         // The only one that is on can be turned off without the vault.
         settings.refreshDevice()
         XCTAssertTrue(try box(.watch).isEnabled)
-        try box(.watch).performClick(nil)
+        try toggle(.watch)
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertNil(core.deviceUnlockHandle)
         XCTAssertNil(stage.find("unlock.device"))
@@ -238,14 +282,14 @@ final class DeviceUnlockTests: XCTestCase {
     /// halves.
     func testANewKeyThatCannotBeMadeLeavesNothingOnThatWasTurnedOff() throws {
         try open()
-        try box(.fingerprint).performClick(nil)
+        try toggle(.fingerprint)
         let kept = try XCTUnwrap(core.deviceUnlockHandle)
         let gone = "No Touch ID sensor is available on this Mac just now."
 
         // The watch is to be added, and the key for both cannot be made: the watch is not
         // on, the reason is under its box, and the finger's key is the one it was.
         device.unavailable[.fingerprint] = gone
-        try box(.watch).performClick(nil)
+        try toggle(.watch)
         XCTAssertEqual(try box(.watch).state, .off)
         XCTAssertEqual(try note(.watch), gone)
         XCTAssertEqual(try box(.fingerprint).state, .on)
@@ -255,7 +299,7 @@ final class DeviceUnlockTests: XCTestCase {
         // Both on, then, while the sensor is there.
         device.unavailable[.fingerprint] = nil
         settings.refreshDevice()
-        try box(.watch).performClick(nil)
+        try toggle(.watch)
         XCTAssertEqual(device.enrolments.last, [.fingerprint, .watch])
 
         // The watch is to be turned off while the sensor is away. Off is off: the key that
@@ -264,7 +308,7 @@ final class DeviceUnlockTests: XCTestCase {
         device.unavailable[.fingerprint] = gone
         settings.refreshDevice()
         XCTAssertTrue(try box(.watch).isEnabled)
-        try box(.watch).performClick(nil)
+        try toggle(.watch)
         XCTAssertEqual(try box(.watch).state, .off)
         XCTAssertEqual(try box(.fingerprint).state, .off)
         XCTAssertFalse(core.snapshot.deviceUnlock)
@@ -277,7 +321,7 @@ final class DeviceUnlockTests: XCTestCase {
 
     func testWhenTouchIDDoesNotWorkTheMasterPasswordStillDoes() throws {
         try open()
-        try box(.fingerprint).performClick(nil)
+        try toggle(.fingerprint)
         lock()
 
         // Called off: nothing is said, and the vault stays locked.
@@ -336,7 +380,7 @@ final class DeviceUnlockTests: XCTestCase {
         device.unavailable[.watch] = nil
         settings.refreshDevice()
         XCTAssertTrue(try box(.watch).isEnabled)
-        try box(.watch).performClick(nil)
+        try toggle(.watch)
         XCTAssertTrue(core.snapshot.deviceUnlock)
         device.unavailable[.watch] = gone
         lock()
@@ -373,7 +417,7 @@ final class DeviceUnlockTests: XCTestCase {
         device.unavailable[.watch] = gone
         settings.refreshDevice()
         XCTAssertTrue(try box(.watch).isEnabled, "it can be turned off")
-        try box(.watch).performClick(nil)
+        try toggle(.watch)
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertNil(stage.find("unlock.device"))
         device.unavailable[.watch] = nil
@@ -385,7 +429,7 @@ final class DeviceUnlockTests: XCTestCase {
         // Logging out takes what was kept along.
         unlockWithThePassword()
         XCTAssertTrue(try box(.watch).isEnabled, "the open vault lets it be turned on")
-        try box(.watch).performClick(nil)
+        try toggle(.watch)
         XCTAssertTrue(core.snapshot.deviceUnlock)
         core.logOut()
         XCTAssertFalse(core.snapshot.deviceUnlock)
@@ -401,7 +445,7 @@ final class DeviceUnlockTests: XCTestCase {
 
         // The device made no key.
         device.nextEnrolmentFailure = .failed("Touch ID could not be set up.")
-        box.performClick(nil)
+        try toggle(.fingerprint)
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertEqual(box.state, .off)
         XCTAssertEqual(try note(.fingerprint), "Touch ID could not be set up.")
@@ -411,7 +455,7 @@ final class DeviceUnlockTests: XCTestCase {
 
         // The device made a secret the core will not build on: too short to be one.
         device.secretLength = 8
-        box.performClick(nil)
+        try toggle(.fingerprint)
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertEqual(box.state, .off)
         XCTAssertFalse(try note(.fingerprint).isEmpty)
@@ -420,7 +464,7 @@ final class DeviceUnlockTests: XCTestCase {
 
         // And then it works, and the note is the usual one again.
         device.secretLength = 32
-        box.performClick(nil)
+        try toggle(.fingerprint)
         XCTAssertTrue(core.snapshot.deviceUnlock)
         XCTAssertEqual(box.state, .on)
         XCTAssertTrue(try note(.fingerprint).contains("Secure Enclave"))
@@ -432,7 +476,7 @@ final class DeviceUnlockTests: XCTestCase {
     /// whoever had just called it off.
     func testTheDeviceIsAskedUnpromptedOnlyOnce() throws {
         try open()
-        try box(.fingerprint).performClick(nil)
+        try toggle(.fingerprint)
         lock()
         let screen = try lockScreen()
         XCTAssertTrue(screen.asksUnprompted)

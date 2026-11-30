@@ -38,6 +38,16 @@ final class SshAgentTests: XCTestCase {
         if agent {
             core.set(.sshAgent, to: 1)
         }
+        // Turning Touch ID on takes the master password, which the test gives.
+        settings.askForPassword = { [unowned self] _, answer in answer(password) }
+    }
+
+    /// Turns on unlocking with a fingerprint, in the settings, as the user would.
+    private func turnOnTouchID() throws {
+        try XCTUnwrap(setting("settings.unlock.fingerprint", as: NSButton.self)).performClick(nil)
+        wait(for: core, toShow: "Touch ID set up", timeout: 60) {
+            $0.activity == .idle && $0.deviceUnlock
+        }
     }
 
     override func tearDown() async throws {
@@ -215,8 +225,7 @@ final class SshAgentTests: XCTestCase {
 
     func testAFingerprintIsTheAnswerWhereTouchIDUnlocksTheVault() throws {
         try open()
-        try XCTUnwrap(setting("settings.unlock.fingerprint", as: NSButton.self)).performClick(nil)
-        XCTAssertTrue(core.snapshot.deviceUnlock)
+        try turnOnTouchID()
 
         // The proof is asked for in so many words, and giving it is the yes. What stands in
         // for the sensor here answers at once, so the request is gone as soon as it came.
@@ -252,7 +261,7 @@ final class SshAgentTests: XCTestCase {
 
     func testWhatAnotherMachineAsksIsPutInWordsAndAFingerprintIsNoAnswer() throws {
         try open()
-        try XCTUnwrap(setting("settings.unlock.fingerprint", as: NSButton.self)).performClick(nil)
+        try turnOnTouchID()
         // Set never to ask, which is about programs on this Mac.
         core.set(.sshAgentAsk, to: 2)
         XCTAssertTrue(SshAgentClient.isSignature(value(of: try askToLogIn().answer)))
@@ -363,7 +372,7 @@ final class SshAgentTests: XCTestCase {
 
     func testOneFingerprintUnlocksTheVaultAndAnswersWhatWasWaitingForIt() throws {
         try open()
-        try XCTUnwrap(setting("settings.unlock.fingerprint", as: NSButton.self)).performClick(nil)
+        try turnOnTouchID()
         lock()
         XCTAssertTrue(device.reasons.isEmpty)
 

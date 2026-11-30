@@ -1466,12 +1466,20 @@ impl App {
     /// Sets the vault up to be unlocked with this device. `secret` is what only the device
     /// can produce, once its owner has proved to be there, and `handle` what the shell needs
     /// in order to have the same secret made again: see [`Core::enable_device_unlock`]. The
-    /// vault has to be open.
-    pub fn enable_device_unlock(&self, secret: &[u8], handle: &[u8]) {
+    /// vault has to be open, and `password` has to be the master password: who can open
+    /// the vault is not changed on the strength of its being open. The password is checked
+    /// in the background, which takes as long as unlocking does, and the outcome is that
+    /// [`View::device_unlock`] is set, or a [`Problem`].
+    pub fn enable_device_unlock(self: &Arc<Self>, secret: &[u8], handle: &[u8], password: &str) {
         self.core.note_use();
-        let result = self.core.enable_device_unlock(secret, handle);
-        self.ui().problem = result.as_ref().err().map(Problem::from);
-        self.refresh();
+        let secret = zeroize::Zeroizing::new(secret.to_vec());
+        let handle = handle.to_vec();
+        let password = zeroize::Zeroizing::new(password.to_owned());
+        self.run(Activity::Verifying, move |app: Arc<App>| async move {
+            app.core
+                .enable_device_unlock(&secret, &handle, &password)
+                .await
+        });
     }
 
     /// Stops the vault from being unlocked with this device.

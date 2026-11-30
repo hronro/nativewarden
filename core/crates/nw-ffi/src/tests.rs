@@ -2532,26 +2532,36 @@ fn a_vault_is_unlocked_with_the_devices_secret_through_the_c_abi() {
 
     assert!(!is_set_up(&shell));
     assert_eq!(handle(app), None);
-    // A secret that is too short is refused, and says so.
-    unsafe { nw_app_enable_device_unlock(app, secret.as_ptr(), 16, given.as_ptr(), given.len()) };
-    shell.read(|snapshot| unsafe {
-        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
-        assert!(!nw_snapshot_device_unlock(snapshot));
-    });
-
-    unsafe {
+    let password = c(&account.password);
+    let enable = |length: usize, password: &CStr| unsafe {
         nw_app_enable_device_unlock(
             app,
             secret.as_ptr(),
-            secret.len(),
+            length,
             given.as_ptr(),
             given.len(),
+            password.as_ptr(),
         )
     };
-    shell.read(|snapshot| unsafe {
-        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
-        assert!(nw_snapshot_device_unlock(snapshot));
-    });
+    // Who can open the vault is not changed on the strength of its being open: it takes
+    // the master password, and another one sets nothing up.
+    enable(secret.len(), &c("not the master password"));
+    assert_eq!(
+        shell.settled("the wrong password refused"),
+        NwProblem::WrongPassword
+    );
+    assert!(!is_set_up(&shell));
+    // A secret that is too short is refused, and says so.
+    enable(16, &password);
+    assert_eq!(
+        shell.settled("the short secret refused"),
+        NwProblem::InvalidInput
+    );
+    assert!(!is_set_up(&shell));
+
+    enable(secret.len(), &password);
+    assert_eq!(shell.settled("the device set up"), NwProblem::None);
+    assert!(is_set_up(&shell));
     assert_eq!(handle(app).as_deref(), Some(given.as_slice()));
 
     // Locked, the snapshot still says it is set up, which is when a shell offers it.
@@ -2600,9 +2610,26 @@ fn a_vault_is_unlocked_with_the_devices_secret_through_the_c_abi() {
     let nothing: *const NwApp = ptr::null();
     let mut length = 0_usize;
     unsafe {
-        nw_app_enable_device_unlock(nothing, secret.as_ptr(), 32, given.as_ptr(), given.len());
-        nw_app_enable_device_unlock(app, ptr::null(), 32, given.as_ptr(), given.len());
-        nw_app_enable_device_unlock(app, secret.as_ptr(), 32, ptr::null(), 0);
+        let word = password.as_ptr();
+        nw_app_enable_device_unlock(
+            nothing,
+            secret.as_ptr(),
+            32,
+            given.as_ptr(),
+            given.len(),
+            word,
+        );
+        nw_app_enable_device_unlock(app, ptr::null(), 32, given.as_ptr(), given.len(), word);
+        nw_app_enable_device_unlock(app, secret.as_ptr(), 32, ptr::null(), 0, word);
+        // And nothing is set up without the master password being given at all.
+        nw_app_enable_device_unlock(
+            app,
+            secret.as_ptr(),
+            32,
+            given.as_ptr(),
+            given.len(),
+            ptr::null(),
+        );
         nw_app_unlock_with_device(nothing, secret.as_ptr(), 32);
         nw_app_unlock_with_device(app, ptr::null(), 32);
         nw_app_disable_device_unlock(nothing);

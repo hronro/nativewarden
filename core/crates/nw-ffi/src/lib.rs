@@ -802,13 +802,17 @@ pub unsafe extern "C" fn nw_app_unlock(app: *const NwApp, password: *const c_cha
 /// wrapped under a key made from them; the secret itself is kept nowhere, and the shell
 /// forgets it once this returns. `handle` is `handle_length` bytes of whatever the shell
 /// needs in order to have the same secret made again, kept as they are and handed back by
-/// `nw_app_device_unlock_handle`. The vault has to be open. Afterwards
-/// `nw_snapshot_device_unlock` says that it is set up, or there is a problem.
+/// `nw_app_device_unlock_handle`. The vault has to be open, and `password` has to be the
+/// master password, which the shell asks for there and then: this decides who can open the
+/// vault from now on, and its being open is not proof of who is sitting at it. Checking the
+/// password takes as long as unlocking does and is done in the background. Afterwards
+/// `nw_snapshot_device_unlock` says that it is set up, or there is a problem:
+/// `NW_PROBLEM_WRONG_PASSWORD` if that is what it was.
 ///
 /// # Safety
 ///
 /// `app` must be null or valid; `secret` and `handle` must each be null or point to as many
-/// readable bytes as the length next to it says.
+/// readable bytes as the length next to it says; `password` must be null or NUL-terminated.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nw_app_enable_device_unlock(
     app: *const NwApp,
@@ -816,17 +820,20 @@ pub unsafe extern "C" fn nw_app_enable_device_unlock(
     secret_length: usize,
     handle: *const u8,
     handle_length: usize,
+    password: *const c_char,
 ) {
-    with_app(app, |app| {
+    guard((), || {
         // SAFETY: the caller's promises, as stated above.
-        let (secret, handle) = unsafe {
-            (
-                bytes_from(secret, secret_length),
-                bytes_from(handle, handle_length),
-            )
+        let (Some(app), secret, handle, password) = (
+            unsafe { app_of(app) },
+            unsafe { bytes_from(secret, secret_length) },
+            unsafe { bytes_from(handle, handle_length) },
+            unsafe { str_from(password) },
+        ) else {
+            return;
         };
-        if let (Some(secret), Some(handle)) = (secret, handle) {
-            app.enable_device_unlock(secret, handle);
+        if let (Some(secret), Some(handle), Some(password)) = (secret, handle, password) {
+            app.enable_device_unlock(secret, handle, password);
         }
     });
 }

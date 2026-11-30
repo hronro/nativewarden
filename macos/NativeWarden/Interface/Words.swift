@@ -515,6 +515,24 @@ extension NSAlert {
         return alert
     }
 
+    /// Asks for the master password before the vault is set up to be unlocked with the
+    /// device. The field it is typed into is the alert's accessory view.
+    static func masterPasswordPromptForDeviceUnlock() -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Enter your master password")
+        alert.informativeText = String(
+            localized:
+                "This changes how your vault can be unlocked on this Mac, which takes more than the vault being open.")
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = String(localized: "Master Password")
+        field.named("settings.unlock.password")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: String(localized: "Continue"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        return alert
+    }
+
     /// The question asked before an item is deleted for good.
     static func deleteConfirmation(itemName: String) -> NSAlert {
         let alert = NSAlert()

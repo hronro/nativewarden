@@ -126,13 +126,17 @@ final class Core {
 
     /// Sets the vault up to be unlocked with a secret that only this device can produce.
     /// The core keeps the user key under a key made from it, and keeps `handle`, which is
-    /// whatever is needed to have the same secret made again. The vault has to be open.
-    func enableDeviceUnlock(secret: Data, handle deviceHandle: Data) {
+    /// whatever is needed to have the same secret made again. The vault has to be open, and
+    /// `password` has to be the master password, which the core checks before it changes
+    /// who can open the vault. That takes a moment: the outcome is in a later snapshot,
+    /// as `deviceUnlock` or as a problem.
+    func enableDeviceUnlock(secret: Data, handle deviceHandle: Data, password: String) {
         secret.withUnsafeBytes { secretBytes in
             deviceHandle.withUnsafeBytes { handleBytes in
                 nw_app_enable_device_unlock(
                     handle.app, secretBytes.bindMemory(to: UInt8.self).baseAddress, secret.count,
-                    handleBytes.bindMemory(to: UInt8.self).baseAddress, deviceHandle.count)
+                    handleBytes.bindMemory(to: UInt8.self).baseAddress, deviceHandle.count,
+                    password)
             }
         }
         refresh()

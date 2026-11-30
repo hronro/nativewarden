@@ -369,6 +369,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         if shownDevice != DeviceState(snapshot) {
             refreshDevice()
         }
+        settleAwaited()
         guard shownRevision != snapshot.settingsRevision else { return }
         shownRevision = snapshot.settingsRevision
 
@@ -459,6 +460,21 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         }
     }
 
+    /// Asks for the master password before a proof is turned on: the window to ask in, and
+    /// what to call with what was typed, or with `nil` if it was called off. The tests
+    /// answer for themselves.
+    var askForPassword: (NSWindow, @escaping (String?) -> Void) -> Void = { window, answer in
+        let alert = NSAlert.masterPasswordPromptForDeviceUnlock()
+        alert.beginSheetModal(for: window) { response in
+            let typed = (alert.accessoryView as? NSTextField)?.stringValue
+            answer(response == .alertFirstButtonReturn ? typed : nil)
+        }
+    }
+
+    /// The change to the proofs that the core has been asked to make and has not answered
+    /// yet: what they were to become, and the box that was clicked.
+    private var awaited: (wanted: Set<DeviceProof>, clicked: DeviceProof)?
+
     @objc private func proofToggled(_ sender: NSButton) {
         guard DeviceProof.allCases.indices.contains(sender.tag) else { return }
         let proof = DeviceProof.allCases[sender.tag]
@@ -469,39 +485,49 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         } else {
             wanted.remove(proof)
         }
-        // What did not come to be as it was clicked, said under the box it is about.
-        var failures: [DeviceProof: String] = [:]
         if wanted.isEmpty {
             core.disableDeviceUnlock()
-        } else {
-            // One key answers to every proof that is on, so any change means a new key.
-            do {
-                var (secret, handle) = try deviceUnlocker.enroll(for: wanted)
-                core.enableDeviceUnlock(secret: secret, handle: handle)
-                secret.resetBytes(in: 0..<secret.count)
-                if enrolledProofs != wanted {
-                    failures[proof] =
-                        core.snapshot.problem?.message
-                        ?? String(localized: "\(proof.name) could not be changed.")
-                }
-            } catch {
-                var why = error.localizedDescription
-                if case DeviceUnlockError.failed(let reason) = error {
-                    why = reason
-                }
-                if turningOn {
-                    failures[proof] = why
-                } else {
-                    // Off is off. The key that answers to this proof is not kept because
-                    // the one to take its place could not be made. The others go with it,
-                    // and are turned on again when they can be.
-                    core.disableDeviceUnlock()
-                    for other in wanted {
-                        failures[other] = String(
-                            localized:
-                                "\(other.name) was turned off as well, because a new key could not be made for it: \(why)"
-                        )
-                    }
+            refreshDevice()
+            return
+        }
+        // One key answers to every proof that is on, so any change means a new key, and a
+        // new key is a new way into the vault: the core makes none without the master
+        // password. Until it is given, the boxes say what is so, not what was clicked.
+        refreshDevice()
+        guard let window else { return }
+        askForPassword(window) { [weak self] password in
+            guard let self, let password else { return }
+            self.change(to: wanted, clicked: proof, turningOn: turningOn, password: password)
+        }
+    }
+
+    private func change(
+        to wanted: Set<DeviceProof>, clicked proof: DeviceProof, turningOn: Bool, password: String
+    ) {
+        // What did not come to be as it was clicked, said under the box it is about.
+        var failures: [DeviceProof: String] = [:]
+        do {
+            var (secret, handle) = try deviceUnlocker.enroll(for: wanted)
+            awaited = (wanted, proof)
+            core.enableDeviceUnlock(secret: secret, handle: handle, password: password)
+            secret.resetBytes(in: 0..<secret.count)
+        } catch {
+            var why = error.localizedDescription
+            if case DeviceUnlockError.failed(let reason) = error {
+                why = reason
+            }
+            if turningOn {
+                failures[proof] = why
+            } else {
+                // Off is off. The key that answers to this proof is not kept because
+                // the one to take its place could not be made. The others go with it,
+                // and are turned on again when they can be.
+                core.disableDeviceUnlock()
+                for other in wanted {
+                    failures[other] = String(
+                        localized:
+                            "\(other.name) was turned off as well, because a new key could not be made for it: \(why)"
+                    )
                 }
             }
         }
@@ -509,6 +535,20 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         refreshDevice()
         for (proof, failure) in failures {
             proofNotes[proof]?.stringValue = failure
+        }
+        settleAwaited()
+    }
+
+    /// Once the core has answered what it was asked about the proofs: if they did not come
+    /// to be what was wanted, says why under the box that was clicked.
+    private func settleAwaited() {
+        guard let awaited, core.snapshot.activity == .idle else { return }
+        self.awaited = nil
+        refreshDevice()
+        if enrolledProofs != awaited.wanted {
+            proofNotes[awaited.clicked]?.stringValue =
+                core.snapshot.problem.map { $0.detail ?? $0.summary }
+                ?? String(localized: "\(awaited.clicked.name) could not be changed.")
         }
     }
 

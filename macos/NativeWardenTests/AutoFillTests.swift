@@ -247,7 +247,10 @@ final class AutoFillTests: XCTestCase {
         // of the app that answers the extension.
         let device = FakeDeviceUnlocker()
         var (secret, handle) = try device.enroll(for: [.fingerprint])
-        core.enableDeviceUnlock(secret: secret, handle: handle)
+        core.enableDeviceUnlock(secret: secret, handle: handle, password: password)
+        wait(for: core, toShow: "the device set up", timeout: 60) {
+            $0.activity == .idle && $0.deviceUnlock
+        }
         secret.resetBytes(in: 0..<secret.count)
         XCTAssertTrue(core.snapshot.deviceUnlock)
         let unlocker = FillUnlocker(core: core, deviceUnlocker: device)
