@@ -43,8 +43,9 @@ pub use api::ServerUrls;
 pub use app::{
     AccountView, Activity, App, Challenge, Command, Commands, Control, Detail, DetailField,
     DeviceAnswer, Draft, DraftField, DraftGroup, DraftPart, Editing, FieldGroup, FieldRole,
-    PasswordAsk, Place, Problem, Row, Scope, Screen, Setting, SettingKind, SshHostSetup,
-    SshQuestion, SshSetup, StatusLine, TotpCode, ValueKind, View, Wanted, item_kinds, linked_role,
+    PasswordAsk, Place, PlaceSection, Problem, Row, Scope, Screen, Setting, SettingKind,
+    SshHostSetup, SshQuestion, SshSetup, StatusLine, TotpCode, ValueKind, View, Wanted, item_kinds,
+    linked_role,
 };
 pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget};
 pub use crypto::{generate_ssh_key, read_ssh_key};
@@ -67,10 +68,11 @@ pub use send::{
 };
 pub use session::{
     Core, LoginRequest, MAX_ATTACHMENT_BYTES, SavedAttachment, SshAgentStatus, SshIdentity,
-    SshPeer, SshRequest, Status, VaultState,
+    SshPeer, SshRequest, Status, VaultState, save_name,
 };
 pub use ssh_agent::SshUse;
 pub use store::{Settings, SshAsk};
+pub use totp::grouped as grouped_code;
 pub use write::{Change, FieldInput, NewItem, NewLogin, Property, SshKeyInput, UriInput};
 
 /// Version of the core, shared by every shell.

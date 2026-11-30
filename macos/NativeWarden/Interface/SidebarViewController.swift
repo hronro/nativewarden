@@ -146,36 +146,19 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         updateStatus(for: snapshot)
     }
 
-    /// The places under their headings: what holds everything first, then the kinds, then
-    /// the folders, and the trash last.
+    /// The places under their headings. Which part of the list a place is in, and the order
+    /// they come in, are the core's to say: a heading goes where the part changes.
     private static func lines(for places: [Place]) -> [Line] {
-        var first: [Line] = []
-        var kinds: [Line] = []
-        var folders: [Line] = []
-        var collections: [Line] = []
-        var last: [Line] = []
+        var lines: [Line] = []
+        var section: PlaceSection?
         for place in places {
-            switch place.scope {
-            case .all, .favorites: first.append(.place(place))
-            case .kind: kinds.append(.place(place))
-            case .folder, .noFolder: folders.append(.place(place))
-            case .collection: collections.append(.place(place))
-            case .sends, .trash: last.append(.place(place))
+            if place.section != section {
+                section = place.section
+                if let heading = place.section.heading {
+                    lines.append(.heading(heading))
+                }
             }
-        }
-        var lines = first
-        if !kinds.isEmpty {
-            lines += [.heading(String(localized: "Types"))] + kinds
-        }
-        if !folders.isEmpty {
-            lines += [.heading(String(localized: "Folders"))] + folders
-        }
-        if !collections.isEmpty {
-            lines += [.heading(String(localized: "Collections"))] + collections
-        }
-        if !last.isEmpty {
-            // What is shared, and the trash, stand apart from what is kept.
-            lines += [.heading("")] + last
+            lines.append(.place(place))
         }
         return lines
     }

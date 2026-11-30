@@ -674,11 +674,11 @@ final class ItemDetailViewController: NSViewController {
         guard let detail = core.snapshot.detail, detail.attachments.indices.contains(index),
             let window = view.window
         else { return }
-        // The name is whatever the file was attached as, which could be a path. Only its
-        // last part is suggested as a name.
-        let name = (detail.attachments[index].name as NSString).lastPathComponent
-        chooseDestination(name.isEmpty ? String(localized: "Attachment") : name, window) {
-            [core] destination in
+        // The name is whatever the file was attached as, which could be a path. The part
+        // of it to suggest as a name is the core's to say, and where there is none, this
+        // has a word of its own.
+        let name = detail.attachments[index].saveName ?? String(localized: "Attachment")
+        chooseDestination(name, window) { [core] destination in
             if let destination {
                 core.saveAttachment(index, to: destination)
             }
@@ -805,15 +805,8 @@ final class ItemDetailViewController: NSViewController {
         codeExpiry = Date().addingTimeInterval(TimeInterval(code.secondsLeft))
         // How long a code lasts in all, the core says with it.
         codePeriod = max(code.period, 1)
-        row.show(value: Self.grouped(code.code), isRevealed: true)
+        row.show(value: Core.grouped(code.code), isRevealed: true)
         row.show(secondsLeft: code.secondsLeft, of: codePeriod)
-    }
-
-    /// A code with a space in the middle, as authenticator apps show it.
-    static func grouped(_ code: String) -> String {
-        guard code.count > 4, code.count.isMultiple(of: 2) else { return code }
-        let half = code.index(code.startIndex, offsetBy: code.count / 2)
-        return code[..<half] + " " + code[half...]
     }
 
     private func startCodeTimer() {

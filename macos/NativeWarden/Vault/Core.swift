@@ -825,7 +825,8 @@ extension Snapshot {
                         folder: string(nw_snapshot_place_folder(raw, index)),
                         collection: string(nw_snapshot_place_collection(raw, index))),
                     count: nw_snapshot_place_items(raw, index),
-                    name: string(nw_snapshot_place_name(raw, index)))
+                    name: string(nw_snapshot_place_name(raw, index)),
+                    section: PlaceSection(nw_snapshot_place_section(raw, index)))
             }
         }
         iconsRevision = nw_snapshot_icons_revision(raw)
@@ -897,6 +898,7 @@ extension Snapshot {
                     let size = nw_snapshot_detail_attachment_size(raw, index)
                     return Attachment(
                         name: string(nw_snapshot_detail_attachment_name(raw, index)) ?? "",
+                        saveName: string(nw_snapshot_detail_attachment_save_name(raw, index)),
                         size: size < 0 ? nil : Int(size))
                 },
                 created: date(nw_snapshot_detail_created(raw)),
@@ -1193,7 +1195,28 @@ extension SshAsk {
     }
 }
 
+extension PlaceSection {
+    fileprivate init(_ section: NwPlaceSection) {
+        self =
+            switch section {
+            case NW_PLACE_SECTION_KINDS: .kinds
+            case NW_PLACE_SECTION_FOLDERS: .folders
+            case NW_PLACE_SECTION_COLLECTIONS: .collections
+            case NW_PLACE_SECTION_APART: .apart
+            default: .everything
+            }
+    }
+}
+
 extension Core {
+    /// A verification code as it is shown, which the core says: in two halves, where it
+    /// has halves to speak of.
+    static func grouped(_ code: String) -> String {
+        guard let shown = nw_code_grouped(code) else { return code }
+        defer { nw_string_free(shown) }
+        return String(cString: shown)
+    }
+
     /// The symbols a generated password is made with, as the core has them.
     static var generatorSymbols: String {
         String(cString: nw_generator_symbols())

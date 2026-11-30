@@ -1454,6 +1454,20 @@ fn normalize_email(email: &str) -> Result<String> {
 /// and not files, whatever follows their dot; and a dot or a space at the end is dropped by
 /// the system, so the file would not be the one that was named.
 fn file_in(directory: &Path, name: &str, on_windows: bool) -> Option<PathBuf> {
+    let name = file_name_in(name, on_windows)?;
+    let path = directory.join(name);
+    // Whatever a name turned out to mean, the file is in the folder or it is not written.
+    (path.parent() == Some(directory)).then_some(path)
+}
+
+/// The name to save an attached file under, out of the name it was attached as: see
+/// [`file_in`] for what is left out of it and what is refused. `None` if nothing usable
+/// is left, and whoever asks then has a name of its own to offer.
+pub fn save_name(attached_as: &str) -> Option<&str> {
+    file_name_in(attached_as, cfg!(windows))
+}
+
+fn file_name_in(name: &str, on_windows: bool) -> Option<&str> {
     let name = name.rsplit(['/', '\\']).next()?;
     if name.is_empty() || name == "." || name == ".." {
         return None;
@@ -1478,9 +1492,7 @@ fn file_in(directory: &Path, name: &str, on_windows: bool) -> Option<PathBuf> {
             return None;
         }
     }
-    let path = directory.join(name);
-    // Whatever a name turned out to mean, the file is in the folder or it is not written.
-    (path.parent() == Some(directory)).then_some(path)
+    Some(name)
 }
 
 /// When to stop using an access token: a minute before the server says it expires.
@@ -2750,6 +2762,21 @@ mod tests {
         .unwrap();
         assert!(!core.note_away());
         assert_eq!(core.status().state, VaultState::Unlocked);
+    }
+
+    #[test]
+    fn the_name_to_save_a_file_under_is_the_part_of_its_name_that_is_one() {
+        assert_eq!(save_name("statement.pdf"), Some("statement.pdf"));
+        // What it was attached as could be a path, with either kind of slash.
+        assert_eq!(save_name("../../etc/passwd"), Some("passwd"));
+        assert_eq!(
+            save_name("C:\\Users\\someone\\codes.txt"),
+            Some("codes.txt")
+        );
+        // Nothing usable is left of these, and whoever asks offers a name of its own.
+        for hollow in ["", "/", "a/..", "folder/."] {
+            assert_eq!(save_name(hollow), None, "{hollow}");
+        }
     }
 
     #[test]

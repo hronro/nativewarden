@@ -1443,9 +1443,37 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
             (NwScope::Trash, other, None, 0),
         ]
     );
+    // Which part of the list each place is in, the core says: a shell puts its headings
+    // where the part changes.
+    let sections: Vec<NwPlaceSection> = shell.read(|snapshot| unsafe {
+        (0..nw_snapshot_place_count(snapshot))
+            .map(|index| nw_snapshot_place_section(snapshot, index))
+            .collect()
+    });
+    {
+        use NwPlaceSection::{Apart, Everything, Folders, Kinds};
+        assert_eq!(
+            sections,
+            [
+                Everything, Everything, Kinds, Kinds, Kinds, Kinds, Kinds, Folders, Folders,
+                Folders, Apart, Apart
+            ]
+        );
+    }
+    // A code is shown in two halves, where it has them.
+    unsafe {
+        let shown = nw_code_grouped(c("123456").as_ptr());
+        assert_eq!(string(shown).as_deref(), Some("123 456"));
+        nw_string_free(shown);
+        assert!(nw_code_grouped(ptr::null()).is_null());
+    }
     let places_at = shell.read(|snapshot| unsafe {
         // Past the end.
         assert_eq!(nw_snapshot_place_scope(snapshot, 99), NwScope::All);
+        assert_eq!(
+            nw_snapshot_place_section(snapshot, 99),
+            NwPlaceSection::Everything
+        );
         assert!(nw_snapshot_place_folder(snapshot, 99).is_null());
         assert_eq!(nw_snapshot_place_items(snapshot, 99), 0);
         nw_snapshot_places_revision(snapshot)
@@ -1470,6 +1498,7 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
         assert!(nw_snapshot_detail_revised(snapshot) >= made);
         assert_eq!(nw_snapshot_detail_attachment_count(snapshot), 0);
         assert!(nw_snapshot_detail_attachment_name(snapshot, 0).is_null());
+        assert!(nw_snapshot_detail_attachment_save_name(snapshot, 0).is_null());
         assert_eq!(nw_snapshot_detail_attachment_size(snapshot, 0), -1);
         assert_eq!(
             nw_snapshot_detail_field_matching(snapshot, 3),

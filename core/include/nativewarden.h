@@ -515,6 +515,32 @@ typedef enum NwScope {
 } NwScope;
 
 /**
+ * The part of the list of places that a place is in: see `nw_snapshot_place_section`.
+ */
+typedef enum NwPlaceSection {
+  /**
+   * What holds everything, and the favourites: first, under no heading.
+   */
+  NW_PLACE_SECTION_EVERYTHING = 0,
+  /**
+   * One place for each kind of item.
+   */
+  NW_PLACE_SECTION_KINDS = 1,
+  /**
+   * The folders, and what is in none.
+   */
+  NW_PLACE_SECTION_FOLDERS = 2,
+  /**
+   * The collections of the organisations the account is in.
+   */
+  NW_PLACE_SECTION_COLLECTIONS = 3,
+  /**
+   * What stands apart from what is kept: what is shared, and the trash.
+   */
+  NW_PLACE_SECTION_APART = 4,
+} NwPlaceSection;
+
+/**
  * How a shell is to put the waiting request to use an SSH key to the user just now: see
  * `nw_snapshot_ssh_question`.
  */
@@ -2425,6 +2451,16 @@ size_t nw_snapshot_place_count(const struct NwSnapshot *snapshot);
 enum NwScope nw_snapshot_place_scope(const struct NwSnapshot *snapshot, size_t index);
 
 /**
+ * The part of the list of places that a place is in. Places of one part follow one
+ * another, and a shell puts a heading of its own over each part that wants one.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwPlaceSection nw_snapshot_place_section(const struct NwSnapshot *snapshot, size_t index);
+
+/**
  * The kind of item a place shows, if its scope is `NW_SCOPE_KIND`.
  *
  * # Safety
@@ -3100,6 +3136,17 @@ bool nw_snapshot_detail_field_copies(const struct NwSnapshot *snapshot, size_t i
 const char *nw_snapshot_detail_field_opens(const struct NwSnapshot *snapshot, size_t index);
 
 /**
+ * A verification code as it is shown, which is not as it is typed or copied: in two halves
+ * with a space between, where it has halves to speak of. Null for null. The caller frees
+ * the result with `nw_string_free`.
+ *
+ * # Safety
+ *
+ * `code` must be null or a NUL-terminated string.
+ */
+char *nw_code_grouped(const char *code);
+
+/**
  * What the number of a setting, one of `NwSetting`, stands for, which says how a shell
  * words it and what it is chosen with. A number that is no setting is a yes or a no.
  */
@@ -3207,9 +3254,22 @@ int64_t nw_snapshot_detail_revised(const struct NwSnapshot *snapshot);
 size_t nw_snapshot_detail_attachment_count(const struct NwSnapshot *snapshot);
 
 /**
- * The name of a file attached to the selected item. Null if out of range. The name was
- * chosen by whoever attached the file: a shell that suggests it as a name to save under
- * uses its last component only.
+ * The name to suggest for saving a file attached to the selected item. The name it was
+ * attached under was chosen by whoever attached it, and could be a path: this is the part
+ * of it that is a file's name and nothing more. Null if out of range or if no such part
+ * is left, and a shell then suggests a name of its own.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_attachment_save_name(const struct NwSnapshot *snapshot,
+                                                    size_t index);
+
+/**
+ * The name of a file attached to the selected item, as it is shown. Null if out of range.
+ * The name was chosen by whoever attached the file: to save the file under, a shell
+ * suggests `nw_snapshot_detail_attachment_save_name`.
  *
  * # Safety
  *

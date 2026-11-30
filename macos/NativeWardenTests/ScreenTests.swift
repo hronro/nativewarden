@@ -178,9 +178,10 @@ final class ScreenTests: XCTestCase {
     }
 
     func testAVerificationCodeIsShownInTwoGroups() {
-        XCTAssertEqual(ItemDetailViewController.grouped("123456"), "123 456")
-        XCTAssertEqual(ItemDetailViewController.grouped("12345678"), "1234 5678")
-        XCTAssertEqual(ItemDetailViewController.grouped("12345"), "12345")
-        XCTAssertEqual(ItemDetailViewController.grouped(""), "")
+        // How a code is shown is the core's to say.
+        XCTAssertEqual(Core.grouped("123456"), "123 456")
+        XCTAssertEqual(Core.grouped("12345678"), "1234 5678")
+        XCTAssertEqual(Core.grouped("12345"), "12345")
+        XCTAssertEqual(Core.grouped(""), "")
     }
 }

@@ -70,6 +70,20 @@ extension FieldRole {
     }
 }
 
+extension PlaceSection {
+    /// The heading over the places of this part of the list. `nil` for the part that
+    /// comes first and wants none; empty for the part that only stands apart.
+    var heading: String? {
+        switch self {
+        case .everything: nil
+        case .kinds: String(localized: "Types")
+        case .folders: String(localized: "Folders")
+        case .collections: String(localized: "Collections")
+        case .apart: ""
+        }
+    }
+}
+
 extension FieldGroup {
     /// The heading that fields of this group are shown under. `nil` for what an item is
     /// first of all, which needs no heading. Which fields are in which group, the core says.

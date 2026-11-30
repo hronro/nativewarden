@@ -269,6 +269,35 @@ fn commands_of(view: &View) -> (Commands, Commands) {
     (can, offers)
 }
 
+/// The part of the list of places that a place is in. Places of one part follow one
+/// another, and a shell puts a heading of its own over each part that wants one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceSection {
+    /// What holds everything, and the favourites: first, under no heading.
+    Everything,
+    /// One place for each kind of item.
+    Kinds,
+    /// The folders, and what is in none.
+    Folders,
+    /// The collections of the organisations the account is in.
+    Collections,
+    /// What stands apart from what is kept: what is shared, and the trash.
+    Apart,
+}
+
+impl Scope {
+    /// The part of the list of places that this one is in.
+    pub fn section(&self) -> PlaceSection {
+        match self {
+            Scope::All | Scope::Favorites => PlaceSection::Everything,
+            Scope::Kind(_) => PlaceSection::Kinds,
+            Scope::Folder(_) | Scope::NoFolder => PlaceSection::Folders,
+            Scope::Collection(_) => PlaceSection::Collections,
+            Scope::Sends | Scope::Trash => PlaceSection::Apart,
+        }
+    }
+}
+
 /// One of the places there are to look in, for a shell to list in a sidebar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {

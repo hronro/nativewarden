@@ -176,9 +176,33 @@ fn invalid(reason: &str) -> Error {
     ))
 }
 
+/// A code as it is shown, which is not as it is typed or copied: in two halves with a
+/// space between, as authenticator apps show one, where it has halves to speak of.
+pub fn grouped(code: &str) -> String {
+    let length = code.chars().count();
+    if length <= 4 || !length.is_multiple_of(2) {
+        return code.to_owned();
+    }
+    let half = code
+        .char_indices()
+        .nth(length / 2)
+        .map_or(code.len(), |(at, _)| at);
+    format!("{} {}", &code[..half], &code[half..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_is_shown_in_two_halves_where_it_has_them() {
+        assert_eq!(grouped("123456"), "123 456");
+        assert_eq!(grouped("12345678"), "1234 5678");
+        // Too short to want it, or with no middle to put the space in.
+        assert_eq!(grouped("1234"), "1234");
+        assert_eq!(grouped("1234567"), "1234567");
+        assert_eq!(grouped(""), "");
+    }
 
     // The secrets from RFC 6238 appendix B, base32-encoded.
     const SHA1_SECRET: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";

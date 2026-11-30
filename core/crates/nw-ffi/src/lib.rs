@@ -46,8 +46,8 @@ use nw_agent::ServeError;
 use nw_core::{
     Activity, App, Challenge, CharacterKind, Command, Control, Core, DeviceAnswer, Draft,
     DraftField, DraftGroup, DraftPart, Editing, ErrorCode, FieldGroup, FieldRole, ItemKind, Paths,
-    Scope, Screen, SendKind, ServerUrls, Setting, SettingKind, SshQuestion, SshUse, StatusLine,
-    TwoFactorProvider, UriMatch, ValueKind, View, Wanted, keep_house, linked_role,
+    PlaceSection, Scope, Screen, SendKind, ServerUrls, Setting, SettingKind, SshQuestion, SshUse,
+    StatusLine, TwoFactorProvider, UriMatch, ValueKind, View, Wanted, keep_house, linked_role,
 };
 use zeroize::Zeroize;
 
@@ -130,6 +130,8 @@ struct DetailText {
     opens: Vec<Option<CString>>,
     /// The names of the attached files.
     attachments: Vec<CString>,
+    /// For each attached file, the name to save it under, if its name gives one.
+    save_names: Vec<Option<CString>>,
     /// The names of the collections the item is in.
     collections: Vec<CString>,
 }
@@ -263,6 +265,22 @@ pub enum NwDraftPart {
     Favorite = 1,
     /// Asking for the master password again.
     Reprompt = 2,
+}
+
+/// The part of the list of places that a place is in: see `nw_snapshot_place_section`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwPlaceSection {
+    /// What holds everything, and the favourites: first, under no heading.
+    Everything = 0,
+    /// One place for each kind of item.
+    Kinds = 1,
+    /// The folders, and what is in none.
+    Folders = 2,
+    /// The collections of the organisations the account is in.
+    Collections = 3,
+    /// What stands apart from what is kept: what is shared, and the trash.
+    Apart = 4,
 }
 
 /// What the one line is for that says how things stand with the vault: see
@@ -2786,6 +2804,11 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                     .iter()
                     .map(|attachment| text(&attachment.file_name))
                     .collect(),
+                save_names: detail
+                    .attachments
+                    .iter()
+                    .map(|attachment| nw_core::save_name(&attachment.file_name).map(text))
+                    .collect(),
                 collections: detail.collections.iter().map(|name| text(name)).collect(),
             }),
             ssh_request: view.ssh_request.as_ref().map(|request| SshRequestText {
@@ -3160,6 +3183,38 @@ pub unsafe extern "C" fn nw_snapshot_place_scope(
                 .get(index)
                 .map_or(NwScope::All, |place| scope_number(&place.scope))
         })
+    }
+}
+
+/// The part of the list of places that a place is in. Places of one part follow one
+/// another, and a shell puts a heading of its own over each part that wants one.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_place_section(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> NwPlaceSection {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(
+            snapshot,
+            NwPlaceSection::Everything,
+            |snapshot| match snapshot
+                .view
+                .places
+                .get(index)
+                .map(|place| place.scope.section())
+            {
+                Some(PlaceSection::Kinds) => NwPlaceSection::Kinds,
+                Some(PlaceSection::Folders) => NwPlaceSection::Folders,
+                Some(PlaceSection::Collections) => NwPlaceSection::Collections,
+                Some(PlaceSection::Apart) => NwPlaceSection::Apart,
+                Some(PlaceSection::Everything) | None => NwPlaceSection::Everything,
+            },
+        )
     }
 }
 
@@ -4448,6 +4503,24 @@ pub unsafe extern "C" fn nw_snapshot_detail_field_opens(
     }
 }
 
+/// A verification code as it is shown, which is not as it is typed or copied: in two halves
+/// with a space between, where it has halves to speak of. Null for null. The caller frees
+/// the result with `nw_string_free`.
+///
+/// # Safety
+///
+/// `code` must be null or a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_code_grouped(code: *const c_char) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `code` is null or NUL-terminated.
+        match unsafe { str_from(code) } {
+            Some(code) => SecretText::from(nw_core::grouped_code(code)).into_raw(),
+            None => ptr::null_mut(),
+        }
+    })
+}
+
 /// What the number of a setting, one of `NwSetting`, stands for, which says how a shell
 /// words it and what it is chosen with. A number that is no setting is a yes or a no.
 #[unsafe(no_mangle)]
@@ -4672,9 +4745,34 @@ pub unsafe extern "C" fn nw_snapshot_detail_attachment_count(snapshot: *const Nw
     }
 }
 
-/// The name of a file attached to the selected item. Null if out of range. The name was
-/// chosen by whoever attached the file: a shell that suggests it as a name to save under
-/// uses its last component only.
+/// The name to suggest for saving a file attached to the selected item. The name it was
+/// attached under was chosen by whoever attached it, and could be a path: this is the part
+/// of it that is a file's name and nothing more. Null if out of range or if no such part
+/// is left, and a shell then suggests a name of its own.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_attachment_save_name(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.save_names.get(index))
+                .map_or(ptr::null(), optional)
+        })
+    }
+}
+
+/// The name of a file attached to the selected item, as it is shown. Null if out of range.
+/// The name was chosen by whoever attached the file: to save the file under, a shell
+/// suggests `nw_snapshot_detail_attachment_save_name`.
 ///
 /// # Safety
 ///

@@ -213,9 +213,20 @@ struct Place: Equatable, Sendable {
     let count: Int
     /// For a collection, its name. The other places are named by the app.
     let name: String?
+    /// The part of the list of places it is in, which the core says.
+    let section: PlaceSection
 
     /// What the place is called.
     var label: String { name ?? scope.label }
+}
+
+/// The part of the list of places that a place is in. Places of one part follow one another.
+enum PlaceSection: Equatable, Sendable {
+    /// What holds everything, and the favourites.
+    case everything
+    case kinds, folders, collections
+    /// What stands apart from what is kept: what is shared, and the trash.
+    case apart
 }
 
 /// What the editor is open on.
@@ -486,6 +497,9 @@ enum CharacterKind: Sendable {
 struct Attachment: Equatable, Sendable {
     /// The file's name, as whoever attached it chose it.
     let name: String
+    /// The name to suggest for saving it: the part of `name` that is a file's name and
+    /// nothing more, as the core says. `nil` if there is no such part.
+    let saveName: String?
     /// The size of the file as it is stored, in bytes, if the server said.
     let size: Int?
 }
