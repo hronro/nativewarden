@@ -2756,6 +2756,13 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     // either. Asked of the library without the password, the item stays where it is, and
     // that is a problem and not an ask.
     let listed = |name: &str| shell.names().iter().any(|listed| listed == name);
+    // A file of it is not taken off it either, and that is said before the file is even
+    // looked for: this item has none.
+    unsafe { nw_app_remove_attachment(app, 0) };
+    assert_eq!(
+        shell.settled("the removal refused"),
+        NwProblem::InvalidInput
+    );
     unsafe { nw_app_trash_selected(app) };
     assert_eq!(shell.settled("the trash refused"), NwProblem::InvalidInput);
     assert_eq!(ask(), NwPasswordAsk::None);

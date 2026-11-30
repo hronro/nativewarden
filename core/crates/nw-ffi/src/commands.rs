@@ -712,8 +712,10 @@ pub unsafe extern "C" fn nw_app_attach_file(app: *const NwApp, path: *const c_ch
 }
 
 /// Takes one of the selected item's attached files off it, for good, by its position among
-/// them. The shell has asked the user first. The activity is `NW_ACTIVITY_SAVING` meanwhile;
-/// a failure is a problem.
+/// them. The shell has asked the user first, and before that `nw_app_ready_for` with
+/// `NW_WANTED_ATTACHMENT`: nothing is taken off an item that asks for the master password
+/// again until it has been given. The activity is `NW_ACTIVITY_SAVING` meanwhile; a failure
+/// is a problem.
 ///
 /// # Safety
 ///

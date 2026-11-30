@@ -667,16 +667,21 @@ final class ItemDetailViewController: NSViewController {
         }
     }
 
-    /// Takes one of the item's attached files off it, once the user has said so.
+    /// Takes one of the item's attached files off it, once the user has said so. The core
+    /// is asked first whether the file can be had, so that an item that asks for the master
+    /// password again is given it before anything of it is lost.
     fileprivate func removeAttachment(at index: Int) {
-        guard let detail = core.snapshot.detail, detail.attachments.indices.contains(index),
-            let window = view.window
-        else { return }
-        let itemID = detail.id
-        confirmRemovingAttachment(detail.attachments[index].name, window) { [weak self] remove in
-            // The item that is showing now is still the one that was asked about.
-            guard remove, let self, self.core.snapshot.detail?.id == itemID else { return }
-            self.core.removeAttachment(index)
+        having(.attachment) { [weak self] in
+            guard let self, let detail = self.core.snapshot.detail,
+                detail.attachments.indices.contains(index), let window = self.view.window
+            else { return }
+            let itemID = detail.id
+            self.confirmRemovingAttachment(detail.attachments[index].name, window) {
+                [weak self] remove in
+                // The item that is showing now is still the one that was asked about.
+                guard remove, let self, self.core.snapshot.detail?.id == itemID else { return }
+                self.core.removeAttachment(index)
+            }
         }
     }
 

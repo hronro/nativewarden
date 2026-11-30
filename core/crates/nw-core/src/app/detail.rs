@@ -312,7 +312,7 @@ pub enum Wanted {
     Field(usize),
     /// One of the passwords it had before.
     PastPassword,
-    /// One of the files attached to it.
+    /// One of the files attached to it, to be read or to be taken off it.
     Attachment,
     /// The editor, which shows every secret the item has.
     Editor,

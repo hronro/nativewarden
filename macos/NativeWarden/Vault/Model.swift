@@ -103,7 +103,7 @@ enum Wanted: Equatable, Sendable {
     case field(Int)
     /// One of the passwords it had before.
     case pastPassword
-    /// One of the files attached to it.
+    /// One of the files attached to it, to be read or to be taken off it.
     case attachment
     /// The editor, which shows every secret the item has.
     case editor

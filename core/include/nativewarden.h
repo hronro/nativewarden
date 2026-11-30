@@ -966,7 +966,7 @@ typedef enum NwWanted {
    */
   NW_WANTED_PAST_PASSWORD = 1,
   /**
-   * One of the files attached to it.
+   * One of the files attached to it, to be read or to be taken off it.
    */
   NW_WANTED_ATTACHMENT = 2,
   /**
@@ -1635,8 +1635,10 @@ void nw_app_attach_file(const struct NwApp *app, const char *path);
 
 /**
  * Takes one of the selected item's attached files off it, for good, by its position among
- * them. The shell has asked the user first. The activity is `NW_ACTIVITY_SAVING` meanwhile;
- * a failure is a problem.
+ * them. The shell has asked the user first, and before that `nw_app_ready_for` with
+ * `NW_WANTED_ATTACHMENT`: nothing is taken off an item that asks for the master password
+ * again until it has been given. The activity is `NW_ACTIVITY_SAVING` meanwhile; a failure
+ * is a problem.
  *
  * # Safety
  *

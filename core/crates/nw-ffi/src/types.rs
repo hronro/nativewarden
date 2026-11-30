@@ -304,7 +304,7 @@ pub enum NwWanted {
     Field = 0,
     /// One of the passwords it had before.
     PastPassword = 1,
-    /// One of the files attached to it.
+    /// One of the files attached to it, to be read or to be taken off it.
     Attachment = 2,
     /// The editor, which shows every secret the item has.
     Editor = 3,

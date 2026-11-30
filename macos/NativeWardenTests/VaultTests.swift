@@ -667,6 +667,35 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: saved), Data("one two three".utf8))
         XCTAssertNil(core.snapshot.passwordAsk)
 
+        // Taking the file off the item loses it for good, and is kept for after the master
+        // password like reading it: the password first, and only then whether to remove.
+        stage.selectItem(named: "Visa")
+        stage.selectItem(named: "GitHub")
+        XCTAssertEqual(core.snapshot.detail?.needsPassword, true)
+        var removalsAskedAbout = 0
+        view.confirmRemovingAttachment = { _, _, reply in
+            removalsAskedAbout += 1
+            reply(false)
+        }
+        asked = []
+        answers = []
+        stage.click("attachment.0.remove")
+        XCTAssertEqual(asked, [false])
+        XCTAssertEqual(removalsAskedAbout, 0)
+        XCTAssertNil(core.snapshot.problem, "it was asked for, which is not being refused")
+        // Asked of the core without the question, it is refused there.
+        core.removeAttachment(0)
+        XCTAssertNotNil(core.snapshot.problem)
+        XCTAssertEqual(core.snapshot.detail?.attachments.count, 1)
+        answers = [password]
+        stage.click("attachment.0.remove")
+        wait(for: core, toShow: "the password accepted", timeout: 60) { snapshot in
+            snapshot.activity == .idle && snapshot.detail?.needsPassword == false
+        }
+        settle()
+        XCTAssertEqual(removalsAskedAbout, 1)
+        XCTAssertEqual(core.snapshot.detail?.attachments.count, 1, "the answer was no")
+
         // Throwing the item away is kept for after the master password as well. Looked away
         // from and back at, it asks; with no answer it stays where it is, by the button and
         // by the menu alike.

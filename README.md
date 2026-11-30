@@ -93,7 +93,8 @@ export GITHUB_TOKEN=$(nw get "GitHub token")
   ```
 - **`nw` does not ask for the master password again.** An item can be marked, with
   `--ask-again` or in an app, so that apps ask for the master password once more before they
-  show its secrets, edit it, move it to the trash or delete it. `nw` is for scripts: it
+  show its secrets, edit it, take a file off it, move it to the trash or delete it. `nw` is
+  for scripts: it
   hands the value over, and `nw rm` removes what it is told to. What protects the item
   there is that the vault locks.
 - **The server arbitrates.** An update names the revision it was based on, so if another
@@ -781,8 +782,9 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   it is by its kind, and its fields have roles of their own. Its link is a concealed field:
   `nw_app_reveal` makes it.
 - **An item can ask for the master password again**, and it is the core that does the
-  asking. Before a shell shows, copies or opens anything of an item, and before it moves the
-  item to the trash or deletes it, it calls `nw_app_ready_for`, whatever the thing is. Where
+  asking. Before a shell shows, copies or opens anything of an item, and before it takes a
+  file off the item, moves the item to the trash or deletes it, it calls `nw_app_ready_for`,
+  whatever the thing is. Where
   the answer is no, the snapshot says that the password is being asked for, for which item,
   whether the last answer was wrong and whether one is being checked; the shell shows the
   question, passes on the answer, and goes on with what was wanted once the item is open.

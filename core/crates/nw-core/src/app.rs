@@ -533,8 +533,12 @@ impl App {
     }
 
     /// Takes an attachment off the selected item, for good, by its position in
-    /// [`Detail::attachments`].
+    /// [`Detail::attachments`]. Not off an item that asks for the master password again and
+    /// has not been given it: its files are kept for after that, to be read or to be lost.
     pub fn remove_attachment(self: &Arc<Self>, attachment: usize) {
+        if let Err(error) = self.check_password_given_for_selected() {
+            return self.fail(&error);
+        }
         let detail = self.ui().view.detail.clone();
         let chosen = detail.as_ref().and_then(|detail| {
             let attachment = detail.attachments.get(attachment)?;
