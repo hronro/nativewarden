@@ -23,10 +23,16 @@ $script:Element = [Windows.Automation.AutomationElement]
 $script:Tree = [Windows.Automation.TreeScope]
 
 # Starts the app for a platform and configuration, on a new profile that `Stop-App` removes.
-function Start-App([string]$Platform, [string]$Configuration = 'Release') {
+# `Settings` are settings the profile is to have that are not the usual ones, as its owner
+# would write them into its `settings.json`.
+function Start-App([string]$Platform, [string]$Configuration = 'Release', [hashtable]$Settings = @{}) {
     $app = Join-Path $PSScriptRoot "..\$Platform\$Configuration\NativeWarden\NativeWarden.exe"
     if (-not (Test-Path $app)) { throw "The app is not at $app. Build it first." }
     $script:Profile = Join-Path ([IO.Path]::GetTempPath()) ("nw-test-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    if ($Settings.Count -gt 0) {
+        New-Item -ItemType Directory -Force $script:Profile | Out-Null
+        [IO.File]::WriteAllText((Join-Path $script:Profile 'settings.json'), ($Settings | ConvertTo-Json))
+    }
     $env:NW_DATA_DIR = $script:Profile
     $script:App = Start-Process -FilePath $app -PassThru
     $deadline = (Get-Date).AddSeconds(60)
@@ -52,10 +58,18 @@ function Stop-App {
     $ended
 }
 
-# A control, by the name it has in the XAML. Nothing if there is none.
-function Find([string]$Id, $In = $script:Window) {
+# A control, by the name it has in the XAML. Nothing if there is none. It is looked for in
+# the app's window, and then in what the app shows in a window of its own, as it does a menu.
+function Find([string]$Id, $In = $null) {
     $named = New-Object Windows.Automation.PropertyCondition ($script:Element::AutomationIdProperty), $Id
-    $In.FindFirst($script:Tree::Descendants, $named)
+    if ($In) { return $In.FindFirst($script:Tree::Descendants, $named) }
+    $found = $script:Window.FindFirst($script:Tree::Descendants, $named)
+    if ($found) { return $found }
+    $ours = New-Object Windows.Automation.PropertyCondition ($script:Element::ProcessIdProperty), $script:App.Id
+    foreach ($window in $script:Element::RootElement.FindAll($script:Tree::Children, $ours)) {
+        $found = $window.FindFirst($script:Tree::Descendants, $named)
+        if ($found) { return $found }
+    }
 }
 
 function Need([string]$Id) {
@@ -99,6 +113,55 @@ function Test-Ticked([string]$Id) {
 
 function Set-Typed([string]$Id, [string]$Text) {
     (Need $Id).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
+}
+
+# The rows of a list, as a screen reader finds them. `Like` narrows them to those named so
+# in the XAML: a list that has another list inside it is asked for its own rows that way.
+function Get-Rows([string]$List, [string]$Like = '*') {
+    $rows = New-Object Windows.Automation.PropertyCondition ($script:Element::ControlTypeProperty), ([Windows.Automation.ControlType]::ListItem)
+    @((Need $List).FindAll($script:Tree::Descendants, $rows) | Where-Object { $_.Current.AutomationId -like $Like })
+}
+
+# What the rows of a list are called, in the order they are in.
+function Get-Listed([string]$List, [string]$Like = '*') {
+    @(Get-Rows $List $Like | ForEach-Object { $_.Current.Name })
+}
+
+# Chooses the row of a list that is called something, as a click on it does.
+function Select-Listed([string]$List, [string]$Name, [string]$Like = '*') {
+    $row = Get-Rows $List $Like | Where-Object { $_.Current.Name -eq $Name } | Select-Object -First 1
+    if (-not $row) { throw "There is no '$Name' in '$List', which has: $((Get-Listed $List $Like) -join ', ')." }
+    $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+}
+
+# Whether a row of a list is the one that is chosen.
+function Test-Selected([string]$List, [string]$Name, [string]$Like = '*') {
+    $row = Get-Rows $List $Like | Where-Object { $_.Current.Name -eq $Name } | Select-Object -First 1
+    [bool]($row -and $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected)
+}
+
+# What is on the clipboard, as text, or nothing. The clipboard is one program's at a time,
+# so it is asked again when another has it.
+function Get-Copied {
+    for ($tried = 0; $tried -lt 40; $tried++) {
+        try { return (Get-Clipboard -Raw) } catch { Start-Sleep -Milliseconds 50 }
+    }
+    throw 'The clipboard could not be read.'
+}
+
+# Puts text on the clipboard, as some other program would.
+function Set-Copied([string]$Text) {
+    for ($tried = 0; $tried -lt 40; $tried++) {
+        try { Set-Clipboard $Text; return } catch { Start-Sleep -Milliseconds 50 }
+    }
+    throw 'The clipboard could not be written.'
+}
+
+# Types into the box that searches, which is a box inside the control of that name.
+function Set-Searched([string]$Text) {
+    $box = Find 'TextBox' (Need 'Search')
+    if (-not $box) { throw 'The search has no box to type in.' }
+    $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
 }
 
 function Invoke-Pressed([string]$Id) {
@@ -145,11 +208,11 @@ function Save-Picture([string]$Name) {
 
 # Runs a test, and ends the script with what it found: the name of the step it failed at,
 # in a form a GitHub run shows as an error.
-function Invoke-Test([string]$Platform, [string]$Configuration, [scriptblock]$Test) {
+function Invoke-Test([string]$Platform, [string]$Configuration, [scriptblock]$Test, [hashtable]$Settings = @{}) {
     $script:Step = 'starting the app'
     $failure = $null
     try {
-        Start-App $Platform $Configuration
+        Start-App $Platform $Configuration $Settings
         & $Test
         $script:Step = 'closing the app'
         $ended = Stop-App

@@ -80,18 +80,6 @@
   <data name="UnlockLogOut.Content" xml:space="preserve">
     <value>Log out…</value>
   </data>
-  <data name="VaultOpen.Text" xml:space="preserve">
-    <value>Your vault is open</value>
-  </data>
-  <data name="VaultSoon.Text" xml:space="preserve">
-    <value>What is in it is not shown here yet.</value>
-  </data>
-  <data name="VaultLock.Content" xml:space="preserve">
-    <value>Lock</value>
-  </data>
-  <data name="VaultLogOut.Content" xml:space="preserve">
-    <value>Log out…</value>
-  </data>
   <data name="LogOutTitle" xml:space="preserve">
     <value>Log out?</value>
   </data>
@@ -190,5 +178,320 @@
   </data>
   <data name="InstructionsUnsupported" xml:space="preserve">
     <value>This method is not supported yet.</value>
+  </data>
+  <data name="Search.PlaceholderText" xml:space="preserve">
+    <value>Search</value>
+  </data>
+  <data name="AccountButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Account</value>
+  </data>
+  <data name="AccountSync.Text" xml:space="preserve">
+    <value>Sync now</value>
+  </data>
+  <data name="AccountLock.Text" xml:space="preserve">
+    <value>Lock</value>
+  </data>
+  <data name="AccountLogOut.Text" xml:space="preserve">
+    <value>Log out…</value>
+  </data>
+  <data name="VaultNoSelection.Text" xml:space="preserve">
+    <value>No item selected</value>
+  </data>
+  <data name="NothingFound" xml:space="preserve">
+    <value>No results for “{0}”</value>
+  </data>
+  <data name="PlaceAll" xml:space="preserve">
+    <value>All items</value>
+  </data>
+  <data name="PlaceFavorites" xml:space="preserve">
+    <value>Favorites</value>
+  </data>
+  <data name="PlaceTrash" xml:space="preserve">
+    <value>Trash</value>
+  </data>
+  <data name="PlaceNoFolder" xml:space="preserve">
+    <value>No folder</value>
+  </data>
+  <data name="PlaceSends" xml:space="preserve">
+    <value>Sends</value>
+  </data>
+  <data name="SectionKinds" xml:space="preserve">
+    <value>Types</value>
+  </data>
+  <data name="SectionFolders" xml:space="preserve">
+    <value>Folders</value>
+  </data>
+  <data name="SectionCollections" xml:space="preserve">
+    <value>Collections</value>
+  </data>
+  <data name="EmptyAll" xml:space="preserve">
+    <value>No items</value>
+  </data>
+  <data name="EmptyFavorites" xml:space="preserve">
+    <value>No favorites</value>
+  </data>
+  <data name="EmptyTrash" xml:space="preserve">
+    <value>The trash is empty</value>
+  </data>
+  <data name="EmptyKind" xml:space="preserve">
+    <value>No {0}</value>
+  </data>
+  <data name="EmptySends" xml:space="preserve">
+    <value>Nothing shared</value>
+  </data>
+  <data name="EmptyHere" xml:space="preserve">
+    <value>No items here</value>
+  </data>
+  <data name="KindLogin" xml:space="preserve">
+    <value>Login</value>
+  </data>
+  <data name="KindSecureNote" xml:space="preserve">
+    <value>Secure note</value>
+  </data>
+  <data name="KindCard" xml:space="preserve">
+    <value>Card</value>
+  </data>
+  <data name="KindIdentity" xml:space="preserve">
+    <value>Identity</value>
+  </data>
+  <data name="KindSshKey" xml:space="preserve">
+    <value>SSH key</value>
+  </data>
+  <data name="KindOther" xml:space="preserve">
+    <value>Item</value>
+  </data>
+  <data name="KindTextSend" xml:space="preserve">
+    <value>Text Send</value>
+  </data>
+  <data name="KindFileSend" xml:space="preserve">
+    <value>File Send</value>
+  </data>
+  <data name="KindSend" xml:space="preserve">
+    <value>Send</value>
+  </data>
+  <data name="KindLogins" xml:space="preserve">
+    <value>Logins</value>
+  </data>
+  <data name="KindSecureNotes" xml:space="preserve">
+    <value>Secure notes</value>
+  </data>
+  <data name="KindCards" xml:space="preserve">
+    <value>Cards</value>
+  </data>
+  <data name="KindIdentities" xml:space="preserve">
+    <value>Identities</value>
+  </data>
+  <data name="KindSshKeys" xml:space="preserve">
+    <value>SSH keys</value>
+  </data>
+  <data name="KindOthers" xml:space="preserve">
+    <value>Other items</value>
+  </data>
+  <data name="DetailInTrash" xml:space="preserve">
+    <value>In trash</value>
+  </data>
+  <data name="GroupWebsites" xml:space="preserve">
+    <value>Websites</value>
+  </data>
+  <data name="GroupIdentification" xml:space="preserve">
+    <value>Identification</value>
+  </data>
+  <data name="GroupContact" xml:space="preserve">
+    <value>Contact</value>
+  </data>
+  <data name="GroupAddress" xml:space="preserve">
+    <value>Address</value>
+  </data>
+  <data name="GroupCustom" xml:space="preserve">
+    <value>Custom fields</value>
+  </data>
+  <data name="GroupNotes" xml:space="preserve">
+    <value>Notes</value>
+  </data>
+  <data name="GroupSharing" xml:space="preserve">
+    <value>Sharing</value>
+  </data>
+  <data name="FieldUsername" xml:space="preserve">
+    <value>Username</value>
+  </data>
+  <data name="FieldPassword" xml:space="preserve">
+    <value>Password</value>
+  </data>
+  <data name="FieldTotp" xml:space="preserve">
+    <value>Verification code</value>
+  </data>
+  <data name="FieldUri" xml:space="preserve">
+    <value>Website</value>
+  </data>
+  <data name="FieldNotes" xml:space="preserve">
+    <value>Notes</value>
+  </data>
+  <data name="FieldCardholderName" xml:space="preserve">
+    <value>Cardholder name</value>
+  </data>
+  <data name="FieldCardBrand" xml:space="preserve">
+    <value>Brand</value>
+  </data>
+  <data name="FieldCardNumber" xml:space="preserve">
+    <value>Number</value>
+  </data>
+  <data name="FieldCardExpiryMonth" xml:space="preserve">
+    <value>Expiry month</value>
+  </data>
+  <data name="FieldCardExpiryYear" xml:space="preserve">
+    <value>Expiry year</value>
+  </data>
+  <data name="FieldCardSecurityCode" xml:space="preserve">
+    <value>Security code</value>
+  </data>
+  <data name="FieldIdentityTitle" xml:space="preserve">
+    <value>Title</value>
+  </data>
+  <data name="FieldIdentityFirstName" xml:space="preserve">
+    <value>First name</value>
+  </data>
+  <data name="FieldIdentityMiddleName" xml:space="preserve">
+    <value>Middle name</value>
+  </data>
+  <data name="FieldIdentityLastName" xml:space="preserve">
+    <value>Last name</value>
+  </data>
+  <data name="FieldIdentityCompany" xml:space="preserve">
+    <value>Company</value>
+  </data>
+  <data name="FieldIdentitySsn" xml:space="preserve">
+    <value>Social security number</value>
+  </data>
+  <data name="FieldIdentityPassportNumber" xml:space="preserve">
+    <value>Passport number</value>
+  </data>
+  <data name="FieldIdentityLicenseNumber" xml:space="preserve">
+    <value>License number</value>
+  </data>
+  <data name="FieldIdentityEmail" xml:space="preserve">
+    <value>Email</value>
+  </data>
+  <data name="FieldIdentityPhone" xml:space="preserve">
+    <value>Phone</value>
+  </data>
+  <data name="FieldIdentityAddress1" xml:space="preserve">
+    <value>Address 1</value>
+  </data>
+  <data name="FieldIdentityAddress2" xml:space="preserve">
+    <value>Address 2</value>
+  </data>
+  <data name="FieldIdentityAddress3" xml:space="preserve">
+    <value>Address 3</value>
+  </data>
+  <data name="FieldIdentityCity" xml:space="preserve">
+    <value>City</value>
+  </data>
+  <data name="FieldIdentityState" xml:space="preserve">
+    <value>State or province</value>
+  </data>
+  <data name="FieldIdentityPostalCode" xml:space="preserve">
+    <value>Postal code</value>
+  </data>
+  <data name="FieldIdentityCountry" xml:space="preserve">
+    <value>Country</value>
+  </data>
+  <data name="FieldSshPublicKey" xml:space="preserve">
+    <value>Public key</value>
+  </data>
+  <data name="FieldSshFingerprint" xml:space="preserve">
+    <value>Fingerprint</value>
+  </data>
+  <data name="FieldSshPrivateKey" xml:space="preserve">
+    <value>Private key</value>
+  </data>
+  <data name="FieldCustom" xml:space="preserve">
+    <value>Custom field</value>
+  </data>
+  <data name="FieldSendText" xml:space="preserve">
+    <value>Text</value>
+  </data>
+  <data name="FieldSendFile" xml:space="preserve">
+    <value>File</value>
+  </data>
+  <data name="FieldSendLink" xml:space="preserve">
+    <value>Link</value>
+  </data>
+  <data name="FieldSendDeletion" xml:space="preserve">
+    <value>Deleted</value>
+  </data>
+  <data name="FieldSendExpiration" xml:space="preserve">
+    <value>Stops working</value>
+  </data>
+  <data name="FieldSendAccessCount" xml:space="preserve">
+    <value>Times opened</value>
+  </data>
+  <data name="FieldSendMaxAccessCount" xml:space="preserve">
+    <value>Can be opened</value>
+  </data>
+  <data name="FieldSendHideEmail" xml:space="preserve">
+    <value>Your email address</value>
+  </data>
+  <data name="FieldSendDisabled" xml:space="preserve">
+    <value>Switched off</value>
+  </data>
+  <data name="ValueYes" xml:space="preserve">
+    <value>Yes</value>
+  </data>
+  <data name="ValueNo" xml:space="preserve">
+    <value>No</value>
+  </data>
+  <data name="ValueStandsFor" xml:space="preserve">
+    <value>Same as {0}</value>
+  </data>
+  <data name="ValueStandsForAnother" xml:space="preserve">
+    <value>Same as another field</value>
+  </data>
+  <data name="ActionCopy" xml:space="preserve">
+    <value>Copy</value>
+  </data>
+  <data name="ActionCopied" xml:space="preserve">
+    <value>Copied</value>
+  </data>
+  <data name="ActionShow" xml:space="preserve">
+    <value>Show</value>
+  </data>
+  <data name="ActionHide" xml:space="preserve">
+    <value>Hide</value>
+  </data>
+  <data name="ActionOpen" xml:space="preserve">
+    <value>Open in browser</value>
+  </data>
+  <data name="SecondsLeft" xml:space="preserve">
+    <value>{0} s</value>
+  </data>
+  <data name="ActivityLoggingIn" xml:space="preserve">
+    <value>Logging in…</value>
+  </data>
+  <data name="ActivityUnlocking" xml:space="preserve">
+    <value>Unlocking…</value>
+  </data>
+  <data name="ActivitySyncing" xml:space="preserve">
+    <value>Syncing…</value>
+  </data>
+  <data name="ActivitySaving" xml:space="preserve">
+    <value>Saving…</value>
+  </data>
+  <data name="ActivityDownloading" xml:space="preserve">
+    <value>Downloading…</value>
+  </data>
+  <data name="ActivityVerifying" xml:space="preserve">
+    <value>Checking…</value>
+  </data>
+  <data name="AskPasswordTitle" xml:space="preserve">
+    <value>Master password</value>
+  </data>
+  <data name="AskPasswordBody" xml:space="preserve">
+    <value>“{0}” asks for your master password again.</value>
+  </data>
+  <data name="AskPasswordWrong" xml:space="preserve">
+    <value>That is not the master password.</value>
+  </data>
+  <data name="AskPasswordConfirm" xml:space="preserve">
+    <value>Continue</value>
   </data>
 </root>

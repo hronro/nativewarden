@@ -19,8 +19,8 @@ core/                 the Rust workspace. Run cargo from here: there is no Cargo
   crates/nw-testkit/  test support: accounts and items on a test server
   include/            nativewarden.h, generated from nw-ffi and committed
 cli/                  the `nw` command
-macos/                the macOS app: Swift + AppKit (the only app so far)
-windows/              the Windows app: C++/WinRT + WinUI 3 (just started)
+macos/                the macOS app: Swift + AppKit
+windows/              the Windows app: C++/WinRT + WinUI 3 (started: it reads a vault and changes nothing yet)
 linux/                Vala + GTK4 (not started)
 ```
 

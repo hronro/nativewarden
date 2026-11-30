@@ -16,4 +16,25 @@ namespace nw
     // What a two-step method is called, and what to tell the user to do for it.
     winrt::hstring Name(NwTwoFactorProvider provider);
     winrt::hstring Instructions(NwTwoFactorProvider provider);
+
+    // What a kind of item is called, one of it and several, and the picture for it: a
+    // glyph of the system's icon font.
+    winrt::hstring Name(NwItemKind kind);
+    winrt::hstring Plural(NwItemKind kind);
+    winrt::hstring Glyph(NwItemKind kind);
+    // What a place to look in is called where the core gives it no name of its own, the
+    // picture for it, and what to say where it has nothing.
+    winrt::hstring Name(NwScope scope, NwItemKind kind);
+    winrt::hstring Glyph(NwScope scope, NwItemKind kind);
+    winrt::hstring EmptyWord(NwScope scope, NwItemKind kind);
+    // The heading over a part of the list of places, or nothing for a part without one.
+    winrt::hstring Heading(NwPlaceSection section);
+    // What a field is called, where the user gave it no name, and the heading its group
+    // goes under, or nothing for the group without one.
+    winrt::hstring Label(NwFieldRole role);
+    winrt::hstring Title(NwFieldGroup group);
+    // A field's value put in words, for the kinds of value that are not shown as they are.
+    winrt::hstring Shown(std::wstring_view value, NwValueKind kind);
+    // What the app is busy with.
+    winrt::hstring Name(NwActivity activity);
 }

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "App.xaml.h"
 #include "MainWindow.xaml.h"
+#include "Clipboard.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -30,6 +31,8 @@ namespace winrt::NativeWarden::implementation
             shown->ShowCoreProblem(problem);
         }
         m_window = window;
+        // The app ends with its window, and a secret it copied goes with it.
+        m_window.Closed([](auto&&, auto&&) { nw::TakeSecretOff(); });
         m_window.Activate();
     }
 }

@@ -53,6 +53,11 @@ namespace nw
         std::wstring Server() const { return Wide(nw_snapshot_server(m_snapshot)); }
         // Whether a command can be done just now, which is the core's to say.
         bool Can(NwCommand command) const noexcept { return nw_snapshot_can(m_snapshot, command); }
+        // The text the list is filtered by.
+        std::wstring Search() const { return Wide(nw_snapshot_search(m_snapshot)); }
+        // The item that is selected, if one is: what the detail shows.
+        bool HasDetail() const noexcept { return nw_snapshot_has_detail(m_snapshot); }
+        std::wstring DetailId() const { return Wide(nw_snapshot_detail_id(m_snapshot)); }
 
     private:
         NwSnapshot* m_snapshot;
@@ -96,6 +101,38 @@ namespace nw
         void Unlock(std::wstring_view password);
         void Lock();
         void Logout();
+
+        // Looking at the vault: fetch it again; look in one of the places the snapshot
+        // lists, by its position; filter the list; select an item, or none with nothing.
+        void Sync();
+        void ChoosePlace(size_t place);
+        void SetSearch(std::wstring_view text);
+        void Select(std::wstring_view itemId);
+
+        // The value of one of an item's fields, concealed or not. Nothing where the core
+        // does not give it: an item that asks for the master password first, for one.
+        std::optional<std::wstring> Reveal(std::wstring_view itemId, size_t field);
+        // The verification code of an item as it is now, how many seconds it is good for,
+        // and how many a code lasts.
+        struct Code
+        {
+            std::wstring text;
+            uint32_t secondsLeft{ 0 };
+            uint32_t period{ 30 };
+        };
+        std::optional<Code> CodeOf(std::wstring_view itemId);
+        // A code as it is shown: in two halves, where it has them.
+        static std::wstring Grouped(std::wstring_view code);
+
+        // Says that something of the selected item is wanted, and returns whether it can
+        // be had now. Where it cannot, the core asks for the master password, which the
+        // snapshot shows, and what was wanted is done once that is over.
+        bool ReadyFor(NwWanted wanted, size_t field = 0);
+        void ConfirmPassword(std::wstring_view password);
+        void DeclinePassword();
+
+        // How long a secret that was copied may stay on the clipboard, or zero for ever.
+        uint32_t ClearClipboardSeconds() const;
 
     private:
         Core() = default;

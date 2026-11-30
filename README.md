@@ -8,9 +8,9 @@ What exists today is the core, the command line `nw`, [the C library](#the-c-lib
 are built on, and [the macOS app](#the-macos-app). `nw` runs on macOS, Linux and Windows and
 can log in, sync, read a vault, make changes to it and share by Send. The macOS app shows a
 vault by kind and by folder, makes and edits items of every kind, and shares by Send. The
-[Windows app](#the-windows-app) has been started: it logs in, locks and unlocks, and does not
-show what is in a vault yet. The Linux app has not been started. See
-[what is missing](#what-is-missing).
+[Windows app](#the-windows-app) has been started: it logs in, locks and unlocks, and shows a
+vault and what its items hold, and does not change one yet. The Linux app has not been
+started. See [what is missing](#what-is-missing).
 
 ## The command line
 
@@ -677,14 +677,26 @@ the sensor and the watch.
 
 ## The Windows app
 
-It has been started, and is not yet an app to use. It logs in, with the second step where an
-account has one, locks, unlocks and logs out; an open vault is a screen that says so, with
-nothing of the vault on it yet.
+It has been started, and reads a vault without yet changing one. It logs in, with the second
+step where an account has one, locks, unlocks and logs out. An open vault has its places down
+the side, by kind and by folder and with how many items each has; the items of the place that
+is chosen; and the item that is selected, with its fields in groups. A field that is concealed
+is shown when asked for, a code from an authenticator is shown as it changes with the time it
+has left, a field is copied with a button beside it, and an address of a website is opened in
+the browser. A secret that was copied is kept out of the clipboard's history, and taken off
+the clipboard again after the time the settings give it, or when the app is closed before
+that, if nothing else has been copied since. The search is in the title bar, with the account
+and what is done with it: syncing, locking and logging out. An item that asks for the master
+password again asks before it gives up anything it conceals.
+
+What it does not do yet is under [what is missing](#what-is-missing).
 
 It is designed from what Windows apps are, not from the macOS app: the window's own title
-bar in the window's material, forms of the system's controls with their labels above them,
-what went wrong in an information bar where it happened, questions in the system's dialogs,
-and the system's light and dark. Its words are in a resource file, one for each language.
+bar in the window's material, with the search in the middle of it; a navigation pane; fields
+on cards, as the rows of a settings page are; forms of the system's controls with their
+labels above them; what went wrong in an information bar where it happened; questions in the
+system's dialogs; and the system's light and dark. Its words are in a resource file, one for
+each language.
 
 - **C++/WinRT and WinUI 3**, from the Windows App SDK, with the interface written in XAML. It
   is an ordinary program in a folder with the Windows App SDK beside it, so nothing has to be
@@ -712,7 +724,9 @@ The last line runs the app's tests that need no server. The tests start what was
 profile of its own, and read and use its window through UI Automation, the way a screen
 reader does: nothing is typed or clicked with the real keyboard and mouse. They need a
 desktop to show a window on. The rest of the tests log in through the screen to an account
-with two-step login, and then lock, unlock and log out. They need the test server of
+with two-step login, go through the vault and what is done with an item, the item that asks
+for the master password among them, and then lock, unlock and log out. They copy to the
+clipboard of whoever runs them, and replace what is on it. They need the test server of
 [building and testing](#building-and-testing), started on a machine that has Docker with
 `NW_TEST_BIND` set to an address this one can reach:
 
@@ -1105,9 +1119,15 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the SSH agent](#the-ssh-agent).
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
-  which it has. The Windows app logs in, locks and unlocks, and shows nothing of a vault
-  yet; the Linux app has not been started. The core's side of unlocking with the device is there for
-  Windows Hello and the like to use.
+  which it has. The Windows app logs in, locks and unlocks, and shows a vault and what its
+  items hold. It does not make, edit, move, trash or delete an item, mark a favourite, or
+  make a Send; it shows no attachments, past passwords or collections of an item, and no
+  website icons; it has no settings window, so the settings are those of `settings.json`;
+  it does not lock by itself when the machine sleeps or its screen is locked, only by the
+  time; it has no Windows Hello, no icon of its own, no tray icon, no SSH agent of its own
+  and no installer. It has been run against Vaultwarden only, not against Bitwarden's own
+  server. The Linux app has not been started. The core's side of unlocking with the device
+  is there for Windows Hello and the like to use.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the

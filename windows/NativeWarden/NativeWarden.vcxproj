@@ -132,7 +132,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Clipboard.h" />
     <ClInclude Include="Core.h" />
+    <ClInclude Include="ItemRow.h" />
     <ClInclude Include="LogOut.h" />
     <ClInclude Include="Words.h" />
     <ClInclude Include="LoginPage.xaml.h">
@@ -162,7 +164,9 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Clipboard.cpp" />
     <ClCompile Include="Core.cpp" />
+    <ClCompile Include="ItemRow.cpp" />
     <ClCompile Include="LogOut.cpp" />
     <ClCompile Include="Words.cpp" />
     <ClCompile Include="LoginPage.xaml.cpp">
@@ -183,6 +187,7 @@
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <Midl Include="ItemRow.idl" />
     <Midl Include="MainWindow.idl">
       <SubType>Code</SubType>
       <DependentUpon>MainWindow.xaml</DependentUpon>

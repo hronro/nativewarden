@@ -154,6 +154,84 @@ namespace nw
         nw_app_logout(m_app);
     }
 
+    void Core::Sync()
+    {
+        nw_app_sync(m_app);
+    }
+
+    void Core::ChoosePlace(size_t place)
+    {
+        nw_app_choose_place(m_app, place);
+    }
+
+    void Core::SetSearch(std::wstring_view text)
+    {
+        nw_app_set_search(m_app, Narrow{ text }.get());
+    }
+
+    void Core::Select(std::wstring_view itemId)
+    {
+        nw_app_select(m_app, itemId.empty() ? nullptr : Narrow{ itemId }.get());
+    }
+
+    namespace
+    {
+        // Text the core made and handed over, which may be a secret: given back to the
+        // core, which writes over it, once it has been copied out.
+        std::optional<std::wstring> Taken(char* text)
+        {
+            if (!text)
+            {
+                return std::nullopt;
+            }
+            std::wstring taken = Wide(text);
+            nw_string_free(text);
+            return taken;
+        }
+    }
+
+    std::optional<std::wstring> Core::Reveal(std::wstring_view itemId, size_t field)
+    {
+        return Taken(nw_app_reveal(m_app, Narrow{ itemId }.get(), field));
+    }
+
+    std::optional<Core::Code> Core::CodeOf(std::wstring_view itemId)
+    {
+        Code code;
+        auto text = Taken(nw_app_totp(m_app, Narrow{ itemId }.get(), &code.secondsLeft, &code.period));
+        if (!text)
+        {
+            return std::nullopt;
+        }
+        code.text = std::move(*text);
+        return code;
+    }
+
+    std::wstring Core::Grouped(std::wstring_view code)
+    {
+        return Taken(nw_code_grouped(Narrow{ code }.get())).value_or(std::wstring{ code });
+    }
+
+    bool Core::ReadyFor(NwWanted wanted, size_t field)
+    {
+        return nw_app_ready_for(m_app, wanted, field);
+    }
+
+    void Core::ConfirmPassword(std::wstring_view password)
+    {
+        nw_app_confirm_password(m_app, Narrow{ password }.get());
+    }
+
+    void Core::DeclinePassword()
+    {
+        nw_app_decline_password(m_app);
+    }
+
+    uint32_t Core::ClearClipboardSeconds() const
+    {
+        return nw_app_clear_clipboard_seconds(m_app);
+    }
+
     // Called by the core on one of its own threads, to have `function(argument)` run on ours.
     void Core::Dispatch(void* context, void (*function)(void*), void* argument)
     {

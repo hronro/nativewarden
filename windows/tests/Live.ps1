@@ -1,17 +1,24 @@
 # The tests of the app against a real server: logging in through the screen, with a second
-# step, then locking, unlocking and logging out.
+# step; then the open vault, with its places, its items, an item's fields and what is done
+# with them, the search, and an item that asks for the master password again; then locking,
+# unlocking and logging out.
 #
-# They take an account that has two-step login with an authenticator, as
-# `cargo run --package nw-testkit --example seed -- --two-factor` makes one and prints it:
-# NW_TEST_SERVER, NW_TEST_EMAIL, NW_TEST_PASSWORD, and NW_TEST_CODE, which is good for about
-# half a minute. `..\live-tests.ps1` makes the account and runs this.
+# They take an account that has two-step login with an authenticator and an item that asks
+# for the master password, as
+# `cargo run --package nw-testkit --example seed -- --two-factor --guarded` makes one and
+# prints it: NW_TEST_SERVER, NW_TEST_EMAIL, NW_TEST_PASSWORD, and NW_TEST_CODE, which is
+# good for about half a minute. And they take a second account, without two-step login, as
+# the same program makes one when it is given nothing: NW_TEST_PLAIN_EMAIL and
+# NW_TEST_PLAIN_PASSWORD. `..\live-tests.ps1` makes the accounts and runs this.
+#
+# Copying is tested with the clipboard of whoever runs this: what is on it is replaced.
 param(
     [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'x64')][string]$Platform,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release'
 )
 . (Join-Path $PSScriptRoot 'Ui.ps1')
 
-foreach ($name in 'NW_TEST_SERVER', 'NW_TEST_EMAIL', 'NW_TEST_PASSWORD', 'NW_TEST_CODE') {
+foreach ($name in 'NW_TEST_SERVER', 'NW_TEST_EMAIL', 'NW_TEST_PASSWORD', 'NW_TEST_CODE', 'NW_TEST_PLAIN_EMAIL', 'NW_TEST_PLAIN_PASSWORD') {
     if (-not (Get-Item "env:$name" -ErrorAction SilentlyContinue)) {
         Write-Host "::error::$name is not set. See the top of this script."
         exit 1
@@ -24,6 +31,19 @@ $code = $env:NW_TEST_CODE
 # Whether the server is one the core will not log in to without being told that plain HTTP
 # is meant: a test server on another machine is.
 $isPlain = $server -like 'http://*' -and $server -notmatch '^http://(localhost|127\.0\.0\.1|\[::1\])([:/]|$)'
+
+# The places are told from the rows of the list beside them by what they are named in the XAML.
+$aPlace = 'Place*'
+# How a value that is kept back is drawn. Spelled by number, as are the other characters
+# that are not ASCII: this script is read by a PowerShell that takes it for the system's
+# code page.
+$concealed = [string][char]0x2022 * 8
+$middleDot = [char]0x00B7
+$openQuote = [char]0x201C
+$closeQuote = [char]0x201D
+# How long a secret is left on the clipboard in this test, in seconds: a setting of the
+# profile, which the core tells the app.
+$clearAfter = 4
 
 Invoke-Test $Platform $Configuration {
     Step 'entering the account'
@@ -77,15 +97,157 @@ Invoke-Test $Platform $Configuration {
     Wait-Until 'the code refused' { (Get-Reported 'ProblemBar') -like 'That code was not accepted.*' } 60
     Set-Typed 'Code' $code
     Invoke-Pressed 'Submit'
-    Wait-Until 'the open vault' { Find 'LockVault' } 60
-    Assert-Equal (Get-Said 'Account') $email 'Whose vault is open'
+    Wait-Until 'the open vault' { Find 'Items' } 60
+    Assert-Equal (Get-Said 'AccountName') $email 'Whose vault is open'
+
+    Step 'looking at what is in the vault'
+    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 4 } 30
+    Assert-Equal ((Get-Listed 'Items') -join ', ') 'Example, GitHub, Sealed, Wifi' 'The items, in the order the core has them'
+    Assert-True (Test-Selected 'Places' 'All items' $aPlace) 'the place that is shown is the one the core says is'
+    Assert-True (Test-Shown 'NoSelection') 'no item is selected before one is chosen'
     Save-Picture 'vault'
 
+    Step 'choosing a place'
+    Select-Listed 'Places' 'Secure notes' $aPlace
+    Wait-Until 'the notes' { ((Get-Listed 'Items') -join ', ') -eq 'Wifi' } 10
+    Select-Listed 'Places' 'Work' $aPlace
+    Wait-Until 'what is in the folder' { ((Get-Listed 'Items') -join ', ') -eq 'GitHub' } 10
+    Select-Listed 'Places' 'Trash' $aPlace
+    Wait-Until 'the empty trash' { Test-Shown 'NothingListed' } 10
+    Assert-Equal (Get-Said 'NothingListed') 'The trash is empty' 'What a place with nothing in it says'
+    Assert-Equal (Get-Listed 'Items').Count 0 'The number of items in the trash'
+    Save-Picture 'vault-empty'
+    Select-Listed 'Places' 'All items' $aPlace
+    Wait-Until 'everything again' { (Get-Listed 'Items').Count -eq 4 } 10
+    Assert-True (-not (Test-Shown 'NothingListed')) 'a place with items in it says nothing else'
+
+    Step 'selecting an item'
+    Select-Listed 'Items' 'GitHub'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'GitHub' } 15
+    Assert-Equal (Get-Said 'DetailPlace') "Login $middleDot Work" 'What the item is and where it is kept'
+    Assert-Equal (Get-Said 'Field0.Label') 'Username' 'What the first field is'
+    Assert-Equal (Get-Said 'Field0.Value') 'octocat' 'The username'
+    Assert-Equal (Get-Said 'Field1.Label') 'Password' 'What the second field is'
+    Assert-Equal (Get-Said 'Field1.Value') $concealed 'The password, before it is asked for'
+    Assert-Equal (Get-Said 'Field3.Value') 'https://github.com/login' 'The address'
+    Assert-True (Find 'Field3.Open') 'an address of a website can be opened'
+    Assert-True (-not (Find 'Field0.Open')) 'a username is nothing to open'
+    Assert-Equal (Get-Said 'Field4.Label') 'API key' 'The name the user gave a field'
+    Assert-Equal (Get-Said 'Field4.Value') $concealed 'A hidden field, before it is asked for'
+    Assert-Equal (Get-Said 'Field5.Value') 'A sample login.' 'The notes'
+    Save-Picture 'vault-item'
+
+    Step 'watching the code of the moment'
+    Assert-Equal (Get-Said 'Field2.Label') 'Verification code' 'What the third field is'
+    Assert-True ((Get-Said 'Field2.Value') -match '^\d{3} \d{3}$') 'the code is shown, in two halves'
+    Assert-True (-not (Test-Shown 'Field2.Reveal')) 'a code that is showing is not asked for'
+    $left = Get-Said 'Field2.Time'
+    Assert-True ($left -match '^\d+ s$') 'how long the code is good for is said'
+    Wait-Until 'the time to count down' { (Get-Said 'Field2.Time') -ne $left } 10
+
+    Step 'showing and hiding the password'
+    Assert-Equal (Find 'Field1.Reveal').Current.Name 'Show' 'What the button beside a hidden password does'
+    Invoke-Pressed 'Field1.Reveal'
+    Wait-Until 'the password' { (Get-Said 'Field1.Value') -eq 'correct horse battery staple' } 10
+    Assert-Equal (Find 'Field1.Reveal').Current.Name 'Hide' 'What the button beside a shown password does'
+    Assert-Equal (Get-Said 'Field4.Value') $concealed 'The other hidden field, which was not asked for'
+    Save-Picture 'vault-revealed'
+    Invoke-Pressed 'Field1.Reveal'
+    Wait-Until 'the password hidden again' { (Get-Said 'Field1.Value') -eq $concealed } 10
+
+    Step 'copying'
+    Assert-Equal (Find 'Field0.Copy').Current.Name 'Copy' 'What the button beside a field does'
+    Invoke-Pressed 'Field0.Copy'
+    Wait-Until 'the button to say it copied' { (Find 'Field0.Copy').Current.Name -eq 'Copied' } 5
+    Wait-Until 'the username on the clipboard' { (Get-Copied) -eq 'octocat' } 10
+    Wait-Until 'the button to offer copying again' { (Find 'Field0.Copy').Current.Name -eq 'Copy' } 10
+    Invoke-Pressed 'Field2.Copy'
+    Wait-Until 'the code on the clipboard, as it is typed' { (Get-Copied) -match '^\d{6}$' } 10
+    Assert-True (Find 'Field5.Copy') 'notes can be copied'
+
+    Step 'copying a secret, which does not stay on the clipboard'
+    Invoke-Pressed 'Field1.Copy'
+    Wait-Until 'the password on the clipboard' { (Get-Copied) -eq 'correct horse battery staple' } 10
+    Wait-Until 'the clipboard to be cleared' { -not (Get-Copied) } ($clearAfter + 10)
+    Invoke-Pressed 'Field1.Copy'
+    Wait-Until 'the password on the clipboard' { (Get-Copied) -eq 'correct horse battery staple' } 10
+    Set-Copied 'copied by somebody else since'
+    Start-Sleep -Seconds ($clearAfter + 3)
+    Assert-Equal (Get-Copied) 'copied by somebody else since' 'What somebody copied after the secret, once the secret''s time is up'
+    Invoke-Pressed 'Field0.Copy'
+    Wait-Until 'the username on the clipboard' { (Get-Copied) -eq 'octocat' } 10
+    Start-Sleep -Seconds ($clearAfter + 3)
+    Assert-Equal (Get-Copied) 'octocat' 'What was copied that is no secret, after the time a secret has'
+
+    Step 'searching'
+    Set-Searched 'wifi'
+    Wait-Until 'what matches' { ((Get-Listed 'Items') -join ', ') -eq 'Wifi' } 10
+    Set-Searched 'nothing like this'
+    Wait-Until 'nothing to match' { Test-Shown 'NothingListed' } 10
+    Assert-Equal (Get-Said 'NothingListed') "No results for $($openQuote)nothing like this$closeQuote" 'What a search that finds nothing says'
+    Assert-Equal (Get-Listed 'Items').Count 0 'The number of items that match'
+    Save-Picture 'vault-nothing-found'
+    Set-Searched ''
+    Wait-Until 'everything again' { (Get-Listed 'Items').Count -eq 4 } 10
+
+    Step 'asking an item that wants the master password again for its password, and then not giving it'
+    Select-Listed 'Items' 'Sealed'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'Sealed' } 15
+    Assert-Equal (Get-Said 'Field0.Value') 'keeper' 'What the item does not conceal'
+    Assert-True (-not (Find 'AskPassword')) 'looking at the item asks for nothing'
+    Invoke-Pressed 'Field1.Reveal'
+    Wait-Until 'the question' { Find 'AskPassword' } 10
+    Assert-Equal (Get-Said 'PrimaryButton') 'Continue' 'The button that gives the master password'
+    Save-Picture 'ask-password'
+    Invoke-Pressed 'CloseButton'
+    Wait-Until 'the question to go' { -not (Find 'AskPassword') } 10
+    Start-Sleep -Seconds 1
+    Assert-Equal (Get-Said 'Field1.Value') $concealed 'The password of an item whose question was not answered'
+
+    Step 'giving a wrong master password, and then the right one'
+    Invoke-Pressed 'Field1.Reveal'
+    Wait-Until 'the question' { Find 'AskPassword' } 10
+    Assert-True (-not (Find 'AskPasswordWrong')) 'a question that is asked anew says nothing of the last one'
+    Set-Typed 'AskPassword' 'not the master password'
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the question again, saying that was wrong' { Find 'AskPasswordWrong' } 60
+    Assert-Equal (Get-Reported 'AskPasswordWrong') 'That is not the master password.' 'What a wrong answer is told'
+    Assert-Equal (Get-Said 'Field1.Value') $concealed 'The password, after a wrong master password'
+    Save-Picture 'ask-password-wrong'
+    Set-Typed 'AskPassword' $password
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the password, which is what was wanted' { (Get-Said 'Field1.Value') -eq 'under seal' } 60
+    Assert-True (-not (Find 'AskPassword')) 'the question is over'
+
+    Step 'not being asked again while the item stays open'
+    Invoke-Pressed 'Field1.Copy'
+    Wait-Until 'the password on the clipboard' { (Get-Copied) -eq 'under seal' } 10
+    Assert-True (-not (Find 'AskPassword')) 'what was given once holds for the item while it is open'
+
+    Step 'being asked again once the item has been left'
+    Select-Listed 'Items' 'Wifi'
+    Wait-Until 'the other item' { (Get-Said 'DetailName') -eq 'Wifi' } 15
+    Assert-Equal (Get-Said 'DetailPlace') 'Secure note' 'What the other item is'
+    Select-Listed 'Items' 'Sealed'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'Sealed' } 15
+    Assert-Equal (Get-Said 'Field1.Value') $concealed 'The password of the item, opened anew'
+    Set-Copied 'not the password'
+    Invoke-Pressed 'Field1.Copy'
+    Wait-Until 'the question' { Find 'AskPassword' } 10
+    Invoke-Pressed 'CloseButton'
+    Wait-Until 'the question to go' { -not (Find 'AskPassword') } 10
+    Start-Sleep -Seconds 1
+    Assert-Equal (Get-Copied) 'not the password' 'The clipboard, after a copy that was not allowed'
+
     Step 'locking the vault'
-    Invoke-Pressed 'LockVault'
+    Invoke-Pressed 'AccountButton'
+    Wait-Until 'the account''s menu' { Find 'AccountLock' } 10
+    Invoke-Pressed 'AccountLock'
     Wait-Until 'the locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20
     Assert-Equal (Get-Said 'Account') $email 'Whose vault is locked'
     Assert-Equal (Get-Said 'AccountServer') $server 'Where it is kept'
+    Assert-True (-not (Test-Shown 'Search')) 'a locked vault is not searched'
+    Assert-True (-not (Test-Shown 'AccountButton')) 'a locked vault has no account menu'
     Save-Picture 'unlock'
 
     Step 'unlocking with a wrong master password, and then the right one'
@@ -93,27 +255,60 @@ Invoke-Test $Platform $Configuration {
     Invoke-Pressed 'Submit'
     Wait-Until 'the refusal' { Get-Reported 'ProblemBar' } 60
     Assert-Equal (Get-Reported 'ProblemBar') 'That is not the master password.' 'What the refusal says'
-    Assert-True (-not (Find 'LockVault')) 'the vault is still locked'
+    Assert-True (-not (Find 'Items')) 'the vault is still locked'
     Save-Picture 'unlock-refused'
     Set-Typed 'Password' $password
     Invoke-Pressed 'Submit'
-    Wait-Until 'the open vault' { Find 'LockVault' } 60
+    Wait-Until 'the open vault' { Find 'Items' } 60
+    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 4 } 30
 
     Step 'being asked before logging out, and saying no'
-    Invoke-Pressed 'LogOut'
+    Invoke-Pressed 'AccountButton'
+    Wait-Until 'the account''s menu' { Find 'AccountLogOut' } 10
+    Invoke-Pressed 'AccountLogOut'
     Wait-Until 'the question' { Find 'PrimaryButton' } 10
     Assert-Equal (Get-Said 'PrimaryButton') 'Log out' 'The button that says yes'
     Save-Picture 'log-out'
     Invoke-Pressed 'CloseButton'
     Wait-Until 'the question to go' { -not (Find 'PrimaryButton') } 10
-    Assert-True (Find 'LockVault') 'the vault is still open'
+    Assert-True (Find 'Items') 'the vault is still open'
 
     Step 'logging out'
-    Invoke-Pressed 'LogOut'
+    Invoke-Pressed 'AccountButton'
+    Wait-Until 'the account''s menu' { Find 'AccountLogOut' } 10
+    Invoke-Pressed 'AccountLogOut'
     Wait-Until 'the question' { Find 'PrimaryButton' } 10
     Invoke-Pressed 'PrimaryButton'
     Wait-Until 'the login form' { Test-Shown 'Email' } 30
     Assert-Equal (Get-Said 'Submit') 'Log in' 'The button that sends the form'
     Assert-Equal (Get-Said 'Email') '' 'The address field of a form nobody has filled in'
+} @{ clear_clipboard_secs = $clearAfter }
+
+# A secret that was copied does not outlive the app. This is the app as it is set up when
+# nothing is, in which a secret has a minute and a half on the clipboard: it is not the
+# time being up that takes it off here.
+Invoke-Test $Platform $Configuration {
+    Step 'logging in to an account without a second step'
+    Wait-Until 'the login form' { Find 'Submit' }
+    Set-Typed 'Server' $server
+    Set-Typed 'Email' $env:NW_TEST_PLAIN_EMAIL
+    Set-Typed 'Password' $env:NW_TEST_PLAIN_PASSWORD
+    if ($isPlain) {
+        Wait-Until 'the warning about plain HTTP' { Test-Shown 'AllowUnencrypted' } 10
+        Invoke-Pressed 'AllowUnencrypted'
+    }
+    Invoke-Pressed 'Submit'
+    Wait-Until 'the open vault' { Find 'Items' } 60
+    Wait-Until 'the items' { ((Get-Listed 'Items') -join ', ') -eq 'Example, GitHub, Wifi' } 30
+
+    Step 'copying a secret, and closing the app while it is on the clipboard'
+    Select-Listed 'Items' 'GitHub'
+    Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'GitHub' } 15
+    Invoke-Pressed 'Field1.Copy'
+    Wait-Until 'the password on the clipboard' { (Get-Copied) -eq 'correct horse battery staple' } 10
 }
-Write-Host 'Logging in with a second step, locking, unlocking and logging out all work against the server.'
+if (Get-Copied) {
+    Write-Host '::error::A secret that was copied was still on the clipboard after the app had been closed.'
+    exit 1
+}
+Write-Host 'Logging in with a second step, the vault and what is done with an item, locking, unlocking and logging out all work against the server.'

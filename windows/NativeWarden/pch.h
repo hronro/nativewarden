@@ -8,6 +8,8 @@
 // conflict with Storyboard::GetCurrentTime
 #undef GetCurrentTime
 
+#include <chrono>
+#include <functional>
 #include <functional>
 #include <map>
 #include <memory>

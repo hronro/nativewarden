@@ -1,5 +1,6 @@
-# Runs the tests of the app that need a real server: makes an account with two-step login on
-# it, and has the app log in to that account through its screen.
+# Runs the tests of the app that need a real server: makes two accounts on it with a few
+# items each, one of them with two-step login, and has the app log in to them and use them
+# through its screen.
 #
 # The server is the throwaway Vaultwarden of `core/test-server.sh`, started on a machine that
 # has Docker and reached from this one. NW_TEST_SERVER says where it is:
@@ -27,19 +28,25 @@ try {
     exit 1
 }
 
-# The account last: its code does not keep. So the program that makes it is built first.
+# The account with two-step login last: its code does not keep. So the program that makes
+# the accounts is built first.
 Push-Location (Join-Path $PSScriptRoot '..\core')
 try {
     $ErrorActionPreference = 'Continue'
     cargo build --quiet --package nw-testkit --example seed 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 12
     if ($LASTEXITCODE -ne 0) { Write-Host '::error::The program that makes test accounts did not build.'; exit 1 }
-    $made = cargo run --quiet --package nw-testkit --example seed -- --two-factor 2>$null
+    $plain = cargo run --quiet --package nw-testkit --example seed 2>$null
+    if ($LASTEXITCODE -ne 0) { Write-Host '::error::No account could be made on the test server.'; exit 1 }
+    $made = cargo run --quiet --package nw-testkit --example seed -- --two-factor --guarded 2>$null
     if ($LASTEXITCODE -ne 0) { Write-Host '::error::No account could be made on the test server.'; exit 1 }
     $ErrorActionPreference = 'Stop'
 } finally {
     Pop-Location
 }
 $account = ($made -join "`n") | ConvertFrom-Json
+$plain = ($plain -join "`n") | ConvertFrom-Json
+$env:NW_TEST_PLAIN_EMAIL = $plain.email
+$env:NW_TEST_PLAIN_PASSWORD = $plain.password
 $env:NW_TEST_EMAIL = $account.email
 $env:NW_TEST_PASSWORD = $account.password
 $env:NW_TEST_CODE = $account.code

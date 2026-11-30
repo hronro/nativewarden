@@ -1,0 +1,15 @@
+namespace NativeWarden
+{
+    // One line of the list of items, as the list's template reads it. What it says of
+    // itself as text is its name, which is what a screen reader reads for its row.
+    [bindable]
+    [default_interface]
+    runtimeclass ItemRow : Windows.Foundation.IStringable
+    {
+        ItemRow(String id, String name, String secondLine, String glyph);
+        String Id{ get; };
+        String Name{ get; };
+        String SecondLine{ get; };
+        String Glyph{ get; };
+    }
+}
