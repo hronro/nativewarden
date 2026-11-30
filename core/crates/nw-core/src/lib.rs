@@ -6,16 +6,24 @@
 //!
 //! The module layout mirrors the layers:
 //!
-//! - `api`: the HTTP requests.
+//! - `api`: the HTTP requests, and `push`: hearing from the server that something changed.
 //! - `crypto`: which key an item is under, on top of the cryptography in `nw-crypto`.
 //! - `model`: the vault's wire format, the decrypted views, and item lookup.
-//! - `store`: the files on disk.
+//! - `store`: the files on disk, and `paths`: where they are.
 //! - `write`: building the requests that change the vault.
 //! - `send`: Sends, which are shared by a link and are not part of the vault.
-//! - `session`: the state machine that ties them together.
+//! - `totp`: verification codes, and `generator`: passwords.
+//! - `autofill`: which logins are for a page or an app.
+//! - `icons`: the icons of the websites that logins are for.
+//! - `session`: the state machine that ties them together, in a module for each thing it
+//!   does: logging in, unlocking, locking, syncing, reading items, changing them, attached
+//!   files, Sends, filling in, and the SSH agent's part.
+//! - `housekeeping`: what happens without anyone asking, such as locking an unused vault.
 //! - `ssh_agent`: the messages `ssh` and `git` exchange with an agent, which the session
 //!   answers from the vault's SSH keys.
-//! - `app`: the presentation layer a graphical shell draws from.
+//! - `app`: the presentation layer a graphical shell draws from: the view, the item being
+//!   looked at, the draft and its editor, what can be done, and the settings.
+//! - `error`: the one error type, and the stable codes shells go by.
 
 #![warn(missing_docs)]
 // Nothing here needs it, and nothing here is to start needing it unnoticed.

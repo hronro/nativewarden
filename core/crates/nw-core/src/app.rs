@@ -249,7 +249,7 @@ impl App {
     ///
     /// A server whose address is plain HTTP, and is not this machine, is logged in to only
     /// with `allow_unencrypted`, which is the user having said that this is meant; without
-    /// it the outcome is a problem that says so. [`ServerUrls::is_unencrypted`] tells a
+    /// it the outcome is a problem that says so. [`crate::ServerUrls::is_unencrypted`] tells a
     /// shell beforehand whether an address is such a one.
     pub fn login(
         self: &Arc<Self>,

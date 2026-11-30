@@ -12,7 +12,7 @@ use super::App;
 /// A shell asks the view two things about each. [`View::can`] says whether it can be done
 /// now, which is what a menu item or a button is enabled by. [`View::offers`] says whether
 /// what is selected has such a thing to do at all, which is what the buttons beside an item
-/// are made from. The rules are in [`commands_of`] and nowhere else: a shell that worked them
+/// are made from. The rules are in `commands_of` and nowhere else: a shell that worked them
 /// out for itself would have to know what every command needs, and would know it
 /// differently in two places sooner or later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
