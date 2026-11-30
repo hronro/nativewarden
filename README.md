@@ -753,7 +753,9 @@ toolchain, and the only thing it takes from `core/` is a static library and a he
   filtered item list and form validation. A shell renders state and sends commands. That goes
   further than it may sound. The core says what each field of an item is, whether a click
   copies it and what a browser may open for it; which heading a field goes under and what it
-  is edited with; which commands can be done just now and which an item has at all; when to
+  is edited with; which commands can be done just now and which an item has at all; how
+  the login form stands, down to whether a server's address is one to warn about and which
+  method a code is to come from; when to
   ask for the master password again, and whether the last answer was wrong; how a request to
   use an SSH key is to be put, by a fingerprint or in words, and what the answer comes to;
   what the one status line shows; and the small tables, such as the kinds of item there are
@@ -835,6 +837,14 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
 - **A Send is listed, shown and edited through the same functions as an item.** It says what
   it is by its kind, and its fields have roles of their own. Its link is a concealed field:
   `nw_app_reveal` makes it.
+- **The login form is the core's.** Where the login goes is told to the core as it is
+  typed (`nw_app_set_login_server`), and the snapshot answers whether to warn that the login
+  would cross the network unencrypted and whether the user has said that this is meant. That
+  yes is for one address and one login, and it is the core that takes it back. For the
+  second step the snapshot says which method the code is to come from, whether there are
+  methods to choose between, whether a code can be had by email, and whether one can be
+  entered at all; `nw_app_answer_code` answers whichever step the login is waiting at. A
+  shell passes on what is typed and chosen, and keeps none of these rules.
 - **An item can ask for the master password again**, and it is the core that does the
   asking. Before a shell shows, copies or opens anything of an item, and before it takes a
   file off the item, moves the item to the trash or deletes it, it calls `nw_app_ready_for`,

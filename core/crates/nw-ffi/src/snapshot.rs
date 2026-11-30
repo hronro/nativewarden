@@ -33,6 +33,7 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
             email: view.account.as_ref().map(|account| text(&account.email)),
             server: view.account.as_ref().map(|account| text(&account.server)),
             problem: view.problem.as_ref().map(|problem| text(&problem.message)),
+            login_server: text(&view.login.server),
             search: text(&view.search),
             scope_folder: folder_of(&view.scope),
             scope_collection: collection_of(&view.scope),
@@ -306,6 +307,120 @@ pub unsafe extern "C" fn nw_snapshot_two_factor_provider(
                     TwoFactorProvider::WebAuthn => NwTwoFactorProvider::WebAuthn,
                     TwoFactorProvider::Other(_) => NwTwoFactorProvider::Other,
                 })
+        })
+    }
+}
+
+/// The method the code of a two-step login is to come from, as its position among the
+/// methods `nw_snapshot_two_factor_provider` lists. It is the first until
+/// `nw_app_choose_two_factor` chooses another. Zero where no such login is waiting.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_two_factor_chosen(snapshot: *const NwSnapshot) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, 0, |snapshot| {
+            snapshot.view.login.chosen_method.unwrap_or(0)
+        })
+    }
+}
+
+/// Whether there is more than one two-step method, and so something to choose. A shell
+/// shows its list of the methods only then.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_login_offers_methods(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot.view.login.offers_methods
+        })
+    }
+}
+
+/// Whether to offer to have a code sent by email, which `nw_app_request_email_code` does:
+/// the method that is chosen is that one.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_login_offers_email_code(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot.view.login.offers_email_code
+        })
+    }
+}
+
+/// Whether a code can be entered and sent with `nw_app_answer_code`: a login is waiting for
+/// one, and by a method this client can finish a login with. Where a login waits and this
+/// is false, the method that is chosen is one to say of that it is not supported.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_login_takes_code(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, false, |snapshot| snapshot.view.login.takes_code) }
+}
+
+/// The server's address as the login form holds it: what `nw_app_set_login_server` last
+/// said, and before anything was said the address of Bitwarden's own service. A shell puts
+/// it in its field for the address when it makes the form.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_login_server(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot.login_server.as_ptr()
+        })
+    }
+}
+
+/// Whether to warn that a login to the address in the form would cross the network
+/// unencrypted, and to offer to have it done all the same: the address is plain HTTP and
+/// names another machine. Not while a login waits for a code.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_login_warns_unencrypted(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot.view.login.warns_unencrypted
+        })
+    }
+}
+
+/// Whether the user has said that the unencrypted login is meant, with
+/// `nw_app_set_login_allows_unencrypted`. A shell shows its tick as this says, and does not
+/// keep it itself: the yes is taken back when the address changes and when a login comes
+/// to wait for its code.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_login_allows_unencrypted(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot.view.login.allows_unencrypted
         })
     }
 }

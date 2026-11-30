@@ -25,12 +25,34 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(snapshot.detail)
     }
 
-    func testTheCoreSaysWhereALoginGoesAndWhetherItWouldBeInTheClear() {
+    func testTheCoreHoldsWhereALoginGoesAndWhetherItMayGoInTheClear() throws {
         XCTAssertEqual(Core.defaultServer, "https://vault.bitwarden.com")
-        XCTAssertFalse(Core.isUnencrypted(server: Core.defaultServer))
-        XCTAssertTrue(Core.isUnencrypted(server: "http://vault.example.com"))
-        XCTAssertFalse(Core.isUnencrypted(server: "http://127.0.0.1:8181"))
-        XCTAssertFalse(Core.isUnencrypted(server: ""))
+        let core = try makeCore(in: self)
+        // The form starts at Bitwarden's own service, which is nothing to warn about.
+        XCTAssertEqual(core.snapshot.login.server, Core.defaultServer)
+        XCTAssertFalse(core.snapshot.login.warnsUnencrypted)
+
+        // Plain HTTP to another machine is warned about, and is meant only once that is said.
+        core.setLoginServer("http://vault.example.com")
+        XCTAssertEqual(core.snapshot.login.server, "http://vault.example.com")
+        XCTAssertTrue(core.snapshot.login.warnsUnencrypted)
+        XCTAssertFalse(core.snapshot.login.allowsUnencrypted)
+        core.setLoginAllowsUnencrypted(true)
+        XCTAssertTrue(core.snapshot.login.allowsUnencrypted)
+        // A yes to one address is not a yes to the next.
+        core.setLoginServer("http://vault.example.org")
+        XCTAssertTrue(core.snapshot.login.warnsUnencrypted)
+        XCTAssertFalse(core.snapshot.login.allowsUnencrypted)
+
+        // This Mac is not across a network, and what is no address is not warned about.
+        for address in ["http://127.0.0.1:8181", ""] {
+            core.setLoginServer(address)
+            XCTAssertFalse(core.snapshot.login.warnsUnencrypted, address)
+        }
+        // With no login waiting for a code there is none to take.
+        XCTAssertFalse(core.snapshot.login.takesCode)
+        XCTAssertFalse(core.snapshot.login.offersMethods)
+        XCTAssertFalse(core.snapshot.login.offersEmailCode)
     }
 
     func testACommandReturnsAtOnceAndItsFailureArrivesOnTheMainThread() throws {

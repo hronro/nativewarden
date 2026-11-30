@@ -88,21 +88,6 @@ namespace nw
         return Wide(nw_version());
     }
 
-    std::wstring Core::DefaultServer()
-    {
-        return Wide(nw_default_server());
-    }
-
-    bool Core::IsUnencrypted(std::wstring_view server)
-    {
-        return nw_server_is_unencrypted(Narrow{ server }.get());
-    }
-
-    bool Core::CanComplete(NwTwoFactorProvider provider)
-    {
-        return nw_two_factor_can_complete(provider);
-    }
-
     Snapshot Core::Take() const
     {
         return Snapshot{ nw_app_snapshot(m_app) };
@@ -119,14 +104,24 @@ namespace nw
         m_followers.erase(following);
     }
 
-    void Core::Login(std::wstring_view server, std::wstring_view email, std::wstring_view password, bool allowUnencrypted)
+    void Core::SetLoginServer(std::wstring_view server)
     {
-        nw_app_login(m_app, Narrow{ server }.get(), Narrow{ email }.get(), Narrow{ password }.get(), allowUnencrypted);
+        nw_app_set_login_server(m_app, Narrow{ server }.get());
     }
 
-    void Core::AnswerTwoFactor(NwTwoFactorProvider provider, std::wstring_view code)
+    void Core::SetLoginAllowsUnencrypted(bool allows)
     {
-        nw_app_answer_two_factor(m_app, provider, Narrow{ code }.get());
+        nw_app_set_login_allows_unencrypted(m_app, allows);
+    }
+
+    void Core::Login(std::wstring_view email, std::wstring_view password)
+    {
+        nw_app_login(m_app, Narrow{ email }.get(), Narrow{ password }.get());
+    }
+
+    void Core::ChooseTwoFactor(size_t method)
+    {
+        nw_app_choose_two_factor(m_app, method);
     }
 
     void Core::RequestEmailCode()
@@ -134,9 +129,9 @@ namespace nw
         nw_app_request_email_code(m_app);
     }
 
-    void Core::AnswerDeviceVerification(std::wstring_view code)
+    void Core::AnswerCode(std::wstring_view code)
     {
-        nw_app_answer_device_verification(m_app, Narrow{ code }.get());
+        nw_app_answer_code(m_app, Narrow{ code }.get());
     }
 
     void Core::CancelLogin()

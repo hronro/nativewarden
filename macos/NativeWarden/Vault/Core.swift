@@ -81,33 +81,44 @@ final class Core {
     /// The address of Bitwarden's own hosted service, which a login goes to by default.
     static var defaultServer: String { String(cString: nw_default_server()) }
 
-    /// Whether a login to `server` would cross a network unencrypted.
-    static func isUnencrypted(server: String) -> Bool {
-        nw_server_is_unencrypted(server)
-    }
-
-    /// Starts logging in. To a server whose address is plain HTTP, and is not this Mac,
-    /// only if the user has said that this is meant; the core refuses it otherwise.
-    func login(
-        server: String, email: String, password: String, allowingUnencrypted: Bool = false
-    ) {
-        nw_app_login(handle.app, server, email, password, allowingUnencrypted)
+    /// Says where a login is to go: the server's address, as far as it has been typed. What
+    /// follows from it is in the snapshot's `login`.
+    func setLoginServer(_ server: String) {
+        nw_app_set_login_server(handle.app, server)
         refresh()
     }
 
-    func answerTwoFactor(provider: TwoFactorProvider, code: String) {
-        nw_app_answer_two_factor(handle.app, provider.wireValue, code)
+    /// Says whether logging in to the address in the form, unencrypted, is meant. The core
+    /// takes it only where it has asked, and takes it back by itself: see `LoginForm`.
+    func setLoginAllowsUnencrypted(_ allows: Bool) {
+        nw_app_set_login_allows_unencrypted(handle.app, allows)
+        refresh()
+    }
+
+    /// Starts logging in to the server in the form. To one whose address is plain HTTP, and
+    /// is not this Mac, only if the form holds a yes to that; the core refuses it otherwise.
+    func login(email: String, password: String) {
+        nw_app_login(handle.app, email, password)
+        refresh()
+    }
+
+    /// Chooses the method the code of a two-step login is to come from, by its position
+    /// among the challenge's methods.
+    func chooseTwoFactor(_ method: Int) {
+        nw_app_choose_two_factor(handle.app, method)
+        refresh()
+    }
+
+    /// Answers what the login is waiting for with a code: the two-step login by the method
+    /// that is chosen, or the verification of this device.
+    func answerCode(_ code: String) {
+        nw_app_answer_code(handle.app, code)
         refresh()
     }
 
     /// Asks the server to email a two-step login code.
     func requestEmailCode() {
         nw_app_request_email_code(handle.app)
-        refresh()
-    }
-
-    func answerDeviceVerification(code: String) {
-        nw_app_answer_device_verification(handle.app, code)
         refresh()
     }
 
@@ -799,6 +810,14 @@ extension Snapshot {
             case NW_CHALLENGE_DEVICE_VERIFICATION: .deviceVerification
             default: nil
             }
+        login = LoginForm(
+            server: string(nw_snapshot_login_server(raw)) ?? "",
+            warnsUnencrypted: nw_snapshot_login_warns_unencrypted(raw),
+            allowsUnencrypted: nw_snapshot_login_allows_unencrypted(raw),
+            chosenMethod: Int(nw_snapshot_two_factor_chosen(raw)),
+            offersMethods: nw_snapshot_login_offers_methods(raw),
+            offersEmailCode: nw_snapshot_login_offers_email_code(raw),
+            takesCode: nw_snapshot_login_takes_code(raw))
         if let email = string(nw_snapshot_email(raw)), let server = string(nw_snapshot_server(raw)) {
             account = Account(email: email, server: server)
         } else {
@@ -1173,13 +1192,6 @@ extension Problem.Kind {
 }
 
 extension TwoFactorProvider {
-    /// Whether a login can be completed with this method, which the core says: with the
-    /// ones where a code is typed. The others are listed only for an account that has none
-    /// of those, to say why the login goes no further.
-    var isSupported: Bool {
-        nw_two_factor_can_complete(wireValue)
-    }
-
     fileprivate init(_ provider: NwTwoFactorProvider) {
         self =
             switch provider {

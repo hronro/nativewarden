@@ -31,7 +31,7 @@
 //! - **What a shell is to do is said, and not left to it.** The snapshot says which commands
 //!   can be done, what each field is and is edited with, which heading it goes under, when
 //!   the master password is to be asked for again, how a request to use an SSH key is to be
-//!   put, and what the status line shows. A shell that works one of these out for itself
+//!   put, how the login form stands, and what the status line shows. A shell that works one of these out for itself
 //!   will sooner or later work it out differently from the next shell.
 //! - **An item is edited in the core.** `nw_app_edit_selected` and `nw_app_new_item` open an
 //!   editor, and the snapshot says that it is open. What is in it, the draft, holds the item's
@@ -122,6 +122,8 @@ pub struct NwSnapshot {
     email: Option<CString>,
     server: Option<CString>,
     problem: Option<CString>,
+    /// The server's address as the login form holds it.
+    login_server: CString,
     search: CString,
     /// The folder the list shows, when it shows one.
     scope_folder: Option<CString>,

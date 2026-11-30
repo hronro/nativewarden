@@ -36,6 +36,18 @@ namespace nw
         // What a login is waiting for, and the two-step methods to offer for it.
         NwChallenge Challenge() const noexcept { return nw_snapshot_challenge(m_snapshot); }
         std::vector<NwTwoFactorProvider> TwoFactorProviders() const;
+        // The form a login is entered in, as the core holds it. Where the login goes;
+        // whether to warn that it would go there unencrypted, and whether that was said to
+        // be meant; which method the code is to come from, whether there are methods to
+        // choose between, whether a code can be had by email, and whether one can be
+        // entered at all. The form draws these and has no rule of its own about them.
+        std::wstring LoginServer() const { return Wide(nw_snapshot_login_server(m_snapshot)); }
+        bool LoginWarnsUnencrypted() const noexcept { return nw_snapshot_login_warns_unencrypted(m_snapshot); }
+        bool LoginAllowsUnencrypted() const noexcept { return nw_snapshot_login_allows_unencrypted(m_snapshot); }
+        size_t TwoFactorChosen() const noexcept { return nw_snapshot_two_factor_chosen(m_snapshot); }
+        bool LoginOffersMethods() const noexcept { return nw_snapshot_login_offers_methods(m_snapshot); }
+        bool LoginOffersEmailCode() const noexcept { return nw_snapshot_login_offers_email_code(m_snapshot); }
+        bool LoginTakesCode() const noexcept { return nw_snapshot_login_takes_code(m_snapshot); }
         // Whose vault it is, and where it is kept.
         std::wstring Email() const { return Wide(nw_snapshot_email(m_snapshot)); }
         std::wstring Server() const { return Wide(nw_snapshot_server(m_snapshot)); }
@@ -59,12 +71,6 @@ namespace nw
 
         // The version of the core this was built with.
         static std::wstring Version();
-        // Where a login goes unless another server is named.
-        static std::wstring DefaultServer();
-        // Whether logging in to a server would send the login across a network unencrypted.
-        static bool IsUnencrypted(std::wstring_view server);
-        // Whether a login can be finished with a two-step method.
-        static bool CanComplete(NwTwoFactorProvider provider);
 
         // The state as it is now.
         Snapshot Take() const;
@@ -76,10 +82,16 @@ namespace nw
         void Unfollow(uint32_t following);
 
         // What the user does. Each returns at once; what comes of it arrives as a change.
-        void Login(std::wstring_view server, std::wstring_view email, std::wstring_view password, bool allowUnencrypted);
-        void AnswerTwoFactor(NwTwoFactorProvider provider, std::wstring_view code);
+        //
+        // Logging in: where to, as far as it has been typed; that going there unencrypted
+        // is meant; and then who. The second step: which method, a code by email, and the
+        // code, for whatever the login is waiting for.
+        void SetLoginServer(std::wstring_view server);
+        void SetLoginAllowsUnencrypted(bool allows);
+        void Login(std::wstring_view email, std::wstring_view password);
+        void ChooseTwoFactor(size_t method);
         void RequestEmailCode();
-        void AnswerDeviceVerification(std::wstring_view code);
+        void AnswerCode(std::wstring_view code);
         void CancelLogin();
         void Unlock(std::wstring_view password);
         void Lock();

@@ -302,6 +302,29 @@ enum Challenge: Equatable, Sendable {
     case deviceVerification
 }
 
+/// The form a login is entered in, as far as the core holds it: where the login goes,
+/// whether going there unencrypted was said to be meant, and how the step for a code is to
+/// be put. The screen draws this and passes on what is typed and chosen. It keeps none of
+/// it, and has no rule of its own about any of it.
+struct LoginForm: Equatable, Sendable {
+    /// The server's address as it has been typed.
+    var server: String
+    /// Whether to warn that a login to that address would cross the network unencrypted,
+    /// and to offer to have it done all the same.
+    var warnsUnencrypted: Bool
+    /// Whether the user has said that the unencrypted login is meant.
+    var allowsUnencrypted: Bool
+    /// The method the code is to come from, by its position among the challenge's methods.
+    var chosenMethod: Int
+    /// Whether there is more than one method, and so something to choose.
+    var offersMethods: Bool
+    /// Whether to offer to have a code sent by email.
+    var offersEmailCode: Bool
+    /// Whether a code can be entered: a login is waiting for one, by a method the core can
+    /// finish a login with.
+    var takesCode: Bool
+}
+
 /// What kind of item something in the vault is.
 enum ItemKind: Hashable, Sendable {
     case login
@@ -631,6 +654,8 @@ struct Snapshot: Equatable, Sendable {
     /// Which of those goes in the one line there is for how the vault stands.
     var status: StatusLine
     var challenge: Challenge?
+    /// The form a login is entered in.
+    var login: LoginForm
     var account: Account?
     var lastSync: Date?
     /// The text the list is filtered by.

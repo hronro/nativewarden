@@ -42,6 +42,7 @@ mod commands;
 mod detail;
 mod draft;
 mod editor;
+mod login;
 mod sends;
 mod settings;
 mod ssh;
@@ -57,8 +58,8 @@ pub use editor::Editing;
 pub use settings::{Setting, SettingKind};
 pub use ssh::{DeviceAnswer, SshHostSetup, SshQuestion, SshSetup};
 pub use view::{
-    AccountView, Activity, Challenge, Place, PlaceSection, Problem, Row, Scope, Screen, StatusLine,
-    View, item_kinds,
+    AccountView, Activity, Challenge, LoginForm, Place, PlaceSection, Problem, Row, Scope, Screen,
+    StatusLine, View, item_kinds,
 };
 
 use commands::commands_of;
@@ -95,6 +96,10 @@ struct Ui {
     pending: Option<PendingLogin>,
     /// How many logins have come to wait for a code, to tell one from the next.
     attempts: u64,
+    /// What the login form holds: see [`LoginForm`].
+    login_server: String,
+    login_allows_unencrypted: bool,
+    chosen_method: usize,
     search: String,
     scope: Scope,
     selected: Option<String>,
@@ -162,6 +167,9 @@ impl App {
                 problem: None,
                 pending: None,
                 attempts: 0,
+                login_server: crate::ServerUrls::DEFAULT.to_owned(),
+                login_allows_unencrypted: false,
+                chosen_method: 0,
                 search: String::new(),
                 scope: Scope::All,
                 selected: None,
@@ -180,6 +188,10 @@ impl App {
                     problem: None,
                     status: StatusLine::Nothing,
                     challenge: None,
+                    login: LoginForm {
+                        server: crate::ServerUrls::DEFAULT.to_owned(),
+                        ..LoginForm::default()
+                    },
                     account: None,
                     last_sync: None,
                     search: String::new(),
@@ -733,7 +745,11 @@ impl App {
                     _ => None,
                 };
                 match (result, challenge) {
-                    (Ok(_), _) => ui.pending = None,
+                    (Ok(_), _) => {
+                        ui.pending = None;
+                        // Whoever logs in next starts with an empty form.
+                        login::start_over(&mut ui);
+                    }
                     (Err(_), Some(challenge)) => app.await_code(&mut ui, first_request, challenge),
                     // Anything else, a wrong code included, leaves a pending challenge in
                     // place so that the user can try again.
@@ -751,6 +767,10 @@ impl App {
     fn await_code(self: &Arc<Self>, ui: &mut Ui, request: LoginRequest, challenge: Challenge) {
         ui.attempts += 1;
         let attempt = ui.attempts;
+        // The step for the code begins with the first method, and with nothing said about
+        // logging in unencrypted: that was said for the step that has just been taken.
+        ui.chosen_method = 0;
+        ui.login_allows_unencrypted = false;
         ui.pending = Some(PendingLogin {
             request,
             challenge,
@@ -951,6 +971,7 @@ impl App {
                 // Settled once the rest is: see `show_editor`.
                 status: StatusLine::Nothing,
                 challenge: ui.pending.as_ref().map(|pending| pending.challenge.clone()),
+                login: login::form(&ui),
                 account: status
                     .email
                     .zip(status.server)

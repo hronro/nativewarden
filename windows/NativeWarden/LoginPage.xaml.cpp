@@ -28,7 +28,8 @@ namespace winrt::NativeWarden::implementation
         {
             return;
         }
-        Server().Text(nw::Core::DefaultServer());
+        // The address the form starts with is the one the core holds.
+        Server().Text(m_core->Take().LoginServer());
         m_following = m_core->Follow([this] { Update(); });
         Update();
     }
@@ -64,27 +65,14 @@ namespace winrt::NativeWarden::implementation
         {
             return;
         }
-        switch (m_core->Take().Challenge())
+        if (m_core->Take().Challenge() == NW_CHALLENGE_NONE)
         {
-        case NW_CHALLENGE_NONE:
-        {
-            // Whether the box is ticked is all that is passed on. The box is only there to be
-            // ticked for an address the core says is plain HTTP, and the core is what refuses
-            // the login without it.
-            auto ticked = AllowUnencrypted().IsChecked();
-            auto allowed = ServerWarning().Visibility() == Visibility::Visible && ticked && ticked.Value();
-            m_core->Login(Server().Text(), Email().Text(), Password().Password(), allowed);
-            break;
+            // Where the login goes, and whether it may go unencrypted, the core has already.
+            m_core->Login(Email().Text(), Password().Password());
         }
-        case NW_CHALLENGE_TWO_FACTOR:
-            if (auto chosen = Chosen())
-            {
-                m_core->AnswerTwoFactor(*chosen, Code().Text());
-            }
-            break;
-        case NW_CHALLENGE_DEVICE_VERIFICATION:
-            m_core->AnswerDeviceVerification(Code().Text());
-            break;
+        else
+        {
+            m_core->AnswerCode(Code().Text());
         }
     }
 
@@ -106,9 +94,11 @@ namespace winrt::NativeWarden::implementation
 
     void LoginPage::OnMethodChanged(Windows::Foundation::IInspectable const&, SelectionChangedEventArgs const&)
     {
-        if (m_core)
+        // Nothing is chosen while the list is being filled.
+        auto index = Method().SelectedIndex();
+        if (m_core && index >= 0)
         {
-            UpdateControls(m_core->Take());
+            m_core->ChooseTwoFactor(static_cast<size_t>(index));
         }
     }
 
@@ -116,21 +106,20 @@ namespace winrt::NativeWarden::implementation
     {
         if (m_core)
         {
-            UpdateServerWarning(m_core->Take().Challenge());
+            m_core->SetLoginServer(Server().Text());
+        }
+    }
+
+    void LoginPage::OnAllowUnencryptedChanged(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_core)
+        {
+            auto ticked = AllowUnencrypted().IsChecked();
+            m_core->SetLoginAllowsUnencrypted(ticked && ticked.Value());
         }
     }
 
     // What the core says
-
-    std::optional<NwTwoFactorProvider> LoginPage::Chosen()
-    {
-        auto index = Method().SelectedIndex();
-        if (index < 0 || static_cast<size_t>(index) >= m_offered.size())
-        {
-            return std::nullopt;
-        }
-        return m_offered[static_cast<size_t>(index)];
-    }
 
     void LoginPage::Update()
     {
@@ -168,46 +157,59 @@ namespace winrt::NativeWarden::implementation
         auto challenge = snapshot.Challenge();
         Code().Text(L"");
         // Which of the account's methods to list, the core has already decided.
-        m_offered = challenge == NW_CHALLENGE_TWO_FACTOR ? snapshot.TwoFactorProviders() : std::vector<NwTwoFactorProvider>{};
         Method().Items().Clear();
-        for (auto provider : m_offered)
+        if (challenge == NW_CHALLENGE_TWO_FACTOR)
         {
-            Method().Items().Append(box_value(nw::Name(provider)));
-        }
-        if (!m_offered.empty())
-        {
-            Method().SelectedIndex(0);
+            for (auto provider : snapshot.TwoFactorProviders())
+            {
+                Method().Items().Append(box_value(nw::Name(provider)));
+            }
         }
 
         auto isFirst = challenge == NW_CHALLENGE_NONE;
         Credentials().Visibility(isFirst ? Visibility::Visible : Visibility::Collapsed);
         Challenge().Visibility(isFirst ? Visibility::Collapsed : Visibility::Visible);
         Cancel().Visibility(isFirst ? Visibility::Collapsed : Visibility::Visible);
-        UpdateServerWarning(challenge);
         FocusFirstField(challenge);
     }
 
-    // Brings the controls in line with what is going on, and with the method chosen for a
-    // two-step login.
+    // Brings the controls in line with what is going on and with how the core says the form
+    // stands.
     void LoginPage::UpdateControls(nw::Snapshot const& snapshot)
     {
         auto challenge = snapshot.Challenge();
         auto isBusy = snapshot.Activity() == NW_ACTIVITY_LOGGING_IN;
-        // Not for a method the core cannot finish a login with.
+        // The first step has nothing to wait for: it is sent as it is.
         auto takesCode = true;
-        if (challenge == NW_CHALLENGE_TWO_FACTOR)
+        if (challenge == NW_CHALLENGE_NONE)
         {
-            auto chosen = Chosen();
-            Instructions().Text(chosen ? nw::Instructions(*chosen) : hstring{});
-            Method().Visibility(m_offered.size() > 1 ? Visibility::Visible : Visibility::Collapsed);
-            SendEmailCode().Visibility(chosen == NW_TWO_FACTOR_PROVIDER_EMAIL ? Visibility::Visible : Visibility::Collapsed);
-            takesCode = chosen && nw::Core::CanComplete(*chosen);
+            // Whether the address is one to warn about, and whether that was said to be
+            // meant, are the core's: a yes is for one address and one login.
+            ServerWarning().Visibility(snapshot.LoginWarnsUnencrypted() ? Visibility::Visible : Visibility::Collapsed);
+            AllowUnencrypted().IsChecked(snapshot.LoginAllowsUnencrypted());
         }
-        else if (challenge == NW_CHALLENGE_DEVICE_VERIFICATION)
+        else
         {
-            Instructions().Text(nw::Word(L"LoginDeviceVerification"));
-            Method().Visibility(Visibility::Collapsed);
-            SendEmailCode().Visibility(Visibility::Collapsed);
+            if (challenge == NW_CHALLENGE_TWO_FACTOR)
+            {
+                auto methods = snapshot.TwoFactorProviders();
+                auto chosen = snapshot.TwoFactorChosen();
+                if (chosen < methods.size())
+                {
+                    if (Method().SelectedIndex() != static_cast<int32_t>(chosen))
+                    {
+                        Method().SelectedIndex(static_cast<int32_t>(chosen));
+                    }
+                    Instructions().Text(nw::Instructions(methods[chosen]));
+                }
+            }
+            else
+            {
+                Instructions().Text(nw::Word(L"LoginDeviceVerification"));
+            }
+            Method().Visibility(snapshot.LoginOffersMethods() ? Visibility::Visible : Visibility::Collapsed);
+            SendEmailCode().Visibility(snapshot.LoginOffersEmailCode() ? Visibility::Visible : Visibility::Collapsed);
+            takesCode = snapshot.LoginTakesCode();
         }
 
         Submit().Content(box_value(nw::Word(challenge == NW_CHALLENGE_NONE ? L"LoginSubmit" : L"LoginContinue")));
@@ -221,17 +223,6 @@ namespace winrt::NativeWarden::implementation
         Cancel().IsEnabled(!isBusy);
         Code().IsEnabled(!isBusy && takesCode);
         Submit().IsEnabled(!isBusy && takesCode);
-    }
-
-    void LoginPage::UpdateServerWarning(NwChallenge challenge)
-    {
-        auto isPlain = challenge == NW_CHALLENGE_NONE && nw::Core::IsUnencrypted(Server().Text());
-        ServerWarning().Visibility(isPlain ? Visibility::Visible : Visibility::Collapsed);
-        if (!isPlain)
-        {
-            // A yes to one address is not a yes to the next one that is typed.
-            AllowUnencrypted().IsChecked(false);
-        }
     }
 
     void LoginPage::FocusFirstField(NwChallenge challenge)

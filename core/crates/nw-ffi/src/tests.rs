@@ -188,6 +188,21 @@ fn c(text_: &str) -> CString {
     text(text_)
 }
 
+/// Logs in as a shell does: says where to, says that plain HTTP is meant in case that is
+/// what the address is, and sends who it is.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+unsafe fn log_in(app: *const NwApp, server: &CString, email: &CString, password: &CString) {
+    // SAFETY: the caller promises `app` is null or valid; the strings are NUL-terminated.
+    unsafe {
+        nw_app_set_login_server(app, server.as_ptr());
+        nw_app_set_login_allows_unencrypted(app, true);
+        nw_app_login(app, email.as_ptr(), password.as_ptr());
+    }
+}
+
 #[test]
 fn the_version_is_the_cores() {
     // SAFETY: `nw_version` returns a NUL-terminated string that lives for the whole process.
@@ -328,10 +343,12 @@ fn null_arguments_are_answered_with_nulls_and_zeros() {
         nw_snapshot_free(ptr::null_mut());
         nw_string_free(ptr::null_mut());
         assert!(nw_app_snapshot(nothing).is_null());
-        nw_app_login(nothing, ptr::null(), ptr::null(), ptr::null(), false);
-        nw_app_answer_two_factor(nothing, 0, ptr::null());
+        nw_app_set_login_server(nothing, ptr::null());
+        nw_app_set_login_allows_unencrypted(nothing, true);
+        nw_app_login(nothing, ptr::null(), ptr::null());
+        nw_app_choose_two_factor(nothing, 0);
         nw_app_request_email_code(nothing);
-        nw_app_answer_device_verification(nothing, ptr::null());
+        nw_app_answer_code(nothing, ptr::null());
         nw_app_cancel_login(nothing);
         nw_app_unlock(nothing, ptr::null());
         nw_app_lock(nothing);
@@ -400,7 +417,9 @@ fn null_arguments_are_answered_with_nulls_and_zeros() {
     let not_utf8: [u8; 3] = [0xff, 0xfe, 0];
     unsafe {
         nw_app_unlock(shell.app, ptr::null());
-        nw_app_answer_two_factor(shell.app, 99, ptr::null());
+        nw_app_answer_code(shell.app, ptr::null());
+        nw_app_set_login_server(shell.app, ptr::null());
+        nw_app_set_login_server(shell.app, not_utf8.as_ptr().cast());
         nw_app_set_search(shell.app, ptr::null());
         nw_app_set_search(shell.app, not_utf8.as_ptr().cast());
         nw_app_select(shell.app, ptr::null());
@@ -415,19 +434,56 @@ fn null_arguments_are_answered_with_nulls_and_zeros() {
 #[test]
 fn a_command_returns_at_once_and_its_failure_arrives_as_an_announced_change() {
     let shell = Shell::new(false);
+    // The form a login is entered in is the core's: where the login goes, and whether
+    // going there unencrypted was said to be meant. It starts at Bitwarden's own service.
+    let form = || {
+        shell.read(|snapshot| unsafe {
+            (
+                string(nw_snapshot_login_server(snapshot)).unwrap(),
+                nw_snapshot_login_warns_unencrypted(snapshot),
+                nw_snapshot_login_allows_unencrypted(snapshot),
+            )
+        })
+    };
+    let default = string(nw_default_server()).unwrap();
+    assert_eq!(form(), (default, false, false));
+    let (plain, other) = (c("http://vault.example"), c("https://vault.example"));
+    unsafe {
+        // A yes where nothing is warned about is a yes to nothing.
+        nw_app_set_login_allows_unencrypted(shell.app, true);
+        nw_app_set_login_server(shell.app, plain.as_ptr());
+    }
+    assert_eq!(form(), ("http://vault.example".to_owned(), true, false));
+    unsafe { nw_app_set_login_allows_unencrypted(shell.app, true) };
+    assert_eq!(form(), ("http://vault.example".to_owned(), true, true));
+    // It was a yes to that address, and is not one to the next.
+    unsafe { nw_app_set_login_server(shell.app, other.as_ptr()) };
+    assert_eq!(form(), ("https://vault.example".to_owned(), false, false));
+    unsafe { nw_app_set_login_server(shell.app, plain.as_ptr()) };
+    assert_eq!(form(), ("http://vault.example".to_owned(), true, false));
+    // With no login waiting for a code there is no method, and no code to take.
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_two_factor_chosen(snapshot), 0);
+        assert!(!nw_snapshot_login_offers_methods(snapshot));
+        assert!(!nw_snapshot_login_offers_email_code(snapshot));
+        assert!(!nw_snapshot_login_takes_code(snapshot));
+    });
+    let nobody: *const NwSnapshot = ptr::null();
+    unsafe {
+        assert!(nw_snapshot_login_server(nobody).is_null());
+        assert!(!nw_snapshot_login_warns_unencrypted(nobody));
+        assert!(!nw_snapshot_login_allows_unencrypted(nobody));
+        assert_eq!(nw_snapshot_two_factor_chosen(nobody), 0);
+        assert!(!nw_snapshot_login_offers_methods(nobody));
+        assert!(!nw_snapshot_login_offers_email_code(nobody));
+        assert!(!nw_snapshot_login_takes_code(nobody));
+    }
+
     let before = shell.read(|snapshot| unsafe { nw_snapshot_revision(snapshot) });
     // Nothing listens on port 9, so this fails without needing a server.
     let (server, email, password) = (c("http://127.0.0.1:9"), c("nobody@example.com"), c("x"));
     let started = Instant::now();
-    unsafe {
-        nw_app_login(
-            shell.app,
-            server.as_ptr(),
-            email.as_ptr(),
-            password.as_ptr(),
-            true,
-        )
-    };
+    unsafe { log_in(shell.app, &server, &email, &password) };
     assert!(
         started.elapsed() < Duration::from_millis(500),
         "a command must not block"
@@ -456,15 +512,7 @@ fn a_command_returns_at_once_and_its_failure_arrives_as_an_announced_change() {
 
     // An empty email address is refused by the core, and that is a problem to show as well.
     let empty = c("");
-    unsafe {
-        nw_app_login(
-            shell.app,
-            server.as_ptr(),
-            empty.as_ptr(),
-            password.as_ptr(),
-            true,
-        )
-    };
+    unsafe { log_in(shell.app, &server, &empty, &password) };
     shell.until("the bad-input problem", |snapshot| unsafe {
         nw_snapshot_problem(snapshot) == NwProblem::InvalidInput
     });
@@ -633,15 +681,7 @@ fn an_app_can_be_freed_from_inside_a_callback_on_one_of_the_cores_threads() {
     // The login is announced as under way on this thread, which the callback lets pass. Its
     // failure is announced from one of the core's own threads, and there the app is freed.
     let (server, email, password) = (c("http://127.0.0.1:9"), c("nobody@example.com"), c("x"));
-    unsafe {
-        nw_app_login(
-            app,
-            server.as_ptr(),
-            email.as_ptr(),
-            password.as_ptr(),
-            true,
-        )
-    };
+    unsafe { log_in(app, &server, &email, &password) };
 
     let deadline = Instant::now() + Duration::from_secs(30);
     while !impatient.app.load(Ordering::SeqCst).is_null() {
@@ -747,15 +787,7 @@ fn the_whole_first_slice_through_the_c_abi() {
 
     let shell = Shell::new(true);
     let (address, email, password) = (c(&account.server), c(&account.email), c(&account.password));
-    unsafe {
-        nw_app_login(
-            shell.app,
-            address.as_ptr(),
-            email.as_ptr(),
-            password.as_ptr(),
-            true,
-        )
-    };
+    unsafe { log_in(shell.app, &address, &email, &password) };
     shell.until("the unlocked vault", |snapshot| unsafe {
         nw_snapshot_screen(snapshot) == NwScreen::Unlocked
             && nw_snapshot_activity(snapshot) == NwActivity::Idle
@@ -954,15 +986,7 @@ fn logged_in(shell: Shell) -> (Shell, nw_testkit::TestAccount) {
     });
 
     let (address, email, password) = (c(&account.server), c(&account.email), c(&account.password));
-    unsafe {
-        nw_app_login(
-            shell.app,
-            address.as_ptr(),
-            email.as_ptr(),
-            password.as_ptr(),
-            true,
-        )
-    };
+    unsafe { log_in(shell.app, &address, &email, &password) };
     shell.until("the unlocked vault", |snapshot| unsafe {
         nw_snapshot_screen(snapshot) == NwScreen::Unlocked
             && nw_snapshot_activity(snapshot) == NwActivity::Idle

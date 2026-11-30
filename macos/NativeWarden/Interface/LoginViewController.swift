@@ -4,7 +4,10 @@ import AppKit
 /// and then, if the server asks for one, a code.
 ///
 /// Which of the two steps is showing is the core's to say, through `Snapshot.challenge`. So is
-/// what went wrong, through `Snapshot.problem`.
+/// what went wrong, through `Snapshot.problem`, and so is how the form stands, through
+/// `Snapshot.login`: whether the address is one to warn about and whether that was said to
+/// be meant, which method the code is to come from, and whether a code can be entered at
+/// all. What is here draws that, and passes on what is typed and chosen.
 final class LoginViewController: NSViewController, NSTextFieldDelegate {
     private let core: Core
 
@@ -37,8 +40,6 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     /// The challenge the form is laid out for, to notice when the core moves to another.
     private var shownChallenge: Challenge?
     private var hasShownOnce = false
-    /// The providers in the pop-up, in its order.
-    private var offeredProviders: [TwoFactorProvider] = []
 
     init(core: Core) {
         self.core = core
@@ -60,7 +61,7 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
         subtitle.alignment = .center
         subtitle.textColor = .secondaryLabelColor
 
-        serverField.stringValue = Core.defaultServer
+        serverField.stringValue = core.snapshot.login.server
         serverField.placeholderString = Core.defaultServer
         serverField.delegate = self
         serverField.named("login.server")
@@ -69,6 +70,8 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
         serverWarning.named("login.serverWarning")
         unencryptedBox.setButtonType(.switch)
         unencryptedBox.title = String(localized: "Log in over plain HTTP all the same")
+        unencryptedBox.target = self
+        unencryptedBox.action = #selector(unencryptedChanged)
         unencryptedBox.named("login.allowUnencrypted")
 
         emailField.placeholderString = String(localized: "you@example.com")
@@ -160,20 +163,11 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     // MARK: What the user does
 
     @objc private func submit() {
-        switch core.snapshot.challenge {
-        case nil:
-            // Whether the box is ticked is all that is passed on. The box is only there to
-            // be ticked for an address the core says is plain HTTP, and the core is what
-            // refuses the login without it.
-            core.login(
-                server: serverField.stringValue, email: emailField.stringValue,
-                password: passwordField.stringValue,
-                allowingUnencrypted: !unencryptedBox.isHidden && unencryptedBox.state == .on)
-        case .twoFactor:
-            guard let provider = selectedProvider else { return }
-            core.answerTwoFactor(provider: provider, code: codeField.stringValue)
-        case .deviceVerification:
-            core.answerDeviceVerification(code: codeField.stringValue)
+        if core.snapshot.challenge == nil {
+            // Where the login goes, and whether it may go unencrypted, the core has already.
+            core.login(email: emailField.stringValue, password: passwordField.stringValue)
+        } else {
+            core.answerCode(codeField.stringValue)
         }
     }
 
@@ -186,19 +180,19 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     }
 
     @objc private func providerChanged() {
-        updateControls()
+        core.chooseTwoFactor(providerPopUp.indexOfSelectedItem)
+    }
+
+    @objc private func unencryptedChanged() {
+        core.setLoginAllowsUnencrypted(unencryptedBox.state == .on)
     }
 
     func controlTextDidChange(_ notification: Notification) {
-        updateServerWarning()
+        // Only the field for the address has this as its delegate.
+        core.setLoginServer(serverField.stringValue)
     }
 
     // MARK: What the core says
-
-    private var selectedProvider: TwoFactorProvider? {
-        let index = providerPopUp.indexOfSelectedItem
-        return offeredProviders.indices.contains(index) ? offeredProviders[index] : nil
-    }
 
     private func update() {
         let snapshot = core.snapshot
@@ -214,38 +208,52 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     /// Lays the form out for a step that has just begun: the first, or the one for a code.
     private func startStep(for challenge: Challenge?) {
         codeField.stringValue = ""
+        providerPopUp.removeAllItems()
         if case .twoFactor(let providers) = challenge {
             // Which of the account's methods to list, the core has already decided.
-            offeredProviders = providers
-        } else {
-            offeredProviders = []
+            providerPopUp.addItems(withTitles: providers.map(\.label))
         }
-        providerPopUp.removeAllItems()
-        providerPopUp.addItems(withTitles: offeredProviders.map(\.label))
 
         for row in credentialRows { row.isHidden = challenge != nil }
         for row in challengeRows { row.isHidden = challenge == nil }
         cancelButton.isHidden = challenge == nil
-        updateServerWarning()
         if isViewLoaded, view.window != nil {
             focusFirstField()
         }
     }
 
-    /// Brings the controls in line with what is going on, and with the method chosen for a
-    /// two-step login.
+    /// Brings the controls in line with what is going on and with how the core says the
+    /// form stands.
     private func updateControls() {
         let snapshot = core.snapshot
+        let form = snapshot.login
         let isBusy = snapshot.activity == .loggingIn
 
+        // The first step has nothing to wait for: it is sent as it is.
         var takesCode = true
-        if let challenge = snapshot.challenge {
-            let step = SecondStep(
-                challenge: challenge, offered: offeredProviders, chosen: selectedProvider)
-            instructions.stringValue = step.instructions
-            providerRow.isHidden = !step.offersChoice
-            sendEmailRow.isHidden = !step.offersEmail
-            takesCode = step.takesCode
+        switch snapshot.challenge {
+        case nil:
+            // Whether the address is one to warn about, and whether that was said to be
+            // meant, are the core's: a yes is for one address and one login.
+            serverWarning.isHidden = !form.warnsUnencrypted
+            unencryptedBox.isHidden = !form.warnsUnencrypted
+            unencryptedBox.state = form.allowsUnencrypted ? .on : .off
+        case .twoFactor(let providers):
+            if providers.indices.contains(form.chosenMethod) {
+                providerPopUp.selectItem(at: form.chosenMethod)
+                instructions.stringValue = providers[form.chosenMethod].instructions
+            }
+            providerRow.isHidden = !form.offersMethods
+            sendEmailRow.isHidden = !form.offersEmailCode
+            takesCode = form.takesCode
+        case .deviceVerification:
+            instructions.stringValue = String(
+                localized:
+                    "The server has not seen this device before. Enter the code it sent to your email address."
+            )
+            providerRow.isHidden = true
+            sendEmailRow.isHidden = true
+            takesCode = form.takesCode
         }
 
         submitButton.title =
@@ -265,17 +273,6 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
         submitButton.isEnabled = !isBusy && takesCode
     }
 
-    private func updateServerWarning() {
-        let isPlain =
-            core.snapshot.challenge == nil && Core.isUnencrypted(server: serverField.stringValue)
-        serverWarning.isHidden = !isPlain
-        unencryptedBox.isHidden = !isPlain
-        if !isPlain {
-            // A yes to one address is not a yes to the next one that is typed.
-            unencryptedBox.state = .off
-        }
-    }
-
     private func focusFirstField() {
         let field: NSTextField
         if core.snapshot.challenge != nil {
@@ -286,37 +283,5 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
             field = passwordField
         }
         view.window?.makeFirstResponder(field)
-    }
-}
-
-/// What the second step of the login form shows. It follows from the challenge and from the
-/// method chosen for it and from nothing else, so it can be checked without a server that
-/// offers every method.
-struct SecondStep: Equatable {
-    /// What to tell the user to do.
-    let instructions: String
-    /// Whether there is more than one method to choose between.
-    let offersChoice: Bool
-    /// Whether to offer to have a code sent by email.
-    let offersEmail: Bool
-    /// Whether a code can be entered at all. Not for a method the core cannot use.
-    let takesCode: Bool
-
-    init(challenge: Challenge, offered: [TwoFactorProvider], chosen: TwoFactorProvider?) {
-        switch challenge {
-        case .twoFactor:
-            instructions = chosen?.instructions ?? ""
-            offersChoice = offered.count > 1
-            offersEmail = chosen == .email
-            takesCode = chosen?.isSupported == true
-        case .deviceVerification:
-            instructions = String(
-                localized:
-                    "The server has not seen this device before. Enter the code it sent to your email address."
-            )
-            offersChoice = false
-            offersEmail = false
-            takesCode = true
-        }
     }
 }

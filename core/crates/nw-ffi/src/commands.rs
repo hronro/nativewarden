@@ -19,12 +19,42 @@ pub extern "C" fn nw_two_factor_can_complete(provider: u32) -> bool {
     TwoFactorProvider::from_wire_id(provider).is_supported()
 }
 
-/// Starts logging in. The outcome is `NW_SCREEN_UNLOCKED`, a challenge, or a problem.
+/// Says where a login is to go: the server's address, as far as it has been typed. A shell
+/// calls this whenever what is in its field for the address changes, and reads the rest
+/// from the snapshot: `nw_snapshot_login_warns_unencrypted` for whether to warn about the
+/// address, and `nw_snapshot_login_allows_unencrypted` for its tick.
 ///
-/// A server whose address is plain HTTP and is not this machine, which is what
-/// `nw_server_is_unencrypted` says of an address, is logged in to only if
-/// `allow_unencrypted` is true: the user has been told that the login would cross the
-/// network unencrypted and has said that this is meant. Otherwise the outcome is a problem.
+/// # Safety
+///
+/// `app` must be null or valid; `server` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_login_server(app: *const NwApp, server: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let (Some(app), Some(server)) = (unsafe { app_of(app) }, unsafe { str_from(server) }) {
+            app.set_login_server(server);
+        }
+    });
+}
+
+/// Says whether logging in to the address in the form, unencrypted, is meant: the user has
+/// been told that the login would cross the network in the clear, and has ticked the box.
+/// It is taken only where `nw_snapshot_login_warns_unencrypted` asks for it.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_login_allows_unencrypted(app: *const NwApp, allows: bool) {
+    with_app(app, |app| app.set_login_allows_unencrypted(allows));
+}
+
+/// Starts logging in to the server in the form. The outcome is `NW_SCREEN_UNLOCKED`, a
+/// challenge, or a problem.
+///
+/// A server whose address is plain HTTP and is not this machine is logged in to only if the
+/// form holds a yes to that: see `nw_app_set_login_allows_unencrypted`. Otherwise the
+/// outcome is a problem.
 ///
 /// # Safety
 ///
@@ -32,45 +62,46 @@ pub extern "C" fn nw_two_factor_can_complete(provider: u32) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nw_app_login(
     app: *const NwApp,
-    server: *const c_char,
     email: *const c_char,
     password: *const c_char,
-    allow_unencrypted: bool,
 ) {
     guard((), || {
         // SAFETY: the caller's promises, as stated above.
-        let (Some(app), server, email, password) = (
-            unsafe { app_of(app) },
-            unsafe { str_from(server) },
-            unsafe { str_from(email) },
-            unsafe { str_from(password) },
-        ) else {
+        let (Some(app), email, password) =
+            (unsafe { app_of(app) }, unsafe { str_from(email) }, unsafe {
+                str_from(password)
+            })
+        else {
             return;
         };
-        app.login(
-            server.unwrap_or_default(),
-            email.unwrap_or_default(),
-            password.unwrap_or_default(),
-            allow_unencrypted,
-        );
+        app.submit_login(email.unwrap_or_default(), password.unwrap_or_default());
     });
 }
 
-/// Answers a two-step login challenge. `provider` is an `NwTwoFactorProvider` value.
+/// Chooses the method the code of a two-step login is to come from, by its position among
+/// the methods `nw_snapshot_two_factor_provider` lists. What follows from the choice is in
+/// the snapshot: `nw_snapshot_login_offers_email_code` and `nw_snapshot_login_takes_code`.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_choose_two_factor(app: *const NwApp, method: usize) {
+    with_app(app, |app| app.choose_two_factor(method));
+}
+
+/// Answers what the login is waiting for with a code: a two-step login, by the method that
+/// is chosen, or the verification of a device the server has not seen before.
 ///
 /// # Safety
 ///
 /// `app` must be null or valid; `code` must be null or NUL-terminated.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_app_answer_two_factor(
-    app: *const NwApp,
-    provider: u32,
-    code: *const c_char,
-) {
+pub unsafe extern "C" fn nw_app_answer_code(app: *const NwApp, code: *const c_char) {
     guard((), || {
         // SAFETY: the caller's promises, as stated above.
         if let (Some(app), Some(code)) = (unsafe { app_of(app) }, unsafe { str_from(code) }) {
-            app.answer_two_factor(TwoFactorProvider::from_wire_id(provider), code);
+            app.answer_code(code);
         }
     });
 }
@@ -84,21 +115,6 @@ pub unsafe extern "C" fn nw_app_answer_two_factor(
 pub unsafe extern "C" fn nw_app_request_email_code(app: *const NwApp) {
     // SAFETY: the caller promises `app` is null or valid.
     with_app(app, |app| app.request_email_code());
-}
-
-/// Answers a new-device challenge with the code the server emailed.
-///
-/// # Safety
-///
-/// `app` must be null or valid; `code` must be null or NUL-terminated.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_app_answer_device_verification(app: *const NwApp, code: *const c_char) {
-    guard((), || {
-        // SAFETY: the caller's promises, as stated above.
-        if let (Some(app), Some(code)) = (unsafe { app_of(app) }, unsafe { str_from(code) }) {
-            app.answer_device_verification(code);
-        }
-    });
 }
 
 /// Abandons a login that is waiting for a code.

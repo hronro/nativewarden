@@ -172,6 +172,38 @@ pub enum Challenge {
     DeviceVerification,
 }
 
+/// The form a login is entered in, as far as the core holds it: where the login goes,
+/// whether going there unencrypted was said to be meant, and how the step for a code is to
+/// be put. A shell draws this and passes on what is typed and chosen; it keeps none of it,
+/// and has no rule of its own about any of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoginForm {
+    /// The server's address as it has been typed: see [`App::set_login_server`]. Before
+    /// anything is typed it is the address of Bitwarden's own service.
+    pub server: String,
+    /// Whether to warn that a login to that address would cross the network unencrypted,
+    /// and to offer to have it done all the same. Not while a login waits for a code: where
+    /// it goes is settled by then.
+    pub warns_unencrypted: bool,
+    /// Whether the user has said that the unencrypted login is meant: see
+    /// [`App::set_login_allows_unencrypted`]. That is said of one address and for one
+    /// login, so it is taken back when the address changes and when a login comes to wait
+    /// for its code.
+    pub allows_unencrypted: bool,
+    /// The method the code is to come from, by its position among the methods of
+    /// [`Challenge::TwoFactor`]: see [`App::choose_two_factor`]. Nothing where no such
+    /// challenge is waiting.
+    pub chosen_method: Option<usize>,
+    /// Whether there is more than one method, and so something to choose.
+    pub offers_methods: bool,
+    /// Whether to offer to have a code sent by email, which is for the chosen method to be
+    /// that one: see [`App::request_email_code`].
+    pub offers_email_code: bool,
+    /// Whether a code can be entered: a login is waiting for one, and by a method this
+    /// client can finish a login with.
+    pub takes_code: bool,
+}
+
 /// One line of the item list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -217,6 +249,8 @@ pub struct View {
     pub status: StatusLine,
     /// What the server wants before it completes the login under way.
     pub challenge: Option<Challenge>,
+    /// The form a login is entered in.
+    pub login: LoginForm,
     /// The account that is logged in.
     pub account: Option<AccountView>,
     /// When the vault was last downloaded, in seconds since the epoch.

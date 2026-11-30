@@ -54,17 +54,23 @@ final class ScreenTests: XCTestCase {
             stage.core.snapshot.problem?.detail ?? "")
         XCTAssertEqual(stage.core.snapshot.screen, .loggedOut)
 
+        // Ticked, it is the core that holds the yes, and the box shows what the core holds.
+        stage.click("login.allowUnencrypted")
+        XCTAssertTrue(stage.core.snapshot.login.allowsUnencrypted)
+        XCTAssertEqual(box.state, .on)
+
         // The same address over TLS is fine, and so is plain HTTP to this Mac: no warning,
         // and no box to tick.
-        box.state = .on
         stage.type("https://vault.example.com", into: "login.server")
         XCTAssertNil(stage.find("login.serverWarning"))
         XCTAssertNil(stage.find("login.allowUnencrypted"))
         stage.type("http://localhost:8080", into: "login.server")
         XCTAssertNil(stage.find("login.serverWarning"))
-        // A yes to one address is not a yes to the next.
+        // A yes to one address is not a yes to the next, which is the core's rule: the box
+        // comes back unticked.
         stage.type("http://192.0.2.11", into: "login.server")
         XCTAssertEqual(stage.find("login.allowUnencrypted", as: NSButton.self)?.state, .off)
+        XCTAssertFalse(stage.core.snapshot.login.allowsUnencrypted)
     }
 
     func testALoginThatFailsSaysWhyAndLeavesTheFormAsItWas() {
@@ -101,50 +107,6 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(stage.text("login.problem"), "Something that was entered is not right.")
         XCTAssertEqual(stage.text("login.problemDetail"), stage.core.snapshot.problem?.detail)
         stage.render(as: "login-empty")
-    }
-
-    func testWhichTwoStepMethodsCanBeUsedIsTheCoresToSay() {
-        // Which methods are listed is decided in the core, and tested there. What is asked
-        // here is whether a code can be typed for one, to enable the field for it.
-        for usable: TwoFactorProvider in [.authenticator, .email, .yubiKey] {
-            XCTAssertTrue(usable.isSupported, "\(usable)")
-        }
-        for other: TwoFactorProvider in [.duo, .organizationDuo, .webAuthn, .other] {
-            XCTAssertFalse(other.isSupported, "\(other)")
-        }
-    }
-
-    func testTheSecondStepOfALoginFitsTheMethodChosen() {
-        let both: [TwoFactorProvider] = [.authenticator, .email]
-
-        let byApp = SecondStep(challenge: .twoFactor(both), offered: both, chosen: .authenticator)
-        XCTAssertTrue(byApp.offersChoice)
-        XCTAssertFalse(byApp.offersEmail, "an authenticator app needs nothing sent")
-        XCTAssertTrue(byApp.takesCode)
-
-        let byEmail = SecondStep(challenge: .twoFactor(both), offered: both, chosen: .email)
-        XCTAssertTrue(byEmail.offersEmail)
-        XCTAssertTrue(byEmail.takesCode)
-        XCTAssertNotEqual(byEmail.instructions, byApp.instructions)
-
-        // One method leaves nothing to choose.
-        let only = SecondStep(
-            challenge: .twoFactor([.authenticator]), offered: [.authenticator],
-            chosen: .authenticator)
-        XCTAssertFalse(only.offersChoice)
-
-        // A method the core cannot use takes no code, and says so.
-        let passkey = SecondStep(
-            challenge: .twoFactor([.webAuthn]), offered: [.webAuthn], chosen: .webAuthn)
-        XCTAssertFalse(passkey.takesCode)
-        XCTAssertEqual(passkey.instructions, "This method is not supported yet.")
-
-        // Verifying a new device has no methods: the server has already sent the code.
-        let device = SecondStep(challenge: .deviceVerification, offered: [], chosen: nil)
-        XCTAssertFalse(device.offersChoice)
-        XCTAssertFalse(device.offersEmail)
-        XCTAssertTrue(device.takesCode)
-        XCTAssertFalse(device.instructions.isEmpty)
     }
 
     func testEverySymbolTheAppDrawsWithExistsOnTheOldestSystemItRunsOn() throws {

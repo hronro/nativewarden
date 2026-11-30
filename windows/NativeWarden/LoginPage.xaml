@@ -22,7 +22,8 @@
                          TextChanged="OnServerChanged" />
                 <InfoBar x:Name="ServerWarning" x:Uid="LoginServerWarning" Severity="Warning"
                          IsOpen="True" IsClosable="False" Visibility="Collapsed">
-                    <CheckBox x:Name="AllowUnencrypted" x:Uid="LoginAllowUnencrypted" Margin="0,0,0,8" />
+                    <CheckBox x:Name="AllowUnencrypted" x:Uid="LoginAllowUnencrypted" Margin="0,0,0,8"
+                              Checked="OnAllowUnencryptedChanged" Unchecked="OnAllowUnencryptedChanged" />
                 </InfoBar>
                 <TextBox x:Name="Email" x:Uid="LoginEmail" IsSpellCheckEnabled="False" />
                 <PasswordBox x:Name="Password" x:Uid="LoginPassword" />

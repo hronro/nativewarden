@@ -805,3 +805,15 @@ final class FakeAutoFill: AutoFillSystem {
         settingsShown += 1
     }
 }
+
+// MARK: Logging in without the screen
+
+extension Core {
+    /// Logs in as the login screen does: says where to, says that plain HTTP is meant in
+    /// case that is what the address is, and sends who it is.
+    func login(server: String, email: String, password: String) {
+        setLoginServer(server)
+        setLoginAllowsUnencrypted(true)
+        login(email: email, password: password)
+    }
+}

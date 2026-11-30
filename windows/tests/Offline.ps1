@@ -25,11 +25,21 @@ Invoke-Test $Platform $Configuration {
     Wait-Until 'the warning about plain HTTP' { Test-Shown 'AllowUnencrypted' } 10
     Assert-True (Get-Reported 'ServerWarning') 'the warning says what is the matter'
     Save-Picture 'login-plain-http'
+    Assert-True (-not (Test-Ticked 'AllowUnencrypted')) 'nothing has been said yet about meaning it'
+    Invoke-Pressed 'AllowUnencrypted'
+    Wait-Until 'the tick' { Test-Ticked 'AllowUnencrypted' } 10
     # This machine is not across a network, and an encrypted address is not plain.
     Set-Typed 'Server' 'http://localhost:8080'
     Wait-Until 'the warning to go for this machine' { -not (Test-Shown 'AllowUnencrypted') } 10
     Set-Typed 'Server' 'http://vault.example.com'
     Wait-Until 'the warning to come back' { Test-Shown 'AllowUnencrypted' } 10
+    # The yes was to the address as it stood, which is the core's rule and not the form's.
+    Assert-True (-not (Test-Ticked 'AllowUnencrypted')) 'a yes to one address is not a yes to the next'
+    Invoke-Pressed 'AllowUnencrypted'
+    Wait-Until 'the tick' { Test-Ticked 'AllowUnencrypted' } 10
+    Set-Typed 'Server' 'http://vault.example.org'
+    Wait-Until 'the tick to be taken back' { -not (Test-Ticked 'AllowUnencrypted') } 10
+    Assert-True (Test-Shown 'AllowUnencrypted') 'the new address is one to warn about too'
     Set-Typed 'Server' 'https://vault.example.com'
     Wait-Until 'the warning to go for an encrypted address' { -not (Test-Shown 'AllowUnencrypted') } 10
 

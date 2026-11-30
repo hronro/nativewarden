@@ -250,7 +250,8 @@ int main(int argc, char **argv) {
 
   /* A command returns at once. What comes of it is announced, through the queue, and the
    * shell looks again. Nothing listens on that port. */
-  nw_app_login(app, "http://127.0.0.1:9", "nobody@example.com", "x", false);
+  nw_app_set_login_server(app, "http://127.0.0.1:9");
+  nw_app_login(app, "nobody@example.com", "x");
   wait_for(&shell, app, "that the server cannot be reached", network_problem);
   CHECK(shell.announced > 0);
   CHECK(dispatched(&shell) > 0);
@@ -276,12 +277,12 @@ int main(int argc, char **argv) {
   wait_for(&shell, app, "the problem gone, after locking", no_problem);
   nw_app_sync(app);
   wait_for(&shell, app, "that nobody is logged in, after syncing", not_logged_in);
-  nw_app_answer_two_factor(app, NW_TWO_FACTOR_PROVIDER_AUTHENTICATOR, "000000");
+  nw_app_answer_code(app, "000000");
   wait_for(&shell, app, "that no login is waiting for a code", invalid_input);
   nw_app_cancel_login(app);
   wait_for(&shell, app, "the problem gone again", no_problem);
-  nw_app_answer_device_verification(app, "000000");
-  wait_for(&shell, app, "that no login is waiting for a device code", invalid_input);
+  nw_app_choose_two_factor(app, 0);
+  wait_for(&shell, app, "that there is no method to choose", invalid_input);
   nw_app_cancel_login(app);
   wait_for(&shell, app, "the problem gone a third time", no_problem);
   nw_app_request_email_code(app);
@@ -323,8 +324,10 @@ int main(int argc, char **argv) {
   nw_app_logout(app);
 
   /* Null for an app, a snapshot or a string is answered, not punished. */
-  nw_app_login(NULL, NULL, NULL, NULL, false);
-  nw_app_login(app, NULL, NULL, NULL, false);
+  nw_app_set_login_server(NULL, NULL);
+  nw_app_set_login_server(app, NULL);
+  nw_app_login(NULL, NULL, NULL);
+  nw_app_login(app, NULL, NULL);
   CHECK(nw_app_snapshot(NULL) == NULL);
   CHECK(nw_snapshot_screen(NULL) == NW_SCREEN_LOGGED_OUT);
   CHECK(nw_snapshot_search(NULL) == NULL);
@@ -353,7 +356,7 @@ int main(int argc, char **argv) {
   /* The app is freed with a login under way. Once that returns the core calls nothing more;
    * what is still in the queue is the shell's own to drop, and a snapshot taken earlier can
    * still be read. */
-  nw_app_login(app, "http://127.0.0.1:9", "nobody@example.com", "x", false);
+  nw_app_login(app, "nobody@example.com", "x");
   nw_app_free(app);
   calls = dispatched(&shell);
   pause_for(200);
