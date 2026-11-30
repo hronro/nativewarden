@@ -439,6 +439,19 @@ final class FakeDeviceUnlocker: DeviceUnlocker {
     var unavailable: [DeviceProof: String] = [:]
     /// What the next request for a secret meets, instead of the secret.
     var nextFailure: DeviceUnlockError?
+    /// Whether the next request for a secret waits to be answered, as the system's prompt
+    /// waits for a finger: until `release()`.
+    var holdsNextAnswer = false
+    private var held: CheckedContinuation<Void, Never>?
+
+    /// Lets the request that is being held go on to its answer.
+    func release() {
+        held?.resume()
+        held = nil
+    }
+
+    /// Whether a request is being held just now.
+    var isHolding: Bool { held != nil }
     /// Whether the next secret is another than the one that was set up, as it would be if
     /// what was kept belonged to another key.
     var givesAnotherSecret = false
@@ -478,6 +491,10 @@ final class FakeDeviceUnlocker: DeviceUnlocker {
 
     func secret(for handle: Data, reason: String) async throws -> Data {
         reasons.append(reason)
+        if holdsNextAnswer {
+            holdsNextAnswer = false
+            await withCheckedContinuation { held = $0 }
+        }
         if let failure = nextFailure {
             nextFailure = nil
             throw failure

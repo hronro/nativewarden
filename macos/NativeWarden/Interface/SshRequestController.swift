@@ -122,6 +122,11 @@ final class SshRequestController {
             self?.askingDevice = nil
             core.deviceAnswered(answer, secret: secret, about: request.id)
             secret.resetBytes(in: 0..<secret.count)
+            // The request this was about may have gone while the prompt was up, and another
+            // come that was not asked about because the prompt was. Telling the core about
+            // a request that is gone changes nothing, so nothing would say to look again:
+            // this looks.
+            self?.update()
         }
     }
 

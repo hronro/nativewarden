@@ -259,6 +259,33 @@ final class SshAgentTests: XCTestCase {
         XCTAssertEqual(device.reasons.count, 3, "the device is asked once for each request")
     }
 
+    func testARequestThatCameBehindAnotherIsAskedAboutWhenThatOneIsDone() throws {
+        try open()
+        try turnOnTouchID()
+
+        // The system's prompt stays up until a finger comes. Meanwhile whoever asked gives
+        // up, and something else asks: with a prompt up already, no second one is raised.
+        device.holdsNextAnswer = true
+        let first = try askToLogIn()
+        waitUntil("the device asked about the first") { self.device.isHolding }
+        first.client.hangUp()
+        waitForNoRequest()
+        let second = try askToLogIn()
+        let waiting = try XCTUnwrap(waitForRequest())
+        settle(0.2)
+        XCTAssertEqual(device.reasons.count, 1, "one prompt at a time")
+        XCTAssertNil(second.answer.value)
+
+        // The old prompt is answered at last. It was about a request that is gone, so it
+        // is the yes to nothing; and the one that came behind it is asked about in its
+        // turn, which it used not to be until something else happened.
+        device.release()
+        waitUntil("the device asked about the second") { self.device.reasons.count == 2 }
+        XCTAssertTrue(SshAgentClient.isSignature(value(of: second.answer)))
+        XCTAssertEqual(core.snapshot.sshRequest?.id == waiting.id, false)
+        XCTAssertTrue(asked.isEmpty, "and not in words: the device had not been asked about it")
+    }
+
     func testWhatAnotherMachineAsksIsPutInWordsAndAFingerprintIsNoAnswer() throws {
         try open()
         try turnOnTouchID()
