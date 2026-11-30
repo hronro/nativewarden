@@ -342,6 +342,12 @@ jobs:
           core_needs=$(for library in "${libraries[@]}"; do otool -l "$library"; done | newest_needed)
           echo "Says it runs on macOS $oldest and later. The app needs $app_needs, the core $core_needs."
           for needs in "$app_needs" "$core_needs"; do
+            # Nothing read is not nothing needed: compared as it is, an empty answer would
+            # pass for a system older than any.
+            if [ -z "$needs" ] || [ -z "$oldest" ]; then
+              echo "::error::Which system part of the app was built for could not be read, so nothing says that it runs on the one it claims."
+              exit 1
+            fi
             if [ "$(printf '%s\n%s\n' "$needs" "$oldest" | sort -t. -k1,1n -k2,2n | tail -n 1)" != "$oldest" ]; then
               echo "::error::Part of the app was built for macOS $needs, which is newer than the $oldest it says it runs on."
               exit 1
