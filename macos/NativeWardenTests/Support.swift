@@ -751,6 +751,7 @@ extension XCTestCase {
 @MainActor
 final class FakeAutoFill: AutoFillSystem {
     var isAvailable = true
+    var isListening: Bool?
     var enabled = true
     var canShowSettings = true
     /// What the list of suggestions was made, each time it was made something.

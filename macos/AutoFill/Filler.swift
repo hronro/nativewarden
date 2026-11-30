@@ -11,6 +11,9 @@ enum FillerState: Equatable, Sendable {
     case loggedOut
     case locked
     case unlocked
+    /// Something answers where the app is expected, and it is not the app: it was not
+    /// signed by whoever signed this. Nothing was said to it.
+    case untrusted
 }
 
 /// A login that can be offered. Nothing in it is secret.
@@ -57,10 +60,22 @@ final class Filler: @unchecked Sendable {
     private let pointer: OpaquePointer
     private let queue = DispatchQueue(label: "app.nativewarden.filler")
 
-    /// A client of the app that listens at `socket`. Nothing is connected yet.
-    init?(socket: String) {
-        guard let pointer = nw_filler_new(socket) else { return nil }
-        self.pointer = pointer
+    /// What says whether whatever answers at the socket is the app. Kept for as long as
+    /// the core may ask it.
+    private let peers: FillPeerChecker?
+
+    /// A client of the app that listens at `socket`. Nothing is connected yet. With
+    /// `peers`, nothing is sent to whatever answers there until that has said it is the app.
+    init?(socket: String, peers: FillPeerChecker?) {
+        let made =
+            if let peers {
+                nw_filler_new(socket, FillPeerChecker.function, peers.context)
+            } else {
+                nw_filler_new(socket, nil, nil)
+            }
+        guard let made else { return nil }
+        pointer = made
+        self.peers = peers
     }
 
     deinit {
@@ -105,6 +120,7 @@ final class Filler: @unchecked Sendable {
             case NW_FILLER_STATE_LOGGED_OUT: .loggedOut
             case NW_FILLER_STATE_LOCKED: .locked
             case NW_FILLER_STATE_UNLOCKED: .unlocked
+            case NW_FILLER_STATE_UNTRUSTED: .untrusted
             default: .unreachable
             }
         }

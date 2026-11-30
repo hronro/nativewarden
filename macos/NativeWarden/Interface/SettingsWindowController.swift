@@ -553,6 +553,15 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             autoFillButton.isHidden = true
             return
         }
+        if autoFill.isListening == false {
+            autoFillStatus.stringValue = String(localized: "Not Working")
+            autoFillNote.stringValue = String(
+                localized:
+                    "NativeWarden could not start listening for its AutoFill extension, so no login is filled in. Quit NativeWarden and open it again."
+            )
+            autoFillButton.isHidden = true
+            return
+        }
         Task { [autoFill] in
             let isOn = await autoFill.isEnabled()
             autoFillStatus.stringValue = isOn ? String(localized: "On") : String(localized: "Off")

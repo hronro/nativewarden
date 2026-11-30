@@ -87,7 +87,10 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     /// A client of the app, told what asks. Nil in a build that was not signed to have a
     /// place to meet the app in.
     private func filler(for identifiers: [ASCredentialServiceIdentifier]) -> Filler? {
-        guard let socket = FillPlace.socket, let filler = Filler(socket: socket.path) else {
+        // Nothing is said to whatever answers there unless it is the app this came with.
+        guard let socket = FillPlace.socket,
+            let filler = Filler(socket: socket.path, peers: .ownCode)
+        else {
             return nil
         }
         for identifier in identifiers {

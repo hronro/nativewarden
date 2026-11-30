@@ -21,6 +21,9 @@ protocol AutoFillSystem: AnyObject {
     /// Whether this copy of the app can provide logins at all: it has to have been signed
     /// for that, with its extension inside it.
     var isAvailable: Bool { get }
+    /// Whether the app is listening for its extension, once that was tried: without it no
+    /// login is filled in, however the system is set up. `nil` before it was tried.
+    var isListening: Bool? { get set }
     /// Whether the user has turned the app on under AutoFill in System Settings.
     func isEnabled() async -> Bool
     /// Makes the system's list of what it may suggest exactly this.
@@ -37,6 +40,7 @@ protocol AutoFillSystem: AnyObject {
 @MainActor
 final class SystemAutoFill: AutoFillSystem {
     var isAvailable: Bool { FillPlace.isProvider && FillPlace.socket != nil }
+    var isListening: Bool?
 
     func isEnabled() async -> Bool {
         guard isAvailable else { return false }

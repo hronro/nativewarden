@@ -15,7 +15,7 @@ use nw_core::{
 use serde::{Deserialize, Serialize};
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -26,6 +26,12 @@ pub struct Greeting {
     pub protocol: u32,
     /// The agent's process id, so that a client that cannot talk to it can still stop it.
     pub pid: u32,
+    /// Whether the agent is in an app, which is the agent among other things. Such a
+    /// process is not ended to stop the agent: the app would go with it, and whatever was
+    /// being typed into it. An agent from before this was said says nothing, which reads
+    /// as no.
+    #[serde(default)]
+    pub in_app: bool,
 }
 
 /// One request, wrapped with the protocol version the client speaks.
@@ -188,6 +194,15 @@ impl Request {
                 | Request::FillCandidates { .. }
                 | Request::FillCredential { .. }
         )
+    }
+
+    /// Whether this is something that only what fills logins in may ask, on the socket
+    /// that is listened on for it. To have the vault unlocked by the device is: it puts a
+    /// question to the person at the machine, in the host's own name, and a yes opens the
+    /// vault to everything that can reach the agent. On that socket a host can tell who is
+    /// asking. On the agent's own, where the command line asks, it cannot.
+    pub fn is_for_filling_only(&self) -> bool {
+        matches!(self, Request::AskDeviceUnlock)
     }
 }
 

@@ -139,7 +139,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
             // The system says where the shared directory is, and need not have made it.
             try? FileManager.default.createDirectory(
                 at: socket.deletingLastPathComponent(), withIntermediateDirectories: true)
-            core.serveFills(at: socket)
+            // Only this app's own extension is answered there: anything else the user
+            // runs can reach the place too, and what is asked for is passwords.
+            // Whether that came off is said in the settings: without it no login is filled
+            // in, however the system is set up.
+            autoFill.isListening = core.serveFills(at: socket, allowing: .ownCode)
         }
         fillSuggestions = FillSuggestions(core: core, system: autoFill)
     }

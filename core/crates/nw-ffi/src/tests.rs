@@ -13,6 +13,8 @@ use std::{
 use nw_agent::protocol::Reply;
 use nw_core::VaultState;
 
+use nw_agent::{Client, protocol::Request};
+
 use super::*;
 
 /// What a shell would keep behind its `context` pointer.
@@ -3140,7 +3142,7 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
     // anyone who looks somewhere else, nothing answers.
     let socket = shell.dir.path().join("fills.sock");
     let nowhere = c(shell.dir.path().join("nowhere.sock").to_str().unwrap());
-    let lost = unsafe { nw_filler_new(nowhere.as_ptr()) };
+    let lost = unsafe { nw_filler_new(nowhere.as_ptr(), None, ptr::null_mut()) };
     unsafe {
         assert_eq!(nw_filler_state(lost), NwFillerState::Unreachable);
         assert_eq!(nw_filler_unlock(lost, c("x").as_ptr()), NwProblem::Network);
@@ -3149,8 +3151,8 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
         nw_filler_free(lost);
     }
     let path = c(socket.to_str().unwrap());
-    assert!(unsafe { nw_app_serve_fills(app, path.as_ptr()) });
-    let filler = unsafe { nw_filler_new(path.as_ptr()) };
+    assert!(unsafe { nw_app_serve_fills(app, path.as_ptr(), None, ptr::null_mut()) });
+    let filler = unsafe { nw_filler_new(path.as_ptr(), None, ptr::null_mut()) };
     let deadline = Instant::now() + Duration::from_secs(10);
     while unsafe { nw_filler_state(filler) } == NwFillerState::Unreachable {
         assert!(Instant::now() < deadline, "the app never listened");
@@ -3185,7 +3187,7 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
         nw_fill_candidates_free(offered);
         id
     };
-    let elsewhere = unsafe { nw_filler_new(path.as_ptr()) };
+    let elsewhere = unsafe { nw_filler_new(path.as_ptr(), None, ptr::null_mut()) };
     unsafe {
         nw_filler_add_target(elsewhere, c("example.org").as_ptr(), false);
         let offered = nw_filler_candidates(elsewhere, ptr::null());
@@ -3274,16 +3276,108 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
 }
 
 #[test]
+#[cfg(unix)]
+fn each_side_of_filling_in_asks_the_shell_whether_the_other_is_its_own() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+
+    /// What a shell's check is called with here: whether to say yes, and what it saw.
+    struct Asked {
+        welcome: AtomicBool,
+        times: AtomicUsize,
+        token_length: AtomicUsize,
+    }
+    impl Asked {
+        fn new() -> Self {
+            Self {
+                welcome: AtomicBool::new(true),
+                times: AtomicUsize::new(0),
+                token_length: AtomicUsize::new(usize::MAX),
+            }
+        }
+        fn context(&self) -> *mut c_void {
+            ptr::from_ref(self).cast_mut().cast()
+        }
+    }
+    extern "C" fn check(context: *mut c_void, audit_token: *const u8, length: usize) -> bool {
+        // SAFETY: the context is an `Asked` that outlives the app and the fillers below.
+        let asked = unsafe { &*context.cast::<Asked>() };
+        asked.times.fetch_add(1, SeqCst);
+        let seen = if audit_token.is_null() { 0 } else { length };
+        asked.token_length.store(seen, SeqCst);
+        asked.welcome.load(SeqCst)
+    }
+    let state_of = |filler: *const NwFiller| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let state = unsafe { nw_filler_state(filler) };
+            if state != NwFillerState::Unreachable || Instant::now() > deadline {
+                return state;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    let (host, client) = (Asked::new(), Asked::new());
+    let shell = Shell::new(false);
+    let path = c(shell.dir.path().join("fills.sock").to_str().unwrap());
+    assert!(unsafe { nw_app_serve_fills(shell.app, path.as_ptr(), Some(check), host.context()) });
+
+    // Both say yes: the two talk, and each was asked about the other first, with what the
+    // system knows of it. On a Mac that is the process's audit token.
+    let filler = unsafe { nw_filler_new(path.as_ptr(), Some(check), client.context()) };
+    assert_eq!(state_of(filler), NwFillerState::LoggedOut);
+    assert_eq!(client.times.load(SeqCst), 1);
+    assert!(host.times.load(SeqCst) >= 1);
+    let expected = if cfg!(target_os = "macos") { 32 } else { 0 };
+    assert_eq!(client.token_length.load(SeqCst), expected);
+    assert_eq!(host.token_length.load(SeqCst), expected);
+
+    // What fills logins in does not know what answers: it says so, and has sent nothing.
+    client.welcome.store(false, SeqCst);
+    let wary = unsafe { nw_filler_new(path.as_ptr(), Some(check), client.context()) };
+    unsafe {
+        assert_eq!(nw_filler_state(wary), NwFillerState::Untrusted);
+        assert_eq!(
+            nw_filler_unlock(wary, c("the master password").as_ptr()),
+            NwProblem::Network
+        );
+        assert!(nw_filler_candidates(wary, ptr::null()).is_null());
+        nw_filler_free(wary);
+    }
+
+    // The app does not know what asks: it is hung up on, which is the same to it as
+    // nothing being there.
+    host.welcome.store(false, SeqCst);
+    let shut_out = unsafe { nw_filler_new(path.as_ptr(), None, ptr::null_mut()) };
+    unsafe {
+        assert_eq!(nw_filler_state(shut_out), NwFillerState::Unreachable);
+        nw_filler_free(shut_out);
+    }
+
+    // A place that cannot be listened at is said to be that, there and then.
+    let nowhere = c("/no/such/folder/fills.sock");
+    assert!(!unsafe { nw_app_serve_fills(shell.app, nowhere.as_ptr(), None, ptr::null_mut()) });
+    unsafe { nw_filler_free(filler) };
+    // The checks' contexts outlive the app, which may ask until it is freed.
+    drop(shell);
+}
+
+#[test]
 fn filling_in_is_answered_with_nulls_where_there_is_nothing_to_ask() {
     unsafe {
-        assert!(!nw_app_serve_fills(ptr::null(), ptr::null()));
+        assert!(!nw_app_serve_fills(
+            ptr::null(),
+            ptr::null(),
+            None,
+            ptr::null_mut()
+        ));
         assert!(nw_app_fill_identities(ptr::null()).is_null());
         assert_eq!(nw_fill_identities_count(ptr::null()), 0);
         assert!(nw_fill_identities_id(ptr::null(), 0).is_null());
         assert!(!nw_fill_identities_service_is_url(ptr::null(), 0));
         nw_fill_identities_free(ptr::null_mut());
 
-        assert!(nw_filler_new(ptr::null()).is_null());
+        assert!(nw_filler_new(ptr::null(), None, ptr::null_mut()).is_null());
         assert_eq!(nw_filler_state(ptr::null()), NwFillerState::Unreachable);
         assert!(nw_filler_account(ptr::null()).is_null());
         assert!(nw_filler_message(ptr::null()).is_null());

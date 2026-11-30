@@ -49,7 +49,7 @@ final class AutoFillTests: XCTestCase {
     /// The app starts listening for its extension, which it does a moment after it is
     /// asked to.
     private func serve() {
-        XCTAssertTrue(core.serveFills(at: socket))
+        XCTAssertTrue(core.serveFills(at: socket, allowing: nil))
         waitUntil("the app listens") { FileManager.default.fileExists(atPath: self.socket.path) }
     }
 
@@ -75,7 +75,7 @@ final class AutoFillTests: XCTestCase {
 
     /// A client as the extension makes one, for a page at `address` if there is one.
     private func filler(for address: String? = "https://www.example.com/login") throws -> Filler {
-        let filler = try XCTUnwrap(Filler(socket: socket.path))
+        let filler = try XCTUnwrap(Filler(socket: socket.path, peers: nil))
         if let address {
             filler.addTarget(address, isURL: true)
         }
@@ -371,7 +371,7 @@ final class AutoFillTests: XCTestCase {
         // A locked vault takes the user, and so does an app that is not there.
         core.lock()
         XCTAssertNil(quietly(filler, .password, record: FillLogins.example))
-        let nobody = try XCTUnwrap(Filler(socket: socket.path + ".nobody"))
+        let nobody = try XCTUnwrap(Filler(socket: socket.path + ".nobody", peers: nil))
         XCTAssertNil(quietly(nobody, .password, record: FillLogins.example))
     }
 
@@ -394,6 +394,102 @@ final class AutoFillTests: XCTestCase {
         settled(on: .list, fill)
         XCTAssertEqual(opened, 1)
         XCTAssertEqual(fill.rows.map(\.name), ["Example"])
+    }
+
+    func testEachEndAsksWhetherTheOtherIsItsOwnBeforeAWordIsSaid() throws {
+        try open()
+        /// What a check was asked about, from whichever thread the core asked on.
+        final class Seen: @unchecked Sendable {
+            private let lock = NSLock()
+            private var tokens: [Data] = []
+            private var welcome = true
+            var last: Data? { lock.withLock { tokens.last } }
+            var isWelcoming: Bool {
+                get { lock.withLock { welcome } }
+                set { lock.withLock { welcome = newValue } }
+            }
+            func asked(_ token: Data) -> Bool {
+                lock.withLock {
+                    tokens.append(token)
+                    return welcome
+                }
+            }
+        }
+        let (app, extensionSide) = (Seen(), Seen())
+        XCTAssertTrue(
+            core.serveFills(at: socket, allowing: FillPeerChecker { app.asked($0) }))
+
+        // Both say yes, and the two talk. Each was asked about the other first, and was
+        // told what the system knows the other process by: here, this very process.
+        let known = try XCTUnwrap(
+            Filler(socket: socket.path, peers: FillPeerChecker { extensionSide.asked($0) }))
+        known.addTarget("https://www.example.com/login", isURL: true)
+        let fill = show(known)
+        settled(on: .list, fill)
+        XCTAssertEqual(fill.rows.map(\.name), ["Example"])
+        for token in [app.last, extensionSide.last] {
+            let token = try XCTUnwrap(token)
+            XCTAssertEqual(token.count, 32)
+            // The system takes the token for what it is, and says whose code runs there.
+            var code: SecCode?
+            let attributes = [kSecGuestAttributeAudit: token] as CFDictionary
+            XCTAssertEqual(SecCodeCopyGuestWithAttributes(nil, attributes, [], &code), errSecSuccess)
+            var onDisk: SecStaticCode?
+            XCTAssertEqual(SecCodeCopyStaticCode(try XCTUnwrap(code), [], &onDisk), errSecSuccess)
+            var path: CFURL?
+            XCTAssertEqual(SecCodeCopyPath(try XCTUnwrap(onDisk), [], &path), errSecSuccess)
+            XCTAssertEqual(
+                (path as URL?)?.resolvingSymlinksInPath().path,
+                Bundle.main.bundleURL.resolvingSymlinksInPath().path)
+            // A copy that is built for the tests is signed by no team, and is nobody's own.
+            XCTAssertFalse(FillPeer.isSigned(auditToken: token, byTeam: "ABCDE12345"))
+            if FillPeer.ownTeam == nil {
+                XCTAssertFalse(FillPeer.isOwn(auditToken: token))
+            }
+        }
+
+        // The extension does not know what answers. It says so, offers to open the app,
+        // which takes the place of whatever is there, and has sent nothing: the password
+        // that would be typed into it goes nowhere.
+        extensionSide.isWelcoming = false
+        let wary = try XCTUnwrap(
+            Filler(socket: socket.path, peers: FillPeerChecker { extensionSide.asked($0) }))
+        let refused = show(wary)
+        settled(on: .untrusted, refused)
+        XCTAssertEqual(find("fill.primary", as: NSButton.self)?.title, "Open NativeWarden")
+        XCTAssertTrue(text("fill.message")?.contains("nothing was sent") == true)
+        XCTAssertNil(find("fill.password"))
+        if let window { render(window, as: "autofill-untrusted") }
+        // The app comes, and is what it should be.
+        var opened = 0
+        refused.openApp = {
+            opened += 1
+            extensionSide.isWelcoming = true
+        }
+        try click("fill.primary")
+        settled(on: .list, refused)
+        XCTAssertEqual(opened, 1)
+
+        // The app does not know what asks, and answers it nothing: to that process it is
+        // as if the app were not running.
+        app.isWelcoming = false
+        let stranger = try XCTUnwrap(Filler(socket: socket.path, peers: nil))
+        settled(on: .unreachable, show(stranger))
+    }
+
+    func testWhatMakesAProcessThisProgramsOwnIsItsTeamAndNothingElse() {
+        XCTAssertEqual(
+            FillPeer.requirement(forTeam: "ABCDE12345"),
+            "anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"")
+        // What is not a team's name is never written into a requirement.
+        for notAName in ["", "ABC\" or anchor apple", "ABC DE", "ÄBCDE12345", "A/B"] {
+            XCTAssertNil(FillPeer.requirement(forTeam: notAName), notAName)
+            XCTAssertFalse(FillPeer.isSigned(auditToken: Data(count: 32), byTeam: notAName))
+        }
+        // Nor is something that is no process's token anybody's code.
+        XCTAssertFalse(FillPeer.isSigned(auditToken: Data(), byTeam: "ABCDE12345"))
+        XCTAssertFalse(FillPeer.isSigned(auditToken: Data(count: 32), byTeam: "ABCDE12345"))
+        XCTAssertFalse(FillPeer.isOwn(auditToken: Data(count: 32)))
     }
 
     func testTheSystemIsToldWhereEachLoginBelongsWhileTheVaultIsOpen() throws {
@@ -503,6 +599,17 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(
             find("settings.autoFill.note", in: second.window, as: NSTextField.self)?
                 .stringValue.contains("built without AutoFill") == true)
+
+        // One that could not start listening for its extension says that, whatever the
+        // system's settings say: nothing would be filled in.
+        let deaf = FakeAutoFill()
+        deaf.isListening = false
+        let third = settings(with: deaf)
+        defer { third.window?.close() }
+        XCTAssertEqual(status(third), "Not Working")
+        XCTAssertTrue(
+            find("settings.autoFill.note", in: third.window, as: NSTextField.self)?
+                .stringValue.contains("could not start listening") == true)
     }
 
     func testWhatAsksIsNamedByItsHost() {

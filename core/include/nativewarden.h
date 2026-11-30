@@ -482,6 +482,12 @@ typedef enum NwFillerState {
    * The vault is open.
    */
   NW_FILLER_STATE_UNLOCKED = 4,
+  /**
+   * Something answers, and it is not the app: the check that was given to
+   * `nw_filler_new` refused it. Nothing was said to it. The app, started, takes its
+   * place.
+   */
+  NW_FILLER_STATE_UNTRUSTED = 5,
 } NwFillerState;
 
 /**
@@ -662,6 +668,25 @@ typedef struct NwAppOptions {
    */
   void *context;
 } NwAppOptions;
+
+/**
+ * Says whether the process at the other end of the socket for filling logins in is to be
+ * talked to. Both ends ask it of the other: the app before it answers anything, and what
+ * fills logins in before it sends anything, the master password included.
+ *
+ * That the other process runs as the same user is checked before this is called, and is
+ * not all there is to know: anything the user runs is the same user. What the shell is
+ * asked is whether the process is its own, which is the platform's to tell. On a Mac it
+ * is given the process's audit token, `length` bytes at `audit_token`, which the system's
+ * frameworks take to say whose code a process runs; the shell answers whether that code
+ * was signed by whoever signed its own. Where the system has no such thing, `audit_token`
+ * is null and `length` zero.
+ *
+ * It is called on a thread of the core's, may be called at any time until the app or the
+ * filler it was given to is freed, and by more than one thread at once. `context` is
+ * whatever was passed along with it.
+ */
+typedef bool (*NwFillPeerCheck)(void *context, const uint8_t *audit_token, size_t length);
 
 #ifdef __cplusplus
 extern "C" {
@@ -2402,16 +2427,27 @@ int64_t nw_snapshot_detail_attachment_size(const struct NwSnapshot *snapshot, si
  * the two of them. Only the app that hosts the agent does this, since it is the one that
  * holds the vault. Called again, it listens at the new path and no longer at the old.
  *
+ * Whatever is at the path already makes way, a file that was left there or something that
+ * answers in the app's place: the place is the app's.
+ *
  * The socket is the user's alone and answers only what filling in takes: how the vault
  * stands, unlocking it, which logins there are to offer, and the one that was chosen.
+ * With `peers`, a process that it refuses is answered nothing at all; see
+ * `NwFillPeerCheck`. A shell that can tell its own code from other code passes one.
+ * `context` goes to it as it is, and has to stay good until the app is freed.
  *
- * Returns false if `socket` is null or not text, and where there are no socket files.
+ * Returns whether the app is now listening there. It is not if `socket` is null or not
+ * text, if the path cannot be listened at, and where there are no socket files.
  *
  * # Safety
  *
- * `app` must be null or valid, and `socket` null or a NUL-terminated string.
+ * `app` must be null or valid, and `socket` null or a NUL-terminated string. `peers`, if
+ * there is one, must be callable from any thread until the app is freed.
  */
-bool nw_app_serve_fills(const struct NwApp *app, const char *socket);
+bool nw_app_serve_fills(const struct NwApp *app,
+                        const char *socket,
+                        NwFillPeerCheck peers,
+                        void *context);
 
 /**
  * What a system that suggests logins by itself may be told about the vault that is open:
@@ -2497,14 +2533,20 @@ void nw_fill_identities_free(struct NwFillIdentities *identities);
  * A client of the app that listens at `socket`: the path the app gave
  * `nw_app_serve_fills`. Nothing is connected yet, and the app need not be running.
  *
+ * With `peers`, whatever answers at the socket is asked about before a word is sent to it,
+ * and one that is refused is `NW_FILLER_STATE_UNTRUSTED` and is told nothing: the master
+ * password is among what is sent there. See `NwFillPeerCheck`. `context` goes to it as it
+ * is, and has to stay good until the filler is freed.
+ *
  * Returns null if `socket` is null or not text. The caller frees the result with
  * `nw_filler_free`.
  *
  * # Safety
  *
- * `socket` must be null or a NUL-terminated string.
+ * `socket` must be null or a NUL-terminated string. `peers`, if there is one, must be
+ * callable from any thread until the filler is freed.
  */
-struct NwFiller *nw_filler_new(const char *socket);
+struct NwFiller *nw_filler_new(const char *socket, NwFillPeerCheck peers, void *context);
 
 /**
  * Frees a filler. Null is ignored.

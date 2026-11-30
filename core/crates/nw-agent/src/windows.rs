@@ -43,7 +43,7 @@ use windows_sys::Win32::{
 
 use crate::{
     process,
-    server::{Scope, connection},
+    server::{Host, Scope, connection},
     ssh,
 };
 
@@ -114,7 +114,7 @@ pub(crate) fn asked_to_end() -> io::Result<impl Future<Output = ()> + Send> {
 
 /// Listens on the profile's pipe until a client asks it to stop. The caller holds the agent
 /// lock.
-pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
+pub(crate) async fn serve(core: Arc<Core>, host: Host) -> io::Result<()> {
     let name = core.paths().pipe_name();
     let mut security = PipeSecurity::for_current_user()?;
     // Insisting on the first instance makes this fail if anyone else already owns the name.
@@ -139,7 +139,7 @@ pub(crate) async fn serve(core: Arc<Core>) -> io::Result<()> {
                 let stop = stop.clone();
                 tokio::spawn(async move {
                     // A client that goes away mid-request is not worth reporting.
-                    let _ = connection(stream, core, stop, Scope::Everything).await;
+                    let _ = connection(stream, core, stop, Scope::Everything, host).await;
                 });
             }
             _ = stop.notified() => break,

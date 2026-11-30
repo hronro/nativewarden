@@ -10,14 +10,15 @@
 //! long as it does anywhere, so none of them is for a thread that draws.
 
 use std::{
-    ffi::{CString, c_char},
+    ffi::{CString, c_char, c_void},
+    io,
     path::{Path, PathBuf},
     ptr,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use nw_agent::{
-    Client,
+    Client, FillPeer, FillPeerCheck,
     protocol::{Reply, Request},
 };
 use nw_core::{
@@ -25,6 +26,58 @@ use nw_core::{
 };
 
 use super::{NwApp, NwProblem, guard, problem_code, str_from, text};
+
+// ---------------------------------------------------------------------------------------------
+// Who is at the other end
+// ---------------------------------------------------------------------------------------------
+
+/// Says whether the process at the other end of the socket for filling logins in is to be
+/// talked to. Both ends ask it of the other: the app before it answers anything, and what
+/// fills logins in before it sends anything, the master password included.
+///
+/// That the other process runs as the same user is checked before this is called, and is
+/// not all there is to know: anything the user runs is the same user. What the shell is
+/// asked is whether the process is its own, which is the platform's to tell. On a Mac it
+/// is given the process's audit token, `length` bytes at `audit_token`, which the system's
+/// frameworks take to say whose code a process runs; the shell answers whether that code
+/// was signed by whoever signed its own. Where the system has no such thing, `audit_token`
+/// is null and `length` zero.
+///
+/// It is called on a thread of the core's, may be called at any time until the app or the
+/// filler it was given to is freed, and by more than one thread at once. `context` is
+/// whatever was passed along with it.
+pub type NwFillPeerCheck =
+    Option<extern "C" fn(context: *mut c_void, audit_token: *const u8, length: usize) -> bool>;
+
+/// A shell's check, with what it is called with.
+struct ShellPeerCheck {
+    check: extern "C" fn(context: *mut c_void, audit_token: *const u8, length: usize) -> bool,
+    context: *mut c_void,
+}
+
+// SAFETY: the context is the shell's and is never looked into here, only handed back to the
+// shell's own function, which the shell promises may be called from any thread.
+unsafe impl Send for ShellPeerCheck {}
+// SAFETY: as above.
+unsafe impl Sync for ShellPeerCheck {}
+
+impl ShellPeerCheck {
+    /// The check as the agent takes one, or nothing if the shell brought none.
+    fn from(check: NwFillPeerCheck, context: *mut c_void) -> Option<FillPeerCheck> {
+        let check = Self {
+            check: check?,
+            context,
+        };
+        Some(Arc::new(move |peer: &FillPeer| check.allows(peer)))
+    }
+
+    fn allows(&self, peer: &FillPeer) -> bool {
+        match &peer.audit_token {
+            Some(token) => (self.check)(self.context, token.as_ptr(), token.len()),
+            None => (self.check)(self.context, ptr::null(), 0),
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // The app's side
@@ -35,16 +88,29 @@ use super::{NwApp, NwProblem, guard, problem_code, str_from, text};
 /// the two of them. Only the app that hosts the agent does this, since it is the one that
 /// holds the vault. Called again, it listens at the new path and no longer at the old.
 ///
+/// Whatever is at the path already makes way, a file that was left there or something that
+/// answers in the app's place: the place is the app's.
+///
 /// The socket is the user's alone and answers only what filling in takes: how the vault
 /// stands, unlocking it, which logins there are to offer, and the one that was chosen.
+/// With `peers`, a process that it refuses is answered nothing at all; see
+/// `NwFillPeerCheck`. A shell that can tell its own code from other code passes one.
+/// `context` goes to it as it is, and has to stay good until the app is freed.
 ///
-/// Returns false if `socket` is null or not text, and where there are no socket files.
+/// Returns whether the app is now listening there. It is not if `socket` is null or not
+/// text, if the path cannot be listened at, and where there are no socket files.
 ///
 /// # Safety
 ///
-/// `app` must be null or valid, and `socket` null or a NUL-terminated string.
+/// `app` must be null or valid, and `socket` null or a NUL-terminated string. `peers`, if
+/// there is one, must be callable from any thread until the app is freed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_app_serve_fills(app: *const NwApp, socket: *const c_char) -> bool {
+pub unsafe extern "C" fn nw_app_serve_fills(
+    app: *const NwApp,
+    socket: *const c_char,
+    peers: NwFillPeerCheck,
+    context: *mut c_void,
+) -> bool {
     guard(false, || {
         // SAFETY: the caller promises `app` is null or valid.
         let Some(app) = (unsafe { app.as_ref() }) else {
@@ -57,13 +123,19 @@ pub unsafe extern "C" fn nw_app_serve_fills(app: *const NwApp, socket: *const c_
         let Some(runtime) = &app.runtime else {
             return false;
         };
-        if !cfg!(unix) {
-            return false;
-        }
-        let core = app.core.clone();
-        let serving = runtime.spawn(async move {
-            if let Err(error) = nw_agent::serve_fills(core, socket).await {
+        // Listening begins here, so that whether it did is an answer the shell gets.
+        let listener = match nw_agent::listen_for_fills(&socket) {
+            Ok(listener) => listener,
+            Err(error) => {
                 eprintln!("cannot listen for what fills logins in: {error}");
+                return false;
+            }
+        };
+        let core = app.core.clone();
+        let peers = ShellPeerCheck::from(peers, context);
+        let serving = runtime.spawn(async move {
+            if let Err(error) = nw_agent::serve_fills(core, listener, peers).await {
+                eprintln!("cannot answer what fills logins in: {error}");
             }
         });
         let mut fills = app.fills.lock().unwrap_or_else(PoisonError::into_inner);
@@ -261,12 +333,18 @@ pub enum NwFillerState {
     Locked = 3,
     /// The vault is open.
     Unlocked = 4,
+    /// Something answers, and it is not the app: the check that was given to
+    /// `nw_filler_new` refused it. Nothing was said to it. The app, started, takes its
+    /// place.
+    Untrusted = 5,
 }
 
 /// A client of the app that holds the vault, for what fills logins in. See the top of this
 /// file, and the functions named `nw_filler_*`.
 pub struct NwFiller {
     socket: PathBuf,
+    /// Says whether what answers at the socket is the app, where a shell can tell.
+    peers: Option<FillPeerCheck>,
     inner: Mutex<Inner>,
 }
 
@@ -292,6 +370,8 @@ impl NwFiller {
 enum Unanswered {
     Unreachable,
     Incompatible,
+    /// What answers is not the app, and was told nothing.
+    Untrusted,
     Failed(ErrorCode),
 }
 
@@ -299,13 +379,21 @@ impl Inner {
     /// Sends one request and reads the answer, over a connection that is made if there is
     /// none. A connection that has gone, as it has when the app was started again, is made
     /// anew once.
-    fn ask(&mut self, socket: &Path, request: impl Fn() -> Request) -> Result<Reply, Unanswered> {
+    fn ask(
+        &mut self,
+        socket: &Path,
+        peers: Option<&FillPeerCheck>,
+        request: impl Fn() -> Request,
+    ) -> Result<Reply, Unanswered> {
         self.message = None;
         for attempt in 0..2 {
             if self.client.is_none() {
-                match Client::connect_at(socket) {
+                match Client::connect_for_fills(socket, peers.map(|check| check.as_ref())) {
                     Ok(client) if client.is_compatible() => self.client = Some(client),
                     Ok(_) => return Err(Unanswered::Incompatible),
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                        return Err(Unanswered::Untrusted);
+                    }
                     Err(_) => return Err(Unanswered::Unreachable),
                 }
             }
@@ -342,7 +430,9 @@ impl Inner {
 impl Unanswered {
     fn problem(&self) -> NwProblem {
         match self {
-            Unanswered::Unreachable | Unanswered::Incompatible => NwProblem::Network,
+            Unanswered::Unreachable | Unanswered::Incompatible | Unanswered::Untrusted => {
+                NwProblem::Network
+            }
             Unanswered::Failed(code) => problem_code(*code),
         }
     }
@@ -351,19 +441,30 @@ impl Unanswered {
 /// A client of the app that listens at `socket`: the path the app gave
 /// `nw_app_serve_fills`. Nothing is connected yet, and the app need not be running.
 ///
+/// With `peers`, whatever answers at the socket is asked about before a word is sent to it,
+/// and one that is refused is `NW_FILLER_STATE_UNTRUSTED` and is told nothing: the master
+/// password is among what is sent there. See `NwFillPeerCheck`. `context` goes to it as it
+/// is, and has to stay good until the filler is freed.
+///
 /// Returns null if `socket` is null or not text. The caller frees the result with
 /// `nw_filler_free`.
 ///
 /// # Safety
 ///
-/// `socket` must be null or a NUL-terminated string.
+/// `socket` must be null or a NUL-terminated string. `peers`, if there is one, must be
+/// callable from any thread until the filler is freed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_filler_new(socket: *const c_char) -> *mut NwFiller {
+pub unsafe extern "C" fn nw_filler_new(
+    socket: *const c_char,
+    peers: NwFillPeerCheck,
+    context: *mut c_void,
+) -> *mut NwFiller {
     guard(ptr::null_mut(), || {
         // SAFETY: the caller promises `socket` is null or a NUL-terminated string.
         match unsafe { str_from(socket) } {
             Some(socket) => Box::into_raw(Box::new(NwFiller {
                 socket: PathBuf::from(socket),
+                peers: ShellPeerCheck::from(peers, context),
                 inner: Mutex::default(),
             })),
             None => ptr::null_mut(),
@@ -425,9 +526,10 @@ pub unsafe extern "C" fn nw_filler_state(filler: *const NwFiller) -> NwFillerSta
             return NwFillerState::Unreachable;
         };
         let mut inner = filler.inner();
-        match inner.ask(&filler.socket, || Request::Status) {
+        match inner.ask(&filler.socket, filler.peers.as_ref(), || Request::Status) {
             Ok(Reply::Status(status)) => inner.note(&status),
             Err(Unanswered::Incompatible) => NwFillerState::Incompatible,
+            Err(Unanswered::Untrusted) => NwFillerState::Untrusted,
             Ok(_) | Err(_) => NwFillerState::Unreachable,
         }
     })
@@ -490,7 +592,9 @@ pub unsafe extern "C" fn nw_filler_ask_device_unlock(filler: *const NwFiller) ->
             return NwProblem::InvalidInput;
         };
         let mut inner = filler.inner();
-        match inner.ask(&filler.socket, || Request::AskDeviceUnlock) {
+        match inner.ask(&filler.socket, filler.peers.as_ref(), || {
+            Request::AskDeviceUnlock
+        }) {
             Ok(Reply::Status(status)) => {
                 inner.note(&status);
                 NwProblem::None
@@ -544,7 +648,7 @@ pub unsafe extern "C" fn nw_filler_unlock(
             return NwProblem::InvalidInput;
         };
         let mut inner = filler.inner();
-        let asked = inner.ask(&filler.socket, || Request::Unlock {
+        let asked = inner.ask(&filler.socket, filler.peers.as_ref(), || Request::Unlock {
             password: password.to_owned(),
         });
         match asked {
@@ -609,9 +713,11 @@ pub unsafe extern "C" fn nw_filler_candidates(
         let search = unsafe { str_from(search) }.unwrap_or_default();
         let mut inner = filler.inner();
         let targets = inner.targets.clone();
-        let asked = inner.ask(&filler.socket, || Request::FillCandidates {
-            targets: targets.clone(),
-            search: search.to_owned(),
+        let asked = inner.ask(&filler.socket, filler.peers.as_ref(), || {
+            Request::FillCandidates {
+                targets: targets.clone(),
+                search: search.to_owned(),
+            }
         });
         match asked {
             Ok(Reply::Candidates(candidates)) => Box::into_raw(Box::new(NwFillCandidates {
@@ -791,9 +897,11 @@ pub unsafe extern "C" fn nw_filler_credential(
         // SAFETY: the caller promises `password` is null or a NUL-terminated string.
         let password = unsafe { str_from(password) };
         let mut inner = filler.inner();
-        let asked = inner.ask(&filler.socket, || Request::FillCredential {
-            id: id.to_owned(),
-            password: password.map(str::to_owned),
+        let asked = inner.ask(&filler.socket, filler.peers.as_ref(), || {
+            Request::FillCredential {
+                id: id.to_owned(),
+                password: password.map(str::to_owned),
+            }
         });
         match asked {
             Ok(Reply::Credential(credential)) => {

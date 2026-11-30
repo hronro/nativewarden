@@ -4,7 +4,7 @@
 //! and must not pay for an async runtime to send one line and read one back.
 
 use std::{
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     path::Path,
 };
 
@@ -27,17 +27,25 @@ impl Client {
         Self::greeted(platform::connect(paths)?)
     }
 
-    /// Connects to an agent's socket by its path, for a client that is told where to find
-    /// it and knows nothing of the profile: what fills logins in is such a one. See
-    /// [`crate::serve_fills`]. There are such sockets on Unix only.
-    pub fn connect_at(socket: &Path) -> io::Result<Self> {
+    /// Connects to the socket for filling logins in, by its path: for a client that is
+    /// told where to find it and knows nothing of the profile. See [`crate::serve_fills`].
+    ///
+    /// `peers`, where there is one, is asked whether what answers at the path is to be
+    /// talked to, before a word is sent: the master password is among what is sent there.
+    /// A refusal is [`io::ErrorKind::PermissionDenied`]. See [`crate::FillPeerCheck`].
+    ///
+    /// There are such sockets on Unix only.
+    pub fn connect_for_fills(
+        socket: &Path,
+        peers: Option<&(dyn Fn(&crate::FillPeer) -> bool + Send + Sync)>,
+    ) -> io::Result<Self> {
         #[cfg(unix)]
         {
-            Self::greeted(platform::connect_at(socket)?)
+            Self::greeted(platform::connect_for_fills(socket, peers)?)
         }
         #[cfg(not(unix))]
         {
-            let _ = socket;
+            let _ = (socket, peers);
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "there are no socket files on this system",
@@ -76,13 +84,27 @@ impl Client {
     }
 }
 
+/// The longest answer that is read: a list of every item in a very large vault is a few
+/// megabytes, and what goes on past this is not an answer.
+const LONGEST_REPLY: u64 = 256 * 1024 * 1024;
+
 fn read_line(reader: &mut BufReader<Stream>) -> io::Result<String> {
-    let mut line = String::new();
-    if reader.read_line(&mut line)? == 0 {
+    let mut line = Vec::new();
+    let read = reader
+        .by_ref()
+        .take(LONGEST_REPLY + 1)
+        .read_until(b'\n', &mut line)?;
+    if read == 0 {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "the agent closed the connection",
         ));
     }
-    Ok(line)
+    if line.last() != Some(&b'\n') && line.len() as u64 > LONGEST_REPLY {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the agent's answer is longer than any answer is",
+        ));
+    }
+    String::from_utf8(line).map_err(io::Error::other)
 }

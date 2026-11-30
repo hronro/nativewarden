@@ -13,7 +13,7 @@ use std::{
 };
 
 use nw_agent::{
-    Client,
+    Client, FillPeer, FillPeerCheck,
     protocol::{PROTOCOL, Reply, Request},
 };
 use nw_core::{Core, ErrorCode, FillTarget, Paths, VaultState};
@@ -35,7 +35,8 @@ fn serve() -> Served {
         .enable_all()
         .build()
         .unwrap();
-    runtime.spawn(nw_agent::serve_fills(core.clone(), socket.clone()));
+    let listener = nw_agent::listen_for_fills(&socket).unwrap();
+    runtime.spawn(nw_agent::serve_fills(core.clone(), listener, None));
     Served {
         socket,
         runtime,
@@ -48,7 +49,7 @@ fn serve() -> Served {
 fn connect(socket: &Path) -> Client {
     let started = Instant::now();
     loop {
-        match Client::connect_at(socket) {
+        match Client::connect_for_fills(socket, None) {
             Ok(client) => return client,
             Err(error) if started.elapsed() > Duration::from_secs(10) => {
                 panic!("nothing listens at {}: {error}", socket.display())
@@ -131,32 +132,187 @@ fn the_socket_for_filling_in_answers_what_filling_in_takes_and_nothing_else() {
 }
 
 #[test]
-fn a_socket_that_something_answers_on_is_left_alone_and_one_left_behind_is_taken() {
+fn whatever_is_where_the_host_listens_makes_way_for_it() {
+    // A file that nothing answers on is what a process left behind, and is no obstacle.
+    let directory = tempfile::tempdir().unwrap();
+    let socket = directory.path().join("fills.sock");
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    assert!(socket.exists());
     let served = serve();
-    let first = connect(&served.socket);
-
-    // Someone else who wants the same place is told it is taken, and the first goes on.
-    let again = served.runtime.block_on(nw_agent::serve_fills(
-        served.core.clone(),
-        served.socket.clone(),
-    ));
-    assert_eq!(again.unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
-    drop(first);
-    let mut client = connect(&served.socket);
+    let listener = nw_agent::listen_for_fills(&socket).unwrap();
+    let first = served
+        .runtime
+        .spawn(nw_agent::serve_fills(served.core.clone(), listener, None));
+    let mut client = connect(&socket);
     assert!(matches!(
         client.call(Request::Status).unwrap(),
         Reply::Status(_)
     ));
 
-    // A file that nothing answers on is what a process left behind, and is no obstacle.
-    let directory = tempfile::tempdir().unwrap();
-    let socket = directory.path().join("left-behind.sock");
-    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
-    assert!(socket.exists());
-    served
+    // Nor is something that got there first and answers: the place is the host's, and
+    // what looks for the host there is to find the host. A squatter that stays in the way
+    // would be handed what is typed into whatever fills logins in.
+    let squatter = std::os::unix::net::UnixListener::bind(directory.path().join("other.sock"));
+    drop(squatter);
+    let listener = nw_agent::listen_for_fills(&socket).unwrap();
+    let second = served
         .runtime
-        .spawn(nw_agent::serve_fills(served.core.clone(), socket.clone()));
+        .spawn(nw_agent::serve_fills(served.core.clone(), listener, None));
+    // The one that was there goes, and does not take the newcomer's socket with it.
+    first.abort();
+    let _ = served.runtime.block_on(first);
+    assert!(
+        socket.exists(),
+        "the socket of the one that took over is still there"
+    );
     let mut client = connect(&socket);
+    assert!(matches!(
+        client.call(Request::Status).unwrap(),
+        Reply::Status(_)
+    ));
+
+    // When the last one goes, so does the socket.
+    second.abort();
+    let _ = served.runtime.block_on(second);
+    assert!(!socket.exists());
+    // A place that cannot be listened at is said to be that, at once.
+    let nowhere = directory.path().join("no such folder").join("fills.sock");
+    assert!(nw_agent::listen_for_fills(&nowhere).is_err());
+}
+
+#[test]
+fn each_end_asks_whether_the_other_is_its_own_before_a_word_is_said() {
+    use std::sync::Mutex;
+
+    let directory = tempfile::tempdir().unwrap();
+    let core = Arc::new(Core::open(Paths::in_dir(directory.path().join("profile"))).unwrap());
+    let socket = directory.path().join("fills.sock");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // The host is asked about whoever connects, and told what the system knows of it.
+    let seen: Arc<Mutex<Vec<FillPeer>>> = Arc::default();
+    let welcome = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let check: FillPeerCheck = {
+        let (seen, welcome) = (seen.clone(), welcome.clone());
+        Arc::new(move |peer: &FillPeer| {
+            seen.lock().unwrap().push(peer.clone());
+            welcome.load(std::sync::atomic::Ordering::SeqCst)
+        })
+    };
+    let listener = nw_agent::listen_for_fills(&socket).unwrap();
+    runtime.spawn(nw_agent::serve_fills(core.clone(), listener, Some(check)));
+
+    let mut client = connect(&socket);
+    assert!(matches!(
+        client.call(Request::Status).unwrap(),
+        Reply::Status(_)
+    ));
+    let peer = seen.lock().unwrap().last().cloned().expect("it was asked");
+    #[cfg(target_os = "macos")]
+    {
+        // The peer is this very process, and the system says so both ways.
+        assert_eq!(peer.process_id, Some(std::process::id()));
+        assert_eq!(peer.audit_token.as_ref().map(Vec::len), Some(32));
+    }
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(peer.audit_token, None);
+
+    // One that is refused gets nothing: not even the line that says who is answering.
+    welcome.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(Client::connect_for_fills(&socket, None).is_err());
+    welcome.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    // The other end asks the same of whoever answers, and sends nothing to a stranger.
+    let stranger = |_: &FillPeer| false;
+    let refused = Client::connect_for_fills(&socket, Some(&stranger))
+        .err()
+        .unwrap();
+    assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+    let asked: Mutex<Option<FillPeer>> = Mutex::default();
+    let own = |peer: &FillPeer| {
+        *asked.lock().unwrap() = Some(peer.clone());
+        true
+    };
+    let mut client = Client::connect_for_fills(&socket, Some(&own)).unwrap();
+    assert!(matches!(
+        client.call(Request::Status).unwrap(),
+        Reply::Status(_)
+    ));
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        asked
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|peer| peer.process_id),
+        Some(std::process::id())
+    );
+}
+
+#[test]
+fn the_agents_own_socket_says_it_is_in_an_app_and_does_not_ask_the_device_for_anyone() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let directory = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(directory.path());
+    let core = Arc::new(Core::open(paths.clone()).unwrap());
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    // As an app hosts it: one of the things the process does.
+    runtime.spawn(nw_agent::serve(core));
+    let started = Instant::now();
+    let mut client = loop {
+        match Client::connect(&paths) {
+            Ok(client) => break client,
+            Err(error) if started.elapsed() > Duration::from_secs(10) => {
+                panic!("no agent answers: {error}")
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    // A client that cannot talk to such an agent is not to end its process to stop it.
+    assert!(client.greeting().in_app);
+
+    // To have the vault unlocked by the device puts a question to whoever is at the
+    // machine, in the host's name. Only what fills logins in asks for that, on the socket
+    // where the host can tell who is asking; anything the user runs can reach this one.
+    let (code, message) = refusal(client.call(Request::AskDeviceUnlock).unwrap());
+    assert_eq!(code, ErrorCode::InvalidInput);
+    assert!(message.contains("only what fills logins in"), "{message}");
+    assert!(matches!(
+        client.call(Request::Status).unwrap(),
+        Reply::Status(_)
+    ));
+
+    // A request that goes on and on is not read to its end: the connection is closed on
+    // it, and the agent is there for the next one.
+    let mut raw = std::os::unix::net::UnixStream::connect(paths.socket_file()).unwrap();
+    raw.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut answers = BufReader::new(raw.try_clone().unwrap());
+    let mut greeting = String::new();
+    answers.read_line(&mut greeting).unwrap();
+    assert!(greeting.contains("\"protocol\""), "{greeting}");
+    let chunk = vec![b'x'; 1024 * 1024];
+    let mut closed = false;
+    for _ in 0..16 {
+        if raw.write_all(&chunk).is_err() {
+            closed = true;
+            break;
+        }
+    }
+    let mut rest = String::new();
+    let answered = answers.read_line(&mut rest);
+    assert!(
+        closed || matches!(answered, Ok(0) | Err(_)),
+        "sixteen megabytes with no end were read as a request: {rest}"
+    );
     assert!(matches!(
         client.call(Request::Status).unwrap(),
         Reply::Status(_)

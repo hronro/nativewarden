@@ -37,6 +37,8 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         case unreachable
         /// The app is another version than the extension.
         case incompatible
+        /// Something answers where the app is expected, and is not the app.
+        case untrusted
         case loggedOut
         case locked
         case list
@@ -259,6 +261,12 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
                 localized:
                     "NativeWarden was updated while it was running. Quit it and open it again.")
             primaryButton.isHidden = true
+        case .untrusted:
+            messageLabel.stringValue = String(
+                localized:
+                    "Something else answers where NativeWarden should, and nothing was sent to it. Open NativeWarden, which takes its place. If this stays, NativeWarden and its AutoFill extension were not made by the same developer: install NativeWarden again."
+            )
+            primaryButton.title = String(localized: "Open NativeWarden")
         case .loggedOut:
             messageLabel.stringValue = String(
                 localized: "Nobody is logged in to NativeWarden. Open it and log in.")
@@ -320,6 +328,7 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         case .loggedOut: shown = .loggedOut
         case .unreachable: shown = .unreachable
         case .incompatible: shown = .incompatible
+        case .untrusted: shown = .untrusted
         case .waiting, .list, .asksAgain: return
         }
         watcher = Task { [weak self] in
@@ -363,6 +372,7 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         switch await filler.state() {
         case .unreachable: show(.unreachable)
         case .incompatible: show(.incompatible)
+        case .untrusted: show(.untrusted)
         case .loggedOut: show(.loggedOut)
         case .locked:
             account = await filler.account()
@@ -470,16 +480,24 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     /// Waits for the app to be there after it was asked to start, and goes on once it is.
+    /// What answered in its place, if something did, is there until the app has taken the
+    /// place, so that is waited out as well.
     private func waitForApp() async {
         setBusy(true)
+        var last = FillerState.unreachable
         for _ in 0..<40 {
-            if await filler.state() != .unreachable {
+            last = await filler.state()
+            if last != .unreachable, last != .untrusted {
                 await refresh()
                 return
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
-        show(.unreachable, problem: String(localized: "NativeWarden did not start."))
+        if last == .untrusted {
+            show(.untrusted)
+        } else {
+            show(.unreachable, problem: String(localized: "NativeWarden did not start."))
+        }
     }
 
     /// Gives the login with this id without showing anything, which is what the system
@@ -528,7 +546,7 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     @objc func primaryClicked() {
         guard !isBusy else { return }
         switch screen {
-        case .unreachable, .loggedOut:
+        case .unreachable, .untrusted, .loggedOut:
             openApp()
             Task { await waitForApp() }
         case .locked:

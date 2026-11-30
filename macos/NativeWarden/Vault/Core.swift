@@ -146,10 +146,19 @@ final class Core {
 
     /// Starts answering whatever fills logins in, at a socket both it and this app can
     /// reach: the app's AutoFill extension, in the directory the system gives the two.
-    @discardableResult
-    func serveFills(at socket: URL) -> Bool {
-        nw_app_serve_fills(handle.app, socket.path)
+    /// With `peers`, a process that it refuses is answered nothing. Returns whether the
+    /// app is now listening there.
+    func serveFills(at socket: URL, allowing peers: FillPeerChecker?) -> Bool {
+        // Kept for as long as the core may ask it, which is as long as the core is there.
+        fillPeers = peers
+        if let peers {
+            return nw_app_serve_fills(
+                handle.app, socket.path, FillPeerChecker.function, peers.context)
+        }
+        return nw_app_serve_fills(handle.app, socket.path, nil, nil)
     }
+
+    private var fillPeers: FillPeerChecker?
 
     /// What the system may be told of the vault's logins, so that it can suggest them.
     /// `nil` while no vault is open.
