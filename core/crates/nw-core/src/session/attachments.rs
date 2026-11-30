@@ -3,8 +3,8 @@
 //! An attachment is a file kept with an item: encrypted on this machine with a key of its
 //! own, which is itself kept with the item under the item's key. The server is told that a
 //! file is coming, and of what size, and says where it is to go: to the server itself, or,
-//! with Bitwarden's hosted service, to a storage service. Reading one back is in the session
-//! proper, next to everything else that reads.
+//! with Bitwarden's hosted service, to a storage service. Reading one back is in `items`,
+//! next to everything else that reads.
 //!
 //! Like every other change, this ends by downloading the vault again, so that the local copy
 //! is what the server now has.

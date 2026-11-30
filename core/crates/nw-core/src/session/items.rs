@@ -263,9 +263,11 @@ fn file_in(directory: &Path, name: &str, on_windows: bool) -> Option<PathBuf> {
     (path.parent() == Some(directory)).then_some(path)
 }
 
-/// The name to save an attached file under, out of the name it was attached as: see
-/// [`file_in`] for what is left out of it and what is refused. `None` if nothing usable
-/// is left, and whoever asks then has a name of its own to offer.
+/// The name to save an attached file under, out of the name it was attached as. That name
+/// is data, and could be a path: only what follows its last slash is used, of either kind,
+/// and not if that is nothing or a way of saying "here" or "up". On Windows more is refused,
+/// where a name can say more than a name. `None` if nothing usable is left, and whoever
+/// asks then has a name of its own to offer.
 pub fn save_name(attached_as: &str) -> Option<&str> {
     file_name_in(attached_as, cfg!(windows))
 }
