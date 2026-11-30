@@ -489,10 +489,19 @@ final class AutoFillTests: XCTestCase {
                 (path as URL?)?.resolvingSymlinksInPath().path,
                 Bundle.main.bundleURL.resolvingSymlinksInPath().path)
             // A copy that is built for the tests is signed by no team, and is nobody's own.
-            XCTAssertFalse(FillPeer.isSigned(auditToken: token, byTeam: "ABCDE12345"))
-            if FillPeer.ownTeam == nil {
-                XCTAssertFalse(FillPeer.isOwn(auditToken: token))
-            }
+            XCTAssertFalse(
+                FillPeer.isSigned(auditToken: token, byTeam: "ABCDE12345", as: "app.nativewarden"))
+            // Nor is this process the other half of itself, whoever signed it: it goes by
+            // its own name, and the other half by another.
+            XCTAssertFalse(FillPeer.isOwn(auditToken: token))
+            // The name is something the system does tell of this process, team or none:
+            // it is taken for what it was signed as, and not for the other half.
+            let name = try XCTUnwrap(FillPeer.own.identifier)
+            XCTAssertEqual(name, Bundle.main.bundleIdentifier)
+            XCTAssertTrue(FillPeer.meets("identifier \"\(name)\"", auditToken: token))
+            XCTAssertFalse(
+                FillPeer.meets(
+                    "identifier \"\(FillPeer.counterpart(of: name))\"", auditToken: token))
         }
 
         // The extension does not know what answers. It says so, offers to open the app,
@@ -524,18 +533,32 @@ final class AutoFillTests: XCTestCase {
         settled(on: .unreachable, show(stranger))
     }
 
-    func testWhatMakesAProcessThisProgramsOwnIsItsTeamAndNothingElse() {
+    func testWhatMakesAProcessTheOtherHalfIsItsTeamAndItsName() {
         XCTAssertEqual(
-            FillPeer.requirement(forTeam: "ABCDE12345"),
-            "anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"")
-        // What is not a team's name is never written into a requirement.
+            FillPeer.requirement(forTeam: "ABCDE12345", identifier: "app.nativewarden.autofill"),
+            "anchor apple generic and identifier \"app.nativewarden.autofill\""
+                + " and certificate leaf[subject.OU] = \"ABCDE12345\"")
+        // Each half takes the other by its name: the extension's is the app's with a word
+        // after it. The same team's other programs go by other names, and are not let in.
+        XCTAssertEqual(FillPeer.counterpart(of: "app.nativewarden"), "app.nativewarden.autofill")
+        XCTAssertEqual(FillPeer.counterpart(of: "app.nativewarden.autofill"), "app.nativewarden")
+        XCTAssertEqual(FillPeer.counterpart(of: "org.example.fork"), "org.example.fork.autofill")
+        // What is not a team's name, or a program's, is never written into a requirement.
         for notAName in ["", "ABC\" or anchor apple", "ABC DE", "ÄBCDE12345", "A/B"] {
-            XCTAssertNil(FillPeer.requirement(forTeam: notAName), notAName)
-            XCTAssertFalse(FillPeer.isSigned(auditToken: Data(count: 32), byTeam: notAName))
+            XCTAssertNil(
+                FillPeer.requirement(forTeam: notAName, identifier: "app.nativewarden"), notAName)
+            XCTAssertNil(
+                FillPeer.requirement(forTeam: "ABCDE12345", identifier: notAName), notAName)
+            XCTAssertFalse(
+                FillPeer.isSigned(
+                    auditToken: Data(count: 32), byTeam: notAName, as: "app.nativewarden"))
         }
         // Nor is something that is no process's token anybody's code.
-        XCTAssertFalse(FillPeer.isSigned(auditToken: Data(), byTeam: "ABCDE12345"))
-        XCTAssertFalse(FillPeer.isSigned(auditToken: Data(count: 32), byTeam: "ABCDE12345"))
+        for token in [Data(), Data(count: 32)] {
+            XCTAssertFalse(
+                FillPeer.isSigned(auditToken: token, byTeam: "ABCDE12345", as: "app.nativewarden"))
+            XCTAssertFalse(FillPeer.meets("identifier \"app.nativewarden\"", auditToken: token))
+        }
         XCTAssertFalse(FillPeer.isOwn(auditToken: Data(count: 32)))
     }
 

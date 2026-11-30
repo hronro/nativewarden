@@ -510,7 +510,9 @@ that was not among them.
   socket, or could have got to the place first and be answering there, and what is typed into
   the extension includes the master password. So before a word is said, each end asks the
   system whose code the process at the other end is running, and goes on only if Apple
-  vouches that it was signed by the same developer as itself. The app takes the place over
+  vouches that it was signed by the same developer as itself, and as the other half of
+  NativeWarden: the app answers its extension and the extension asks its app, and no other
+  program of that developer's is taken for either. The app takes the place over
   when it starts, whatever was there. If something else does answer, the extension says so,
   sends it nothing, and offers to open the app. Only on that socket, where it knows who asks,
   does the app put up its Touch ID prompt on another process's word.

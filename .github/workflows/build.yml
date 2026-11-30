@@ -408,7 +408,19 @@ jobs:
                   *) echo "::error::The AutoFill extension's signature has no \"$wanted\"."; exit 1 ;;
                 esac
               done
-              echo "AutoFill is in the app: the extension is there, and both are signed for it."
+              # Each of the two takes the other by the name it was signed under, the
+              # extension's being the app's with ".autofill" after it. Signed under any
+              # other names, neither would answer the other, and nothing here would say so.
+              signed_as() {
+                codesign --display --verbose=2 "$1" 2>&1 | awk -F= '$1 == "Identifier" { print $2; exit }'
+              }
+              app_name=$(signed_as "$app")
+              extension_name=$(signed_as "$extension")
+              if [ -z "$app_name" ] || [ "$extension_name" != "$app_name.autofill" ]; then
+                echo "::error::The app is signed as \"$app_name\" and its extension as \"$extension_name\", which is not the app's name with .autofill after it. The two would not take each other for what they are."
+                exit 1
+              fi
+              echo "AutoFill is in the app: the extension is there, and both are signed for it, as $app_name and $extension_name."
             elif [ -e "$extension" ] || claims "$app" "$capability"; then
               echo "::error::A build without the profiles has AutoFill in it, which the system would refuse."
               exit 1
