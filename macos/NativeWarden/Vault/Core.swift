@@ -267,6 +267,12 @@ final class Core {
     }
 
     /// Chooses which of the vault's items the list shows.
+    /// Looks in one of the places the snapshot lists, by its position among them.
+    func choosePlace(_ index: Int) {
+        nw_app_choose_place(handle.app, index)
+        refresh()
+    }
+
     func setScope(_ scope: Scope) {
         switch scope {
         case .all: nw_app_set_scope(handle.app, NW_SCOPE_ALL.rawValue)
@@ -876,6 +882,7 @@ extension Snapshot {
         } else {
             places = (0..<nw_snapshot_place_count(raw)).map { index in
                 Place(
+                    index: index,
                     scope: Scope(
                         nw_snapshot_place_scope(raw, index),
                         kind: nw_snapshot_place_kind(raw, index),
@@ -886,6 +893,8 @@ extension Snapshot {
                     section: PlaceSection(nw_snapshot_place_section(raw, index)))
             }
         }
+        let current = nw_snapshot_place_current(raw)
+        currentPlace = current < places.count ? current : nil
         iconsRevision = nw_snapshot_icons_revision(raw)
         canChange = nw_snapshot_can_change(raw)
         can = Set(Command.allCases.filter { nw_snapshot_can(raw, $0.wireValue) })

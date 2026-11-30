@@ -124,8 +124,9 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         // While the editor is open, what is being looked at stays as it is.
         tableView.isEnabled = snapshot.can.contains(.choosePlace)
 
+        // Which place is the one being shown, the core says.
         let selected = lines.firstIndex { line in
-            if case .place(let place) = line { place.scope == snapshot.scope } else { false }
+            if case .place(let place) = line { place.index == snapshot.currentPlace } else { false }
         }
         if let selected {
             if tableView.selectedRow != selected {
@@ -263,7 +264,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         guard !isApplyingSnapshot else { return }
         let row = tableView.selectedRow
         if lines.indices.contains(row), case .place(let place) = lines[row] {
-            core.setScope(place.scope)
+            core.choosePlace(place.index)
         }
     }
 

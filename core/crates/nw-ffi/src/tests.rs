@@ -1485,6 +1485,41 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
             ]
         );
     }
+    // Which place the list is showing is said, and a place is chosen by where it is among
+    // them: a shell compares no scopes.
+    let (count, current) = shell.read(|snapshot| unsafe {
+        (
+            nw_snapshot_place_count(snapshot),
+            nw_snapshot_place_current(snapshot),
+        )
+    });
+    assert_eq!(
+        (count, current),
+        (12, 0),
+        "everything is what is shown first"
+    );
+    let trash = shell.read(|snapshot| unsafe {
+        (0..count)
+            .find(|&index| nw_snapshot_place_scope(snapshot, index) == NwScope::Trash)
+            .unwrap()
+    });
+    unsafe { nw_app_choose_place(shell.app, trash) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_place_current(snapshot), trash);
+        assert_eq!(nw_snapshot_scope(snapshot), NwScope::Trash);
+    });
+    // One that is not there is refused, and what is shown stays.
+    unsafe { nw_app_choose_place(shell.app, count) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
+        assert_eq!(nw_snapshot_place_current(snapshot), trash);
+    });
+    unsafe {
+        nw_app_choose_place(shell.app, 0);
+        nw_app_choose_place(ptr::null(), 0);
+        assert_eq!(nw_snapshot_place_current(ptr::null()), 0);
+    }
+    shell.read(|snapshot| unsafe { assert_eq!(nw_snapshot_place_current(snapshot), 0) });
     // A code is shown in two halves, where it has them.
     unsafe {
         let shown = nw_code_grouped(c("123456").as_ptr());

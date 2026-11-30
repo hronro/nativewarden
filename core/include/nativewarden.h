@@ -1503,6 +1503,16 @@ void nw_app_set_scope_folder(const struct NwApp *app, const char *folder);
 void nw_app_set_scope_collection(const struct NwApp *app, const char *collection);
 
 /**
+ * Looks in one of the places the snapshot lists, by its position among them: what choosing
+ * one in a sidebar does. Ignored while the editor is open.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_choose_place(const struct NwApp *app, size_t place);
+
+/**
  * What a setting is. `setting` is an `NwSetting` value; anything else gives zero.
  *
  * # Safety
@@ -2567,8 +2577,19 @@ uint64_t nw_snapshot_places_revision(const struct NwSnapshot *snapshot);
 size_t nw_snapshot_place_count(const struct NwSnapshot *snapshot);
 
 /**
- * What choosing a place shows. A place is the one being shown if this, and the kind or the
- * folder that goes with it, are what the snapshot says the scope is.
+ * Which of the places the list is showing, by its position among them: the one a sidebar
+ * marks. `nw_snapshot_place_count` if it is none of them.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_place_current(const struct NwSnapshot *snapshot);
+
+/**
+ * What choosing a place shows, for a shell that has a word or a picture for it. Which
+ * place is the one being shown is `nw_snapshot_place_current`, and a place is chosen with
+ * `nw_app_choose_place`: a shell compares nothing itself.
  *
  * # Safety
  *

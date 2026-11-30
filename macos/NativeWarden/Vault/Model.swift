@@ -212,7 +212,9 @@ enum Scope: Hashable, Sendable {
 
 /// One of the places there are to look in, which the sidebar lists.
 struct Place: Equatable, Sendable {
-    /// What choosing the place shows.
+    /// Where it is among the core's places, which is what the core takes to choose it.
+    let index: Int
+    /// What choosing the place shows, for the word and the picture it gets here.
     let scope: Scope
     /// How many items are there, whatever is being searched for.
     let count: Int
@@ -664,6 +666,8 @@ struct Snapshot: Equatable, Sendable {
     var scope: Scope
     /// Goes up whenever `places` changes.
     var placesRevision: UInt64
+    /// Which of the places the list is showing, by its position, if it is one of them.
+    var currentPlace: Int?
     /// The places there are to look in, in the order to list them.
     var places: [Place]
     /// Goes up whenever an icon has arrived that `Core.icon` did not have when it was asked.

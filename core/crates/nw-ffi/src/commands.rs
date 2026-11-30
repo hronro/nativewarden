@@ -462,6 +462,17 @@ pub unsafe extern "C" fn nw_app_set_scope_collection(app: *const NwApp, collecti
     });
 }
 
+/// Looks in one of the places the snapshot lists, by its position among them: what choosing
+/// one in a sidebar does. Ignored while the editor is open.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_choose_place(app: *const NwApp, place: usize) {
+    with_app(app, |app| app.choose_place(place));
+}
+
 /// What a setting is. `setting` is an `NwSetting` value; anything else gives zero.
 ///
 /// # Safety

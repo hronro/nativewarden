@@ -264,6 +264,9 @@ pub struct View {
     pub places: Arc<Vec<Place>>,
     /// Goes up whenever `places` changes.
     pub places_revision: u64,
+    /// Which of `places` the list is showing, by its position, if it is one of them: the
+    /// one a sidebar marks.
+    pub place: Option<usize>,
     /// Goes up whenever an icon has arrived that [`App::icon`] did not have when it was
     /// asked: a shell then asks again for the ones it is showing.
     pub icons_revision: u64,

@@ -550,8 +550,25 @@ pub unsafe extern "C" fn nw_snapshot_place_count(snapshot: *const NwSnapshot) ->
     unsafe { read(snapshot, 0, |snapshot| snapshot.view.places.len()) }
 }
 
-/// What choosing a place shows. A place is the one being shown if this, and the kind or the
-/// folder that goes with it, are what the snapshot says the scope is.
+/// Which of the places the list is showing, by its position among them: the one a sidebar
+/// marks. `nw_snapshot_place_count` if it is none of them.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_place_current(snapshot: *const NwSnapshot) -> usize {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, 0, |snapshot| {
+            snapshot.view.place.unwrap_or(snapshot.view.places.len())
+        })
+    }
+}
+
+/// What choosing a place shows, for a shell that has a word or a picture for it. Which
+/// place is the one being shown is `nw_snapshot_place_current`, and a place is chosen with
+/// `nw_app_choose_place`: a shell compares nothing itself.
 ///
 /// # Safety
 ///

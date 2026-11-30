@@ -198,6 +198,7 @@ impl App {
                     scope: Scope::All,
                     places: Arc::new(Vec::new()),
                     places_revision: 0,
+                    place: None,
                     icons_revision: 0,
                     settings_revision: 0,
                     device_unlock: false,
@@ -579,6 +580,23 @@ impl App {
             ui.scope = scope;
         }
         self.refresh();
+    }
+
+    /// Looks in one of the places the view lists, by its position in [`View::places`]: what
+    /// choosing one in a sidebar does. Which place the list then shows is [`View::place`].
+    pub fn choose_place(&self, place: usize) {
+        let scope = self
+            .ui()
+            .view
+            .places
+            .get(place)
+            .map(|place| place.scope.clone());
+        match scope {
+            Some(scope) => self.set_scope(scope),
+            None => self.fail(&Error::InvalidInput(
+                "there is no such place to look in".into(),
+            )),
+        }
     }
 
     /// Selects the item to show in detail, or none. Ignored while the editor is open: what
@@ -978,6 +996,7 @@ impl App {
                     .map(|(email, server)| AccountView { email, server }),
                 last_sync: status.last_sync,
                 search: ui.search.clone(),
+                place: places.iter().position(|place| place.scope == scope),
                 scope,
                 places: if places_changed {
                     Arc::new(places)
