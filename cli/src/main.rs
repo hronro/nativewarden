@@ -1312,47 +1312,16 @@ impl From<Kind> for ItemKind {
     }
 }
 
-/// What the parts of a card and of an identity are called on the command line.
-const PARTS: [(&str, Property); 24] = [
-    ("cardholder", Property::CardholderName),
-    ("brand", Property::CardBrand),
-    ("number", Property::CardNumber),
-    ("exp-month", Property::CardExpiryMonth),
-    ("exp-year", Property::CardExpiryYear),
-    ("code", Property::CardSecurityCode),
-    ("title", Property::IdentityTitle),
-    ("first-name", Property::IdentityFirstName),
-    ("middle-name", Property::IdentityMiddleName),
-    ("last-name", Property::IdentityLastName),
-    ("username", Property::IdentityUsername),
-    ("company", Property::IdentityCompany),
-    ("ssn", Property::IdentitySsn),
-    ("passport", Property::IdentityPassportNumber),
-    ("license", Property::IdentityLicenseNumber),
-    ("email", Property::IdentityEmail),
-    ("phone", Property::IdentityPhone),
-    ("address1", Property::IdentityAddress1),
-    ("address2", Property::IdentityAddress2),
-    ("address3", Property::IdentityAddress3),
-    ("city", Property::IdentityCity),
-    ("state", Property::IdentityState),
-    ("postal-code", Property::IdentityPostalCode),
-    ("country", Property::IdentityCountry),
-];
-
-/// The part of a card or an identity that goes by this name.
+/// The part of a card or an identity that goes by this name. Which names there are, and that
+/// a part is read back by the name it was set under, is the core's to say.
 fn part_named(name: &str) -> Result<Property, Problem> {
-    PARTS
-        .iter()
-        .find(|(known, _)| *known == name)
-        .map(|(_, property)| *property)
-        .ok_or_else(|| {
-            let known: Vec<&str> = PARTS.iter().map(|(known, _)| *known).collect();
-            invalid(format!(
-                "\"{name}\" is not a part of a card or an identity; those are {}",
-                known.join(", ")
-            ))
-        })
+    Property::named(name).ok_or_else(|| {
+        let known: Vec<&str> = Property::ALL.iter().map(|part| part.name()).collect();
+        invalid(format!(
+            "\"{name}\" is not a part of a card or an identity; those are {}",
+            known.join(", ")
+        ))
+    })
 }
 
 /// Turns `NAME=VALUE` arguments into parts of a card or an identity.

@@ -1716,6 +1716,39 @@ async fn items_of_every_kind_from_the_command_line() {
     assert_eq!(identity["identity"]["email"], Value::Null);
     assert_eq!(identity["favorite"], true);
 
+    // A part is read back under the name it was set under, the ones that mean something
+    // else of a login among them: of a card "code" is the one printed on it, and of an
+    // identity "username" is the identity's.
+    profile
+        .nw(&[
+            "edit",
+            "Me",
+            "--set",
+            "username=ada",
+            "--set",
+            "passport=P1234567",
+            "--set",
+            "license=L-99",
+        ])
+        .ok();
+    let field = |item: &str, name: &str| {
+        profile
+            .nw(&["get", item, "--field", name])
+            .ok()
+            .stdout
+            .trim_end()
+            .to_owned()
+    };
+    assert_eq!(field("Visa", "code"), "123");
+    assert_eq!(field("Visa", "cvv"), "123");
+    assert_eq!(field("Visa", "cardholder"), "A. Holder");
+    assert_eq!(field("Visa", "exp-year"), "2031");
+    assert_eq!(field("Me", "username"), "ada");
+    assert_eq!(field("Me", "passport"), "P1234567");
+    assert_eq!(field("Me", "license"), "L-99");
+    assert_eq!(field("Me", "first-name"), "Ada");
+    assert_eq!(field("Me", "postal-code"), "N1 9GU");
+
     // A note is its notes, here from standard input, line breaks and all.
     profile
         .nw_with_input(

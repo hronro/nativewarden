@@ -824,37 +824,6 @@ const PROPERTIES: [(FieldRole, Property, bool); 24] = [
     (FieldRole::IdentityCountry, Property::IdentityCountry, false),
 ];
 
-/// What an item has for one of the texts a card or an identity is made of.
-fn property_of(item: &Item, property: Property) -> Option<&str> {
-    let (card, identity) = (item.card.as_ref(), item.identity.as_ref());
-    match property {
-        Property::CardholderName => card?.cardholder_name.as_deref(),
-        Property::CardBrand => card?.brand.as_deref(),
-        Property::CardNumber => card?.number.as_deref(),
-        Property::CardExpiryMonth => card?.exp_month.as_deref(),
-        Property::CardExpiryYear => card?.exp_year.as_deref(),
-        Property::CardSecurityCode => card?.code.as_deref(),
-        Property::IdentityTitle => identity?.title.as_deref(),
-        Property::IdentityFirstName => identity?.first_name.as_deref(),
-        Property::IdentityMiddleName => identity?.middle_name.as_deref(),
-        Property::IdentityLastName => identity?.last_name.as_deref(),
-        Property::IdentityUsername => identity?.username.as_deref(),
-        Property::IdentityCompany => identity?.company.as_deref(),
-        Property::IdentitySsn => identity?.ssn.as_deref(),
-        Property::IdentityPassportNumber => identity?.passport_number.as_deref(),
-        Property::IdentityLicenseNumber => identity?.license_number.as_deref(),
-        Property::IdentityEmail => identity?.email.as_deref(),
-        Property::IdentityPhone => identity?.phone.as_deref(),
-        Property::IdentityAddress1 => identity?.address1.as_deref(),
-        Property::IdentityAddress2 => identity?.address2.as_deref(),
-        Property::IdentityAddress3 => identity?.address3.as_deref(),
-        Property::IdentityCity => identity?.city.as_deref(),
-        Property::IdentityState => identity?.state.as_deref(),
-        Property::IdentityPostalCode => identity?.postal_code.as_deref(),
-        Property::IdentityCountry => identity?.country.as_deref(),
-    }
-}
-
 /// An item as it is being edited.
 ///
 /// It holds the item's secrets, which is why it has no `Debug` and is not part of the
@@ -936,11 +905,7 @@ impl Draft {
             ItemKind::Card | ItemKind::Identity => {
                 for (role, property, concealed) in PROPERTIES {
                     if property.kind() == item.kind {
-                        fields.push(DraftField::new(
-                            role,
-                            property_of(item, property),
-                            concealed,
-                        ));
+                        fields.push(DraftField::new(role, item.part(property), concealed));
                     }
                 }
             }
@@ -2970,7 +2935,7 @@ fn fields_of(item: &Item) -> Vec<FullField> {
         }
     }
     for (role, property, concealed) in PROPERTIES {
-        add(&mut fields, role, property_of(item, property), concealed);
+        add(&mut fields, role, item.part(property), concealed);
     }
     if let Some(key) = &item.ssh_key {
         add(

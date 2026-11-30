@@ -9,7 +9,7 @@
 
 use nw_core::{
     Change, Core, Error, FieldInput, FieldKind, FieldSelector, ItemKind, ItemQuery, LoginRequest,
-    NewLogin, Paths, TwoFactorAnswer, TwoFactorProvider, VaultState,
+    NewItem, NewLogin, Paths, Property, TwoFactorAnswer, TwoFactorProvider, VaultState,
 };
 use nw_testkit::{LoginSpec, Mailbox, TestAccount, TestKdf, next_authenticator_code};
 use serde_json::json;
@@ -718,6 +718,39 @@ fn field(name: &str, value: &str, hidden: Option<bool>) -> FieldInput {
         value: value.into(),
         hidden,
         ..FieldInput::default()
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn a_part_is_read_back_under_every_name_it_can_be_set_by() {
+    let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = open(&dir);
+    core.login(request(&account)).await.unwrap();
+
+    for (kind, name) in [(ItemKind::Card, "A card"), (ItemKind::Identity, "Someone")] {
+        let parts: Vec<Property> = Property::ALL
+            .into_iter()
+            .filter(|part| part.kind() == kind)
+            .collect();
+        let value = |part: &Property| format!("the {}", part.name());
+        let mut new = NewItem::named(kind, name);
+        new.properties = parts.iter().map(|part| (*part, value(part))).collect();
+        core.create_item(new).await.unwrap();
+
+        // Among the names are ones that mean something else of a login: "code" and
+        // "username". Of a card and of an identity they are the card's and the identity's.
+        let item = core.get(&query(name)).unwrap();
+        for part in &parts {
+            for typed in part.names() {
+                assert_eq!(
+                    item.field(&FieldSelector::parse(typed), NOW).unwrap(),
+                    value(part),
+                    "{typed}"
+                );
+            }
+        }
     }
 }
 

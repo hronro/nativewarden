@@ -195,34 +195,90 @@ impl Property {
 
     /// What the protocol calls it, inside the part of the item that its kind has.
     fn key(self) -> &'static str {
-        match self {
-            Property::CardholderName => "cardholderName",
-            Property::CardBrand => "brand",
-            Property::CardNumber => "number",
-            Property::CardExpiryMonth => "expMonth",
-            Property::CardExpiryYear => "expYear",
-            Property::CardSecurityCode => "code",
-            Property::IdentityTitle => "title",
-            Property::IdentityFirstName => "firstName",
-            Property::IdentityMiddleName => "middleName",
-            Property::IdentityLastName => "lastName",
-            Property::IdentityUsername => "username",
-            Property::IdentityCompany => "company",
-            Property::IdentitySsn => "ssn",
-            Property::IdentityPassportNumber => "passportNumber",
-            Property::IdentityLicenseNumber => "licenseNumber",
-            Property::IdentityEmail => "email",
-            Property::IdentityPhone => "phone",
-            Property::IdentityAddress1 => "address1",
-            Property::IdentityAddress2 => "address2",
-            Property::IdentityAddress3 => "address3",
-            Property::IdentityCity => "city",
-            Property::IdentityState => "state",
-            Property::IdentityPostalCode => "postalCode",
-            Property::IdentityCountry => "country",
-        }
+        self.entry().1
+    }
+
+    /// What it is called where it is typed, as on a command line.
+    pub fn name(self) -> &'static str {
+        self.names()[0]
+    }
+
+    /// Every name it goes by where it is typed, the one that is listed first.
+    pub fn names(self) -> &'static [&'static str] {
+        self.entry().2
+    }
+
+    /// The part that goes by `name`, as someone would type it: in either case, with
+    /// hyphens, underscores or spaces between its words or with none.
+    pub fn named(name: &str) -> Option<Property> {
+        let wanted = crate::model::normalize(name);
+        PARTS
+            .iter()
+            .find(|(_, _, names)| {
+                names
+                    .iter()
+                    .any(|known| crate::model::normalize(known) == wanted)
+            })
+            .map(|(property, _, _)| *property)
+    }
+
+    fn entry(self) -> &'static (Property, &'static str, &'static [&'static str]) {
+        &PARTS[self as usize]
     }
 }
+
+/// Each part with what the protocol calls it and what it goes by where it is typed: the
+/// first of the names is the one that is listed, and the others are taken as well. This is
+/// the one place that says so. What is written to an item and what is read out of one both
+/// go by it, so a part that was set under a name is read back under the same name.
+///
+/// In the order of [`Property`], which [`Property::entry`] relies on and a test holds it to.
+const PARTS: [(Property, &str, &[&str]); 24] = [
+    (
+        Property::CardholderName,
+        "cardholderName",
+        &["cardholder", "cardholder-name"],
+    ),
+    (Property::CardBrand, "brand", &["brand"]),
+    (Property::CardNumber, "number", &["number"]),
+    (Property::CardExpiryMonth, "expMonth", &["exp-month"]),
+    (Property::CardExpiryYear, "expYear", &["exp-year"]),
+    (
+        Property::CardSecurityCode,
+        "code",
+        &["code", "cvv", "security-code"],
+    ),
+    (Property::IdentityTitle, "title", &["title"]),
+    (Property::IdentityFirstName, "firstName", &["first-name"]),
+    (Property::IdentityMiddleName, "middleName", &["middle-name"]),
+    (Property::IdentityLastName, "lastName", &["last-name"]),
+    (
+        Property::IdentityUsername,
+        "username",
+        &["username", "identity-username"],
+    ),
+    (Property::IdentityCompany, "company", &["company"]),
+    (Property::IdentitySsn, "ssn", &["ssn"]),
+    (
+        Property::IdentityPassportNumber,
+        "passportNumber",
+        &["passport", "passport-number"],
+    ),
+    (
+        Property::IdentityLicenseNumber,
+        "licenseNumber",
+        &["license", "license-number"],
+    ),
+    (Property::IdentityEmail, "email", &["email"]),
+    (Property::IdentityPhone, "phone", &["phone"]),
+    (Property::IdentityAddress1, "address1", &["address1"]),
+    (Property::IdentityAddress2, "address2", &["address2"]),
+    (Property::IdentityAddress3, "address3", &["address3"]),
+    (Property::IdentityCity, "city", &["city"]),
+    (Property::IdentityState, "state", &["state"]),
+    (Property::IdentityPostalCode, "postalCode", &["postal-code"]),
+    (Property::IdentityCountry, "country", &["country"]),
+];
 
 /// An SSH key as an item keeps it. The three belong together: see `nw_crypto::ssh`, which is
 /// where they come from.
@@ -820,4 +876,46 @@ fn usable_name(name: &str) -> Result<&str> {
 
 fn unexpected_shape() -> Error {
     Error::Server("the server described the item in a shape this client does not expect".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_of_parts_is_in_the_order_of_the_parts() {
+        for (index, property) in Property::ALL.into_iter().enumerate() {
+            assert_eq!(property as usize, index);
+            assert_eq!(PARTS[index].0, property);
+            assert_eq!(property.name(), property.names()[0]);
+        }
+    }
+
+    #[test]
+    fn a_part_is_found_by_each_of_its_names_however_it_is_typed() {
+        for property in Property::ALL {
+            for name in property.names() {
+                assert_eq!(Property::named(name), Some(property), "{name}");
+                let shouted = name.to_uppercase().replace('-', "_");
+                assert_eq!(Property::named(&shouted), Some(property), "{shouted}");
+                let spaced = name.replace('-', " ");
+                assert_eq!(Property::named(&spaced), Some(property), "{spaced}");
+            }
+        }
+        assert_eq!(Property::named("colour"), None);
+        assert_eq!(Property::named(""), None);
+    }
+
+    #[test]
+    fn no_name_is_the_name_of_two_parts() {
+        let mut names: Vec<String> = Property::ALL
+            .iter()
+            .flat_map(|property| property.names())
+            .map(|name| crate::model::normalize(name))
+            .collect();
+        let all = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), all);
+    }
 }

@@ -12,6 +12,7 @@ use crate::{
     error::{Error, Result},
     store::unix_seconds,
     totp,
+    write::Property,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -1287,6 +1288,9 @@ pub enum FieldSelector {
     Username,
     /// The current code from the login's authenticator key.
     Totp,
+    /// What is called the code of whatever the item is: a login's current authenticator
+    /// code, or a card's security code.
+    Code,
     /// The login's first address.
     Uri,
     /// The item's notes.
@@ -1301,7 +1305,8 @@ impl FieldSelector {
         match normalize(name).as_str() {
             "password" => FieldSelector::Password,
             "username" => FieldSelector::Username,
-            "totp" | "code" => FieldSelector::Totp,
+            "totp" => FieldSelector::Totp,
+            "code" => FieldSelector::Code,
             "uri" | "url" => FieldSelector::Uri,
             "notes" | "note" => FieldSelector::Notes,
             _ => FieldSelector::Named(name.to_owned()),
@@ -1310,6 +1315,37 @@ impl FieldSelector {
 }
 
 impl Item {
+    /// What the item has for one of the texts a card or an identity is made of.
+    pub(crate) fn part(&self, property: Property) -> Option<&str> {
+        let (card, identity) = (self.card.as_ref(), self.identity.as_ref());
+        match property {
+            Property::CardholderName => card?.cardholder_name.as_deref(),
+            Property::CardBrand => card?.brand.as_deref(),
+            Property::CardNumber => card?.number.as_deref(),
+            Property::CardExpiryMonth => card?.exp_month.as_deref(),
+            Property::CardExpiryYear => card?.exp_year.as_deref(),
+            Property::CardSecurityCode => card?.code.as_deref(),
+            Property::IdentityTitle => identity?.title.as_deref(),
+            Property::IdentityFirstName => identity?.first_name.as_deref(),
+            Property::IdentityMiddleName => identity?.middle_name.as_deref(),
+            Property::IdentityLastName => identity?.last_name.as_deref(),
+            Property::IdentityUsername => identity?.username.as_deref(),
+            Property::IdentityCompany => identity?.company.as_deref(),
+            Property::IdentitySsn => identity?.ssn.as_deref(),
+            Property::IdentityPassportNumber => identity?.passport_number.as_deref(),
+            Property::IdentityLicenseNumber => identity?.license_number.as_deref(),
+            Property::IdentityEmail => identity?.email.as_deref(),
+            Property::IdentityPhone => identity?.phone.as_deref(),
+            Property::IdentityAddress1 => identity?.address1.as_deref(),
+            Property::IdentityAddress2 => identity?.address2.as_deref(),
+            Property::IdentityAddress3 => identity?.address3.as_deref(),
+            Property::IdentityCity => identity?.city.as_deref(),
+            Property::IdentityState => identity?.state.as_deref(),
+            Property::IdentityPostalCode => identity?.postal_code.as_deref(),
+            Property::IdentityCountry => identity?.country.as_deref(),
+        }
+    }
+
     /// Extracts one value. `unix_time` is the moment authenticator codes are computed for.
     pub fn field(&self, selector: &FieldSelector, unix_time: u64) -> Result<String> {
         let missing = |what: &str| Error::NoSuchField(what.to_owned());
@@ -1318,8 +1354,10 @@ impl Item {
             FieldSelector::Password => login
                 .and_then(|login| login.password.clone())
                 .ok_or_else(|| missing("password")),
+            // A login's, or the one an identity has: an item is one or the other.
             FieldSelector::Username => login
                 .and_then(|login| login.username.clone())
+                .or_else(|| self.part(Property::IdentityUsername).map(str::to_owned))
                 .ok_or_else(|| missing("username")),
             FieldSelector::Uri => login
                 .and_then(|login| login.uris.first().cloned())
@@ -1331,6 +1369,12 @@ impl Item {
                     .ok_or_else(|| missing("authenticator key"))?;
                 totp::code(key, unix_time)
             }
+            // A card's code is the one printed on it. Anything else that has a code has an
+            // authenticator's.
+            FieldSelector::Code => match self.part(Property::CardSecurityCode) {
+                Some(code) => Ok(code.to_owned()),
+                None => self.field(&FieldSelector::Totp, unix_time),
+            },
             FieldSelector::Named(name) => self
                 .named_field(name)
                 .ok_or_else(|| Error::NoSuchField(format!("field named \"{name}\""))),
@@ -1353,47 +1397,11 @@ impl Item {
             return Some(value);
         }
 
+        // A part of a card or an identity, by any of the names it is set by.
+        if let Some(value) = Property::named(name).and_then(|property| self.part(property)) {
+            return Some(value.to_owned());
+        }
         let key = normalize(name);
-        if let Some(card) = &self.card {
-            let value = match key.as_str() {
-                "cardholdername" | "cardholder" => &card.cardholder_name,
-                "brand" => &card.brand,
-                "number" => &card.number,
-                "expmonth" => &card.exp_month,
-                "expyear" => &card.exp_year,
-                "code" | "cvv" | "securitycode" => &card.code,
-                _ => &None,
-            };
-            if value.is_some() {
-                return value.clone();
-            }
-        }
-        if let Some(identity) = &self.identity {
-            let value = match key.as_str() {
-                "title" => &identity.title,
-                "firstname" => &identity.first_name,
-                "middlename" => &identity.middle_name,
-                "lastname" => &identity.last_name,
-                "address1" => &identity.address1,
-                "address2" => &identity.address2,
-                "address3" => &identity.address3,
-                "city" => &identity.city,
-                "state" => &identity.state,
-                "postalcode" => &identity.postal_code,
-                "country" => &identity.country,
-                "company" => &identity.company,
-                "email" => &identity.email,
-                "phone" => &identity.phone,
-                "ssn" => &identity.ssn,
-                "identityusername" => &identity.username,
-                "passportnumber" => &identity.passport_number,
-                "licensenumber" => &identity.license_number,
-                _ => &None,
-            };
-            if value.is_some() {
-                return value.clone();
-            }
-        }
         if let Some(ssh_key) = &self.ssh_key {
             let value = match key.as_str() {
                 "privatekey" => &ssh_key.private_key,
@@ -1411,7 +1419,7 @@ impl Item {
 
 /// Lower-cases a field name and drops the separators people vary: `exp-month`, `Exp Month` and
 /// `exp_month` all become `expmonth`.
-fn normalize(name: &str) -> String {
+pub(crate) fn normalize(name: &str) -> String {
     name.chars()
         .filter(|c| !matches!(c, '-' | '_' | ' '))
         .flat_map(char::to_lowercase)
