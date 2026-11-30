@@ -1,0 +1,172 @@
+# What the tests of the app share: starting the app that was built, on a profile of its own,
+# and finding and using its controls the way a screen reader does, through UI Automation.
+#
+# The tests need a desktop to show a window on, which the session of whoever is logged in
+# has, and so has a GitHub runner. Nothing is typed or clicked with the real keyboard and
+# mouse, so the machine can be used meanwhile.
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class NwWindow {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int width, int height, bool repaint);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+}
+"@
+[NwWindow]::SetProcessDPIAware() | Out-Null
+
+$script:Element = [Windows.Automation.AutomationElement]
+$script:Tree = [Windows.Automation.TreeScope]
+
+# Starts the app for a platform and configuration, on a new profile that `Stop-App` removes.
+function Start-App([string]$Platform, [string]$Configuration = 'Release') {
+    $app = Join-Path $PSScriptRoot "..\$Platform\$Configuration\NativeWarden\NativeWarden.exe"
+    if (-not (Test-Path $app)) { throw "The app is not at $app. Build it first." }
+    $script:Profile = Join-Path ([IO.Path]::GetTempPath()) ("nw-test-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $env:NW_DATA_DIR = $script:Profile
+    $script:App = Start-Process -FilePath $app -PassThru
+    $deadline = (Get-Date).AddSeconds(60)
+    while ($script:App.MainWindowHandle -eq 0) {
+        if ($script:App.HasExited) { throw "The app ended as it started, with exit code $($script:App.ExitCode)." }
+        if ((Get-Date) -gt $deadline) { throw 'The app showed no window within a minute.' }
+        Start-Sleep -Milliseconds 200
+        $script:App.Refresh()
+    }
+    # The same size every time, so that the pictures of one run can be held against another's.
+    [NwWindow]::MoveWindow($script:App.MainWindowHandle, 60, 40, 1100, 760, $true) | Out-Null
+    $script:Window = $script:Element::FromHandle($script:App.MainWindowHandle)
+}
+
+# Closes the app as a user closes it, and says whether it ended by itself and how.
+function Stop-App {
+    $ended = $null
+    if ($script:App -and -not $script:App.HasExited) {
+        $script:App.CloseMainWindow() | Out-Null
+        if ($script:App.WaitForExit(15000)) { $ended = $script:App.ExitCode } else { Stop-Process -Id $script:App.Id -Force }
+    }
+    if ($script:Profile) { Remove-Item -LiteralPath $script:Profile -Recurse -Force -ErrorAction SilentlyContinue }
+    $ended
+}
+
+# A control, by the name it has in the XAML. Nothing if there is none.
+function Find([string]$Id, $In = $script:Window) {
+    $named = New-Object Windows.Automation.PropertyCondition ($script:Element::AutomationIdProperty), $Id
+    $In.FindFirst($script:Tree::Descendants, $named)
+}
+
+function Need([string]$Id) {
+    $control = Find $Id
+    if (-not $control) { throw "There is no '$Id' on the screen." }
+    $control
+}
+
+# Whether a control is there to be seen.
+function Test-Shown([string]$Id) {
+    $control = Find $Id
+    [bool]($control -and -not $control.Current.IsOffscreen)
+}
+
+# What a control says, or what is typed into it.
+function Get-Said([string]$Id) {
+    $control = Find $Id
+    if (-not $control) { return $null }
+    $value = $null
+    if ($control.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value)) { return $value.Current.Value }
+    $control.Current.Name
+}
+
+# What a bar that reports something says: its title and what follows it. Every such bar has
+# parts of the same names, so they are looked for inside the one that is meant.
+function Get-Reported([string]$Bar) {
+    $control = Find $Bar
+    if (-not $control -or $control.Current.IsOffscreen) { return $null }
+    $parts = foreach ($part in 'Title', 'Message') {
+        $found = Find $part $control
+        if ($found -and $found.Current.Name) { $found.Current.Name }
+    }
+    $parts -join ' / '
+}
+
+# Whether a box is ticked.
+function Test-Ticked([string]$Id) {
+    $state = (Need $Id).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+    $state -eq [Windows.Automation.ToggleState]::On
+}
+
+function Set-Typed([string]$Id, [string]$Text) {
+    (Need $Id).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
+}
+
+function Invoke-Pressed([string]$Id) {
+    $control = Need $Id
+    if (-not $control.Current.IsEnabled) { throw "'$Id' cannot be pressed just now." }
+    $pattern = $null
+    if ($control.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
+    elseif ($control.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
+    else { throw "'$Id' is not something to press." }
+}
+
+# Waits until something is so, which is how everything the core does arrives.
+function Wait-Until([string]$What, [scriptblock]$Is, [int]$Seconds = 30) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while (-not (& $Is)) {
+        if ($script:App.HasExited) { throw "The app ended while waiting for $What." }
+        if ((Get-Date) -gt $deadline) { throw "Waited $Seconds seconds for $What, which never came." }
+        Start-Sleep -Milliseconds 150
+    }
+}
+
+function Assert-Equal($Actual, $Expected, [string]$What) {
+    if ($Actual -ne $Expected) { throw "$What is '$Actual', and was to be '$Expected'." }
+}
+
+function Assert-True($Condition, [string]$What) {
+    if (-not $Condition) { throw "Not so: $What." }
+}
+
+# Saves a picture of the window as it is drawn, where NW_RENDER_DIR says to keep pictures.
+function Save-Picture([string]$Name) {
+    if (-not $env:NW_RENDER_DIR) { return }
+    Start-Sleep -Milliseconds 700
+    New-Item -ItemType Directory -Force $env:NW_RENDER_DIR | Out-Null
+    $rect = New-Object NwWindow+RECT
+    [NwWindow]::GetWindowRect($script:App.MainWindowHandle, [ref]$rect) | Out-Null
+    $bitmap = New-Object Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $surface = $graphics.GetHdc()
+    [NwWindow]::PrintWindow($script:App.MainWindowHandle, $surface, 2) | Out-Null
+    $graphics.ReleaseHdc($surface)
+    $bitmap.Save((Join-Path $env:NW_RENDER_DIR "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+}
+
+# Runs a test, and ends the script with what it found: the name of the step it failed at,
+# in a form a GitHub run shows as an error.
+function Invoke-Test([string]$Platform, [string]$Configuration, [scriptblock]$Test) {
+    $script:Step = 'starting the app'
+    $failure = $null
+    try {
+        Start-App $Platform $Configuration
+        & $Test
+        $script:Step = 'closing the app'
+        $ended = Stop-App
+        Assert-Equal $ended 0 'The exit code of the app when its window is closed'
+    } catch {
+        $failure = "While $($script:Step): $($_.Exception.Message)"
+        try { Save-Picture 'failed' } catch {}
+    } finally {
+        Stop-App | Out-Null
+    }
+    if ($failure) {
+        Write-Host "::error::$failure"
+        exit 1
+    }
+}
+
+function Step([string]$Name) {
+    $script:Step = $Name
+    Write-Host "- $Name"
+}

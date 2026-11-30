@@ -133,6 +133,17 @@
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="Core.h" />
+    <ClInclude Include="LogOut.h" />
+    <ClInclude Include="Words.h" />
+    <ClInclude Include="LoginPage.xaml.h">
+      <DependentUpon>LoginPage.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="UnlockPage.xaml.h">
+      <DependentUpon>UnlockPage.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="VaultPage.xaml.h">
+      <DependentUpon>VaultPage.xaml</DependentUpon>
+    </ClInclude>
     <ClInclude Include="App.xaml.h">
       <DependentUpon>App.xaml</DependentUpon>
     </ClInclude>
@@ -143,12 +154,26 @@
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
     <Page Include="MainWindow.xaml" />
+    <Page Include="LoginPage.xaml" />
+    <Page Include="UnlockPage.xaml" />
+    <Page Include="VaultPage.xaml" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Core.cpp" />
+    <ClCompile Include="LogOut.cpp" />
+    <ClCompile Include="Words.cpp" />
+    <ClCompile Include="LoginPage.xaml.cpp">
+      <DependentUpon>LoginPage.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="UnlockPage.xaml.cpp">
+      <DependentUpon>UnlockPage.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="VaultPage.xaml.cpp">
+      <DependentUpon>VaultPage.xaml</DependentUpon>
+    </ClCompile>
     <ClCompile Include="App.xaml.cpp">
       <DependentUpon>App.xaml</DependentUpon>
     </ClCompile>
@@ -162,6 +187,22 @@
       <SubType>Code</SubType>
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </Midl>
+    <Midl Include="LoginPage.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>LoginPage.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="UnlockPage.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>UnlockPage.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="VaultPage.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>VaultPage.xaml</DependentUpon>
+    </Midl>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The app's words, for each language it has them in. -->
+    <PRIResource Include="Strings\en-US\Resources.resw" />
   </ItemGroup>
   <ItemGroup>
     <None Include="packages.config" />

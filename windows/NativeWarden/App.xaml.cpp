@@ -17,6 +17,7 @@ namespace winrt::NativeWarden::implementation
     {
         std::wstring problem;
         m_core = nw::Core::Open(problem);
+        nw::Share(m_core);
 
         auto window = make<MainWindow>();
         auto shown = get_self<MainWindow>(window);

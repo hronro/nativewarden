@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="NativeWarden.UnlockPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:NativeWarden"
+    Loaded="OnLoaded" Unloaded="OnUnloaded" KeyboardAcceleratorPlacementMode="Hidden">
+    <UserControl.KeyboardAccelerators>
+        <KeyboardAccelerator Key="Enter" Invoked="OnEnter" />
+    </UserControl.KeyboardAccelerators>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Width="360" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Margin="24,32,24,48">
+            <FontIcon Glyph="&#xE72E;" FontSize="32" HorizontalAlignment="Left"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Uid="UnlockTitle" Style="{StaticResource TitleTextBlockStyle}" />
+            <!-- Whose vault it is, and where it is kept. -->
+            <StackPanel Margin="0,-8,0,8">
+                <TextBlock x:Name="Account" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="AccountServer" Style="{StaticResource CaptionTextBlockStyle}"
+                           TextTrimming="CharacterEllipsis"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <PasswordBox x:Name="Password" x:Uid="UnlockPassword" />
+            <InfoBar x:Name="ProblemBar" Severity="Error" IsOpen="False" IsClosable="False" />
+
+            <Grid Margin="0,8,0,0">
+                <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Left">
+                    <HyperlinkButton x:Name="LogOut" x:Uid="UnlockLogOut" Padding="0" Click="OnLogOut" />
+                    <ProgressRing x:Name="Busy" IsActive="False" Width="20" Height="20" VerticalAlignment="Center" />
+                </StackPanel>
+                <Button x:Name="Submit" x:Uid="UnlockSubmit" Style="{StaticResource AccentButtonStyle}"
+                        MinWidth="96" HorizontalAlignment="Right" Click="OnSubmit" />
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

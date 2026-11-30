@@ -1,0 +1,8 @@
+namespace NativeWarden
+{
+    [default_interface]
+    runtimeclass VaultPage : Microsoft.UI.Xaml.Controls.UserControl
+    {
+        VaultPage();
+    }
+}

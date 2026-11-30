@@ -1,5 +1,5 @@
 # The checks: the formatter, the linter and the tests on every platform, the tests that need a
-# server, the macOS app's own tests, and the Windows app built and started. Nothing starts
+# server, the macOS app's own tests, and the Windows app built and tested. Nothing starts
 # this by itself. A pull request, a push to master and a release each call it.
 name: Checks
 
@@ -136,9 +136,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=x64 -m -nologo -v:minimal
           exit $LASTEXITCODE
-      # A build can succeed and the app still not start. This starts it, on a profile of its
-      # own, and reads what its window says.
-      - name: Start the app
+      # The app's tests that need no server. They start it, on a profile of its own, and
+      # read and use its window the way a screen reader does. A build can succeed and the
+      # app still not start, and this is also what notices that.
+      - name: Test
         working-directory: windows
         shell: pwsh
-        run: ./smoke-test.ps1 -Platform x64
+        run: ./tests/Offline.ps1 -Platform x64

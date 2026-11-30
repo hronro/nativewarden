@@ -14,7 +14,9 @@ namespace winrt::NativeWarden::implementation
         }
         ~MainWindow();
 
-        // Shows what the core says is showing, now and after every change.
+        void InitializeComponent();
+
+        // Shows the screen the core says is showing, now and after every change.
         void Follow(std::shared_ptr<nw::Core> core);
         // Says that the core could not be opened, and why.
         void ShowCoreProblem(std::wstring const& problem);
@@ -24,6 +26,9 @@ namespace winrt::NativeWarden::implementation
 
         std::shared_ptr<nw::Core> m_core;
         uint32_t m_following{ 0 };
+        // The screen that is on show, once one is.
+        bool m_isShowing{ false };
+        NwScreen m_shown{ NW_SCREEN_LOGGED_OUT };
     };
 }
 

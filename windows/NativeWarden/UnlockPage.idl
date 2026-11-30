@@ -1,0 +1,8 @@
+namespace NativeWarden
+{
+    [default_interface]
+    runtimeclass UnlockPage : Microsoft.UI.Xaml.Controls.UserControl
+    {
+        UnlockPage();
+    }
+}

@@ -8,8 +8,9 @@ What exists today is the core, the command line `nw`, [the C library](#the-c-lib
 are built on, and [the macOS app](#the-macos-app). `nw` runs on macOS, Linux and Windows and
 can log in, sync, read a vault, make changes to it and share by Send. The macOS app shows a
 vault by kind and by folder, makes and edits items of every kind, and shares by Send. The
-[Windows app](#the-windows-app) has been started and so far only opens the core and says what
-it reports. The Linux app has not been started. See [what is missing](#what-is-missing).
+[Windows app](#the-windows-app) has been started: it logs in, locks and unlocks, and does not
+show what is in a vault yet. The Linux app has not been started. See
+[what is missing](#what-is-missing).
 
 ## The command line
 
@@ -676,8 +677,14 @@ the sensor and the watch.
 
 ## The Windows app
 
-It has been started, and is not yet an app to use: it opens the core, follows it, and shows
-which of the core's screens is showing. What it is built on is in place.
+It has been started, and is not yet an app to use. It logs in, with the second step where an
+account has one, locks, unlocks and logs out; an open vault is a screen that says so, with
+nothing of the vault on it yet.
+
+It is designed from what Windows apps are, not from the macOS app: the window's own title
+bar in the window's material, forms of the system's controls with their labels above them,
+what went wrong in an information bar where it happened, questions in the system's dialogs,
+and the system's light and dark. Its words are in a resource file, one for each language.
 
 - **C++/WinRT and WinUI 3**, from the Windows App SDK, with the interface written in XAML. It
   is an ordinary program in a folder with the Windows App SDK beside it, so nothing has to be
@@ -698,12 +705,25 @@ open `windows/NativeWarden.slnx`, or from a command prompt:
 cd windows
 msbuild NativeWarden.slnx -t:Restore -p:RestorePackagesConfig=true
 msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=x64
-.\smoke-test.ps1 -Platform x64
+.\tests\Offline.ps1 -Platform x64
 ```
 
-The last line starts what was built, on a profile of its own, and checks that it comes up and
-that its window says what the core says. Like `nw`, the app keeps its files in
-`%LOCALAPPDATA%\nativewarden` unless `NW_DATA_DIR` names another directory.
+The last line runs the app's tests that need no server. The tests start what was built, on a
+profile of its own, and read and use its window through UI Automation, the way a screen
+reader does: nothing is typed or clicked with the real keyboard and mouse. They need a
+desktop to show a window on. The rest of the tests log in through the screen to an account
+with two-step login, and then lock, unlock and log out. They need the test server of
+[building and testing](#building-and-testing), started on a machine that has Docker with
+`NW_TEST_BIND` set to an address this one can reach:
+
+```
+$env:NW_TEST_SERVER = 'http://192.168.64.1:8181'
+.\live-tests.ps1 -Platform ARM64
+```
+
+With `NW_RENDER_DIR` set to a directory, either saves a picture of every screen it visits.
+Like `nw`, the app keeps its files in `%LOCALAPPDATA%\nativewarden` unless `NW_DATA_DIR`
+names another directory.
 
 ## Layout
 
@@ -1017,7 +1037,7 @@ On GitHub there are four workflows:
 
 - **A pull request is checked**: the formatter, the linter and the tests on Linux, macOS and
   Windows, the server-backed tests on Linux, the macOS app's own tests that need no server,
-  and the Windows app built for x64 and started.
+  and the Windows app built for x64 with its tests that need no server.
 - **A push to `master`** is checked the same way, and the macOS app is built as it would be
   handed out: optimised, for both kinds of Mac, in a disk image, which is kept with the run.
   It is signed ad hoc. Started by hand, the same workflow signs and notarises instead, which is
@@ -1075,8 +1095,8 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the SSH agent](#the-ssh-agent).
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
-  which it has. The Windows app is a window that follows the core and nothing more yet; the
-  Linux app has not been started. The core's side of unlocking with the device is there for
+  which it has. The Windows app logs in, locks and unlocks, and shows nothing of a vault
+  yet; the Linux app has not been started. The core's side of unlocking with the device is there for
   Windows Hello and the like to use.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it

@@ -1,0 +1,48 @@
+# Runs the tests of the app that need a real server: makes an account with two-step login on
+# it, and has the app log in to that account through its screen.
+#
+# The server is the throwaway Vaultwarden of `core/test-server.sh`, started on a machine that
+# has Docker and reached from this one. NW_TEST_SERVER says where it is:
+#
+#   $env:NW_TEST_SERVER = 'http://192.168.64.1:8181'
+#   .\live-tests.ps1 -Platform ARM64
+#
+# Build the app first. NW_RENDER_DIR, if set, is where a picture of each screen is saved.
+param(
+    [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'x64')][string]$Platform,
+    [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release'
+)
+$ErrorActionPreference = 'Stop'
+if (-not $env:NW_TEST_SERVER) {
+    Write-Host '::error::NW_TEST_SERVER is not set. See the top of this script.'
+    exit 1
+}
+
+# The program that makes the account is built for this machine, with what the core is built with.
+try {
+    . (Join-Path $PSScriptRoot 'rust-env.ps1')
+    Use-Rust ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64')
+} catch {
+    Write-Host "::error::$($_.Exception.Message)"
+    exit 1
+}
+
+# The account last: its code does not keep. So the program that makes it is built first.
+Push-Location (Join-Path $PSScriptRoot '..\core')
+try {
+    $ErrorActionPreference = 'Continue'
+    cargo build --quiet --package nw-testkit --example seed 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 12
+    if ($LASTEXITCODE -ne 0) { Write-Host '::error::The program that makes test accounts did not build.'; exit 1 }
+    $made = cargo run --quiet --package nw-testkit --example seed -- --two-factor 2>$null
+    if ($LASTEXITCODE -ne 0) { Write-Host '::error::No account could be made on the test server.'; exit 1 }
+    $ErrorActionPreference = 'Stop'
+} finally {
+    Pop-Location
+}
+$account = ($made -join "`n") | ConvertFrom-Json
+$env:NW_TEST_EMAIL = $account.email
+$env:NW_TEST_PASSWORD = $account.password
+$env:NW_TEST_CODE = $account.code
+
+& (Join-Path $PSScriptRoot 'tests\Live.ps1') -Platform $Platform -Configuration $Configuration
+exit $LASTEXITCODE

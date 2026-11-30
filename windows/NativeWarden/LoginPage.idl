@@ -1,0 +1,8 @@
+namespace NativeWarden
+{
+    [default_interface]
+    runtimeclass LoginPage : Microsoft.UI.Xaml.Controls.UserControl
+    {
+        LoginPage();
+    }
+}

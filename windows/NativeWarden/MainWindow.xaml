@@ -9,11 +9,13 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
     <Grid>
-        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="420">
-            <TextBlock Text="NativeWarden" Style="{StaticResource TitleTextBlockStyle}" HorizontalAlignment="Center" />
-            <TextBlock x:Name="Status" HorizontalAlignment="Center" TextWrapping="Wrap"
-                       HorizontalTextAlignment="Center"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-        </StackPanel>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <TitleBar x:Name="AppTitleBar" x:Uid="AppTitleBar" />
+        <!-- Which screen is here is the core's to say: see MainWindow::Update. -->
+        <ContentControl x:Name="Screen" Grid.Row="1" IsTabStop="False"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
     </Grid>
 </Window>

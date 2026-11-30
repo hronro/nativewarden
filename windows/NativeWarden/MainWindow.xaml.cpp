@@ -4,8 +4,14 @@
 #include "MainWindow.g.cpp"
 #endif
 
+#include "LoginPage.xaml.h"
+#include "UnlockPage.xaml.h"
+#include "VaultPage.xaml.h"
+#include "Words.h"
+
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
 
 namespace winrt::NativeWarden::implementation
 {
@@ -17,6 +23,14 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
+    void MainWindow::InitializeComponent()
+    {
+        MainWindowT::InitializeComponent();
+        // The window's own title bar, in the window's material, in place of the system's.
+        ExtendsContentIntoTitleBar(true);
+        SetTitleBar(AppTitleBar());
+    }
+
     void MainWindow::Follow(std::shared_ptr<nw::Core> core)
     {
         m_core = std::move(core);
@@ -26,23 +40,38 @@ namespace winrt::NativeWarden::implementation
 
     void MainWindow::ShowCoreProblem(std::wstring const& problem)
     {
-        Status().Text(L"NativeWarden could not start: " + problem);
+        InfoBar bar;
+        bar.Severity(InfoBarSeverity::Error);
+        bar.IsClosable(false);
+        bar.Title(nw::Word(L"CoreProblem"));
+        bar.Message(problem);
+        bar.IsOpen(true);
+        bar.HorizontalAlignment(HorizontalAlignment::Center);
+        bar.VerticalAlignment(VerticalAlignment::Center);
+        Screen().Content(bar);
     }
 
-    // Which screen is showing is the core's to say. This draws it.
+    // Which screen is showing is the core's to say. A screen is made when the core comes to
+    // it and let go of when the core leaves it; what is on it follows the core by itself.
     void MainWindow::Update()
     {
-        auto snapshot = m_core->Take();
-        switch (snapshot.Screen())
+        auto screen = m_core->Take().Screen();
+        if (m_isShowing && screen == m_shown)
+        {
+            return;
+        }
+        m_isShowing = true;
+        m_shown = screen;
+        switch (screen)
         {
         case NW_SCREEN_LOGGED_OUT:
-            Status().Text(L"Nobody is logged in.");
+            Screen().Content(make<LoginPage>());
             break;
         case NW_SCREEN_LOCKED:
-            Status().Text(L"The vault is locked.");
+            Screen().Content(make<UnlockPage>());
             break;
         case NW_SCREEN_UNLOCKED:
-            Status().Text(L"The vault is open.");
+            Screen().Content(make<VaultPage>());
             break;
         }
     }

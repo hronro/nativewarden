@@ -23,33 +23,12 @@ function Fail([string]$message) {
 $target = @{ ARM64 = 'aarch64-pc-windows-msvc'; x64 = 'x86_64-pc-windows-msvc' }[$Platform]
 $core = (Resolve-Path (Join-Path $PSScriptRoot '..\core')).Path
 
-# Visual Studio builds with the PATH it was started with, and cargo lives in the user's home
-# directory.
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    $ofTheUser = Join-Path $env:USERPROFILE '.cargo\bin'
-    if (Test-Path (Join-Path $ofTheUser 'cargo.exe')) {
-        $env:PATH = "$ofTheUser;$env:PATH"
-    } else {
-        Fail 'cargo was not found. Install Rust from https://rustup.rs and build again.'
-    }
-}
-
-# One of the core's dependencies assembles its ARM64 code with clang. Visual Studio has it,
-# as "C++ Clang tools for Windows", and does not put it on the PATH.
-if ($Platform -eq 'ARM64' -and -not (Get-Command clang -ErrorAction SilentlyContinue)) {
-    $clang = $null
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    if (Test-Path $vswhere) {
-        $found = @(& $vswhere -latest -products * -find 'VC\Tools\Llvm\**\clang.exe')
-        # The one made for the machine this runs on, if there is one.
-        $own = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'ARM64' } else { 'x64' }
-        $clang = $found | Where-Object { $_ -like "*\Llvm\$own\bin\clang.exe" } | Select-Object -First 1
-        if (-not $clang) { $clang = $found | Select-Object -First 1 }
-    }
-    if (-not $clang) {
-        Fail 'clang was not found, and the core needs it to build for ARM64. Add "C++ Clang tools for Windows" in the Visual Studio Installer and build again.'
-    }
-    $env:PATH = (Split-Path $clang) + ";$env:PATH"
+# Cargo, and clang where the build is for ARM64, are looked for where they are kept.
+try {
+    . (Join-Path $PSScriptRoot 'rust-env.ps1')
+    Use-Rust ($Platform -eq 'ARM64')
+} catch {
+    Fail $_.Exception.Message
 }
 
 if ($Configuration -eq 'Release') {

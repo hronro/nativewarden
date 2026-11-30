@@ -5,6 +5,52 @@ using winrt::Microsoft::UI::Dispatching::DispatcherQueue;
 
 namespace nw
 {
+    namespace
+    {
+        std::shared_ptr<Core> s_shared;
+
+        // Text for the core, which takes UTF-8. It may be a secret, so it is written over
+        // when it is let go of.
+        class Narrow
+        {
+        public:
+            explicit Narrow(std::wstring_view text) : m_text(winrt::to_string(text)) {}
+            Narrow(Narrow const&) = delete;
+            Narrow& operator=(Narrow const&) = delete;
+            ~Narrow() { SecureZeroMemory(m_text.data(), m_text.size()); }
+            char const* get() const noexcept { return m_text.c_str(); }
+
+        private:
+            std::string m_text;
+        };
+    }
+
+    std::wstring Wide(char const* text)
+    {
+        return text ? std::wstring{ winrt::to_hstring(text) } : std::wstring{};
+    }
+
+    std::shared_ptr<Core> const& Shared()
+    {
+        return s_shared;
+    }
+
+    void Share(std::shared_ptr<Core> core)
+    {
+        s_shared = std::move(core);
+    }
+
+    std::vector<NwTwoFactorProvider> Snapshot::TwoFactorProviders() const
+    {
+        std::vector<NwTwoFactorProvider> providers;
+        auto count = nw_snapshot_two_factor_count(m_snapshot);
+        for (size_t index = 0; index < count; ++index)
+        {
+            providers.push_back(nw_snapshot_two_factor_provider(m_snapshot, index));
+        }
+        return providers;
+    }
+
     std::shared_ptr<Core> Core::Open(std::wstring& problem)
     {
         std::shared_ptr<Core> core{ new Core() };
@@ -22,7 +68,7 @@ namespace nw
         core->m_app = nw_app_new(&options, &error);
         if (!core->m_app)
         {
-            problem = error ? std::wstring{ winrt::to_hstring(error) } : std::wstring{};
+            problem = Wide(error);
             nw_string_free(error);
             return nullptr;
         }
@@ -39,7 +85,22 @@ namespace nw
 
     std::wstring Core::Version()
     {
-        return std::wstring{ winrt::to_hstring(nw_version()) };
+        return Wide(nw_version());
+    }
+
+    std::wstring Core::DefaultServer()
+    {
+        return Wide(nw_default_server());
+    }
+
+    bool Core::IsUnencrypted(std::wstring_view server)
+    {
+        return nw_server_is_unencrypted(Narrow{ server }.get());
+    }
+
+    bool Core::CanComplete(NwTwoFactorProvider provider)
+    {
+        return nw_two_factor_can_complete(provider);
     }
 
     Snapshot Core::Take() const
@@ -56,6 +117,46 @@ namespace nw
     void Core::Unfollow(uint32_t following)
     {
         m_followers.erase(following);
+    }
+
+    void Core::Login(std::wstring_view server, std::wstring_view email, std::wstring_view password, bool allowUnencrypted)
+    {
+        nw_app_login(m_app, Narrow{ server }.get(), Narrow{ email }.get(), Narrow{ password }.get(), allowUnencrypted);
+    }
+
+    void Core::AnswerTwoFactor(NwTwoFactorProvider provider, std::wstring_view code)
+    {
+        nw_app_answer_two_factor(m_app, provider, Narrow{ code }.get());
+    }
+
+    void Core::RequestEmailCode()
+    {
+        nw_app_request_email_code(m_app);
+    }
+
+    void Core::AnswerDeviceVerification(std::wstring_view code)
+    {
+        nw_app_answer_device_verification(m_app, Narrow{ code }.get());
+    }
+
+    void Core::CancelLogin()
+    {
+        nw_app_cancel_login(m_app);
+    }
+
+    void Core::Unlock(std::wstring_view password)
+    {
+        nw_app_unlock(m_app, Narrow{ password }.get());
+    }
+
+    void Core::Lock()
+    {
+        nw_app_lock(m_app);
+    }
+
+    void Core::Logout()
+    {
+        nw_app_logout(m_app);
     }
 
     // Called by the core on one of its own threads, to have `function(argument)` run on ours.
