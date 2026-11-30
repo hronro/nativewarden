@@ -76,6 +76,30 @@ enum SshUse: Equatable, Sendable {
     case unknown
 }
 
+/// Something of the selected item that is about to be shown, copied or changed: what the
+/// core is asked about before it is. See `Core.isReady(for:)`.
+enum Wanted: Equatable, Sendable {
+    /// The value of one of its fields, by the field's position.
+    case field(Int)
+    /// One of the passwords it had before.
+    case pastPassword
+    /// One of the files attached to it.
+    case attachment
+    /// The editor, which shows every secret the item has.
+    case editor
+}
+
+/// The master password being asked for again, by an item that wants it before what it keeps
+/// is had.
+struct PasswordAsk: Equatable, Sendable {
+    /// The name of the item it is asked for.
+    let itemName: String
+    /// Whether what was given last was not the master password.
+    let wasWrong: Bool
+    /// Whether what was given is being checked: there is nothing to ask until it has been.
+    let isBeingChecked: Bool
+}
+
 /// A request to use one of the vault's SSH keys that is waiting for the user.
 struct SshRequest: Equatable, Sendable {
     /// What it is answered by.
@@ -518,4 +542,7 @@ struct Snapshot: Equatable, Sendable {
     /// The request to use an SSH key that is waiting for the user, the oldest if there are
     /// several. While the vault is locked it waits for that to change.
     var sshRequest: SshRequest?
+    /// The master password being asked for again, for the selected item. When to ask, and
+    /// whether the last answer was wrong, the core says here.
+    var passwordAsk: PasswordAsk?
 }

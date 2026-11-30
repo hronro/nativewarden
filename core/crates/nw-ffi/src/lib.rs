@@ -46,7 +46,7 @@ use nw_agent::ServeError;
 use nw_core::{
     Activity, App, Challenge, CharacterKind, Command, Core, Draft, Editing, ErrorCode, FieldRole,
     ItemKind, Paths, Scope, Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider,
-    UriMatch, ValueKind, View, keep_house, linked_role,
+    UriMatch, ValueKind, View, Wanted, keep_house, linked_role,
 };
 use zeroize::Zeroize;
 
@@ -87,6 +87,8 @@ pub struct NwSnapshot {
     items: Vec<RowText>,
     detail: Option<DetailText>,
     ssh_request: Option<SshRequestText>,
+    /// The name of the item the master password is being asked for again.
+    password_ask_item: Option<CString>,
 }
 
 /// The texts of a request to use an SSH key.
@@ -288,6 +290,37 @@ pub enum NwSshHostSetup {
     PublicKey = 1,
     /// Lines for `~/.ssh/config`, in which `example.com` stands for the server.
     Config = 2,
+}
+
+/// Something of the selected item that a shell is about to show, copy or change: see
+/// `nw_app_ready_for`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwWanted {
+    /// The value of one of its fields.
+    Field = 0,
+    /// One of the passwords it had before.
+    PastPassword = 1,
+    /// One of the files attached to it.
+    Attachment = 2,
+    /// The editor, which shows every secret the item has.
+    Editor = 3,
+}
+
+/// Whether the master password is being asked for again, for the selected item: see
+/// `nw_snapshot_password_ask`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwPasswordAsk {
+    /// It is not being asked for.
+    None = 0,
+    /// It is: the shell asks the user for it.
+    Wanted = 1,
+    /// It is, again: what was given last was not the master password, and the shell says
+    /// so where it asks.
+    Wrong = 2,
+    /// What was given is being checked, and there is nothing to ask until it has been.
+    Checking = 3,
 }
 
 /// Which of the vault's items the list shows.
@@ -1250,10 +1283,44 @@ pub unsafe extern "C" fn nw_app_set_setting(app: *const NwApp, setting: u32, val
     });
 }
 
-/// Checks the master password for the selected item, when `nw_snapshot_detail_needs_password`
-/// says the item asks for it again. The activity is `NW_ACTIVITY_VERIFYING` while it is
-/// checked, which takes as long as unlocking. Right, the item no longer needs it, until
-/// another is selected or the vault is locked. Wrong, that is the problem.
+/// Says that something of the selected item is wanted, one of `NwWanted`, and returns whether
+/// it can be had now. `field` is the position of the field among the item's, where a field
+/// is what is wanted, and is not looked at otherwise.
+///
+/// A shell asks this before it shows, copies or opens anything of an item, whatever it is:
+/// which of those an item keeps back, the core says. False means that the item asks for the
+/// master password first. The core then asks for it, which the snapshot shows with
+/// `nw_snapshot_password_ask`, and the shell does what was wanted once that is
+/// `NW_PASSWORD_ASK_NONE` again and `nw_snapshot_detail_needs_password` is false for the same
+/// item. If the ask ends any other way, what was wanted is dropped.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_ready_for(app: *const NwApp, wanted: u32, field: usize) -> bool {
+    guard(false, || {
+        let wanted = if wanted == NwWanted::Field as u32 {
+            Wanted::Field(field)
+        } else if wanted == NwWanted::PastPassword as u32 {
+            Wanted::PastPassword
+        } else if wanted == NwWanted::Attachment as u32 {
+            Wanted::Attachment
+        } else if wanted == NwWanted::Editor as u32 {
+            Wanted::Editor
+        } else {
+            return false;
+        };
+        // SAFETY: the caller promises `app` is null or valid.
+        unsafe { app_of(app) }.is_some_and(|app| app.ready_for(wanted))
+    })
+}
+
+/// Checks the master password that the user gave when `nw_snapshot_password_ask` said to ask
+/// for it. The activity is `NW_ACTIVITY_VERIFYING` while it is checked, which takes as long
+/// as unlocking, and the ask is `NW_PASSWORD_ASK_CHECKING`. Right, the ask is over and the
+/// item no longer needs the password, until another is selected or the vault is locked.
+/// Wrong, the ask is `NW_PASSWORD_ASK_WRONG`, and that is not a problem.
 ///
 /// # Safety
 ///
@@ -1266,6 +1333,17 @@ pub unsafe extern "C" fn nw_app_confirm_password(app: *const NwApp, password: *c
             app.confirm_password(password);
         }
     });
+}
+
+/// Ends the asking for the master password without one: the user would not give it. What
+/// was wanted of the item is not had.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_decline_password(app: *const NwApp) {
+    with_app(app, |app| app.decline_password());
 }
 
 /// Returns one of the passwords an item had before, by its position among them. Null if
@@ -2286,6 +2364,7 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                 process: request.peer.process.as_deref().map(text),
                 parent: request.peer.parent.as_deref().map(text),
             }),
+            password_ask_item: view.password_ask.as_ref().map(|ask| text(&ask.item_name)),
             view,
         };
         Box::into_raw(Box::new(snapshot))
@@ -3081,11 +3160,53 @@ pub unsafe extern "C" fn nw_snapshot_settings_revision(snapshot: *const NwSnapsh
     unsafe { read(snapshot, 0, |snapshot| snapshot.view.settings_revision) }
 }
 
+/// Whether the master password is being asked for again, for the selected item: after
+/// `nw_app_ready_for` said that something of the item cannot be had before. While it is
+/// `NW_PASSWORD_ASK_WANTED` or `NW_PASSWORD_ASK_WRONG`, a shell asks the user for the master
+/// password and passes it to `nw_app_confirm_password`, or calls `nw_app_decline_password`
+/// if none is given.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_password_ask(snapshot: *const NwSnapshot) -> NwPasswordAsk {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwPasswordAsk::None, |snapshot| {
+            match &snapshot.view.password_ask {
+                None => NwPasswordAsk::None,
+                Some(ask) if ask.checking => NwPasswordAsk::Checking,
+                Some(ask) if ask.wrong => NwPasswordAsk::Wrong,
+                Some(_) => NwPasswordAsk::Wanted,
+            }
+        })
+    }
+}
+
+/// The name of the item the master password is being asked for again. Null if it is not
+/// being asked for.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_password_ask_item(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            optional(&snapshot.password_ask_item)
+        })
+    }
+}
+
 /// Whether the selected item asks for the master password before anything concealed in it
 /// is shown, copied or edited, and has not been given it yet. Until it has,
 /// `nw_app_reveal`, `nw_app_totp` and `nw_app_past_password` return null for it and
-/// `nw_app_edit_selected` is refused. A shell asks the user for the master password and
-/// passes it to `nw_app_confirm_password`.
+/// `nw_app_edit_selected` is refused. A shell does not work out from this when to ask for
+/// the password: it asks `nw_app_ready_for` before it does any of those.
 ///
 /// # Safety
 ///

@@ -2467,25 +2467,66 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     shell.read(|snapshot| unsafe {
         assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
         assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
+        // Being refused is not being asked: a shell asks first whether a thing can be had.
+        assert_eq!(nw_snapshot_password_ask(snapshot), NwPasswordAsk::None);
+        assert!(nw_snapshot_password_ask_item(snapshot).is_null());
     });
+    let ask = || shell.read(|snapshot| unsafe { nw_snapshot_password_ask(snapshot) });
+    let ready =
+        |wanted: NwWanted, field: usize| unsafe { nw_app_ready_for(app, wanted as u32, field) };
+
+    // Which of an item's things are kept for after the master password, the core says: what
+    // is not concealed can be had, and nothing is asked for it.
+    assert!(ready(NwWanted::Field, 0), "the username");
+    assert!(ready(NwWanted::Field, 3), "the address");
+    assert!(
+        ready(NwWanted::Field, 99),
+        "a field there is not: nothing to keep back"
+    );
+    assert_eq!(ask(), NwPasswordAsk::None);
+    // What is concealed, the code, the passwords it had, its files and the editor cannot,
+    // and the core asks for the master password, by the item's name.
+    assert!(!ready(NwWanted::Field, 1), "the password");
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_password_ask(snapshot), NwPasswordAsk::Wanted);
+        assert_eq!(
+            string(nw_snapshot_password_ask_item(snapshot)).as_deref(),
+            Some("GitHub")
+        );
+    });
+    assert!(!ready(NwWanted::Field, 2), "the code");
+    assert!(!ready(NwWanted::PastPassword, 0));
+    assert!(!ready(NwWanted::Attachment, 0));
+    assert!(!ready(NwWanted::Editor, 0));
+    assert!(
+        !unsafe { nw_app_ready_for(app, 99, 0) },
+        "nothing a shell can want"
+    );
+    assert_eq!(ask(), NwPasswordAsk::Wanted);
+
+    // A wrong one is asked for again, and that is all that is said about it.
     let wrong = c("not the password");
     unsafe { nw_app_confirm_password(app, wrong.as_ptr()) };
     shell.read(|snapshot| unsafe {
         assert_eq!(nw_snapshot_activity(snapshot), NwActivity::Verifying);
+        assert_eq!(nw_snapshot_password_ask(snapshot), NwPasswordAsk::Checking);
     });
-    assert_eq!(
-        shell.settled("the wrong password refused"),
-        NwProblem::WrongPassword
-    );
-    shell.read(|snapshot| unsafe { assert!(nw_snapshot_detail_needs_password(snapshot)) });
+    assert_eq!(shell.settled("the wrong password refused"), NwProblem::None);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_password_ask(snapshot), NwPasswordAsk::Wrong);
+        assert!(nw_snapshot_detail_needs_password(snapshot));
+    });
     assert_eq!(reveal(1), None);
 
     unsafe { nw_app_confirm_password(app, password.as_ptr()) };
     assert_eq!(shell.settled("the password accepted"), NwProblem::None);
     shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_password_ask(snapshot), NwPasswordAsk::None);
         assert!(!nw_snapshot_detail_needs_password(snapshot));
         assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Unlocked);
     });
+    assert!(ready(NwWanted::Field, 1));
+    assert!(ready(NwWanted::Editor, 0));
     assert_eq!(reveal(1).as_deref(), Some("hunter4"));
     assert_eq!(past(0).as_deref(), Some("hunter3"));
     unsafe {
@@ -2500,7 +2541,30 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     shell.read(|snapshot| unsafe { assert!(nw_snapshot_detail_needs_password(snapshot)) });
     assert_eq!(reveal(1), None);
 
+    // Whoever is asked may not say, and then nothing is had and nothing is asked.
+    assert!(!ready(NwWanted::PastPassword, 0));
+    assert_eq!(ask(), NwPasswordAsk::Wanted);
+    unsafe { nw_app_decline_password(app) };
+    assert_eq!(ask(), NwPasswordAsk::None);
+    shell.read(|snapshot| unsafe { assert!(nw_snapshot_detail_needs_password(snapshot)) });
+    // An answer that nothing asked for is refused.
+    unsafe { nw_app_confirm_password(app, password.as_ptr()) };
+    assert_eq!(
+        shell.settled("an answer to nothing refused"),
+        NwProblem::InvalidInput
+    );
+    shell.read(|snapshot| unsafe { assert!(nw_snapshot_detail_needs_password(snapshot)) });
+    // Leaving the item ends the asking for it.
+    assert!(!ready(NwWanted::Editor, 0));
+    assert_eq!(ask(), NwPasswordAsk::Wanted);
+    shell.select("Shared login");
+    assert_eq!(ask(), NwPasswordAsk::None);
+    assert!(ready(NwWanted::Field, 1), "an item that does not ask");
+    shell.select("GitHub");
+    assert_eq!(ask(), NwPasswordAsk::None);
+
     // Given again, the item can be edited, and told not to ask any more.
+    assert!(!ready(NwWanted::Editor, 0));
     unsafe { nw_app_confirm_password(app, password.as_ptr()) };
     assert_eq!(shell.settled("the password accepted"), NwProblem::None);
     unsafe {
@@ -2512,17 +2576,22 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     shell.select("Shared login");
     shell.select("GitHub");
     shell.read(|snapshot| unsafe { assert!(!nw_snapshot_detail_needs_password(snapshot)) });
+    assert!(ready(NwWanted::Field, 1));
     assert_eq!(reveal(1).as_deref(), Some("hunter4"));
 
     let nothing: *const NwApp = ptr::null();
     unsafe {
         nw_app_confirm_password(nothing, password.as_ptr());
         nw_app_confirm_password(app, ptr::null());
+        nw_app_decline_password(nothing);
+        assert!(!nw_app_ready_for(nothing, NwWanted::Field as u32, 0));
         nw_app_set_scope_collection(nothing, missing.as_ptr());
         nw_app_draft_set_reprompt(nothing, true);
         assert!(nw_app_past_password(nothing, id.as_ptr(), 0).is_null());
         let none: *const NwSnapshot = ptr::null();
         assert!(!nw_snapshot_detail_needs_password(none));
+        assert_eq!(nw_snapshot_password_ask(none), NwPasswordAsk::None);
+        assert!(nw_snapshot_password_ask_item(none).is_null());
         assert_eq!(nw_snapshot_detail_collection_count(none), 0);
         assert_eq!(nw_snapshot_detail_past_password_count(none), 0);
         assert!(nw_snapshot_place_name(none, 0).is_null());

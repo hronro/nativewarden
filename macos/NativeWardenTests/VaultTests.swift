@@ -590,6 +590,7 @@ final class VaultTests: XCTestCase {
             XCTAssertEqual(name, "GitHub")
             asked.append(wasWrong)
             reply(answers.isEmpty ? nil : answers.removeFirst())
+            return {}
         }
         stage.click("field.1.reveal")
         wait(for: core, toShow: "the password accepted", timeout: 60) { snapshot in
@@ -621,6 +622,39 @@ final class VaultTests: XCTestCase {
         stage.click("field.0.copy")
         XCTAssertEqual(stage.pasteboard.string(forType: .string), "octocat")
         XCTAssertEqual(asked, [false, false])
+
+        // A file of the item is kept back as well, and the password is asked for before a
+        // place to put the file is: nowhere is chosen for a file that is not handed out.
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nw-kept-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("recovery codes.txt")
+        try Data("one two three".utf8).write(to: file)
+        view.chooseFileToAttach = { _, reply in reply(file) }
+        stage.click("detail.attach")
+        done("a file attached")
+        let saved = folder.appendingPathComponent("saved.txt")
+        var placesAskedFor = 0
+        view.chooseDestination = { _, _, reply in
+            placesAskedFor += 1
+            reply(saved)
+        }
+        stage.click("attachment.0.save")
+        XCTAssertEqual(asked, [false, false, false])
+        XCTAssertEqual(placesAskedFor, 0)
+        XCTAssertNil(core.snapshot.problem, "it was asked for, which is not being refused")
+        // Given the password, it goes on to where the file is to be put, and puts it there.
+        answers = [password]
+        stage.click("attachment.0.save")
+        wait(for: core, toShow: "the file saved", timeout: 60) { snapshot in
+            snapshot.activity == .idle && snapshot.detail?.needsPassword == false
+                && FileManager.default.fileExists(atPath: saved.path)
+        }
+        XCTAssertEqual(asked, [false, false, false, false])
+        XCTAssertEqual(placesAskedFor, 1)
+        XCTAssertEqual(try Data(contentsOf: saved), Data("one two three".utf8))
+        XCTAssertNil(core.snapshot.passwordAsk)
 
         // MARK: a Send
 

@@ -1266,6 +1266,37 @@ pub struct View {
     /// and passes the answer on with [`App::answer_ssh_request`]. A request can also go
     /// away by itself: when the program that made it gives up, or nobody answers in time.
     pub ssh_request: Option<Arc<SshRequest>>,
+    /// The master password being asked for again, for the selected item: see
+    /// [`App::ready_for`]. While this is set and nothing given is being checked, a shell
+    /// asks for the password and passes the answer to [`App::confirm_password`], or says
+    /// with [`App::decline_password`] that there is none.
+    pub password_ask: Option<PasswordAsk>,
+}
+
+/// Something of the selected item that a shell is about to show, copy or change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// The value of one of its fields, by the field's position in [`Detail::fields`].
+    Field(usize),
+    /// One of the passwords it had before.
+    PastPassword,
+    /// One of the files attached to it.
+    Attachment,
+    /// The editor, which shows every secret the item has.
+    Editor,
+}
+
+/// The master password being asked for again, by an item that wants it before what it
+/// keeps is had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PasswordAsk {
+    /// The name of the item it is asked for.
+    pub item_name: String,
+    /// Whether the password that was last given was not the master password.
+    pub wrong: bool,
+    /// Whether one that was given is being checked, which takes as long as unlocking:
+    /// there is nothing to ask until it has been.
+    pub checking: bool,
 }
 
 /// An authenticator code and how long it is good for.
@@ -1322,9 +1353,19 @@ struct Ui {
     renaming: Option<(String, String)>,
     /// The item the master password has been given for, among those that ask for it again.
     verified: Option<String>,
+    /// The master password being asked for again, for the selected item.
+    asking: Option<Asking>,
     /// See [`View::settings_revision`].
     settings_revision: u64,
     view: Arc<View>,
+}
+
+/// The master password being asked for again: see [`PasswordAsk`].
+struct Asking {
+    /// The item it is asked for, which is the selected one.
+    item: String,
+    wrong: bool,
+    checking: bool,
 }
 
 /// An item being edited: what it was, and what it is to become.
@@ -1503,6 +1544,7 @@ impl App {
                 icons_revision: 0,
                 renaming: None,
                 verified: None,
+                asking: None,
                 settings_revision: 0,
                 view: Arc::new(View {
                     revision: 0,
@@ -1532,6 +1574,7 @@ impl App {
                     draft_changed: false,
                     draft_can_save: false,
                     ssh_request: None,
+                    password_ask: None,
                 }),
             }),
             icons: Icons::new(),
@@ -1891,9 +1934,13 @@ impl App {
                 return;
             }
             ui.selected = item_id.map(str::to_owned);
-            // The master password was given for the item that was being looked at.
+            // The master password was given for the item that was being looked at, and is
+            // asked for the one that is.
             if ui.verified != ui.selected {
                 ui.verified = None;
+            }
+            if ui.asking.as_ref().map(|asking| &asking.item) != ui.selected.as_ref() {
+                ui.asking = None;
             }
         }
         self.refresh();
@@ -1914,24 +1961,109 @@ impl App {
         Ok(())
     }
 
-    /// Checks the master password for the selected item, which asks for it again before its
-    /// secrets are shown. If it is right, [`Detail::needs_password`] is no longer set, until
-    /// another item is selected or the vault is locked. If it is wrong, that is the
-    /// [`Problem`].
-    pub fn confirm_password(self: &Arc<Self>, password: &str) {
-        let Some(selected) = self.ui().selected.clone() else {
-            return self.fail(&Error::InvalidInput("no item is selected".into()));
-        };
-        let password = password.to_owned();
-        self.run(Activity::Verifying, move |app: Arc<App>| async move {
-            app.core.verify_password(&password).await?;
-            let mut ui = app.ui();
-            // Only if it is still the item that was being asked about.
-            if ui.selected.as_ref() == Some(&selected) {
-                ui.verified = Some(selected);
+    /// Says that something of the selected item is wanted, and returns whether it can be
+    /// had now. A shell asks this before it shows, copies or opens anything of an item,
+    /// whatever it is: which of those an item keeps back is said here and nowhere else.
+    ///
+    /// It cannot be had when the item asks for the master password again, the thing is one
+    /// it keeps for after that, and the password has not been given. The core then asks for
+    /// it, which the view shows as [`View::password_ask`], and the shell goes on with what
+    /// was wanted once that is gone and [`Detail::needs_password`] with it. If the ask ends
+    /// any other way, declined or by the item being left, what was wanted is dropped.
+    pub fn ready_for(&self, wanted: Wanted) -> bool {
+        self.core.note_use();
+        {
+            let mut ui = self.ui();
+            let view = ui.view.clone();
+            let Some(detail) = view.detail.as_ref().filter(|detail| detail.needs_password) else {
+                return true;
+            };
+            let kept = match wanted {
+                // What is concealed, and a code, which is as good as the key it is made
+                // from for as long as it lasts. The rest is on screen as it is.
+                Wanted::Field(index) => detail
+                    .fields
+                    .get(index)
+                    .is_some_and(|field| field.concealed || field.role == FieldRole::Totp),
+                Wanted::PastPassword | Wanted::Attachment => true,
+                // Not asked for when the item cannot be edited anyway: the core says why
+                // when it is tried.
+                Wanted::Editor => view.can.has(Command::Edit),
+            };
+            if !kept {
+                return true;
             }
-            Ok(())
+            // Asked once: what else is wanted meanwhile waits for the same answer.
+            if ui.asking.is_none() {
+                ui.asking = Some(Asking {
+                    item: detail.id.clone(),
+                    wrong: false,
+                    checking: false,
+                });
+            }
+        }
+        self.refresh();
+        false
+    }
+
+    /// Checks the master password that was given in answer to [`View::password_ask`]. While
+    /// it is checked the activity is [`Activity::Verifying`]. If it is right, the ask is
+    /// over and [`Detail::needs_password`] is no longer set, until another item is selected
+    /// or the vault is locked. If it is wrong, it is asked for again, and the ask says so:
+    /// that is not a [`Problem`].
+    pub fn confirm_password(self: &Arc<Self>, password: &str) {
+        let item = {
+            let mut ui = self.ui();
+            match ui.asking.as_mut().filter(|asking| !asking.checking) {
+                Some(asking) => {
+                    asking.checking = true;
+                    Some(asking.item.clone())
+                }
+                None => None,
+            }
+        };
+        let Some(item) = item else {
+            return self.fail(&Error::InvalidInput(
+                "the master password is not being asked for".into(),
+            ));
+        };
+        let password = zeroize::Zeroizing::new(password.to_owned());
+        self.run(Activity::Verifying, move |app: Arc<App>| async move {
+            let checked = app.core.verify_password(&password).await;
+            let mut ui = app.ui();
+            // Only if it is still asked for the item it was given for: the ask may have
+            // been declined meanwhile, or the item left.
+            let asked = ui.asking.as_ref().is_some_and(|asking| asking.item == item);
+            if !asked {
+                return Ok(());
+            }
+            match checked {
+                Ok(()) => {
+                    ui.asking = None;
+                    ui.verified = Some(item);
+                    Ok(())
+                }
+                Err(Error::WrongPassword) => {
+                    ui.asking = Some(Asking {
+                        item,
+                        wrong: true,
+                        checking: false,
+                    });
+                    Ok(())
+                }
+                Err(error) => {
+                    ui.asking = None;
+                    Err(error)
+                }
+            }
         });
+    }
+
+    /// Ends the asking for the master password without one: whoever was asked would not
+    /// say. What was wanted of the item is not had.
+    pub fn decline_password(&self) {
+        self.ui().asking = None;
+        self.refresh();
     }
 
     /// One of the passwords an item had before, by its position in
@@ -2596,6 +2728,7 @@ impl App {
                 ui.editor = None;
                 ui.scope = Scope::All;
                 ui.verified = None;
+                ui.asking = None;
                 self.icons.clear();
             }
 
@@ -2673,6 +2806,23 @@ impl App {
                 // The item is gone, or the vault is locked: there is nothing selected any more.
                 ui.selected = None;
             }
+            // The master password is asked for the item that is shown, for as long as it
+            // wants it: not for one that has gone, or that was told not to ask any more.
+            let password_ask = match (&ui.asking, &detail) {
+                (Some(asking), Some(detail))
+                    if detail.id == asking.item && detail.needs_password =>
+                {
+                    Some(PasswordAsk {
+                        item_name: detail.name.clone(),
+                        wrong: asking.wrong,
+                        checking: asking.checking,
+                    })
+                }
+                _ => None,
+            };
+            if password_ask.is_none() {
+                ui.asking = None;
+            }
             let edited = ui
                 .editor
                 .as_ref()
@@ -2741,6 +2891,7 @@ impl App {
                     }
                     request => request.map(Arc::new),
                 },
+                password_ask,
             };
             show_editor(&mut view, &ui);
             let changed = view != **old;

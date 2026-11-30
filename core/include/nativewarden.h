@@ -440,6 +440,30 @@ typedef enum NwSshUse {
 } NwSshUse;
 
 /**
+ * Whether the master password is being asked for again, for the selected item: see
+ * `nw_snapshot_password_ask`.
+ */
+typedef enum NwPasswordAsk {
+  /**
+   * It is not being asked for.
+   */
+  NW_PASSWORD_ASK_NONE = 0,
+  /**
+   * It is: the shell asks the user for it.
+   */
+  NW_PASSWORD_ASK_WANTED = 1,
+  /**
+   * It is, again: what was given last was not the master password, and the shell says
+   * so where it asks.
+   */
+  NW_PASSWORD_ASK_WRONG = 2,
+  /**
+   * What was given is being checked, and there is nothing to ask until it has been.
+   */
+  NW_PASSWORD_ASK_CHECKING = 3,
+} NwPasswordAsk;
+
+/**
  * What the editor is open on.
  */
 typedef enum NwEditing {
@@ -759,6 +783,29 @@ typedef enum NwCommand {
    */
   NW_COMMAND_SET_UP_SSH = 24,
 } NwCommand;
+
+/**
+ * Something of the selected item that a shell is about to show, copy or change: see
+ * `nw_app_ready_for`.
+ */
+typedef enum NwWanted {
+  /**
+   * The value of one of its fields.
+   */
+  NW_WANTED_FIELD = 0,
+  /**
+   * One of the passwords it had before.
+   */
+  NW_WANTED_PAST_PASSWORD = 1,
+  /**
+   * One of the files attached to it.
+   */
+  NW_WANTED_ATTACHMENT = 2,
+  /**
+   * The editor, which shows every secret the item has.
+   */
+  NW_WANTED_EDITOR = 3,
+} NwWanted;
 
 /**
  * The app: the core, its background threads, and the state a shell draws.
@@ -1200,16 +1247,45 @@ uint64_t nw_app_setting_choice(const struct NwApp *app, uint32_t setting, size_t
 void nw_app_set_setting(const struct NwApp *app, uint32_t setting, uint64_t value);
 
 /**
- * Checks the master password for the selected item, when `nw_snapshot_detail_needs_password`
- * says the item asks for it again. The activity is `NW_ACTIVITY_VERIFYING` while it is
- * checked, which takes as long as unlocking. Right, the item no longer needs it, until
- * another is selected or the vault is locked. Wrong, that is the problem.
+ * Says that something of the selected item is wanted, one of `NwWanted`, and returns whether
+ * it can be had now. `field` is the position of the field among the item's, where a field
+ * is what is wanted, and is not looked at otherwise.
+ *
+ * A shell asks this before it shows, copies or opens anything of an item, whatever it is:
+ * which of those an item keeps back, the core says. False means that the item asks for the
+ * master password first. The core then asks for it, which the snapshot shows with
+ * `nw_snapshot_password_ask`, and the shell does what was wanted once that is
+ * `NW_PASSWORD_ASK_NONE` again and `nw_snapshot_detail_needs_password` is false for the same
+ * item. If the ask ends any other way, what was wanted is dropped.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+bool nw_app_ready_for(const struct NwApp *app, uint32_t wanted, size_t field);
+
+/**
+ * Checks the master password that the user gave when `nw_snapshot_password_ask` said to ask
+ * for it. The activity is `NW_ACTIVITY_VERIFYING` while it is checked, which takes as long
+ * as unlocking, and the ask is `NW_PASSWORD_ASK_CHECKING`. Right, the ask is over and the
+ * item no longer needs the password, until another is selected or the vault is locked.
+ * Wrong, the ask is `NW_PASSWORD_ASK_WRONG`, and that is not a problem.
  *
  * # Safety
  *
  * `app` must be null or valid; `password` must be null or NUL-terminated.
  */
 void nw_app_confirm_password(const struct NwApp *app, const char *password);
+
+/**
+ * Ends the asking for the master password without one: the user would not give it. What
+ * was wanted of the item is not had.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_decline_password(const struct NwApp *app);
 
 /**
  * Returns one of the passwords an item had before, by its position among them. Null if
@@ -2223,11 +2299,34 @@ char *nw_app_ssh_host_setup(const struct NwApp *app, const char *item_id, uint32
 uint64_t nw_snapshot_settings_revision(const struct NwSnapshot *snapshot);
 
 /**
+ * Whether the master password is being asked for again, for the selected item: after
+ * `nw_app_ready_for` said that something of the item cannot be had before. While it is
+ * `NW_PASSWORD_ASK_WANTED` or `NW_PASSWORD_ASK_WRONG`, a shell asks the user for the master
+ * password and passes it to `nw_app_confirm_password`, or calls `nw_app_decline_password`
+ * if none is given.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwPasswordAsk nw_snapshot_password_ask(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the item the master password is being asked for again. Null if it is not
+ * being asked for.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_password_ask_item(const struct NwSnapshot *snapshot);
+
+/**
  * Whether the selected item asks for the master password before anything concealed in it
  * is shown, copied or edited, and has not been given it yet. Until it has,
  * `nw_app_reveal`, `nw_app_totp` and `nw_app_past_password` return null for it and
- * `nw_app_edit_selected` is refused. A shell asks the user for the master password and
- * passes it to `nw_app_confirm_password`.
+ * `nw_app_edit_selected` is refused. A shell does not work out from this when to ask for
+ * the password: it asks `nw_app_ready_for` before it does any of those.
  *
  * # Safety
  *

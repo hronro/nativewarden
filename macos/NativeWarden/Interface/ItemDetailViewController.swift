@@ -34,21 +34,23 @@ final class ItemDetailViewController: NSViewController {
     private var codeExpiry: Date?
     private var codePeriod = 30
 
-    /// What was asked for of an item that wants the master password first, to be done once
-    /// the password has been given.
-    private var afterPassword: (() -> Void)?
-    private var isAskingForPassword = false
+    /// What was wanted of an item that asks for the master password first, to be done once
+    /// the core has been given it, and the item it was wanted of.
+    private var afterPassword: (itemID: String, action: () -> Void)?
+    /// Takes back the question that is on screen, while one is.
+    private var withdrawPasswordQuestion: (() -> Void)?
 
     /// Asks for the master password: the item's name, whether the last answer was wrong,
-    /// the window to ask in, and what to call with the answer. The tests answer for
-    /// themselves.
-    var askForPassword: (String, Bool, NSWindow, @escaping (String?) -> Void) -> Void = {
+    /// the window to ask in, and what to call with the answer. It returns the way to take
+    /// the question back, which answers it with nothing. The tests answer for themselves.
+    var askForPassword: (String, Bool, NSWindow, @escaping (String?) -> Void) -> () -> Void = {
         name, wasWrong, window, answer in
         let alert = NSAlert.masterPasswordPrompt(itemName: name, wasWrong: wasWrong)
         alert.beginSheetModal(for: window) { response in
             let typed = (alert.accessoryView as? NSTextField)?.stringValue
             answer(response == .alertFirstButtonReturn ? typed : nil)
         }
+        return { [weak window] in window?.endSheet(alert.window, returnCode: .cancel) }
     }
 
     /// Asks where a file is to be saved: the name to suggest, the window to ask in, and what
@@ -207,7 +209,7 @@ final class ItemDetailViewController: NSViewController {
             }
         }
 
-        continueAfterPassword(snapshot)
+        followPasswordAsk(snapshot)
 
         // Whether each can be done just now, the core says.
         for (button, command) in commandButtons {
@@ -524,56 +526,63 @@ final class ItemDetailViewController: NSViewController {
 
     /// Opens the editor on the item, which shows every secret it has.
     @objc func edit() {
-        withPassword { [core] in core.editSelected() }
+        having(.editor) { [core] in core.editSelected() }
     }
 
     // MARK: An item that asks for the master password again
 
-    /// Does something that shows a secret of the item. If the item asks for the master
-    /// password first and has not been given it, the user is asked, and it is done once
-    /// the core has found the password right.
-    fileprivate func withPassword(_ action: @escaping () -> Void) {
-        guard core.snapshot.detail?.needsPassword == true else { return action() }
-        afterPassword = action
-        promptForPassword(wasWrong: false)
+    /// Does something with what the item has, once the core says it can be had: at once, or
+    /// after the master password, when the item keeps the thing for after that. Which
+    /// things those are is the core's to say, so whatever shows, copies or opens something
+    /// of the item goes through here.
+    fileprivate func having(_ wanted: Wanted, _ action: @escaping () -> Void) {
+        guard let itemID = core.snapshot.detail?.id else { return }
+        guard !core.isReady(for: wanted) else { return action() }
+        // The core is asking for the master password now, unless that was declined at once.
+        if core.snapshot.passwordAsk != nil {
+            afterPassword = (itemID, action)
+        }
     }
 
-    private func promptForPassword(wasWrong: Bool) {
-        guard !isAskingForPassword, let window = view.window, let detail = core.snapshot.detail
+    /// Asks for the master password when the core says to, and goes on with what was wanted
+    /// once the core has been given it. Whether to ask, whether the last answer was wrong
+    /// and when the asking is over are the core's to say.
+    private func followPasswordAsk(_ snapshot: Snapshot) {
+        guard let ask = snapshot.passwordAsk else {
+            // Over: given, declined, or the item was left. A question still on screen is
+            // one nobody is waiting for.
+            withdrawPasswordQuestion?()
+            guard let wanted = afterPassword else { return }
+            afterPassword = nil
+            // Done only for the item it was wanted of, and only if that is open now.
+            if let detail = snapshot.detail, detail.id == wanted.itemID, !detail.needsPassword {
+                wanted.action()
+            }
+            return
+        }
+        guard !ask.isBeingChecked, withdrawPasswordQuestion == nil, let window = view.window
         else { return }
-        isAskingForPassword = true
-        askForPassword(detail.name, wasWrong, window) { [weak self] password in
+        var isAnswered = false
+        let withdraw = askForPassword(ask.itemName, ask.wasWrong, window) { [weak self] password in
+            isAnswered = true
             guard let self else { return }
-            self.isAskingForPassword = false
+            self.withdrawPasswordQuestion = nil
             if let password {
                 self.core.confirmPassword(password)
             } else {
-                self.afterPassword = nil
+                self.core.declinePassword()
             }
         }
-    }
-
-    /// Goes on with what was asked for once the password has been found right, and asks
-    /// again when it was wrong.
-    private func continueAfterPassword(_ snapshot: Snapshot) {
-        guard let action = afterPassword, !isAskingForPassword, snapshot.activity == .idle
-        else { return }
-        guard let detail = snapshot.detail else {
-            afterPassword = nil
-            return
-        }
-        if !detail.needsPassword {
-            afterPassword = nil
-            action()
-        } else if snapshot.problem?.kind == .wrongPassword {
-            promptForPassword(wasWrong: true)
+        // The tests answer before this returns.
+        if !isAnswered {
+            withdrawPasswordQuestion = withdraw
         }
     }
 
     /// Shows one of the passwords the item had before, in the row for it. Once the master
     /// password has been given the item is drawn again, so the row is found by its place.
     fileprivate func revealPastPassword(at index: Int) {
-        withPassword { [weak self] in
+        having(.pastPassword) { [weak self] in
             guard let self, let itemID = self.shownItemID,
                 self.historyRows.indices.contains(index),
                 let password = self.core.pastPassword(itemID: itemID, index: index)
@@ -583,7 +592,7 @@ final class ItemDetailViewController: NSViewController {
     }
 
     fileprivate func copyPastPassword(at index: Int) {
-        withPassword { [weak self] in
+        having(.pastPassword) { [weak self] in
             guard let self, let itemID = self.shownItemID,
                 let password = self.core.pastPassword(itemID: itemID, index: index)
             else { return }
@@ -654,8 +663,14 @@ final class ItemDetailViewController: NSViewController {
         }
     }
 
-    /// Saves one of the item's attached files to wherever the user says.
+    /// Saves one of the item's attached files to wherever the user says. The core is asked
+    /// first whether the file can be had, so that the master password is asked for before
+    /// a place to put it is.
     fileprivate func saveAttachment(at index: Int) {
+        having(.attachment) { [weak self] in self?.chooseWhereToSaveAttachment(at: index) }
+    }
+
+    private func chooseWhereToSaveAttachment(at index: Int) {
         guard let detail = core.snapshot.detail, detail.attachments.indices.contains(index),
             let window = view.window
         else { return }
@@ -734,7 +749,7 @@ final class ItemDetailViewController: NSViewController {
         // Once the password has been given the item is drawn again, so the field is
         // found by where it is, not by the row that was clicked.
         let index = row.index
-        withPassword { [weak self] in
+        having(.field(index)) { [weak self] in
             guard let self, self.fieldRows.indices.contains(index) else { return }
             self.revealedFields.insert(index)
             self.showValue(of: self.fieldRows[index])
@@ -742,28 +757,20 @@ final class ItemDetailViewController: NSViewController {
     }
 
     fileprivate func copyValue(of row: FieldRowView) {
-        // What is concealed, and a code, are not handed out before the password has been.
-        if core.snapshot.detail?.needsPassword == true,
-            row.field.isConcealed || row.field.role == .totp
-        {
-            let index = row.index
-            return withPassword { [weak self] in
-                guard let self, self.fieldRows.indices.contains(index) else { return }
-                self.copyValue(of: self.fieldRows[index])
-            }
+        guard row.field.copies else { return }
+        // Found again by where it is, as above.
+        let index = row.index
+        having(.field(index)) { [weak self] in
+            guard let self, let itemID = self.shownItemID, self.fieldRows.indices.contains(index)
+            else { return }
+            let row = self.fieldRows[index]
+            // What the snapshot does not have, the core hands out: a value that is
+            // concealed, and the code of the moment.
+            guard let value = row.field.value ?? self.core.reveal(itemID: itemID, field: index)
+            else { return }
+            self.clipboard.copy(value, isSecret: row.field.isConcealed)
+            row.confirmCopied()
         }
-        guard let itemID = shownItemID, row.field.copies else { return }
-        let value: String?
-        if row.field.role == .totp {
-            value = core.authenticatorCode(itemID: itemID)?.code
-        } else if row.field.isConcealed {
-            value = core.reveal(itemID: itemID, field: row.index)
-        } else {
-            value = row.field.value
-        }
-        guard let value else { return }
-        clipboard.copy(value, isSecret: row.field.isConcealed)
-        row.confirmCopied()
     }
 
     /// Opens what the core says a browser is to open for the field, and nothing else: an

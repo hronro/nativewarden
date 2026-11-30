@@ -314,10 +314,35 @@ final class Core {
 
     // MARK: Asking for the master password again
 
-    /// Checks the master password for the selected item, which asks for it again before its
-    /// secrets are shown. Right, the item's `needsPassword` goes; wrong, that is a problem.
+    /// Says that something of the selected item is wanted, and returns whether it can be had
+    /// now. This is asked before anything of an item is shown, copied or opened, whatever
+    /// it is: which of those an item keeps for after the master password is the core's to
+    /// say. Where the answer is no, the core asks for the password, which the snapshot shows
+    /// as `passwordAsk`.
+    func isReady(for wanted: Wanted) -> Bool {
+        let (kind, field): (NwWanted, Int) =
+            switch wanted {
+            case .field(let index): (NW_WANTED_FIELD, index)
+            case .pastPassword: (NW_WANTED_PAST_PASSWORD, 0)
+            case .attachment: (NW_WANTED_ATTACHMENT, 0)
+            case .editor: (NW_WANTED_EDITOR, 0)
+            }
+        let isReady = nw_app_ready_for(handle.app, kind.rawValue, field)
+        refresh()
+        return isReady
+    }
+
+    /// Checks the master password that was given when the snapshot's `passwordAsk` said to
+    /// ask for it. Right, the ask is over and the item's `needsPassword` goes; wrong, the
+    /// ask says so.
     func confirmPassword(_ password: String) {
         nw_app_confirm_password(handle.app, password)
+        refresh()
+    }
+
+    /// Ends the asking for the master password without one.
+    func declinePassword() {
+        nw_app_decline_password(handle.app)
         refresh()
     }
 
@@ -738,6 +763,14 @@ extension Snapshot {
         } else {
             sshRequest = nil
         }
+        let ask = nw_snapshot_password_ask(raw)
+        passwordAsk =
+            ask == NW_PASSWORD_ASK_NONE
+            ? nil
+            : PasswordAsk(
+                itemName: string(nw_snapshot_password_ask_item(raw)) ?? "",
+                wasWrong: ask == NW_PASSWORD_ASK_WRONG,
+                isBeingChecked: ask == NW_PASSWORD_ASK_CHECKING)
         placesRevision = nw_snapshot_places_revision(raw)
         if let previous, previous.placesRevision == placesRevision {
             places = previous.places

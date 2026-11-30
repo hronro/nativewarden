@@ -42,8 +42,8 @@ mod write;
 pub use api::ServerUrls;
 pub use app::{
     AccountView, Activity, App, Challenge, Command, Commands, Detail, DetailField, Draft,
-    DraftField, Editing, FieldRole, Place, Problem, Row, Scope, Screen, Setting, SshHostSetup,
-    SshSetup, TotpCode, ValueKind, View, linked_role,
+    DraftField, Editing, FieldRole, PasswordAsk, Place, Problem, Row, Scope, Screen, Setting,
+    SshHostSetup, SshSetup, TotpCode, ValueKind, View, Wanted, linked_role,
 };
 pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget};
 pub use crypto::{generate_ssh_key, read_ssh_key};
