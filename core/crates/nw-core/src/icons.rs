@@ -194,7 +194,11 @@ pub(crate) fn icon_host(uris: &[String]) -> Option<String> {
 
 /// Whether a host is a name that could be on the public internet.
 pub(crate) fn is_public_name(host: &str) -> bool {
-    const PRIVATE_ENDINGS: [&str; 12] = [
+    const PRIVATE_ENDINGS: [&str; 14] = [
+        // Names that exist only inside a network that hides who is asking for what: to ask
+        // an icon service about one would be to tell it that this vault has a login there.
+        "onion",
+        "i2p",
         "local",
         "localhost",
         "localdomain",
@@ -376,6 +380,9 @@ mod tests {
             "https://wiki.corp",
             "printer.lan",
             "https://intranet.example.internal",
+            // Nor about what exists only inside a network that hides who asks for what.
+            "http://expyuzz4wqqyqhjn.onion/login",
+            "http://example.i2p",
             "https://10.0.0.1.",
             "https://1.2.3.4.5",
             "ftp://files.example.com",
