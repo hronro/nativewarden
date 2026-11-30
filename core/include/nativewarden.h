@@ -652,6 +652,115 @@ typedef enum NwSshHostSetup {
 } NwSshHostSetup;
 
 /**
+ * Something a shell offers the user to do, which cannot always be done: a menu item that is
+ * greyed out at times, a button that an item has or has not. `nw_snapshot_can` says whether
+ * one can be done now, and `nw_snapshot_offers` whether what is selected has it to do at
+ * all. A shell asks, and works none of it out for itself.
+ */
+typedef enum NwCommand {
+  /**
+   * Fetch the vault again.
+   */
+  NW_COMMAND_SYNC = 0,
+  /**
+   * Lock the vault.
+   */
+  NW_COMMAND_LOCK = 1,
+  /**
+   * Log out.
+   */
+  NW_COMMAND_LOG_OUT = 2,
+  /**
+   * Search the list.
+   */
+  NW_COMMAND_FIND = 3,
+  /**
+   * Look in another place: `nw_app_set_scope` and its like.
+   */
+  NW_COMMAND_CHOOSE_PLACE = 4,
+  /**
+   * Make an item.
+   */
+  NW_COMMAND_NEW_ITEM = 5,
+  /**
+   * Make a folder.
+   */
+  NW_COMMAND_NEW_FOLDER = 6,
+  /**
+   * Make a Send.
+   */
+  NW_COMMAND_NEW_SEND = 7,
+  /**
+   * Rename the folder that is being looked in.
+   */
+  NW_COMMAND_RENAME_FOLDER = 8,
+  /**
+   * Delete the folder that is being looked in.
+   */
+  NW_COMMAND_DELETE_FOLDER = 9,
+  /**
+   * Edit what is selected.
+   */
+  NW_COMMAND_EDIT = 10,
+  /**
+   * Save what is in the editor.
+   */
+  NW_COMMAND_SAVE = 11,
+  /**
+   * Mark the selected item as a favourite, or no longer.
+   */
+  NW_COMMAND_TOGGLE_FAVORITE = 12,
+  /**
+   * Attach a file to the selected item.
+   */
+  NW_COMMAND_ATTACH_FILE = 13,
+  /**
+   * Move the selected item to the trash.
+   */
+  NW_COMMAND_MOVE_TO_TRASH = 14,
+  /**
+   * Take the selected item out of the trash.
+   */
+  NW_COMMAND_RESTORE = 15,
+  /**
+   * Delete what is selected for good: an item in the trash, or a Send.
+   */
+  NW_COMMAND_DELETE = 16,
+  /**
+   * Copy the link of the selected Send.
+   */
+  NW_COMMAND_COPY_SEND_LINK = 17,
+  /**
+   * Take the password off the selected Send.
+   */
+  NW_COMMAND_REMOVE_SEND_PASSWORD = 18,
+  /**
+   * Copy the selected item's username.
+   */
+  NW_COMMAND_COPY_USERNAME = 19,
+  /**
+   * Copy the selected item's password.
+   */
+  NW_COMMAND_COPY_PASSWORD = 20,
+  /**
+   * Copy the selected item's verification code.
+   */
+  NW_COMMAND_COPY_CODE = 21,
+  /**
+   * Save one of the selected item's attached files.
+   */
+  NW_COMMAND_SAVE_ATTACHMENT = 22,
+  /**
+   * Take one of the selected item's attached files off it.
+   */
+  NW_COMMAND_REMOVE_ATTACHMENT = 23,
+  /**
+   * Get what sets `ssh` up to use the selected item's key: `nw_app_ssh_host_setup`.
+   */
+  NW_COMMAND_SET_UP_SSH = 24,
+} NwCommand;
+
+/**
  * The app: the core, its background threads, and the state a shell draws.
  */
 typedef struct NwApp NwApp;
@@ -2421,6 +2530,27 @@ const char *nw_snapshot_detail_field_label(const struct NwSnapshot *snapshot, si
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 const char *nw_snapshot_detail_field_value(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Whether a command can be done now, which is what a menu item or a button for it is
+ * enabled by. `command` is one of `NwCommand`; for anything else the answer is no.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_can(const struct NwSnapshot *snapshot, uint32_t command);
+
+/**
+ * Whether what is selected has a command to do at all, whether or not it can be done just
+ * now: an item in the trash offers to be restored and not to be edited. A shell makes the
+ * buttons beside an item from this. `command` is one of `NwCommand`.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_offers(const struct NwSnapshot *snapshot, uint32_t command);
 
 /**
  * What a field's value is: text, a yes or a no, a moment, and so on. A shell goes by this

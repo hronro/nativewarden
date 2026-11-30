@@ -755,6 +755,8 @@ extension Snapshot {
         }
         iconsRevision = nw_snapshot_icons_revision(raw)
         canChange = nw_snapshot_can_change(raw)
+        can = Set(Command.allCases.filter { nw_snapshot_can(raw, $0.wireValue) })
+        offers = Set(Command.allCases.filter { nw_snapshot_offers(raw, $0.wireValue) })
         editing =
             switch nw_snapshot_editing(raw) {
             case NW_EDITING_ITEM: .item
@@ -880,6 +882,41 @@ extension Scope {
             case NW_SCOPE_COLLECTION: .collection(collection ?? "")
             default: .all
             }
+    }
+}
+
+extension Command {
+    /// The number the core knows the command by.
+    fileprivate var wireValue: UInt32 {
+        let command =
+            switch self {
+            case .sync: NW_COMMAND_SYNC
+            case .lock: NW_COMMAND_LOCK
+            case .logOut: NW_COMMAND_LOG_OUT
+            case .find: NW_COMMAND_FIND
+            case .choosePlace: NW_COMMAND_CHOOSE_PLACE
+            case .newItem: NW_COMMAND_NEW_ITEM
+            case .newFolder: NW_COMMAND_NEW_FOLDER
+            case .newSend: NW_COMMAND_NEW_SEND
+            case .renameFolder: NW_COMMAND_RENAME_FOLDER
+            case .deleteFolder: NW_COMMAND_DELETE_FOLDER
+            case .edit: NW_COMMAND_EDIT
+            case .save: NW_COMMAND_SAVE
+            case .toggleFavorite: NW_COMMAND_TOGGLE_FAVORITE
+            case .attachFile: NW_COMMAND_ATTACH_FILE
+            case .moveToTrash: NW_COMMAND_MOVE_TO_TRASH
+            case .restore: NW_COMMAND_RESTORE
+            case .delete: NW_COMMAND_DELETE
+            case .copySendLink: NW_COMMAND_COPY_SEND_LINK
+            case .removeSendPassword: NW_COMMAND_REMOVE_SEND_PASSWORD
+            case .copyUsername: NW_COMMAND_COPY_USERNAME
+            case .copyPassword: NW_COMMAND_COPY_PASSWORD
+            case .copyCode: NW_COMMAND_COPY_CODE
+            case .saveAttachment: NW_COMMAND_SAVE_ATTACHMENT
+            case .removeAttachment: NW_COMMAND_REMOVE_ATTACHMENT
+            case .setUpSsh: NW_COMMAND_SET_UP_SSH
+            }
+        return command.rawValue
     }
 }
 

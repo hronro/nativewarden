@@ -25,8 +25,9 @@ final class ItemDetailViewController: NSViewController {
     private var headerTile: IconTile?
     /// The buttons that come and go with the item and are available or not with what the
     /// core is doing.
-    private var changeButtons: [NSButton] = []
-    private var otherButtons: [NSButton] = []
+    /// The buttons that carry out a command, each with the command it is for: whether one
+    /// can be pressed is the core's to say, by that name.
+    private var commandButtons: [(button: NSButton, command: Command)] = []
 
     /// Ticks once a second while a verification code is on screen.
     private var codeTimer: Timer?
@@ -208,13 +209,9 @@ final class ItemDetailViewController: NSViewController {
 
         continueAfterPassword(snapshot)
 
-        // One thing at a time, and nothing that would add to a vault that is only read.
-        let isFree = snapshot.activity == .idle && snapshot.editing == nil
-        for button in changeButtons {
-            button.isEnabled = isFree && snapshot.canChange
-        }
-        for button in otherButtons {
-            button.isEnabled = isFree
+        // Whether each can be done just now, the core says.
+        for (button, command) in commandButtons {
+            button.isEnabled = snapshot.can.contains(command)
         }
     }
 
@@ -226,8 +223,7 @@ final class ItemDetailViewController: NSViewController {
         }
         fieldRows = []
         historyRows = []
-        changeButtons = []
-        otherButtons = []
+        commandButtons = []
         headerTile = nil
         emptyView.isHidden = detail != nil
         scrollView.isHidden = detail == nil
@@ -261,7 +257,7 @@ final class ItemDetailViewController: NSViewController {
             content.setCustomSpacing(18, after: last)
         }
 
-        if detail.kind == .sshKey, !detail.isTrashed {
+        if core.snapshot.offers.contains(.setUpSsh) {
             add(NSTextField.heading(String(localized: "With ssh")), indented: true)
             let card = sshSetupCard()
             add(card)
@@ -286,10 +282,10 @@ final class ItemDetailViewController: NSViewController {
             for (index, attachment) in detail.attachments.enumerated() {
                 let row = AttachmentRowView(
                     attachment: attachment, index: index, owner: self,
-                    canBeRemoved: !detail.isTrashed)
-                otherButtons.append(row.saveButton)
+                    canBeRemoved: core.snapshot.offers.contains(.removeAttachment))
+                commandButtons.append((row.saveButton, .saveAttachment))
                 if let remove = row.removeButton {
-                    changeButtons.append(remove)
+                    commandButtons.append((remove, .removeAttachment))
                 }
                 card.add(row)
             }
@@ -330,7 +326,7 @@ final class ItemDetailViewController: NSViewController {
             title: String(localized: "Copy Lines for ~/.ssh/config"), target: self,
             action: #selector(copySshConfig))
         copy.named("detail.ssh.copyConfig")
-        otherButtons += [save, copy]
+        commandButtons += [(save, .setUpSsh), (copy, .setUpSsh)]
 
         let body = column([note, row([save, copy, spacer()])], spacing: 8)
         let holder = NSView()
@@ -413,38 +409,24 @@ final class ItemDetailViewController: NSViewController {
         text.alignment = .leading
         text.spacing = 2
 
-        // What can be done with the item. In the trash that is to take it out again or to
-        // delete it; anywhere else, to mark it, throw it away or change it.
+        // What can be done with what is showing, each as a button: which of them there
+        // are, the core says, and they are laid out in one order whatever is showing. In
+        // the trash that leaves taking the item out again and deleting it, for a Send its
+        // link, editing and deleting, and anywhere else marking it, attaching to it,
+        // throwing it away and changing it.
+        let offers = core.snapshot.offers
         var buttons: [NSButton] = []
-        if detail.kind.isSend {
-            // A Send is for handing its link to someone, so that comes first.
-            let copy = NSButton(
-                title: String(localized: "Copy Link"), target: self, action: #selector(copyLink))
-            copy.image = Symbol.link.image(String(localized: "Copy Link"))
-            copy.imagePosition = .imageLeading
-            copy.named("detail.copyLink")
-            let edit = NSButton(
-                title: String(localized: "Edit"), target: self, action: #selector(edit))
-            edit.named("detail.edit")
-            let delete = NSButton.symbol(
-                .trash, described: String(localized: "Delete…"), target: self,
-                action: #selector(askToDelete))
-            delete.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-            delete.named("detail.delete")
-            buttons = [delete, copy, edit]
-            changeButtons = [edit]
-            otherButtons = [copy, delete]
-        } else if detail.isTrashed {
-            let restore = NSButton(
-                title: String(localized: "Restore"), target: self, action: #selector(restore))
-            restore.named("detail.restore")
-            let delete = NSButton(
-                title: String(localized: "Delete…"), target: self, action: #selector(askToDelete))
-            delete.hasDestructiveAction = true
-            delete.named("detail.delete")
-            buttons = [restore, delete]
-            otherButtons = buttons
-        } else {
+        func offer(_ command: Command, _ button: () -> NSButton) {
+            guard offers.contains(command) else { return }
+            let button = button()
+            buttons.append(button)
+            commandButtons.append((button, command))
+        }
+        func small(_ button: NSButton) -> NSButton {
+            button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+            return button
+        }
+        offer(.toggleFavorite) {
             let marking =
                 detail.isFavorite
                 ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
@@ -453,24 +435,60 @@ final class ItemDetailViewController: NSViewController {
                 action: #selector(toggleFavorite))
             favorite.contentTintColor = detail.isFavorite ? .systemYellow : .secondaryLabelColor
             favorite.named("detail.favorite")
-            let trash = NSButton.symbol(
-                .trash, described: String(localized: "Move to Trash"), target: self,
-                action: #selector(moveToTrash))
-            trash.named("detail.trash")
+            return small(favorite)
+        }
+        offer(.attachFile) {
             let attach = NSButton.symbol(
                 .attachment, described: String(localized: "Attach a File…"), target: self,
                 action: #selector(attachFile))
             attach.named("detail.attach")
+            return small(attach)
+        }
+        offer(.moveToTrash) {
+            let trash = NSButton.symbol(
+                .trash, described: String(localized: "Move to Trash"), target: self,
+                action: #selector(moveToTrash))
+            trash.named("detail.trash")
+            return small(trash)
+        }
+        offer(.restore) {
+            let restore = NSButton(
+                title: String(localized: "Restore"), target: self, action: #selector(restore))
+            restore.named("detail.restore")
+            return restore
+        }
+        offer(.delete) {
+            // In the trash it is one of two things to do, and is spelt out. Beside a
+            // Send's own buttons it is the small one at the side.
+            let delete: NSButton
+            if detail.isTrashed {
+                delete = NSButton(
+                    title: String(localized: "Delete…"), target: self,
+                    action: #selector(askToDelete))
+                delete.hasDestructiveAction = true
+            } else {
+                delete = small(
+                    NSButton.symbol(
+                        .trash, described: String(localized: "Delete…"), target: self,
+                        action: #selector(askToDelete)))
+            }
+            delete.named("detail.delete")
+            return delete
+        }
+        offer(.copySendLink) {
+            // A Send is for handing its link to someone.
+            let copy = NSButton(
+                title: String(localized: "Copy Link"), target: self, action: #selector(copyLink))
+            copy.image = Symbol.link.image(String(localized: "Copy Link"))
+            copy.imagePosition = .imageLeading
+            copy.named("detail.copyLink")
+            return copy
+        }
+        offer(.edit) {
             let edit = NSButton(
                 title: String(localized: "Edit"), target: self, action: #selector(edit))
             edit.named("detail.edit")
-            for button in [favorite, attach, trash] {
-                button.symbolConfiguration = NSImage.SymbolConfiguration(
-                    pointSize: 14, weight: .regular)
-            }
-            buttons = [favorite, attach, trash, edit]
-            changeButtons = [favorite, attach, edit]
-            otherButtons = [trash]
+            return edit
         }
         for button in buttons {
             if button.isBordered {
@@ -609,13 +627,9 @@ final class ItemDetailViewController: NSViewController {
         }
     }
 
-    /// Whether a file can be attached to what is showing just now: an item that is not in
-    /// the trash, in a vault that can be changed, with nothing else going on.
+    /// Whether a file can be attached to what is showing just now, which the core says.
     var canAttach: Bool {
-        let snapshot = core.snapshot
-        guard let detail = snapshot.detail else { return false }
-        return !detail.isTrashed && !detail.kind.isSend && snapshot.canChange
-            && snapshot.activity == .idle && snapshot.editing == nil
+        core.snapshot.can.contains(.attachFile)
     }
 
     /// Asks for a file and attaches it to the item.
@@ -767,11 +781,6 @@ final class ItemDetailViewController: NSViewController {
         guard let row = fieldRows.first(where: { $0.field.role == role }) else { return false }
         copyValue(of: row)
         return true
-    }
-
-    /// Whether the item on screen has a field with this role, for enabling menu commands.
-    func hasField(withRole role: FieldRole) -> Bool {
-        core.snapshot.detail?.fields.contains { $0.role == role } ?? false
     }
 
     // MARK: Verification codes

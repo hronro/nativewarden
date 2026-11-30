@@ -44,9 +44,9 @@ use std::{
 
 use nw_agent::ServeError;
 use nw_core::{
-    Activity, App, Challenge, CharacterKind, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind,
-    Paths, Scope, Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider, UriMatch,
-    ValueKind, View, keep_house, linked_role,
+    Activity, App, Challenge, CharacterKind, Command, Core, Draft, Editing, ErrorCode, FieldRole,
+    ItemKind, Paths, Scope, Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider,
+    UriMatch, ValueKind, View, keep_house, linked_role,
 };
 use zeroize::Zeroize;
 
@@ -498,6 +498,98 @@ pub enum NwFieldRole {
     /// username. Its value is the number the protocol knows that field by, which
     /// `nw_linked_field_role` turns into the field.
     CustomLinked = 44,
+}
+
+/// Something a shell offers the user to do, which cannot always be done: a menu item that is
+/// greyed out at times, a button that an item has or has not. `nw_snapshot_can` says whether
+/// one can be done now, and `nw_snapshot_offers` whether what is selected has it to do at
+/// all. A shell asks, and works none of it out for itself.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwCommand {
+    /// Fetch the vault again.
+    Sync = 0,
+    /// Lock the vault.
+    Lock = 1,
+    /// Log out.
+    LogOut = 2,
+    /// Search the list.
+    Find = 3,
+    /// Look in another place: `nw_app_set_scope` and its like.
+    ChoosePlace = 4,
+    /// Make an item.
+    NewItem = 5,
+    /// Make a folder.
+    NewFolder = 6,
+    /// Make a Send.
+    NewSend = 7,
+    /// Rename the folder that is being looked in.
+    RenameFolder = 8,
+    /// Delete the folder that is being looked in.
+    DeleteFolder = 9,
+    /// Edit what is selected.
+    Edit = 10,
+    /// Save what is in the editor.
+    Save = 11,
+    /// Mark the selected item as a favourite, or no longer.
+    ToggleFavorite = 12,
+    /// Attach a file to the selected item.
+    AttachFile = 13,
+    /// Move the selected item to the trash.
+    MoveToTrash = 14,
+    /// Take the selected item out of the trash.
+    Restore = 15,
+    /// Delete what is selected for good: an item in the trash, or a Send.
+    Delete = 16,
+    /// Copy the link of the selected Send.
+    CopySendLink = 17,
+    /// Take the password off the selected Send.
+    RemoveSendPassword = 18,
+    /// Copy the selected item's username.
+    CopyUsername = 19,
+    /// Copy the selected item's password.
+    CopyPassword = 20,
+    /// Copy the selected item's verification code.
+    CopyCode = 21,
+    /// Save one of the selected item's attached files.
+    SaveAttachment = 22,
+    /// Take one of the selected item's attached files off it.
+    RemoveAttachment = 23,
+    /// Get what sets `ssh` up to use the selected item's key: `nw_app_ssh_host_setup`.
+    SetUpSsh = 24,
+}
+
+/// The command a shell named by its number, if there is one with that number.
+fn command_of(command: u32) -> Option<Command> {
+    [
+        (NwCommand::Sync, Command::Sync),
+        (NwCommand::Lock, Command::Lock),
+        (NwCommand::LogOut, Command::LogOut),
+        (NwCommand::Find, Command::Find),
+        (NwCommand::ChoosePlace, Command::ChoosePlace),
+        (NwCommand::NewItem, Command::NewItem),
+        (NwCommand::NewFolder, Command::NewFolder),
+        (NwCommand::NewSend, Command::NewSend),
+        (NwCommand::RenameFolder, Command::RenameFolder),
+        (NwCommand::DeleteFolder, Command::DeleteFolder),
+        (NwCommand::Edit, Command::Edit),
+        (NwCommand::Save, Command::Save),
+        (NwCommand::ToggleFavorite, Command::ToggleFavorite),
+        (NwCommand::AttachFile, Command::AttachFile),
+        (NwCommand::MoveToTrash, Command::MoveToTrash),
+        (NwCommand::Restore, Command::Restore),
+        (NwCommand::Delete, Command::Delete),
+        (NwCommand::CopySendLink, Command::CopySendLink),
+        (NwCommand::RemoveSendPassword, Command::RemoveSendPassword),
+        (NwCommand::CopyUsername, Command::CopyUsername),
+        (NwCommand::CopyPassword, Command::CopyPassword),
+        (NwCommand::CopyCode, Command::CopyCode),
+        (NwCommand::SaveAttachment, Command::SaveAttachment),
+        (NwCommand::RemoveAttachment, Command::RemoveAttachment),
+        (NwCommand::SetUpSsh, Command::SetUpSsh),
+    ]
+    .into_iter()
+    .find_map(|(number, named)| (number as u32 == command).then_some(named))
 }
 
 /// What the value of a field of the selected item is, so that a shell knows how to put it.
@@ -3587,6 +3679,39 @@ pub unsafe extern "C" fn nw_snapshot_detail_field_value(
                 .as_ref()
                 .and_then(|detail| detail.fields.get(index))
                 .map_or(ptr::null(), |(_, value)| optional(value))
+        })
+    }
+}
+
+/// Whether a command can be done now, which is what a menu item or a button for it is
+/// enabled by. `command` is one of `NwCommand`; for anything else the answer is no.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_can(snapshot: *const NwSnapshot, command: u32) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            command_of(command).is_some_and(|command| snapshot.view.can.has(command))
+        })
+    }
+}
+
+/// Whether what is selected has a command to do at all, whether or not it can be done just
+/// now: an item in the trash offers to be restored and not to be edited. A shell makes the
+/// buttons beside an item from this. `command` is one of `NwCommand`.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_offers(snapshot: *const NwSnapshot, command: u32) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            command_of(command).is_some_and(|command| snapshot.view.offers.has(command))
         })
     }
 }

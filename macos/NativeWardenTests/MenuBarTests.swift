@@ -45,21 +45,23 @@ final class MenuBarTests: XCTestCase {
     }
 
     func testTheMenuBarsMenuOffersWhatFitsTheStateOfTheVault() throws {
-        func titles(_ screen: Screen) -> [String] {
-            StatusItemController.menu(for: screen).items
+        func titles(offeringToLock canLock: Bool) -> [String] {
+            StatusItemController.menu(offeringToLock: canLock).items
                 .filter { !$0.isHidden && !$0.isSeparatorItem }
                 .map(\.title)
         }
         XCTAssertEqual(
-            titles(.unlocked),
+            titles(offeringToLock: true),
             ["Open NativeWarden", "Lock Vault", "Settings…", "Quit NativeWarden"])
-        // What is not open cannot be locked.
-        XCTAssertEqual(titles(.locked), ["Open NativeWarden", "Settings…", "Quit NativeWarden"])
-        XCTAssertEqual(titles(.loggedOut), titles(.locked))
+        // What is not open cannot be locked, which the core says.
+        XCTAssertEqual(
+            titles(offeringToLock: false), ["Open NativeWarden", "Settings…", "Quit NativeWarden"])
 
         // The first brings the window back, as a plain click on the icon does, and the last
         // ends the app for good: not the window, which is all that closing it ends.
-        let items = StatusItemController.menu(for: .unlocked).items.filter { !$0.isSeparatorItem }
+        let items = StatusItemController.menu(offeringToLock: true).items.filter {
+            !$0.isSeparatorItem
+        }
         XCTAssertEqual(items.first?.action, #selector(AppDelegate.showMainWindow(_:)))
         XCTAssertEqual(items.last?.action, #selector(NSApplication.terminate(_:)))
         for item in items {

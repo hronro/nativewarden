@@ -17,4 +17,4 @@ prefix_with_name = true
 [export]
 # Types that no function names in its signature, because a shell passes them as plain
 # numbers, and that a shell needs the names of all the same.
-include = ["NwSetting", "NwSshSetup", "NwSshHostSetup"]
+include = ["NwSetting", "NwSshSetup", "NwSshHostSetup", "NwCommand"]

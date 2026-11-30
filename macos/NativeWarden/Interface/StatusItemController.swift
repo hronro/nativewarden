@@ -45,8 +45,9 @@ final class StatusItemController: NSObject {
         item.menu = nil
     }
 
-    /// What the menu bar's menu offers, for the state the vault is in.
-    static func menu(for screen: Screen) -> NSMenu {
+    /// What the menu bar's menu offers. Locking is in it where the core says the vault can
+    /// be locked.
+    static func menu(offeringToLock canLock: Bool) -> NSMenu {
         let menu = NSMenu()
         menu.addItem(
             withTitle: String(localized: "Open NativeWarden"),
@@ -55,7 +56,7 @@ final class StatusItemController: NSObject {
         let lock = menu.addItem(
             withTitle: String(localized: "Lock Vault"), action: #selector(AppDelegate.lockVault(_:)),
             keyEquivalent: "")
-        lock.isHidden = screen != .unlocked
+        lock.isHidden = !canLock
         menu.addItem(
             withTitle: String(localized: "Settings…"),
             action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: "")

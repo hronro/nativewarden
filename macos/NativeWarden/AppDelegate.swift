@@ -93,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         fillUnlocker = FillUnlocker(core: core, deviceUnlocker: self.deviceUnlocker)
         statusItem.clicked = { [weak self] in self?.showMainWindow(nil) }
         statusItem.menu = { [weak core] in
-            StatusItemController.menu(for: core?.snapshot.screen ?? .loggedOut)
+            StatusItemController.menu(offeringToLock: core?.snapshot.can.contains(.lock) ?? false)
         }
         NotificationCenter.default.addObserver(
             self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
@@ -452,73 +452,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         mainWindow?.root.vault?.detail.copyField(withRole: .totp)
     }
 
+    /// The core's name for each command of this delegate that it has a say about. Whether
+    /// one can be carried out is asked of the core, by that name: nothing here works it out.
+    static let commands: [Selector: Command] = [
+        #selector(syncVault(_:)): .sync,
+        #selector(lockVault(_:)): .lock,
+        #selector(logOut(_:)): .logOut,
+        #selector(findInVault(_:)): .find,
+        // The sidebar is there to be shown or hidden wherever there is something to find.
+        #selector(toggleSidebar(_:)): .find,
+        #selector(showScope(_:)): .choosePlace,
+        #selector(newLogin(_:)): .newItem,
+        #selector(newCard(_:)): .newItem,
+        #selector(newIdentity(_:)): .newItem,
+        #selector(newSecureNote(_:)): .newItem,
+        #selector(newSSHKey(_:)): .newItem,
+        #selector(newFolder(_:)): .newFolder,
+        #selector(newTextSend(_:)): .newSend,
+        #selector(newFileSend(_:)): .newSend,
+        #selector(renameFolder(_:)): .renameFolder,
+        #selector(deleteFolder(_:)): .deleteFolder,
+        #selector(editItem(_:)): .edit,
+        #selector(saveItem(_:)): .save,
+        #selector(toggleFavorite(_:)): .toggleFavorite,
+        #selector(attachFile(_:)): .attachFile,
+        #selector(moveToTrash(_:)): .moveToTrash,
+        #selector(restoreItem(_:)): .restore,
+        #selector(deleteItem(_:)): .delete,
+        #selector(copySendLink(_:)): .copySendLink,
+        #selector(removeSendPassword(_:)): .removeSendPassword,
+        #selector(copyUsername(_:)): .copyUsername,
+        #selector(copyPassword(_:)): .copyPassword,
+        #selector(copyVerificationCode(_:)): .copyCode,
+    ]
+
     /// Whether a command of this delegate can be carried out now. Menu items and toolbar
-    /// buttons both ask here, so the two never disagree.
+    /// buttons both ask here, and here asks the core, so no two of them disagree.
     func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         guard let core else { return false }
         let snapshot = core.snapshot
-        let detail = mainWindow?.root.vault?.detail
-        let isUnlocked = snapshot.screen == .unlocked
-        // One thing at a time: nothing else starts while something is being sent, and while
-        // the editor is open what is selected stays as it is.
-        let isFree = isUnlocked && snapshot.activity == .idle && snapshot.editing == nil
-        let selected = isFree ? snapshot.detail : nil
         let menuItem = item as? NSMenuItem
+        // What a menu item says beside whether it can be chosen.
         switch item.action {
-        case #selector(syncVault(_:)):
-            return isUnlocked && snapshot.activity == .idle
-        case #selector(lockVault(_:)), #selector(findInVault(_:)):
-            return isUnlocked
-        case #selector(logOut(_:)):
-            return snapshot.screen != .loggedOut
         case #selector(showScope(_:)):
             if let menuItem, Self.menuScopes.indices.contains(menuItem.tag) {
-                let isShown = isUnlocked && Self.menuScopes[menuItem.tag] == snapshot.scope
+                let isShown =
+                    snapshot.screen == .unlocked && Self.menuScopes[menuItem.tag] == snapshot.scope
                 menuItem.state = isShown ? .on : .off
             }
-            return isUnlocked && snapshot.editing == nil
-        case #selector(toggleSidebar(_:)):
-            return isUnlocked
-        case #selector(newLogin(_:)), #selector(newCard(_:)), #selector(newIdentity(_:)),
-            #selector(newSecureNote(_:)), #selector(newSSHKey(_:)), #selector(newFolder(_:)),
-            #selector(newTextSend(_:)), #selector(newFileSend(_:)):
-            return isFree && snapshot.canChange
-        case #selector(copySendLink(_:)):
-            return snapshot.editing == nil && detail?.hasField(withRole: .sendLink) ?? false
-        case #selector(removeSendPassword(_:)):
-            return selected != nil && detail?.hasField(withRole: .sendPassword) ?? false
-        case #selector(renameFolder(_:)), #selector(deleteFolder(_:)):
-            return isFree && snapshot.canChange && shownFolder != nil
-        case #selector(editItem(_:)):
-            return selected?.isTrashed == false && snapshot.canChange
-        case #selector(saveItem(_:)):
-            return snapshot.editing != nil && snapshot.draftCanSave && snapshot.activity == .idle
         case #selector(toggleFavorite(_:)):
             menuItem?.title =
                 snapshot.detail?.isFavorite == true
                 ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites")
-            return selected?.isTrashed == false && selected?.kind.isSend == false
-                && snapshot.canChange
-        case #selector(attachFile(_:)):
-            return detail?.canAttach ?? false
-        case #selector(moveToTrash(_:)):
+        default:
+            break
+        }
+        guard let action = item.action, let command = Self.commands[action] else { return true }
+        if command == .moveToTrash {
             // Its shortcut is also how the text up to the cursor is deleted. While something
             // is being typed, in the search field for one, that is what the keys are for.
             let isTyping = mainWindow?.window?.firstResponder is NSText
-            return selected?.isTrashed == false && selected?.kind.isSend == false && !isTyping
-        case #selector(restoreItem(_:)):
-            return selected?.isTrashed == true
-        case #selector(deleteItem(_:)):
-            // An item is deleted from the trash. A Send has none.
-            return selected?.isTrashed == true || selected?.kind.isSend == true
-        case #selector(copyUsername(_:)):
-            return snapshot.editing == nil && detail?.hasField(withRole: .username) ?? false
-        case #selector(copyPassword(_:)):
-            return snapshot.editing == nil && detail?.hasField(withRole: .password) ?? false
-        case #selector(copyVerificationCode(_:)):
-            return snapshot.editing == nil && detail?.hasField(withRole: .totp) ?? false
-        default:
-            return true
+            return snapshot.can.contains(.moveToTrash) && !isTyping
         }
+        return snapshot.can.contains(command)
     }
 }

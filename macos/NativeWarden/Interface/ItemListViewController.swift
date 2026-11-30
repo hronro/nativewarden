@@ -71,7 +71,7 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
         defer { isApplyingSnapshot = false }
 
         // While the editor is open the selection is not to change.
-        tableView.isEnabled = snapshot.editing == nil
+        tableView.isEnabled = snapshot.can.contains(.choosePlace)
 
         if shownItemsRevision != snapshot.itemsRevision {
             shownItemsRevision = snapshot.itemsRevision

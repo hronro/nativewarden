@@ -205,7 +205,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         }
 
         let isSaving = snapshot.activity == .saving
-        saveButton.isEnabled = snapshot.draftCanSave && snapshot.activity == .idle
+        saveButton.isEnabled = snapshot.can.contains(.save)
         cancelButton.isEnabled = !isSaving
         for input in inputs {
             input.isEnabled = !isSaving

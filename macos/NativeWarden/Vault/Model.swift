@@ -325,6 +325,17 @@ enum FieldRole: Equatable, Sendable {
     case customLinked
 }
 
+/// Something the user is offered to do, which cannot always be done. Whether one can be done
+/// now, and whether what is selected has it to do at all, the core says in each snapshot:
+/// nothing here works it out.
+enum Command: CaseIterable, Sendable {
+    case sync, lock, logOut, find, choosePlace
+    case newItem, newFolder, newSend, renameFolder, deleteFolder
+    case edit, save, toggleFavorite, attachFile, moveToTrash, restore, delete
+    case copySendLink, removeSendPassword, copyUsername, copyPassword, copyCode
+    case saveAttachment, removeAttachment, setUpSsh
+}
+
 /// What a field's value is, as the core says it, so that it can be put in words here. The
 /// value itself always arrives as text.
 enum ValueKind: Sendable {
@@ -497,6 +508,12 @@ struct Snapshot: Equatable, Sendable {
     /// Whether the vault that is open is one that can be added to and edited. An account on
     /// Bitwarden's newer encryption is only read.
     var canChange: Bool
+    /// What can be done just now, as the core says: what a menu item or a button is
+    /// enabled by.
+    var can: Set<Command>
+    /// What there is to do with what is selected, whether or not it can be done just now:
+    /// what the buttons beside an item are made from.
+    var offers: Set<Command>
     /// What the editor is open on, if it is open.
     var editing: Editing?
     /// Goes up whenever the draft has to be fetched again: when the editor opens, when a row

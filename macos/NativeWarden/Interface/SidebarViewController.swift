@@ -127,7 +127,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
             tableView.reloadData()
         }
         // While the editor is open, what is being looked at stays as it is.
-        tableView.isEnabled = snapshot.editing == nil
+        tableView.isEnabled = snapshot.can.contains(.choosePlace)
 
         let selected = lines.firstIndex { line in
             if case .place(let place) = line { place.scope == snapshot.scope } else { false }
@@ -142,7 +142,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
 
         accountLabel.stringValue = snapshot.account?.email ?? ""
         accountLabel.toolTip = snapshot.account.map { "\($0.email)\n\($0.server)" }
-        syncButton.isEnabled = snapshot.activity == .idle
+        syncButton.isEnabled = snapshot.can.contains(.sync)
         updateStatus(for: snapshot)
     }
 
@@ -294,7 +294,9 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let snapshot = core.snapshot
-        guard snapshot.canChange, snapshot.editing == nil else { return }
+        // A folder is made, renamed and deleted where the core says one can be made: in a
+        // vault that can be changed, with nothing else going on.
+        guard snapshot.can.contains(.newFolder) else { return }
         let row = tableView.clickedRow
         if lines.indices.contains(row), case .place(let place) = lines[row],
             case .folder(let name) = place.scope
