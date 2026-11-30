@@ -39,7 +39,13 @@ final class Clipboard {
 
     func copy(_ value: String, isSecret: Bool) {
         forget()
-        pasteboard.clearContents()
+        if isSecret {
+            // On this Mac only: the system otherwise offers what is copied to the user's
+            // other devices, where nothing takes it off again.
+            pasteboard.prepareForNewContents(with: .currentHostOnly)
+        } else {
+            pasteboard.clearContents()
+        }
         pasteboard.setString(value, forType: .string)
         guard isSecret else { return }
         // The convention by which clipboard managers know not to keep a copy.
