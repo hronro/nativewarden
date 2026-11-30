@@ -59,6 +59,7 @@ async fn a_login_reads_every_part_of_a_login_item() {
             fields: &[("API key", "s3cr3t", true), ("Plan", "free", false)],
             folder_id: Some(&folder),
             item_key: false,
+            reprompt: false,
         })
         .await;
 

@@ -8,6 +8,9 @@
 //! With `--two-factor` the account also gets two-step login by authenticator app, and the
 //! output a `code` that completes one login if it is used within half a minute. That is for
 //! tests that cannot work out codes themselves, such as those of the macOS app.
+//!
+//! With `--guarded` it also gets a login, "Sealed", that asks for the master password again:
+//! for the tests of an app that cannot yet mark an item so itself.
 
 use nw_testkit::{LoginSpec, TestAccount, TestKdf};
 use serde_json::json;
@@ -28,6 +31,7 @@ async fn main() {
             fields: &[("API key", "ghp_example", true)],
             folder_id: Some(&folder),
             item_key: true,
+            reprompt: false,
         })
         .await;
     account
@@ -45,6 +49,18 @@ async fn main() {
             "reprompt": 0, "secureNote": { "type": 0 },
         }))
         .await;
+
+    if std::env::args().any(|argument| argument == "--guarded") {
+        account
+            .create_login(&LoginSpec {
+                name: "Sealed",
+                username: Some("keeper"),
+                password: Some("under seal"),
+                reprompt: true,
+                ..LoginSpec::default()
+            })
+            .await;
+    }
 
     let code = if std::env::args().any(|argument| argument == "--two-factor") {
         let key = account.enable_authenticator().await;

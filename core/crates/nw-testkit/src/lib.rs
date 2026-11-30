@@ -70,6 +70,8 @@ pub struct LoginSpec<'a> {
     /// Give the item its own key, as current official clients do, instead of encrypting it
     /// directly with the user or organisation key.
     pub item_key: bool,
+    /// Have the item ask for the master password again before it gives up its secrets.
+    pub reprompt: bool,
 }
 
 /// An organisation created by a test account.
@@ -515,7 +517,7 @@ fn login_body(spec: &LoginSpec<'_>, owner_key: &SymmetricKey, user_id: &str) -> 
         "name": encrypt(spec.name, key),
         "notes": optional(spec.notes),
         "favorite": false,
-        "reprompt": 0,
+        "reprompt": u8::from(spec.reprompt),
         "folderId": spec.folder_id,
         "key": wrapped_item_key,
         // The id of the user whose keys the item was encrypted with. Servers require it.
