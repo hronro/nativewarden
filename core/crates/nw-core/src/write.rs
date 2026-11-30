@@ -520,11 +520,12 @@ pub(crate) fn new_item(
     let part = match new.kind {
         ItemKind::Login => {
             let mut uris = Vec::with_capacity(new.uris.len());
-            for uri in &new.uris {
-                // An address is listed once, however often it was given.
-                if !new.uris[..uris.len()]
+            for (index, uri) in new.uris.iter().enumerate() {
+                // An address is listed once, however often it was given: not again if it
+                // was among those given before it.
+                if !new.uris[..index]
                     .iter()
-                    .any(|listed| listed.uri == uri.uri)
+                    .any(|earlier| earlier.uri == uri.uri)
                 {
                     uris.push(uri_entry(uri, crypto)?);
                 }

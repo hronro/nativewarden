@@ -965,6 +965,19 @@ mod tests {
         );
         assert!(request["login"]["uris"][0]["match"].is_null());
         assert_eq!(request["login"]["uris"][1]["match"], 4);
+        // However the repeats fall. Two of one and then two of another used to come out
+        // as three: what was looked through for a repeat was as many of the addresses
+        // given as had been kept so far, which is fewer once one was left out.
+        for (given, kept) in [
+            (&["a", "a", "b", "b"][..], &["a", "b"][..]),
+            (&["a", "a", "a", "b", "c", "c", "b"], &["a", "b", "c"]),
+            (&["a", "b", "c"], &["a", "b", "c"]),
+        ] {
+            let mut login = NewItem::named(ItemKind::Login, "Site");
+            login.uris = given.iter().map(|uri| (*uri).into()).collect();
+            let made = read_back(&keys, &make(&login).unwrap()).login.unwrap();
+            assert_eq!(made.uris, kept, "{given:?}");
+        }
 
         // What only one kind has is not given to another, when making or when changing.
         let refused = |result: Result<Value>, what: &str| match result {
