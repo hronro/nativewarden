@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use super::{Detail, Draft, DraftField, FieldRole, FullField, Row};
+use super::{Detail, Draft, DraftField, FieldRole, Row, detail::FullField};
 use crate::{
     error::{Error, Result},
     model::{ItemKind, UriMatch},
