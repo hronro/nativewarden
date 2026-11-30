@@ -104,17 +104,6 @@ extension FieldRole {
         }
     }
 
-    /// Whether a field of this kind is something to copy. What a Send says about itself,
-    /// when it goes and how often it was opened, is only read.
-    var isCopyable: Bool {
-        switch self {
-        case .sendDeletion, .sendExpiration, .sendAccessCount, .sendMaxAccessCount,
-            .sendPassword, .sendHideEmail, .sendDisabled:
-            false
-        default: true
-        }
-    }
-
     /// Whether a field of this kind is a yes or a no, which is edited as a checkbox.
     var isYesOrNo: Bool {
         self == .sendHideEmail || self == .sendDisabled

@@ -152,6 +152,30 @@ impl Random {
     }
 }
 
+/// What a character of a password is, for a shell that shows the kinds apart, so that a zero
+/// is not taken for an O nor a one for an l.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharacterKind {
+    /// A letter, of any alphabet, or a space.
+    Letter,
+    /// A digit.
+    Digit,
+    /// Anything else: punctuation and symbols.
+    Other,
+}
+
+/// Which of the three a character is. Every shell asks here, so that what is a digit in one
+/// is a digit in the next.
+pub fn character_kind(character: char) -> CharacterKind {
+    if character.is_numeric() {
+        CharacterKind::Digit
+    } else if character.is_alphabetic() || character.is_whitespace() {
+        CharacterKind::Letter
+    } else {
+        CharacterKind::Other
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,5 +323,25 @@ mod tests {
         }
         let expected = LOWERCASE.len() + UPPERCASE.len() + DIGITS.len() + SYMBOLS.len();
         assert_eq!(seen.len(), expected);
+    }
+
+    #[test]
+    fn a_character_is_a_letter_a_digit_or_something_else() {
+        for letter in ['a', 'Z', 'é', 'ß', 'я', ' '] {
+            assert_eq!(character_kind(letter), CharacterKind::Letter, "{letter:?}");
+        }
+        for digit in ['0', '9', '٣'] {
+            assert_eq!(character_kind(digit), CharacterKind::Digit, "{digit:?}");
+        }
+        for other in ['!', '@', '-', '_', '€', '.'] {
+            assert_eq!(character_kind(other), CharacterKind::Other, "{other:?}");
+        }
+        // Whatever the generator makes a password of is one of the three it says it is.
+        for symbol in SYMBOLS {
+            assert_eq!(character_kind(*symbol as char), CharacterKind::Other);
+        }
+        for digit in DIGITS {
+            assert_eq!(character_kind(*digit as char), CharacterKind::Digit);
+        }
     }
 }

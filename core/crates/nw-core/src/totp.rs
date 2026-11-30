@@ -30,8 +30,13 @@ struct Params {
 
 /// How many seconds the code computed at `unix_time` stays valid, counting that second.
 pub(crate) fn seconds_left(config: &str, unix_time: u64) -> Result<u64> {
-    let period = parse(config)?.period;
+    let period = period(config)?;
     Ok(period - unix_time % period)
+}
+
+/// How long a code made from this key lasts, in seconds.
+pub(crate) fn period(config: &str) -> Result<u64> {
+    Ok(parse(config)?.period)
 }
 
 /// Computes the code that `config` produces at `unix_time` (seconds since the epoch).

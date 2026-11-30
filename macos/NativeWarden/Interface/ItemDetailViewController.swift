@@ -664,7 +664,7 @@ final class ItemDetailViewController: NSViewController {
         if field.role == .totp {
             showCode(in: row)
         } else if !field.isConcealed {
-            row.show(value: Self.displayed(field.value ?? "", as: field.role), isRevealed: true)
+            row.show(value: Self.displayed(field), isRevealed: true)
         } else if revealedFields.contains(row.index), let itemID = shownItemID,
             let value = core.reveal(itemID: itemID, field: row.index)
         {
@@ -675,28 +675,40 @@ final class ItemDetailViewController: NSViewController {
         }
     }
 
-    /// A value as it is shown, where that reads better than the value as it is kept: the
-    /// month a card expires in by its name, and a checkbox as a yes or a no.
-    static func displayed(_ value: String, as role: FieldRole) -> String {
-        switch role {
-        case .cardExpiryMonth: role.choiceLabel(value)
-        case .customBoolean:
-            value == "true" ? String(localized: "Yes") : String(localized: "No")
-        case .customLinked:
+    /// A field's value as it is shown. What the value is, the core says: text, a yes or a
+    /// no, a moment, a count, a month, or another field it stands for. Here it is put in
+    /// words.
+    static func displayed(_ field: ItemField) -> String {
+        displayed(field.value ?? "", kind: field.kind, role: field.role)
+    }
+
+    static func displayed(_ value: String, kind: ValueKind, role: FieldRole) -> String {
+        switch kind {
+        case .text: return value
+        case .month: return role.choiceLabel(value)
+        case .moment: return FieldRole.momentLabel(value)
+        case .standsFor:
             // It stands for one of the item's own fields, and says which.
-            String(
+            return String(
                 localized:
                     "Same as \(Core.linkedRole(value)?.label ?? String(localized: "Another Field"))")
-        case .sendDeletion, .sendExpiration: FieldRole.momentLabel(value)
-        case .sendAccessCount:
-            value == "1" ? String(localized: "Once") : String(localized: "\(value) Times")
-        case .sendMaxAccessCount:
-            value == "1"
-                ? String(localized: "Once at Most") : String(localized: "\(value) Times at Most")
-        case .sendPassword: String(localized: "Needed to Open It")
-        case .sendHideEmail: String(localized: "Hidden from Whoever Opens It")
-        case .sendDisabled: String(localized: "Nobody Can Open It")
-        default: value
+        case .count:
+            let atMost = role == .sendMaxAccessCount
+            if value == "1" {
+                return atMost ? String(localized: "Once at Most") : String(localized: "Once")
+            }
+            return atMost
+                ? String(localized: "\(value) Times at Most") : String(localized: "\(value) Times")
+        case .yesOrNo:
+            let isSo = value == "true"
+            // What a Send says about itself is only there when it is so, and says more
+            // than yes.
+            switch role {
+            case .sendPassword where isSo: return String(localized: "Needed to Open It")
+            case .sendHideEmail where isSo: return String(localized: "Hidden from Whoever Opens It")
+            case .sendDisabled where isSo: return String(localized: "Nobody Can Open It")
+            default: return isSo ? String(localized: "Yes") : String(localized: "No")
+            }
         }
     }
 
@@ -726,7 +738,7 @@ final class ItemDetailViewController: NSViewController {
                 self.copyValue(of: self.fieldRows[index])
             }
         }
-        guard let itemID = shownItemID, row.field.role.isCopyable else { return }
+        guard let itemID = shownItemID, row.field.copies else { return }
         let value: String?
         if row.field.role == .totp {
             value = core.authenticatorCode(itemID: itemID)?.code
@@ -740,8 +752,10 @@ final class ItemDetailViewController: NSViewController {
         row.confirmCopied()
     }
 
+    /// Opens what the core says a browser is to open for the field, and nothing else: an
+    /// item's address is data, and could name any scheme a program on this Mac answers to.
     fileprivate func openAddress(of row: FieldRowView) {
-        if let address = row.field.value.flatMap(Self.webAddress) {
+        if let address = row.field.opens {
             NSWorkspace.shared.open(address)
         }
     }
@@ -760,17 +774,6 @@ final class ItemDetailViewController: NSViewController {
         core.snapshot.detail?.fields.contains { $0.role == role } ?? false
     }
 
-    /// The address as something a browser can open, or `nil` if it is not a web address.
-    /// Only `http` and `https` are opened: an item's address is data from the vault, and
-    /// could name any scheme a program on this Mac has registered.
-    static func webAddress(_ text: String) -> URL? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
-            scheme == "http" || scheme == "https", url.host != nil
-        else { return nil }
-        return url
-    }
-
     // MARK: Verification codes
 
     /// Shows the current code. Asking the core for it does not count as use of the vault, so
@@ -784,9 +787,8 @@ final class ItemDetailViewController: NSViewController {
             return
         }
         codeExpiry = Date().addingTimeInterval(TimeInterval(code.secondsLeft))
-        // How long a code lasts is not said; all that is known is that this one has this
-        // long left. Nearly all last half a minute.
-        codePeriod = max(codePeriod, code.secondsLeft)
+        // How long a code lasts in all, the core says with it.
+        codePeriod = max(code.period, 1)
         row.show(value: Self.grouped(code.code), isRevealed: true)
         row.show(secondsLeft: code.secondsLeft, of: codePeriod)
     }
@@ -859,11 +861,8 @@ final class FieldRowView: NSView {
         valueLabel = NSTextField(wrappingLabelWithString: "")
         super.init(frame: .zero)
 
-        var title: String
-        switch field.role {
-        case .custom, .customBoolean: title = field.label.isEmpty ? field.role.label : field.label
-        default: title = field.role.label
-        }
+        // A field with a name of its own, as every kind of custom field has, goes by it.
+        var title = field.label.isEmpty ? field.role.label : field.label
         if field.role == .uri, field.matching != .default {
             title += " · " + field.matching.label
         }
@@ -900,14 +899,14 @@ final class FieldRowView: NSView {
             revealButton = button
             buttons.append(button)
         }
-        if field.role == .uri, field.value.flatMap(ItemDetailViewController.webAddress) != nil {
+        if field.opens != nil {
             let button = NSButton.symbol(
                 .openInBrowser, described: String(localized: "Open in Browser"), target: self,
                 action: #selector(openAddress))
             button.named("field.\(index).open")
             buttons.append(button)
         }
-        if field.role.isCopyable {
+        if field.copies {
             let copy = NSButton.symbol(
                 .copy, described: String(localized: "Copy"), target: self,
                 action: #selector(copyValue))
@@ -987,13 +986,12 @@ final class FieldRowView: NSView {
     static func colored(_ secret: String, font: NSFont) -> NSAttributedString {
         let text = NSMutableAttributedString()
         for character in secret {
+            // Which kind a character is, the core says, so that it is the same everywhere.
             let color: NSColor =
-                if character.isNumber {
-                    .systemBlue
-                } else if character.isLetter || character.isWhitespace {
-                    .labelColor
-                } else {
-                    .systemOrange
+                switch Core.kind(of: character) {
+                case .digit: .systemBlue
+                case .letter: .labelColor
+                case .other: .systemOrange
                 }
             text.append(
                 NSAttributedString(
@@ -1043,7 +1041,7 @@ final class FieldRowView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         // What is only read does not answer to the pointer.
-        guard field.role.isCopyable else { return }
+        guard field.copies else { return }
         isHovered = true
         tintButtons(.secondaryLabelColor)
     }
@@ -1062,7 +1060,7 @@ final class FieldRowView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        isPressed = field.role.isCopyable
+        isPressed = field.copies
     }
 
     override func mouseUp(with event: NSEvent) {

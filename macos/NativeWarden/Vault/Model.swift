@@ -325,17 +325,45 @@ enum FieldRole: Equatable, Sendable {
     case customLinked
 }
 
+/// What a field's value is, as the core says it, so that it can be put in words here. The
+/// value itself always arrives as text.
+enum ValueKind: Sendable {
+    case text
+    /// `true` or `false`.
+    case yesOrNo
+    /// Seconds since 1970.
+    case moment
+    /// A number of times.
+    case count
+    /// A month, by its number.
+    case month
+    /// The number of another of the item's fields, which this one stands for.
+    case standsFor
+}
+
 /// One field of the item being looked at.
 struct ItemField: Equatable, Sendable {
     let role: FieldRole
-    /// A custom field's own name. Empty for the others.
+    /// A custom field's own name, whatever kind of custom field it is. Empty for the others.
     let label: String
     /// The value, unless it is concealed: a snapshot never holds a secret.
     let value: String?
+    /// What the value is.
+    let kind: ValueKind
     /// Whether the value stays hidden until the user asks to see it.
     let isConcealed: Bool
+    /// Whether a click copies the field. The core says which fields are something to copy.
+    let copies: Bool
+    /// What a browser is to open for the field, if the core says it is an address a
+    /// browser can open. Nothing else is ever opened.
+    let opens: URL?
     /// For an address, how it is matched.
     let matching: UriMatch
+}
+
+/// What a character of a password is, for showing the kinds apart.
+enum CharacterKind: Sendable {
+    case letter, digit, other
 }
 
 /// A file attached to an item.

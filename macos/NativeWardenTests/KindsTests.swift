@@ -302,9 +302,34 @@ final class KindsTests: XCTestCase {
         XCTAssertTrue(dates.hasPrefix("Modified "), dates)
         XCTAssertTrue(dates.contains("Created "), dates)
         // A checkbox reads as a yes or a no, and a month by its name.
-        XCTAssertEqual(ItemDetailViewController.displayed("true", as: .customBoolean), "Yes")
-        XCTAssertEqual(ItemDetailViewController.displayed("false", as: .customBoolean), "No")
-        XCTAssertEqual(ItemDetailViewController.displayed("x", as: .username), "x")
+        let shown = ItemDetailViewController.displayed(_:kind:role:)
+        XCTAssertEqual(shown("true", .yesOrNo, .customBoolean), "Yes")
+        XCTAssertEqual(shown("false", .yesOrNo, .customBoolean), "No")
+        XCTAssertEqual(shown("x", .text, .username), "x")
+        XCTAssertTrue(shown("3", .month, .cardExpiryMonth).hasPrefix("03"))
+        // What a value is, the core says, and the words follow from that: a count is a
+        // count wherever it is, and a field that stands for another names it.
+        XCTAssertEqual(shown("1", .count, .sendAccessCount), "Once")
+        XCTAssertEqual(shown("4", .count, .sendMaxAccessCount), "4 Times at Most")
+        XCTAssertEqual(shown("true", .yesOrNo, .sendPassword), "Needed to Open It")
+        XCTAssertEqual(shown("100", .standsFor, .customLinked), "Same as Username")
+        XCTAssertEqual(shown("77777", .standsFor, .customLinked), "Same as Another Field")
+    }
+
+    func testABrowserIsOfferedOnlyWhatTheCoreSaysItCanOpen() throws {
+        stage = Stage(core: try makeUnlockedCore(in: self, withFillLogins: true))
+        stage.selectItem(named: "Example")
+        let fields = try XCTUnwrap(core.snapshot.detail).fields
+        // Which address a browser can open, and as what, is the core's to say: an item's
+        // address is data, and could name any scheme a program on this Mac answers to.
+        let address = try XCTUnwrap(fields.firstIndex { $0.role == .uri })
+        XCTAssertEqual(fields[address].opens?.absoluteString, "https://www.example.com/login")
+        XCTAssertNotNil(stage.find("field.\(address).open"))
+        for (index, field) in fields.enumerated() where field.opens == nil {
+            XCTAssertNil(stage.find("field.\(index).open"), "\(field.role)")
+        }
+        // And what a click copies: the username is, and so is the password.
+        XCTAssertTrue(fields.filter { $0.role == .username || $0.role == .password }.allSatisfy(\.copies))
     }
 
     func testASendIsWrittenInAnEditorOfItsOwnKind() throws {
@@ -386,12 +411,12 @@ final class KindsTests: XCTestCase {
         stage.render(as: "editor-send-file")
 
         // What a Send says about itself is put in words.
-        let show = ItemDetailViewController.displayed
-        XCTAssertEqual(show("1", .sendAccessCount), "Once")
-        XCTAssertEqual(show("4", .sendAccessCount), "4 Times")
-        XCTAssertEqual(show("10", .sendMaxAccessCount), "10 Times at Most")
-        XCTAssertEqual(show("true", .sendPassword), "Needed to Open It")
-        XCTAssertFalse(show("1800000000", .sendDeletion).contains("1800000000"))
+        let show = ItemDetailViewController.displayed(_:kind:role:)
+        XCTAssertEqual(show("1", .count, .sendAccessCount), "Once")
+        XCTAssertEqual(show("4", .count, .sendAccessCount), "4 Times")
+        XCTAssertEqual(show("10", .count, .sendMaxAccessCount), "10 Times at Most")
+        XCTAssertEqual(show("true", .yesOrNo, .sendPassword), "Needed to Open It")
+        XCTAssertFalse(show("1800000000", .moment, .sendDeletion).contains("1800000000"))
         XCTAssertEqual(FieldRole.lifetimeLabel("never"), "Never")
         let question = NSAlert.deleteSendConfirmation(sendName: "Wifi")
         XCTAssertEqual(question.messageText, "Delete the Send “Wifi”?")
@@ -429,10 +454,10 @@ final class KindsTests: XCTestCase {
         stage.render(as: "editor-field-kinds")
 
         // What such fields say where an item is shown.
-        let show = ItemDetailViewController.displayed
-        XCTAssertEqual(show("101", .customLinked), "Same as Password")
-        XCTAssertEqual(show("100", .customLinked), "Same as Username")
-        XCTAssertEqual(show("7", .customLinked), "Same as Another Field")
+        let show = ItemDetailViewController.displayed(_:kind:role:)
+        XCTAssertEqual(show("101", .standsFor, .customLinked), "Same as Password")
+        XCTAssertEqual(show("100", .standsFor, .customLinked), "Same as Username")
+        XCTAssertEqual(show("7", .standsFor, .customLinked), "Same as Another Field")
 
         // Whether the item asks for the master password again is the item's own to say.
         XCTAssertEqual(core.draft()?.asksForPassword, false)

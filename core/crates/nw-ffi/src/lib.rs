@@ -44,9 +44,9 @@ use std::{
 
 use nw_agent::ServeError;
 use nw_core::{
-    Activity, App, Challenge, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind, Paths, Scope,
-    Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider, UriMatch, View, keep_house,
-    linked_role,
+    Activity, App, Challenge, CharacterKind, Core, Draft, Editing, ErrorCode, FieldRole, ItemKind,
+    Paths, Scope, Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider, UriMatch,
+    ValueKind, View, keep_house, linked_role,
 };
 use zeroize::Zeroize;
 
@@ -123,6 +123,8 @@ struct DetailText {
     icon: Option<CString>,
     /// For each field, its label and its value.
     fields: Vec<(CString, Option<CString>)>,
+    /// For each field, what a browser is to open for it, if anything.
+    opens: Vec<Option<CString>>,
     /// The names of the attached files.
     attachments: Vec<CString>,
     /// The names of the collections the item is in.
@@ -498,8 +500,40 @@ pub enum NwFieldRole {
     CustomLinked = 44,
 }
 
-/// How one of a login's addresses is compared with the address of a page. Nothing here fills
-/// anything in, so this is only kept: shown, set, and sent back as it came.
+/// What the value of a field of the selected item is, so that a shell knows how to put it.
+/// A value is always handed over as text; this says what the text is.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwValueKind {
+    /// Text, shown as it is.
+    Text = 0,
+    /// A yes or a no: the text is `true` or `false`.
+    YesOrNo = 1,
+    /// A moment: the text is seconds since the epoch.
+    Moment = 2,
+    /// A number of times.
+    Count = 3,
+    /// A month of the year, by its number from 1 to 12.
+    Month = 4,
+    /// Another of the item's own fields, which this one stands for, by that one's number:
+    /// `nw_linked_role` says which it is.
+    StandsFor = 5,
+}
+
+/// What a character of a password is, for a shell that shows the kinds apart.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwCharacterKind {
+    /// A letter, of any alphabet, or a space.
+    Letter = 0,
+    /// A digit.
+    Digit = 1,
+    /// Anything else: punctuation and symbols.
+    Other = 2,
+}
+
+/// How one of a login's addresses is compared with the address of a page, when a login is
+/// looked for to fill in: see `nw_filler_candidates`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NwUriMatch {
@@ -2029,7 +2063,8 @@ pub unsafe extern "C" fn nw_app_reveal(
 }
 
 /// Returns the current authenticator code of a login, and stores in `seconds_left`, if it is not
-/// null, how many seconds the code stays valid. A shell calls this again when that time is up.
+/// null, how many seconds the code stays valid, and in `period`, if it is not null, how many
+/// seconds a code lasts in all. A shell calls this again when the time is up.
 /// Unlike `nw_app_reveal`, it does not count as use of the vault, so showing a code does not
 /// keep an unattended vault from locking itself.
 ///
@@ -2038,13 +2073,14 @@ pub unsafe extern "C" fn nw_app_reveal(
 ///
 /// # Safety
 ///
-/// `app` must be null or valid; `item_id` must be null or NUL-terminated; `seconds_left` must be
-/// null or point to writable storage.
+/// `app` must be null or valid; `item_id` must be null or NUL-terminated; `seconds_left` and
+/// `period` must each be null or point to writable storage.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nw_app_totp(
     app: *const NwApp,
     item_id: *const c_char,
     seconds_left: *mut u32,
+    period: *mut u32,
 ) -> *mut c_char {
     guard(ptr::null_mut(), || {
         // SAFETY: the caller's promises, as stated above.
@@ -2057,6 +2093,10 @@ pub unsafe extern "C" fn nw_app_totp(
                 if !seconds_left.is_null() {
                     // SAFETY: the caller promises `seconds_left` is writable.
                     unsafe { *seconds_left = u32::try_from(code.seconds_left).unwrap_or(u32::MAX) };
+                }
+                if !period.is_null() {
+                    // SAFETY: the caller promises `period` is writable.
+                    unsafe { *period = u32::try_from(code.period).unwrap_or(u32::MAX) };
                 }
                 SecretText::from(code.code).into_raw()
             }
@@ -2119,6 +2159,11 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                     .fields
                     .iter()
                     .map(|field| (text(&field.label), field.value.as_deref().map(text)))
+                    .collect(),
+                opens: detail
+                    .fields
+                    .iter()
+                    .map(|field| field.opens.as_deref().map(text))
                     .collect(),
                 attachments: detail
                     .attachments
@@ -3543,6 +3588,101 @@ pub unsafe extern "C" fn nw_snapshot_detail_field_value(
                 .and_then(|detail| detail.fields.get(index))
                 .map_or(ptr::null(), |(_, value)| optional(value))
         })
+    }
+}
+
+/// What a field's value is: text, a yes or a no, a moment, and so on. A shell goes by this
+/// to say the value in its own words, and not by which field it is.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_kind(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> NwValueKind {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwValueKind::Text, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.fields.get(index))
+                .map_or(NwValueKind::Text, |field| match field.kind {
+                    ValueKind::Text => NwValueKind::Text,
+                    ValueKind::YesOrNo => NwValueKind::YesOrNo,
+                    ValueKind::Moment => NwValueKind::Moment,
+                    ValueKind::Count => NwValueKind::Count,
+                    ValueKind::Month => NwValueKind::Month,
+                    ValueKind::StandsFor => NwValueKind::StandsFor,
+                })
+        })
+    }
+}
+
+/// Whether a field is something to copy: a click on it copies its value, which for a
+/// concealed one is fetched with `nw_app_reveal` and for a code with `nw_app_totp`. A
+/// checkbox is not, nor a field that only stands for another, nor what a Send says about
+/// itself.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_copies(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.fields.get(index))
+                .is_some_and(|field| field.copies)
+        })
+    }
+}
+
+/// What a browser is to open for a field: for an address that is a website's, that address,
+/// with `https://` in front if it names no scheme. Null for every other field, and for an
+/// address that is not a website's. What an item says its address is, is data, and a
+/// system opens whatever some program has registered for: a shell opens what is given
+/// here and nothing else.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_detail_field_opens(
+    snapshot: *const NwSnapshot,
+    index: usize,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.opens.get(index))
+                .map_or(ptr::null(), optional)
+        })
+    }
+}
+
+/// Which kind of character a Unicode scalar value is, for showing a password with its
+/// digits and its punctuation set apart. Every shell asks here, so that what is a digit in
+/// one is a digit in the next. A number that is no scalar value is `NW_CHARACTER_KIND_OTHER`.
+#[unsafe(no_mangle)]
+pub extern "C" fn nw_character_kind(character: u32) -> NwCharacterKind {
+    match char::from_u32(character).map(nw_core::character_kind) {
+        Some(CharacterKind::Letter) => NwCharacterKind::Letter,
+        Some(CharacterKind::Digit) => NwCharacterKind::Digit,
+        Some(CharacterKind::Other) | None => NwCharacterKind::Other,
     }
 }
 

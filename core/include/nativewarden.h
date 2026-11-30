@@ -156,8 +156,8 @@ typedef enum NwItemKind {
 } NwItemKind;
 
 /**
- * How one of a login's addresses is compared with the address of a page. Nothing here fills
- * anything in, so this is only kept: shown, set, and sent back as it came.
+ * How one of a login's addresses is compared with the address of a page, when a login is
+ * looked for to fill in: see `nw_filler_candidates`.
  */
 typedef enum NwUriMatch {
   /**
@@ -456,6 +456,56 @@ typedef enum NwEditing {
    */
   NW_EDITING_NEW_ITEM = 2,
 } NwEditing;
+
+/**
+ * What the value of a field of the selected item is, so that a shell knows how to put it.
+ * A value is always handed over as text; this says what the text is.
+ */
+typedef enum NwValueKind {
+  /**
+   * Text, shown as it is.
+   */
+  NW_VALUE_KIND_TEXT = 0,
+  /**
+   * A yes or a no: the text is `true` or `false`.
+   */
+  NW_VALUE_KIND_YES_OR_NO = 1,
+  /**
+   * A moment: the text is seconds since the epoch.
+   */
+  NW_VALUE_KIND_MOMENT = 2,
+  /**
+   * A number of times.
+   */
+  NW_VALUE_KIND_COUNT = 3,
+  /**
+   * A month of the year, by its number from 1 to 12.
+   */
+  NW_VALUE_KIND_MONTH = 4,
+  /**
+   * Another of the item's own fields, which this one stands for, by that one's number:
+   * `nw_linked_role` says which it is.
+   */
+  NW_VALUE_KIND_STANDS_FOR = 5,
+} NwValueKind;
+
+/**
+ * What a character of a password is, for a shell that shows the kinds apart.
+ */
+typedef enum NwCharacterKind {
+  /**
+   * A letter, of any alphabet, or a space.
+   */
+  NW_CHARACTER_KIND_LETTER = 0,
+  /**
+   * A digit.
+   */
+  NW_CHARACTER_KIND_DIGIT = 1,
+  /**
+   * Anything else: punctuation and symbols.
+   */
+  NW_CHARACTER_KIND_OTHER = 2,
+} NwCharacterKind;
 
 /**
  * How things stand between what fills logins in and the app that holds the vault.
@@ -1591,7 +1641,8 @@ char *nw_app_reveal(const struct NwApp *app, const char *item_id, size_t field);
 
 /**
  * Returns the current authenticator code of a login, and stores in `seconds_left`, if it is not
- * null, how many seconds the code stays valid. A shell calls this again when that time is up.
+ * null, how many seconds the code stays valid, and in `period`, if it is not null, how many
+ * seconds a code lasts in all. A shell calls this again when the time is up.
  * Unlike `nw_app_reveal`, it does not count as use of the vault, so showing a code does not
  * keep an unattended vault from locking itself.
  *
@@ -1600,10 +1651,13 @@ char *nw_app_reveal(const struct NwApp *app, const char *item_id, size_t field);
  *
  * # Safety
  *
- * `app` must be null or valid; `item_id` must be null or NUL-terminated; `seconds_left` must be
- * null or point to writable storage.
+ * `app` must be null or valid; `item_id` must be null or NUL-terminated; `seconds_left` and
+ * `period` must each be null or point to writable storage.
  */
-char *nw_app_totp(const struct NwApp *app, const char *item_id, uint32_t *seconds_left);
+char *nw_app_totp(const struct NwApp *app,
+                  const char *item_id,
+                  uint32_t *seconds_left,
+                  uint32_t *period);
 
 /**
  * Takes a snapshot of the current state. The caller frees it with `nw_snapshot_free`.
@@ -2367,6 +2421,48 @@ const char *nw_snapshot_detail_field_label(const struct NwSnapshot *snapshot, si
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 const char *nw_snapshot_detail_field_value(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * What a field's value is: text, a yes or a no, a moment, and so on. A shell goes by this
+ * to say the value in its own words, and not by which field it is.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwValueKind nw_snapshot_detail_field_kind(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Whether a field is something to copy: a click on it copies its value, which for a
+ * concealed one is fetched with `nw_app_reveal` and for a code with `nw_app_totp`. A
+ * checkbox is not, nor a field that only stands for another, nor what a Send says about
+ * itself.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_field_copies(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * What a browser is to open for a field: for an address that is a website's, that address,
+ * with `https://` in front if it names no scheme. Null for every other field, and for an
+ * address that is not a website's. What an item says its address is, is data, and a
+ * system opens whatever some program has registered for: a shell opens what is given
+ * here and nothing else.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_field_opens(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Which kind of character a Unicode scalar value is, for showing a password with its
+ * digits and its punctuation set apart. Every shell asks here, so that what is a digit in
+ * one is a digit in the next. A number that is no scalar value is `NW_CHARACTER_KIND_OTHER`.
+ */
+enum NwCharacterKind nw_character_kind(uint32_t character);
 
 /**
  * Whether a field's value is a secret that stays hidden until the user asks to see it.

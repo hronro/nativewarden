@@ -407,17 +407,66 @@ fn linkable(kind: ItemKind) -> Vec<String> {
         .collect()
 }
 
+/// What a field's value is, so that a shell knows how to put it. A value is always carried as
+/// text; this says what the text is, so that no shell has to know it field by field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ValueKind {
+    /// Text, shown as it is.
+    #[default]
+    Text,
+    /// A yes or a no: the text is `true` or `false`.
+    YesOrNo,
+    /// A moment: the text is seconds since the epoch.
+    Moment,
+    /// A number of times.
+    Count,
+    /// A month of the year, by its number from 1 to 12.
+    Month,
+    /// Another of the item's own fields, which this one stands for, by that one's number:
+    /// [`linked_role`] says which it is.
+    StandsFor,
+}
+
+impl FieldRole {
+    /// What the value of a field of this kind is, where an item is looked at.
+    fn value_kind(self) -> ValueKind {
+        match self {
+            FieldRole::CustomBoolean
+            | FieldRole::SendPassword
+            | FieldRole::SendHideEmail
+            | FieldRole::SendDisabled => ValueKind::YesOrNo,
+            FieldRole::SendDeletion | FieldRole::SendExpiration => ValueKind::Moment,
+            FieldRole::SendAccessCount | FieldRole::SendMaxAccessCount => ValueKind::Count,
+            FieldRole::CardExpiryMonth => ValueKind::Month,
+            FieldRole::CustomLinked => ValueKind::StandsFor,
+            _ => ValueKind::Text,
+        }
+    }
+}
+
 /// One field of the item being looked at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetailField {
     /// What the field is.
     pub role: FieldRole,
-    /// The field's own name, for custom fields. Empty for the others.
+    /// The field's own name, for custom fields of every kind. Empty for the others.
     pub label: String,
     /// The value, unless it is concealed. A concealed value is fetched with [`App::reveal`].
     pub value: Option<String>,
+    /// What the value is: text, a yes or a no, a moment, and so on.
+    pub kind: ValueKind,
     /// Whether the value is a secret that should stay hidden until the user asks to see it.
     pub concealed: bool,
+    /// Whether the field is something to copy. A password is, and so is a username. A
+    /// checkbox is not, nor a field that only stands for another, nor what a Send says
+    /// about itself: copying those would put `true`, a number or a count of seconds on the
+    /// clipboard.
+    pub copies: bool,
+    /// For an address that a browser can open, what to open: the address itself, with
+    /// `https://` in front if it names no scheme. `None` for everything else, an address
+    /// that is not a website's included: what an item says its address is, is data, and a
+    /// shell opens nothing but what is given here.
+    pub opens: Option<String>,
     /// For an address, how it is matched. The default for everything else.
     pub matching: UriMatch,
 }
@@ -1090,6 +1139,9 @@ pub struct TotpCode {
     pub code: String,
     /// How many seconds remain before a new code replaces it.
     pub seconds_left: u64,
+    /// How many seconds a code lasts in all, which is what `seconds_left` is a part of:
+    /// thirty for nearly every key, and whatever the key says for the rest.
+    pub period: u64,
 }
 
 /// The presentation layer over one [`Core`].
@@ -2272,6 +2324,7 @@ impl App {
         Ok(TotpCode {
             code: totp::code(key, now)?,
             seconds_left: totp::seconds_left(key, now)?,
+            period: totp::period(key)?,
         })
     }
 
@@ -2677,6 +2730,26 @@ struct FullField {
     matching: UriMatch,
 }
 
+impl FullField {
+    /// The field as it is shown: what it is and how it is treated, with its value left out
+    /// if that is concealed.
+    fn shown(self) -> DetailField {
+        let kind = self.role.value_kind();
+        DetailField {
+            role: self.role,
+            label: self.label,
+            kind,
+            copies: kind == ValueKind::Text || kind == ValueKind::Month,
+            opens: (self.role == FieldRole::Uri)
+                .then(|| crate::autofill::web_address(&self.secret))
+                .flatten(),
+            value: (!self.concealed).then_some(self.secret),
+            concealed: self.concealed,
+            matching: self.matching,
+        }
+    }
+}
+
 /// The fields of an item that have a value, in display order: what the item is for first, then
 /// its custom fields, then its notes.
 fn fields_of(item: &Item) -> Vec<FullField> {
@@ -2772,16 +2845,7 @@ fn detail_of(item: &Item, shows_icons: bool, needs_password: bool) -> Detail {
         folder: item.folder.clone(),
         organization: item.organization.clone(),
         trashed: item.trashed,
-        fields: fields_of(item)
-            .into_iter()
-            .map(|field| DetailField {
-                role: field.role,
-                label: field.label,
-                value: (!field.concealed).then_some(field.secret),
-                concealed: field.concealed,
-                matching: field.matching,
-            })
-            .collect(),
+        fields: fields_of(item).into_iter().map(FullField::shown).collect(),
         icon: icon_host(uris.unwrap_or_default()).filter(|_| shows_icons),
         attachments: item.attachments.clone(),
         created: item.created,
@@ -3686,6 +3750,76 @@ mod tests {
         assert_eq!(kinds(&editor.changes()), ["name"]);
         editor.draft.set_ssh_key(made.clone());
         assert_eq!(kinds(&editor.changes()), ["name", "ssh key"]);
+    }
+
+    #[test]
+    fn a_shown_field_says_what_its_value_is_and_what_is_done_with_it() {
+        let mut item = login_item();
+        item.fields.push(FieldView {
+            name: "Remember me".into(),
+            value: Some("true".into()),
+            kind: FieldKind::Boolean,
+            linked_id: None,
+        });
+        item.fields.push(FieldView {
+            name: "Login name".into(),
+            value: None,
+            kind: FieldKind::Linked,
+            linked_id: Some(100),
+        });
+        let login = item.login.as_mut().unwrap();
+        login.uris = vec![
+            "https://github.com/login".into(),
+            "github.com".into(),
+            "androidapp://com.github.android".into(),
+        ];
+        login.uri_matches = vec![UriMatch::Default; 3];
+        let detail = detail_of(&item, true, false);
+        let field = |role: FieldRole| {
+            detail
+                .fields
+                .iter()
+                .find(|field| field.role == role)
+                .unwrap_or_else(|| panic!("no {role:?}"))
+        };
+
+        // Text is text, and is what a click copies.
+        let username = field(FieldRole::Username);
+        assert_eq!(username.kind, ValueKind::Text);
+        assert!(username.copies && username.opens.is_none());
+        assert!(field(FieldRole::Password).copies);
+        assert!(field(FieldRole::Totp).copies);
+
+        // A checkbox is a yes or a no, and a field that stands for another says which by
+        // that one's number. Each has the name it was given. Neither is something to copy:
+        // what would be copied is `true`, or a number.
+        let checkbox = field(FieldRole::CustomBoolean);
+        assert_eq!(checkbox.kind, ValueKind::YesOrNo);
+        assert_eq!(checkbox.label, "Remember me");
+        assert_eq!(checkbox.value.as_deref(), Some("true"));
+        assert!(!checkbox.copies);
+        let stand_in = field(FieldRole::CustomLinked);
+        assert_eq!(stand_in.kind, ValueKind::StandsFor);
+        assert_eq!(stand_in.label, "Login name");
+        assert_eq!(stand_in.value.as_deref(), Some("100"));
+        assert_eq!(linked_role(100), Some(FieldRole::Username));
+        assert!(!stand_in.copies);
+
+        // An address says what a browser is to open for it, if anything is.
+        let opens: Vec<Option<&str>> = detail
+            .fields
+            .iter()
+            .filter(|field| field.role == FieldRole::Uri)
+            .map(|field| field.opens.as_deref())
+            .collect();
+        assert_eq!(
+            opens,
+            [
+                Some("https://github.com/login"),
+                Some("https://github.com"),
+                None
+            ]
+        );
     }
 
     #[test]

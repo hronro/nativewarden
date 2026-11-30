@@ -177,19 +177,6 @@ final class ScreenTests: XCTestCase {
         }
     }
 
-    func testOnlyWebAddressesAreOfferedToTheBrowser() {
-        let address = ItemDetailViewController.webAddress
-        XCTAssertEqual(address("https://github.com/login")?.host, "github.com")
-        XCTAssertEqual(address(" http://example.com ")?.scheme, "http")
-        // An item's address is data from the vault, and may name anything.
-        XCTAssertNil(address("file:///etc/passwd"))
-        XCTAssertNil(address("javascript:alert(1)"))
-        XCTAssertNil(address("ssh://example.com"))
-        XCTAssertNil(address("androidapp://com.example"))
-        XCTAssertNil(address("example.com"))
-        XCTAssertNil(address(""))
-    }
-
     func testAVerificationCodeIsShownInTwoGroups() {
         XCTAssertEqual(ItemDetailViewController.grouped("123456"), "123 456")
         XCTAssertEqual(ItemDetailViewController.grouped("12345678"), "1234 5678")

@@ -556,13 +556,27 @@ final class Core {
         return String(cString: value)
     }
 
-    /// The current authenticator code of a login and how many seconds it stays valid. Unlike
-    /// `reveal`, asking does not count as use of the vault, so it can be done on a timer.
-    func authenticatorCode(itemID: String) -> (code: String, secondsLeft: Int)? {
+    /// The current authenticator code of a login, how many seconds it stays valid, and how
+    /// many a code lasts in all. Unlike `reveal`, asking does not count as use of the vault,
+    /// so it can be done on a timer.
+    func authenticatorCode(itemID: String) -> (code: String, secondsLeft: Int, period: Int)? {
         var secondsLeft: UInt32 = 0
-        guard let code = nw_app_totp(handle.app, itemID, &secondsLeft) else { return nil }
+        var period: UInt32 = 0
+        guard let code = nw_app_totp(handle.app, itemID, &secondsLeft, &period) else {
+            return nil
+        }
         defer { nw_string_free(code) }
-        return (String(cString: code), Int(secondsLeft))
+        return (String(cString: code), Int(secondsLeft), Int(period))
+    }
+
+    /// Which kind of character this is, as the core has it: the same in every shell.
+    nonisolated static func kind(of character: Character) -> CharacterKind {
+        guard let scalar = character.unicodeScalars.first else { return .other }
+        return switch nw_character_kind(scalar.value) {
+        case NW_CHARACTER_KIND_LETTER: .letter
+        case NW_CHARACTER_KIND_DIGIT: .digit
+        default: .other
+        }
     }
 
     // MARK: Changes
@@ -779,11 +793,24 @@ extension Snapshot {
                 organization: string(nw_snapshot_detail_organization(raw)),
                 isTrashed: nw_snapshot_detail_trashed(raw),
                 fields: (0..<nw_snapshot_detail_field_count(raw)).map { index in
-                    ItemField(
+                    let kind: ValueKind =
+                        switch nw_snapshot_detail_field_kind(raw, index) {
+                        case NW_VALUE_KIND_YES_OR_NO: .yesOrNo
+                        case NW_VALUE_KIND_MOMENT: .moment
+                        case NW_VALUE_KIND_COUNT: .count
+                        case NW_VALUE_KIND_MONTH: .month
+                        case NW_VALUE_KIND_STANDS_FOR: .standsFor
+                        default: .text
+                        }
+                    return ItemField(
                         role: FieldRole(nw_snapshot_detail_field_role(raw, index)),
                         label: string(nw_snapshot_detail_field_label(raw, index)) ?? "",
                         value: string(nw_snapshot_detail_field_value(raw, index)),
+                        kind: kind,
                         isConcealed: nw_snapshot_detail_field_concealed(raw, index),
+                        copies: nw_snapshot_detail_field_copies(raw, index),
+                        opens: string(nw_snapshot_detail_field_opens(raw, index))
+                            .flatMap(URL.init(string:)),
                         matching: UriMatch(nw_snapshot_detail_field_matching(raw, index)))
                 },
                 icon: string(nw_snapshot_detail_icon(raw)),

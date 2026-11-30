@@ -258,7 +258,7 @@ fn a_new_app_is_logged_out_and_its_snapshot_can_be_read_in_full() {
     let id = c("some-id");
     unsafe {
         assert!(nw_app_reveal(shell.app, id.as_ptr(), 0).is_null());
-        assert!(nw_app_totp(shell.app, id.as_ptr(), ptr::null_mut()).is_null());
+        assert!(nw_app_totp(shell.app, id.as_ptr(), ptr::null_mut(), ptr::null_mut()).is_null());
         assert!(nw_app_draft(shell.app).is_null());
         // A setting, which is there whoever is logged in.
         assert_eq!(nw_app_clear_clipboard_seconds(shell.app), 90);
@@ -337,7 +337,7 @@ fn null_arguments_are_answered_with_nulls_and_zeros() {
         nw_app_set_search(nothing, ptr::null());
         nw_app_select(nothing, ptr::null());
         assert!(nw_app_reveal(nothing, ptr::null(), 0).is_null());
-        assert!(nw_app_totp(nothing, ptr::null(), ptr::null_mut()).is_null());
+        assert!(nw_app_totp(nothing, ptr::null(), ptr::null_mut(), ptr::null_mut()).is_null());
         nw_app_set_scope(nothing, 0);
         nw_app_set_favorite(nothing, true);
         nw_app_trash_selected(nothing);
@@ -819,6 +819,21 @@ fn the_whole_first_slice_through_the_c_abi() {
             NwFieldRole::Totp
         );
         assert_eq!(nw_snapshot_detail_field_role(snapshot, 3), NwFieldRole::Uri);
+        // What each value is, whether a click copies it, and what a browser opens for it
+        // are said field by field, so that no shell works them out for itself.
+        assert_eq!(
+            nw_snapshot_detail_field_kind(snapshot, 0),
+            NwValueKind::Text
+        );
+        assert!(nw_snapshot_detail_field_copies(snapshot, 0));
+        assert!(nw_snapshot_detail_field_opens(snapshot, 0).is_null());
+        let address = string(nw_snapshot_detail_field_value(snapshot, 3)).unwrap();
+        assert_eq!(
+            string(nw_snapshot_detail_field_opens(snapshot, 3)),
+            Some(address)
+        );
+        assert!(nw_snapshot_detail_field_opens(snapshot, 99).is_null());
+        assert!(!nw_snapshot_detail_field_copies(snapshot, 99));
         assert_eq!(
             nw_snapshot_detail_field_role(snapshot, 4),
             NwFieldRole::Custom
@@ -833,13 +848,20 @@ fn the_whole_first_slice_through_the_c_abi() {
         let revealed = nw_app_reveal(shell.app, id.as_ptr(), 1);
         assert_eq!(string(revealed).as_deref(), Some("hunter2"));
         nw_string_free(revealed);
-        let mut seconds_left = 0u32;
-        let code = nw_app_totp(shell.app, id.as_ptr(), &mut seconds_left);
+        let (mut seconds_left, mut period) = (0u32, 0u32);
+        let code = nw_app_totp(shell.app, id.as_ptr(), &mut seconds_left, &mut period);
         assert_eq!(string(code).unwrap().len(), 6);
         assert!((1..=30).contains(&seconds_left));
+        // How long a code lasts in all is said too, so that no shell has to guess it.
+        assert_eq!(period, 30);
         nw_string_free(code);
         assert!(nw_app_reveal(shell.app, id.as_ptr(), 99).is_null());
     }
+    // A character is a letter, a digit or something else, the same for every shell.
+    assert_eq!(nw_character_kind('a' as u32), NwCharacterKind::Letter);
+    assert_eq!(nw_character_kind('7' as u32), NwCharacterKind::Digit);
+    assert_eq!(nw_character_kind('!' as u32), NwCharacterKind::Other);
+    assert_eq!(nw_character_kind(0xD800), NwCharacterKind::Other);
 
     // Locking, a wrong password, and the right one.
     unsafe { nw_app_lock(shell.app) };
@@ -2439,7 +2461,7 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     assert_eq!(reveal(1), None);
     assert_eq!(past(0), None);
     unsafe {
-        assert!(nw_app_totp(app, id.as_ptr(), ptr::null_mut()).is_null());
+        assert!(nw_app_totp(app, id.as_ptr(), ptr::null_mut(), ptr::null_mut()).is_null());
         nw_app_edit_selected(app);
     }
     shell.read(|snapshot| unsafe {
@@ -2467,7 +2489,7 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     assert_eq!(reveal(1).as_deref(), Some("hunter4"));
     assert_eq!(past(0).as_deref(), Some("hunter3"));
     unsafe {
-        let code = nw_app_totp(app, id.as_ptr(), ptr::null_mut());
+        let code = nw_app_totp(app, id.as_ptr(), ptr::null_mut(), ptr::null_mut());
         assert!(!code.is_null());
         nw_string_free(code);
     }

@@ -319,7 +319,7 @@ int main(int argc, char **argv) {
   nw_app_select(app, "no-such-item");
   nw_app_select(app, NULL);
   CHECK(nw_app_reveal(app, "no-such-item", 0) == NULL);
-  CHECK(nw_app_totp(app, "no-such-item", &seconds_left) == NULL);
+  CHECK(nw_app_totp(app, "no-such-item", &seconds_left, NULL) == NULL);
   nw_app_logout(app);
 
   /* Null for an app, a snapshot or a string is answered, not punished. */
@@ -329,7 +329,7 @@ int main(int argc, char **argv) {
   CHECK(nw_snapshot_screen(NULL) == NW_SCREEN_LOGGED_OUT);
   CHECK(nw_snapshot_search(NULL) == NULL);
   CHECK(nw_app_reveal(NULL, NULL, 0) == NULL);
-  CHECK(nw_app_totp(app, NULL, NULL) == NULL);
+  CHECK(nw_app_totp(app, NULL, NULL, NULL) == NULL);
   nw_app_save(NULL);
   nw_app_set_scope(NULL, NW_SCOPE_ALL);
   nw_app_draft_set_value(NULL, 0, NULL);

@@ -195,6 +195,32 @@ fn same_origin(address: &str, target: &str) -> bool {
         && saved.port_or_known_default() == asked.port_or_known_default()
 }
 
+/// What a browser is given to open for an address a login has, or nothing if the address is
+/// not a website's.
+///
+/// An address is data: it comes out of the vault as whatever was put there, by this account
+/// or by whoever shares the item, and a system opens whatever scheme some program has
+/// registered for. So only `http` and `https` addresses with a host are opened. One with no
+/// scheme is read as the others here read it, as a website's with its scheme left off, if
+/// what it names can be one: a name with a dot in it, `localhost`, or a number.
+pub(crate) fn web_address(address: &str) -> Option<String> {
+    let address = address.trim();
+    let url = read(address).filter(is_web)?;
+    if address.contains("://") {
+        return url.host().map(|_| address.to_owned());
+    }
+    let names_a_site = match url.host()? {
+        Host::Domain(name) => name.contains('.') || name.eq_ignore_ascii_case("localhost"),
+        Host::Ipv4(_) | Host::Ipv6(_) => true,
+    };
+    // A colon after the name is before a port, or the name was a scheme after all: one of
+    // the kind that takes no slashes, `x-apple.systempreferences:` for one.
+    let host_and_port = address.split(['/', '?', '#']).next().unwrap_or_default();
+    let colon_is_a_ports =
+        !host_and_port.contains(':') || url.port().is_some() || host_and_port.starts_with('[');
+    (names_a_site && colon_is_a_ports).then(|| format!("https://{address}"))
+}
+
 /// The host of an address, in lower case and without a dot at its end.
 fn host_of(url: &Url) -> Option<String> {
     Some(match url.host()? {
@@ -599,6 +625,58 @@ mod tests {
         // But for a slash at the end, which a browser adds and people leave out.
         assert!(whole("https://example.com", "https://example.com/"));
         assert!(whole("https://example.com/", "https://example.com"));
+    }
+
+    #[test]
+    fn only_a_websites_address_is_something_for_a_browser_to_open() {
+        let opens = |address: &str| web_address(address);
+        assert_eq!(
+            opens("https://example.com/login").as_deref(),
+            Some("https://example.com/login")
+        );
+        assert_eq!(
+            opens(" http://example.com ").as_deref(),
+            Some("http://example.com")
+        );
+        assert_eq!(
+            opens("HTTPS://Example.com").as_deref(),
+            Some("HTTPS://Example.com")
+        );
+        // With no scheme it is a website's, as it is where logins are matched, and is
+        // opened the safer way.
+        assert_eq!(
+            opens("example.com/login").as_deref(),
+            Some("https://example.com/login")
+        );
+        assert_eq!(
+            opens("localhost:3000").as_deref(),
+            Some("https://localhost:3000")
+        );
+        assert_eq!(opens("192.168.1.1").as_deref(), Some("https://192.168.1.1"));
+        assert_eq!(
+            opens("[::1]:8080/x").as_deref(),
+            Some("https://[::1]:8080/x")
+        );
+        // Whatever scheme a program on the machine has registered for is not opened because
+        // an item says so.
+        for other in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "javascript://example.com/%0Aalert(1)",
+            "androidapp://com.example",
+            "ssh://example.com",
+            "mailto:someone@example.com",
+            "someone@example.com",
+            "x-apple.systempreferences:",
+            "tel:+15551234567",
+            "com.example.app:",
+            "https://",
+            "",
+            "not an address",
+            "router",
+        ] {
+            assert_eq!(opens(other), None, "{other:?}");
+        }
     }
 
     #[test]

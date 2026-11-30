@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use super::{Detail, DetailField, Draft, DraftField, FieldRole, FullField, Row};
+use super::{Detail, Draft, DraftField, FieldRole, FullField, Row};
 use crate::{
     error::{Error, Result},
     model::{ItemKind, UriMatch},
@@ -108,16 +108,7 @@ pub(super) fn detail_of(send: &SendView) -> Detail {
         folder: None,
         organization: None,
         trashed: false,
-        fields: fields_of(send)
-            .into_iter()
-            .map(|field| DetailField {
-                role: field.role,
-                label: field.label,
-                value: (!field.concealed).then_some(field.secret),
-                concealed: field.concealed,
-                matching: field.matching,
-            })
-            .collect(),
+        fields: fields_of(send).into_iter().map(FullField::shown).collect(),
         icon: None,
         attachments: Vec::new(),
         created: None,

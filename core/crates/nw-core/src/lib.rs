@@ -42,13 +42,13 @@ mod write;
 pub use api::ServerUrls;
 pub use app::{
     AccountView, Activity, App, Challenge, Detail, DetailField, Draft, DraftField, Editing,
-    FieldRole, Place, Problem, Row, Scope, Screen, Setting, SshHostSetup, SshSetup, TotpCode, View,
-    linked_role,
+    FieldRole, Place, Problem, Row, Scope, Screen, Setting, SshHostSetup, SshSetup, TotpCode,
+    ValueKind, View, linked_role,
 };
 pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget};
 pub use crypto::{generate_ssh_key, read_ssh_key};
 pub use error::{Error, ErrorCode, Result};
-pub use generator::{PasswordOptions, generate_password};
+pub use generator::{CharacterKind, PasswordOptions, character_kind, generate_password};
 pub use housekeeping::keep_house;
 pub use icons::Icon;
 pub use model::{
