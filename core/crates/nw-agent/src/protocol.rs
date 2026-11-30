@@ -9,8 +9,8 @@
 
 use nw_core::{
     Change, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential, FillTarget, Item,
-    ItemQuery, ItemSummary, LoginRequest, NewItem, NewLogin, NewSend, SavedAttachment, SendChange,
-    SendView, SshAgentStatus, SshAsk, Status, TwoFactorProvider,
+    ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, SavedAttachment, SendChange, SendView,
+    SshAgentStatus, SshAsk, Status, TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -88,8 +88,6 @@ pub enum Request {
         /// Which value.
         field: FieldSelector,
     },
-    /// Create a login in the user's own vault.
-    CreateLogin(NewLogin),
     /// Create an item of any kind in the user's own vault.
     CreateItem(NewItem),
     /// Change an item.

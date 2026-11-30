@@ -368,7 +368,6 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
             .map(Reply::Items),
         Request::Get(query) => core.get(&query).map(|item| Reply::Item(Box::new(item))),
         Request::GetField { query, field } => core.get_field(&query, &field).map(Reply::Value),
-        Request::CreateLogin(new) => core.create_login(new).await.map(Reply::Summary),
         Request::CreateItem(new) => core.create_item(new).await.map(Reply::Summary),
         Request::Edit { query, changes } => core.edit(&query, changes).await.map(Reply::Summary),
         Request::Trash(query) => core.trash(&query).await.map(Reply::Summary),
