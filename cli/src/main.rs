@@ -17,7 +17,7 @@ use nw_agent::{
 };
 use nw_core::{
     Change, ErrorCode, FieldInput, FieldSelector, FillTarget, ItemKind, ItemQuery, ItemSummary,
-    LoginRequest, NewItem, PasswordOptions, Paths, Property, ServerUrls, TwoFactorAnswer,
+    LoginRequest, NewItem, PasswordWishes, Paths, Property, ServerUrls, Settings, TwoFactorAnswer,
     TwoFactorProvider, UriInput,
 };
 
@@ -364,39 +364,67 @@ enum Command {
     },
 }
 
-/// What a generated password is made of.
+/// What a generated password is made of, where that is to differ from the settings: the
+/// ones an app's Password Generator shows, which are kept in `settings.json`.
 #[derive(clap::Args)]
 struct GeneratorOptions {
-    /// How long a generated password is
-    #[arg(long, default_value_t = 20)]
-    length: usize,
+    /// How long a generated password is [default: as the settings say, which is 20]
+    #[arg(long)]
+    length: Option<usize>,
+    /// Use lower-case letters in a generated password, whatever the settings say
+    #[arg(long, conflicts_with = "no_lowercase")]
+    lowercase: bool,
     /// Leave lower-case letters out of a generated password
     #[arg(long)]
     no_lowercase: bool,
+    /// Use upper-case letters, whatever the settings say
+    #[arg(long, conflicts_with = "no_uppercase")]
+    uppercase: bool,
     /// Leave upper-case letters out of a generated password
     #[arg(long)]
     no_uppercase: bool,
+    /// Use digits, whatever the settings say
+    #[arg(long, conflicts_with = "no_digits")]
+    digits: bool,
     /// Leave digits out of a generated password
     #[arg(long)]
     no_digits: bool,
+    /// Use symbols, whatever the settings say
+    #[arg(long, conflicts_with = "no_symbols")]
+    symbols: bool,
     /// Leave symbols out of a generated password
     #[arg(long)]
     no_symbols: bool,
+    /// Use every character, the ones that are taken for one another included
+    #[arg(long, conflicts_with = "no_ambiguous")]
+    ambiguous: bool,
     /// Leave out the characters that are taken for one another: l, I, O, 1 and 0
     #[arg(long)]
     no_ambiguous: bool,
 }
 
 impl GeneratorOptions {
+    /// A password as the settings say one is made, with whatever was said otherwise on the
+    /// command line. What that comes to, and whether it can be made, is the core's to say.
     fn generate(&self) -> Result<String, Problem> {
-        Ok(nw_core::generate_password(&PasswordOptions {
+        // Said one way, said the other, or not said.
+        let said = |yes: bool, no: bool| match (yes, no) {
+            (true, _) => Some(true),
+            (_, true) => Some(false),
+            _ => None,
+        };
+        let wishes = PasswordWishes {
             length: self.length,
-            lowercase: !self.no_lowercase,
-            uppercase: !self.no_uppercase,
-            digits: !self.no_digits,
-            symbols: !self.no_symbols,
-            avoid_ambiguous: self.no_ambiguous,
-        })?)
+            lowercase: said(self.lowercase, self.no_lowercase),
+            uppercase: said(self.uppercase, self.no_uppercase),
+            digits: said(self.digits, self.no_digits),
+            symbols: said(self.symbols, self.no_symbols),
+            avoid_ambiguous: said(self.no_ambiguous, self.ambiguous),
+        };
+        let settings = Settings::read(&Paths::from_env()?)?;
+        Ok(nw_core::generate_password(
+            &settings.generator.with(&wishes),
+        )?)
     }
 }
 

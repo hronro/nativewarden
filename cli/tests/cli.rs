@@ -2221,6 +2221,38 @@ fn generated_passwords_follow_the_options() {
             .stdout
             .contains("No agent is running")
     );
+
+    // A password starts as the settings say one is made, the ones an app's generator shows
+    // and keeps; what is said on the command line goes over them.
+    std::fs::write(
+        profile.dir.path().join("settings.json"),
+        r#"{"generator":{"length":33,"lowercase":false,"uppercase":false,"digits":true,"symbols":false}}"#,
+    )
+    .unwrap();
+    let saved = profile.nw(&["generate"]).ok().stdout;
+    assert_eq!(saved.trim_end().len(), 33);
+    assert!(
+        saved.trim_end().bytes().all(|byte| byte.is_ascii_digit()),
+        "{saved}"
+    );
+    let over = profile
+        .nw(&["generate", "--length", "12", "--lowercase"])
+        .ok()
+        .stdout;
+    let over = over.trim_end();
+    assert_eq!(over.len(), 12);
+    assert!(
+        over.bytes()
+            .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase()),
+        "{over}"
+    );
+    assert!(over.bytes().any(|byte| byte.is_ascii_lowercase()), "{over}");
+    // One way and the other at once is neither.
+    profile
+        .nw(&["generate", "--symbols", "--no-symbols"])
+        .failed_with(2);
+    // Nothing left to make a password of is a usage error, as it was.
+    profile.nw(&["generate", "--no-digits"]).failed_with(2);
 }
 
 #[tokio::test]

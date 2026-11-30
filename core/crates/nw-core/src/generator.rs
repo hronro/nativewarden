@@ -152,6 +152,38 @@ impl Random {
     }
 }
 
+/// What is asked of one password, over what the settings say a password is made of: each
+/// is as the settings have it unless it is said here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PasswordWishes {
+    /// How many characters.
+    pub length: Option<usize>,
+    /// Whether to use lower-case letters.
+    pub lowercase: Option<bool>,
+    /// Whether to use upper-case letters.
+    pub uppercase: Option<bool>,
+    /// Whether to use digits.
+    pub digits: Option<bool>,
+    /// Whether to use symbols.
+    pub symbols: Option<bool>,
+    /// Whether to leave out the characters that are taken for one another.
+    pub avoid_ambiguous: Option<bool>,
+}
+
+impl PasswordOptions {
+    /// These, with whatever `wishes` says otherwise.
+    pub fn with(&self, wishes: &PasswordWishes) -> PasswordOptions {
+        PasswordOptions {
+            length: wishes.length.unwrap_or(self.length),
+            lowercase: wishes.lowercase.unwrap_or(self.lowercase),
+            uppercase: wishes.uppercase.unwrap_or(self.uppercase),
+            digits: wishes.digits.unwrap_or(self.digits),
+            symbols: wishes.symbols.unwrap_or(self.symbols),
+            avoid_ambiguous: wishes.avoid_ambiguous.unwrap_or(self.avoid_ambiguous),
+        }
+    }
+}
+
 /// What a character of a password is, for a shell that shows the kinds apart, so that a zero
 /// is not taken for an O nor a one for an l.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,6 +225,36 @@ mod tests {
                 assert!(has(&password, kind), "{password}");
             }
         }
+    }
+
+    #[test]
+    fn what_is_asked_of_one_password_goes_over_what_the_settings_say() {
+        let settings = PasswordOptions {
+            length: 33,
+            symbols: false,
+            avoid_ambiguous: true,
+            ..PasswordOptions::default()
+        };
+        // Nothing asked: as the settings have it.
+        assert_eq!(settings.with(&PasswordWishes::default()), settings);
+        let asked = settings.with(&PasswordWishes {
+            length: Some(12),
+            digits: Some(false),
+            symbols: Some(true),
+            avoid_ambiguous: Some(false),
+            ..PasswordWishes::default()
+        });
+        assert_eq!(
+            asked,
+            PasswordOptions {
+                length: 12,
+                lowercase: true,
+                uppercase: true,
+                digits: false,
+                symbols: true,
+                avoid_ambiguous: false,
+            }
+        );
     }
 
     #[test]

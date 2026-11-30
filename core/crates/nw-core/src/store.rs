@@ -89,6 +89,15 @@ pub struct Settings {
     pub status_icon: bool,
 }
 
+impl Settings {
+    /// The settings as the profile at `paths` has them written down, or as they are when
+    /// nothing is written down. For a program that only reads them: whatever holds the
+    /// vault has its own copy, and is where they are changed.
+    pub fn read(paths: &Paths) -> Result<Settings> {
+        load_settings(paths)
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
