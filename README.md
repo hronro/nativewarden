@@ -174,7 +174,9 @@ talks to over a local connection that only your user can reach: a Unix socket, o
 on Windows. The keys exist only in the agent's
 memory: `nw lock`, `nw agent stop`, a reboot, or an hour without use (by default) all discard
 them. The hour counts the time the machine is asleep: a vault left open when the lid was
-closed is not still open the next morning. A GUI app hosts the same agent itself, so the app
+closed is not still open the next morning. And it is looked at whenever the vault is come
+to, not only by a timer, so whatever is first asked of a vault that has outstayed its time
+finds it locked. A GUI app hosts the same agent itself, so the app
 and the command line share one unlocked vault: unlock in either and both are unlocked. An app
 also locks the vault when the machine goes to sleep, when its screen is locked and when
 another user is switched to, unless that is turned off (`lock_when_away`), so that the
@@ -201,7 +203,8 @@ changed and is not taken as saying how, so a full fetch is the one way the vault
 to date, timer or not. It happens while the vault is locked as well, to the copy on disk.
 
 The connection is a convenience and never the only way. If it cannot be made it is tried
-again at longer and longer intervals, and the timer runs regardless. It does not go through
+again at longer and longer intervals, and the timer runs regardless. One on which the server
+has said nothing for over a minute is taken for dead and made again. It does not go through
 a proxy. Against Vaultwarden it is tested from two profiles, one changing and the other
 hearing of it; against Bitwarden's hosted service, where the announcements come from a host
 of their own, it has not been run.
@@ -350,7 +353,8 @@ service, as they do in Bitwarden's own apps: for bitwarden.com that is `icons.bi
 and for a server of your own it is that server. Asking tells that service which sites your
 vault has logins for, by host name and nothing else. `"website_icons": false` switches it
 off, and then nothing is asked. Nothing is ever asked about an address that is plainly not on
-the public internet: an IP address, a name without a dot, a name under `.local` and the like.
+the public internet: an IP address, a name without a dot, a name under `.local`, a hidden
+service under `.onion` or `.i2p`, and the like.
 The command line never fetches icons.
 
 ## The macOS app
@@ -870,7 +874,10 @@ Where there was a choice, it takes the stricter one:
   any server hands out, which would keep the machine busy for as long as a server liked.
 - Keys are wiped from memory when they are no longer needed, and so is what the ciphers and
   the key derivation worked with. They are not locked into memory, so one could still reach
-  swap. A process that holds them leaves no core file when it crashes.
+  swap. A process that holds them leaves no core file when it crashes. On Linux, where a
+  crash is as a rule handed to a program that collects them, the process is also marked as
+  not to be dumped, so that nothing is handed over; the same mark keeps other processes of
+  the same user from attaching to it as a debugger does.
 
 The server is not trusted with more than it has to be, which is the ciphertext and who may
 have it. Where it could have had more, it is held to this:
@@ -881,13 +888,16 @@ have it. Where it could have had more, it is held to this:
   public key, which a server holds, so a copy that named an organisation of the server's own
   making would have had the new values written for the server to read. An edit is made only
   to a copy that says the same about its keys as the one that was read and shown; a Send
-  likewise.
+  likewise. An id that two entries lay claim to is nobody's: neither is shown or edited, so
+  there is never one copy to look at and another to be compared with.
 - **An address is read only with its checksum.** Each field of an item is encrypted on its
   own, with nothing in it that says which field it is, so a server could put a password
   where an address belongs, to be shown in the clear. Bitwarden's clients keep an encrypted
   hash beside each address for that reason. In an item with a key of its own, an address
   without the hash, or with another's, is dropped; an older item has none and is taken as it
-  is.
+  is. An item made here is given a key of its own, so that it is held to this, wherever the
+  server says it is of a version that keeps such a key (2024.2 or later, which Vaultwarden
+  says too); a server that does not say is sent the item as an older one.
 - **The master password is checked against the open vault.** Where an item asks for it
   again, or a way to unlock with the device is set up, the password has to open the very key
   the vault is open with, and not just whatever key the server last sent wrapped.
@@ -895,7 +905,8 @@ have it. Where it could have had more, it is held to this:
   to 256 MB and what the server announces up to 256 KB. A server that answers "ask over
   there" is not followed, so a login is never posted anywhere but where it was sent; only a
   file is fetched from wherever the server says it is kept, by a client that says nothing
-  about who is asking.
+  about who is asking, and never in the clear when the server itself is reached over an
+  encrypted connection.
 
 Some of what a server says in the clear decides things all the same, and is taken on trust,
 as it is by Bitwarden's clients: which domains count as one another when a login is looked
@@ -907,7 +918,8 @@ What is wiped, and what is not. The text of a secret that leaves the core is wri
 when it is let go of: a field that was revealed, a generated password, a code, the draft of
 an item in the editor, the login the AutoFill extension is handed, the master password on its
 way to the key it is made into, and each line that crosses the socket between the command
-line or the extension and whatever holds the vault. What is not: the fields of the items
+line or the extension and whatever holds the vault, at both ends of it and in what it was
+read into. What is not: the fields of the items
 while the vault is open, which are ordinary strings and are let go of as the vault locks
 without being written over, and whatever copy a shell makes to put a secret into a text
 field, which is the system's to keep.
