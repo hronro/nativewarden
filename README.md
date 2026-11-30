@@ -683,7 +683,9 @@ by kind and by folder and with how many items each has; the items of the place t
 chosen; and the item that is selected, with its fields in groups, its files, the passwords
 it had before, and the collections it is in. A field that is concealed is shown when asked
 for, a code from an authenticator is shown as it changes with the time it has left, a field
-is copied with a button beside it, and an address of a website is opened in the browser.
+is copied with a button beside it, and an address of a website is opened in the browser. A
+login is shown with the icon of its website, in the list and beside the item, unless the
+settings turn that off: the core fetches the icons and keeps them.
 
 An item of any kind is made and edited in a form the core describes: its fields in groups,
 each with the control the core says it is edited with, addresses and fields of the user's
@@ -1406,8 +1408,8 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
   which it has. The Windows app shows a vault and what its items hold, makes, edits and
-  deletes items of every kind, folders and Sends, and has its settings. It shows no website
-  icons; its settings are reached only while the vault is open;
+  deletes items of every kind, folders and Sends, and has its settings. Its settings are
+  reached only while the vault is open;
   it has no Windows Hello, no icon of its own, no tray icon, no SSH agent of its own and no
   installer. Locking when the PC is left was tried by telling the app what the system tells
   it, not by locking the screen of the machine it was tested on. It has been run against

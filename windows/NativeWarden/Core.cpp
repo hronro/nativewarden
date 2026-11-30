@@ -292,6 +292,19 @@ namespace nw
         nw_app_note_away(m_app);
     }
 
+    std::vector<uint8_t> Core::Icon(std::wstring_view host)
+    {
+        size_t length = 0;
+        auto bytes = nw_app_icon(m_app, Narrow{ host }.get(), &length);
+        if (!bytes)
+        {
+            return {};
+        }
+        std::vector<uint8_t> icon{ bytes, bytes + length };
+        nw_bytes_free(bytes, length);
+        return icon;
+    }
+
     uint64_t Core::Setting(NwSetting setting) const
     {
         return nw_app_setting(m_app, setting);

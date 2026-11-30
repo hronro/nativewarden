@@ -80,8 +80,13 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="20" VerticalAlignment="Center"
-                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <!-- The icon of the item's website, or the picture of its kind. -->
+                                <Grid Width="20" Height="20" VerticalAlignment="Center">
+                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="20" Visibility="{x:Bind HasNoIcon}"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Image Source="{x:Bind Icon}" Width="20" Height="20" Stretch="Uniform"
+                                           Visibility="{x:Bind HasIcon}" AutomationProperties.AutomationId="RowIcon" />
+                                </Grid>
                                 <StackPanel Grid.Column="1">
                                     <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{x:Bind SecondLine}" TextTrimming="CharacterEllipsis"

@@ -16,6 +16,10 @@ namespace nw
     std::optional<std::wstring> ChooseFileToOpen();
     std::optional<std::wstring> ChooseWhereToSave(std::wstring_view suggestedName);
 
+    // A picture to draw, from the bytes of an image file of a kind the system reads.
+    // Nothing for no bytes.
+    winrt::Microsoft::UI::Xaml::Media::ImageSource Picture(std::vector<uint8_t> const& bytes);
+
     // Tells the core whenever the machine is left: it goes to sleep, its screen is locked,
     // or the session is switched away from. What follows from that is the core's to say.
     void TellWhenLeft(std::shared_ptr<Core> const& core);

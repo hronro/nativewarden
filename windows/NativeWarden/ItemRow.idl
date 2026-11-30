@@ -6,10 +6,15 @@ namespace NativeWarden
     [default_interface]
     runtimeclass ItemRow : Windows.Foundation.IStringable
     {
-        ItemRow(String id, String name, String secondLine, String glyph);
+        ItemRow(String id, String name, String secondLine, String glyph, Microsoft.UI.Xaml.Media.ImageSource icon);
         String Id{ get; };
         String Name{ get; };
         String SecondLine{ get; };
         String Glyph{ get; };
+        // The icon of the website the item is for, where there is one to show, and
+        // whether there is: the picture of its kind is shown where there is not.
+        Microsoft.UI.Xaml.Media.ImageSource Icon{ get; };
+        Boolean HasIcon{ get; };
+        Boolean HasNoIcon{ get; };
     }
 }

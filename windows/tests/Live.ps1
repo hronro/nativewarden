@@ -136,6 +136,10 @@ Invoke-Test $Platform $Configuration {
     Assert-Equal (Get-Said 'Field4.Label') 'API key' 'The name the user gave a field'
     Assert-Equal (Get-Said 'Field4.Value') $concealed 'A hidden field, before it is asked for'
     Assert-Equal (Get-Said 'Field5.Value') 'A sample login.' 'The notes'
+
+    Step 'seeing the icon of an item''s website'
+    Wait-Until 'the icon beside the item' { Find 'DetailIcon' } 120
+    Assert-True (Find 'RowIcon') 'the list shows the icon too'
     Save-Picture 'vault-item'
 
     Step 'watching the code of the moment'
@@ -652,6 +656,18 @@ Invoke-Test $Platform $Configuration {
     Invoke-Pressed 'GeneratorAnother'
     Wait-Until 'another password' { (Get-Said 'GeneratorExample') -ne $example } 10
     Assert-True ((Get-Said 'GeneratorExample') -match '^[A-Za-z0-9]{32}$') 'the other is made the same way'
+
+    Step 'turning the icons of websites off, and on again'
+    Assert-True (Test-Ticked 'Setting3') 'the icons are shown unless that is turned off'
+    Invoke-Pressed 'Setting3'
+    Wait-Until 'the change written down' { (Get-WrittenSettings).website_icons -eq $false } 10
+    Select-Listed 'Places' 'All items' $aPlace
+    Wait-Until 'the vault again' { Test-Shown 'Items' } 10
+    Wait-Until 'no icons in the list' { -not (Find 'RowIcon') } 10
+    Select-Control 'SettingsItem'
+    Wait-Until 'the settings' { Test-Shown 'Setting3' } 10
+    Invoke-Pressed 'Setting3'
+    Wait-Until 'the change written down' { (Get-WrittenSettings).website_icons -eq $true } 10
 
     Step 'not being locked out when the PC is left, once that is turned off'
     Invoke-Pressed 'Setting13'

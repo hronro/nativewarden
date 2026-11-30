@@ -35,6 +35,13 @@ try {
     $ErrorActionPreference = 'Continue'
     cargo build --quiet --package nw-testkit --example seed 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 12
     if ($LASTEXITCODE -ne 0) { Write-Host '::error::The program that makes test accounts did not build.'; exit 1 }
+    # A server looks for a website's icon the first time it is asked for one, and one that
+    # is cut off from the internet takes most of a minute to give up and answer with a
+    # placeholder. Asked here, before the account whose code does not keep is made, it has
+    # its answer ready when the app asks.
+    try {
+        Invoke-WebRequest -Uri "$($env:NW_TEST_SERVER)/icons/github.com/icon.png" -UseBasicParsing -TimeoutSec 120 | Out-Null
+    } catch {}
     $plain = cargo run --quiet --package nw-testkit --example seed 2>$null
     if ($LASTEXITCODE -ne 0) { Write-Host '::error::No account could be made on the test server.'; exit 1 }
     $made = cargo run --quiet --package nw-testkit --example seed -- --two-factor --guarded 2>$null

@@ -190,6 +190,11 @@ namespace nw
         // core's to say.
         void NoteAway();
 
+        // The icon of a website, by the host a snapshot named for an item, as the bytes of
+        // an image file. Empty if there is none, or none yet: the core finds out in the
+        // background, and says with the snapshot's count of icons when to ask again.
+        std::vector<uint8_t> Icon(std::wstring_view host);
+
         // The settings: what one is set to, the values to offer for it in the order to
         // offer them, and a change to one, which the core makes at once and keeps.
         uint64_t Setting(NwSetting setting) const;

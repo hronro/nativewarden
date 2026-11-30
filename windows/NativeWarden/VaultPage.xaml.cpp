@@ -220,8 +220,16 @@ namespace winrt::NativeWarden::implementation
             Places().SelectedItem(nullptr);
         }
 
-        auto itemsChanged = !m_hasShown || m_itemsRevision != nw_snapshot_items_revision(raw);
-        auto detailChanged = !m_hasShown || m_detailRevision != nw_snapshot_detail_revision(raw);
+        // An icon has turned up, or the icons are no longer shown: they are asked for
+        // again, and what shows one is drawn again.
+        auto iconsChanged = m_hasShown && m_iconsRevision != nw_snapshot_icons_revision(raw);
+        m_iconsRevision = nw_snapshot_icons_revision(raw);
+        if (iconsChanged)
+        {
+            m_icons.clear();
+        }
+        auto itemsChanged = !m_hasShown || iconsChanged || m_itemsRevision != nw_snapshot_items_revision(raw);
+        auto detailChanged = !m_hasShown || iconsChanged || m_detailRevision != nw_snapshot_detail_revision(raw);
         m_itemsRevision = nw_snapshot_items_revision(raw);
         m_detailRevision = nw_snapshot_detail_revision(raw);
         if (itemsChanged)
@@ -403,6 +411,22 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
+    // The icon of a website, asked of the core once for each time the core says there
+    // are icons to ask for. Nothing for no host, and for one the core has no icon of.
+    Media::ImageSource VaultPage::IconOf(std::wstring const& host)
+    {
+        if (host.empty())
+        {
+            return nullptr;
+        }
+        auto known = m_icons.find(host);
+        if (known == m_icons.end())
+        {
+            known = m_icons.emplace(host, nw::Picture(m_core->Icon(host))).first;
+        }
+        return known->second;
+    }
+
     void VaultPage::ShowItems(nw::Snapshot const& snapshot)
     {
         auto raw = snapshot.get();
@@ -413,11 +437,13 @@ namespace winrt::NativeWarden::implementation
             auto kind = nw_snapshot_item_kind(raw, index);
             // The second line is the one the core gives, or what kind of thing it is.
             auto second = nw::Wide(nw_snapshot_item_subtitle(raw, index));
+            // The host whose icon stands for the item, where the core names one.
             m_rows.Append(make<ItemRow>(
                 hstring{ nw::Wide(nw_snapshot_item_id(raw, index)) },
                 hstring{ nw::Wide(nw_snapshot_item_name(raw, index)) },
                 second.empty() ? nw::Name(kind) : hstring{ second },
-                nw::Glyph(kind)));
+                nw::Glyph(kind),
+                IconOf(nw::Wide(nw_snapshot_item_icon(raw, index)))));
         }
 
         // Whether there is nothing to list, and whether that is for want of items or of
@@ -471,11 +497,24 @@ namespace winrt::NativeWarden::implementation
         narrow.Width(GridLengthHelper::Auto());
         header.ColumnDefinitions().Append(narrow);
         header.ColumnDefinitions().Append(ColumnDefinition{});
-        FontIcon picture;
-        picture.Glyph(nw::Glyph(kind));
-        picture.FontSize(32);
-        picture.VerticalAlignment(VerticalAlignment::Center);
-        header.Children().Append(picture);
+        if (auto icon = IconOf(nw::Wide(nw_snapshot_detail_icon(raw))))
+        {
+            Image picture;
+            picture.Source(icon);
+            picture.Width(32);
+            picture.Height(32);
+            picture.VerticalAlignment(VerticalAlignment::Center);
+            AutomationProperties::SetAutomationId(picture, L"DetailIcon");
+            header.Children().Append(picture);
+        }
+        else
+        {
+            FontIcon picture;
+            picture.Glyph(nw::Glyph(kind));
+            picture.FontSize(32);
+            picture.VerticalAlignment(VerticalAlignment::Center);
+            header.Children().Append(picture);
+        }
         StackPanel titles;
         TextBlock name;
         name.Text(nw::Wide(nw_snapshot_detail_name(raw)));

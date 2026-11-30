@@ -74,6 +74,7 @@ namespace winrt::NativeWarden::implementation
 
         auto vault = AddGroup(L"SettingsVault");
         AddSetting(vault, NW_SETTING_SYNC_INTERVAL);
+        AddSetting(vault, NW_SETTING_WEBSITE_ICONS);
 
         auto generator = AddGroup(L"SettingsGenerator");
         AddSetting(generator, NW_SETTING_GENERATOR_LENGTH);

@@ -8,8 +8,9 @@ namespace winrt::NativeWarden::implementation
     // app has for its kind.
     struct ItemRow : ItemRowT<ItemRow>
     {
-        ItemRow(hstring const& id, hstring const& name, hstring const& secondLine, hstring const& glyph)
-            : m_id(id), m_name(name), m_secondLine(secondLine), m_glyph(glyph)
+        ItemRow(hstring const& id, hstring const& name, hstring const& secondLine, hstring const& glyph,
+                Microsoft::UI::Xaml::Media::ImageSource const& icon)
+            : m_id(id), m_name(name), m_secondLine(secondLine), m_glyph(glyph), m_icon(icon)
         {
         }
 
@@ -17,6 +18,9 @@ namespace winrt::NativeWarden::implementation
         hstring Name() const { return m_name; }
         hstring SecondLine() const { return m_secondLine; }
         hstring Glyph() const { return m_glyph; }
+        Microsoft::UI::Xaml::Media::ImageSource Icon() const { return m_icon; }
+        bool HasIcon() const { return m_icon != nullptr; }
+        bool HasNoIcon() const { return m_icon == nullptr; }
         hstring ToString() const { return m_name; }
 
     private:
@@ -24,6 +28,7 @@ namespace winrt::NativeWarden::implementation
         hstring m_name;
         hstring m_secondLine;
         hstring m_glyph;
+        Microsoft::UI::Xaml::Media::ImageSource m_icon{ nullptr };
     };
 }
 

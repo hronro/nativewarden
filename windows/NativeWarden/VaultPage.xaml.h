@@ -130,6 +130,11 @@ namespace winrt::NativeWarden::implementation
         // The buttons beside the item's files, which can be pressed when the core says so.
         std::vector<Microsoft::UI::Xaml::Controls::Button> m_saveButtons;
         std::vector<Microsoft::UI::Xaml::Controls::Button> m_removeButtons;
+        // The icons of websites that have been asked of the core, by host, until the core
+        // says there are others to ask for.
+        std::map<std::wstring, Microsoft::UI::Xaml::Media::ImageSource> m_icons;
+        uint64_t m_iconsRevision{ 0 };
+        Microsoft::UI::Xaml::Media::ImageSource IconOf(std::wstring const& host);
         // The things in the menu of what can be made, with the command each one is.
         std::vector<std::pair<Microsoft::UI::Xaml::Controls::MenuFlyoutItem, NwCommand>> m_makes;
         Microsoft::UI::Xaml::DispatcherTimer m_clock{ nullptr };

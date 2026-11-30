@@ -3,12 +3,18 @@
 
 #include <commctrl.h>
 #include <microsoft.ui.xaml.window.h>
+#include <shcore.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
+#include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
+#include <winrt/Windows.Storage.Streams.h>
 #include <wtsapi32.h>
 
 #include "Core.h"
 
 #pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "shcore.lib")
+#pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "wtsapi32.lib")
 
 namespace nw
@@ -99,6 +105,34 @@ namespace nw
         dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
         dialog->SetFileName(std::wstring{ suggestedName }.c_str());
         return Chosen(dialog.get());
+    }
+
+    winrt::Microsoft::UI::Xaml::Media::ImageSource Picture(std::vector<uint8_t> const& bytes)
+    {
+        if (bytes.empty())
+        {
+            return nullptr;
+        }
+        // The bytes as a stream the system's decoder reads, made without waiting for
+        // anything: this is called while a list is being drawn.
+        winrt::com_ptr<IStream> memory;
+        memory.attach(SHCreateMemStream(bytes.data(), static_cast<UINT>(bytes.size())));
+        winrt::Windows::Storage::Streams::IRandomAccessStream stream{ nullptr };
+        if (!memory || FAILED(CreateRandomAccessStreamOverStream(memory.get(), BSOS_DEFAULT, winrt::guid_of<winrt::Windows::Storage::Streams::IRandomAccessStream>(), winrt::put_abi(stream))))
+        {
+            return nullptr;
+        }
+        try
+        {
+            winrt::Microsoft::UI::Xaml::Media::Imaging::BitmapImage picture;
+            picture.SetSource(stream);
+            return picture;
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // Not an image the system reads: the item goes by the picture of its kind.
+            return nullptr;
+        }
     }
 
     void TellWhenLeft(std::shared_ptr<Core> const& core)
