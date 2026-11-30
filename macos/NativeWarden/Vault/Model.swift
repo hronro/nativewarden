@@ -95,8 +95,9 @@ enum SshUse: Equatable, Sendable {
     case unknown
 }
 
-/// Something of the selected item that is about to be shown, copied or changed: what the
-/// core is asked about before it is. See `Core.isReady(for:)`.
+/// Something of the selected item that is about to be shown, copied or changed, or the item
+/// itself where it is about to be thrown away: what the core is asked about before it is.
+/// See `Core.isReady(for:)`.
 enum Wanted: Equatable, Sendable {
     /// The value of one of its fields, by the field's position.
     case field(Int)
@@ -106,6 +107,10 @@ enum Wanted: Equatable, Sendable {
     case attachment
     /// The editor, which shows every secret the item has.
     case editor
+    /// The item moved to the trash.
+    case trash
+    /// The item deleted for good.
+    case delete
 }
 
 /// The master password being asked for again, by an item that wants it before what it keeps

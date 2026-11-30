@@ -18,7 +18,9 @@ pub unsafe extern "C" fn nw_app_set_favorite(app: *const NwApp, favorite: bool) 
     with_app(app, |app| app.set_favorite(favorite));
 }
 
-/// Moves the selected item to the trash.
+/// Moves the selected item to the trash. An item that asks for the master password again
+/// is not moved until it has been given: a shell asks `nw_app_ready_for` with
+/// `NW_WANTED_TRASH` first, and one that does not gets a problem and no change.
 ///
 /// # Safety
 ///
@@ -39,7 +41,9 @@ pub unsafe extern "C" fn nw_app_restore_selected(app: *const NwApp) {
 }
 
 /// Deletes the selected item for good. Only an item in the trash can be deleted. A shell asks
-/// the user before it calls this: there is no way back.
+/// the user before it calls this: there is no way back. An item that asks for the master
+/// password again is not deleted until it has been given: a shell asks `nw_app_ready_for`
+/// with `NW_WANTED_DELETE` first, and one that does not gets a problem and no change.
 ///
 /// # Safety
 ///

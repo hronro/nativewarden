@@ -953,8 +953,8 @@ typedef enum NwCommand {
 } NwCommand;
 
 /**
- * Something of the selected item that a shell is about to show, copy or change: see
- * `nw_app_ready_for`.
+ * Something of the selected item that a shell is about to show, copy or change, or the
+ * item itself where it is about to be thrown away: see `nw_app_ready_for`.
  */
 typedef enum NwWanted {
   /**
@@ -973,6 +973,14 @@ typedef enum NwWanted {
    * The editor, which shows every secret the item has.
    */
   NW_WANTED_EDITOR = 3,
+  /**
+   * The item moved to the trash.
+   */
+  NW_WANTED_TRASH = 4,
+  /**
+   * The item deleted for good.
+   */
+  NW_WANTED_DELETE = 5,
 } NwWanted;
 
 /**
@@ -1517,8 +1525,9 @@ void nw_app_set_setting(const struct NwApp *app, uint32_t setting, uint64_t valu
  * it can be had now. `field` is the position of the field among the item's, where a field
  * is what is wanted, and is not looked at otherwise.
  *
- * A shell asks this before it shows, copies or opens anything of an item, whatever it is:
- * which of those an item keeps back, the core says. False means that the item asks for the
+ * A shell asks this before it shows, copies or opens anything of an item, whatever it is,
+ * and before it moves the item to the trash or deletes it: which of those an item keeps
+ * back, the core says. False means that the item asks for the
  * master password first. The core then asks for it, which the snapshot shows with
  * `nw_snapshot_password_ask`, and the shell does what was wanted once that is
  * `NW_PASSWORD_ASK_NONE` again and `nw_snapshot_detail_needs_password` is false for the same
@@ -1673,7 +1682,9 @@ void nw_bytes_free(uint8_t *bytes, size_t length);
 void nw_app_set_favorite(const struct NwApp *app, bool favorite);
 
 /**
- * Moves the selected item to the trash.
+ * Moves the selected item to the trash. An item that asks for the master password again
+ * is not moved until it has been given: a shell asks `nw_app_ready_for` with
+ * `NW_WANTED_TRASH` first, and one that does not gets a problem and no change.
  *
  * # Safety
  *
@@ -1692,7 +1703,9 @@ void nw_app_restore_selected(const struct NwApp *app);
 
 /**
  * Deletes the selected item for good. Only an item in the trash can be deleted. A shell asks
- * the user before it calls this: there is no way back.
+ * the user before it calls this: there is no way back. An item that asks for the master
+ * password again is not deleted until it has been given: a shell asks `nw_app_ready_for`
+ * with `NW_WANTED_DELETE` first, and one that does not gets a problem and no change.
  *
  * # Safety
  *

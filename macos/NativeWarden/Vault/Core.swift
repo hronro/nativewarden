@@ -357,8 +357,8 @@ final class Core {
 
     /// Says that something of the selected item is wanted, and returns whether it can be had
     /// now. This is asked before anything of an item is shown, copied or opened, whatever
-    /// it is: which of those an item keeps for after the master password is the core's to
-    /// say. Where the answer is no, the core asks for the password, which the snapshot shows
+    /// it is, and before the item is thrown away: which of those an item keeps for after
+    /// the master password is the core's to say. Where the answer is no, the core asks for the password, which the snapshot shows
     /// as `passwordAsk`.
     func isReady(for wanted: Wanted) -> Bool {
         let (kind, field): (NwWanted, Int) =
@@ -367,6 +367,8 @@ final class Core {
             case .pastPassword: (NW_WANTED_PAST_PASSWORD, 0)
             case .attachment: (NW_WANTED_ATTACHMENT, 0)
             case .editor: (NW_WANTED_EDITOR, 0)
+            case .trash: (NW_WANTED_TRASH, 0)
+            case .delete: (NW_WANTED_DELETE, 0)
             }
         let isReady = nw_app_ready_for(handle.app, kind.rawValue, field)
         refresh()

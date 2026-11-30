@@ -2751,6 +2751,54 @@ fn collections_past_passwords_field_kinds_and_asking_again_through_the_c_abi() {
     shell.select("GitHub");
     assert_eq!(ask(), NwPasswordAsk::None);
 
+    // Throwing the item away is kept for after the master password as well: whoever finds
+    // the vault open cannot read what the item keeps, and is not to lose it for its owner
+    // either. Asked of the library without the password, the item stays where it is, and
+    // that is a problem and not an ask.
+    let listed = |name: &str| shell.names().iter().any(|listed| listed == name);
+    unsafe { nw_app_trash_selected(app) };
+    assert_eq!(shell.settled("the trash refused"), NwProblem::InvalidInput);
+    assert_eq!(ask(), NwPasswordAsk::None);
+    assert!(listed("GitHub"));
+    // It is not in the trash, so it could not be deleted anyway, and nothing is asked for
+    // that. Moving it there is what is asked about.
+    assert!(ready(NwWanted::Delete, 0));
+    assert_eq!(ask(), NwPasswordAsk::None);
+    assert!(!ready(NwWanted::Trash, 0));
+    assert_eq!(ask(), NwPasswordAsk::Wanted);
+    unsafe { nw_app_confirm_password(app, password.as_ptr()) };
+    assert_eq!(shell.settled("the password accepted"), NwProblem::None);
+    assert!(ready(NwWanted::Trash, 0));
+    unsafe { nw_app_trash_selected(app) };
+    assert_eq!(shell.settled("the item trashed"), NwProblem::None);
+    assert!(!listed("GitHub"));
+
+    // The password was given for the item while it was being looked at. In the trash it
+    // asks again before it is deleted for good, and is not deleted without.
+    unsafe { nw_app_set_scope(app, NwScope::Trash as u32) };
+    shell.select("GitHub");
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_detail_trashed(snapshot));
+        assert!(nw_snapshot_detail_needs_password(snapshot));
+    });
+    unsafe { nw_app_delete_selected(app) };
+    assert_eq!(
+        shell.settled("the deletion refused"),
+        NwProblem::InvalidInput
+    );
+    assert!(listed("GitHub"));
+    assert!(ready(NwWanted::Trash, 0), "it is there already");
+    assert!(!ready(NwWanted::Delete, 0));
+    assert_eq!(ask(), NwPasswordAsk::Wanted);
+    unsafe { nw_app_decline_password(app) };
+    assert_eq!(ask(), NwPasswordAsk::None);
+    // Taking it back out loses nothing, and is not asked about.
+    unsafe { nw_app_restore_selected(app) };
+    assert_eq!(shell.settled("the item restored"), NwProblem::None);
+    unsafe { nw_app_set_scope(app, NwScope::All as u32) };
+    shell.select("GitHub");
+    shell.read(|snapshot| unsafe { assert!(nw_snapshot_detail_needs_password(snapshot)) });
+
     // Given again, the item can be edited, and told not to ask any more.
     assert!(!ready(NwWanted::Editor, 0));
     unsafe { nw_app_confirm_password(app, password.as_ptr()) };

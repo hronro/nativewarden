@@ -449,7 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     }
 
     @objc func moveToTrash(_ sender: Any?) {
-        core?.trashSelected()
+        mainWindow?.root.vault?.detail.moveToTrash()
     }
 
     @objc func restoreItem(_ sender: Any?) {

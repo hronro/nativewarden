@@ -80,6 +80,15 @@ final class ItemDetailViewController: NSViewController {
 
     /// Asks whether an attachment is really to be removed: its name, the window to ask in,
     /// and what to call with the answer. The tests answer for themselves.
+    /// Asks whether to delete what is showing for good: the question, the window to ask it
+    /// in, and what to call with the answer. The tests answer for themselves.
+    var confirmDeleting: (NSAlert, NSWindow, @escaping (Bool) -> Void) -> Void = {
+        alert, window, answer in
+        alert.beginSheetModal(for: window) { response in
+            answer(response == .alertFirstButtonReturn)
+        }
+    }
+
     var confirmRemovingAttachment: (String, NSWindow, @escaping (Bool) -> Void) -> Void = {
         name, window, answer in
         let alert = NSAlert()
@@ -607,8 +616,10 @@ final class ItemDetailViewController: NSViewController {
         core.setFavorite(!detail.isFavorite)
     }
 
-    @objc private func moveToTrash() {
-        core.trashSelected()
+    /// Moves the item to the trash. One that asks for the master password again is asked
+    /// for it first: which items those are is the core's to say.
+    @objc func moveToTrash() {
+        having(.trash) { [core] in core.trashSelected() }
     }
 
     @objc private func restore() {
@@ -621,18 +632,23 @@ final class ItemDetailViewController: NSViewController {
     }
 
     /// Deleting cannot be undone, so it is asked about first. An item is deleted from the
-    /// trash; a Send has none, and is deleted from where it is.
+    /// trash; a Send has none, and is deleted from where it is. An item that asks for the
+    /// master password again is asked for that before it is asked about at all: there is
+    /// nothing to decide about an item that is not to be deleted.
     @objc func askToDelete() {
-        guard let detail = core.snapshot.detail, detail.isTrashed || detail.kind.isSend,
-            let window = view.window
-        else { return }
-        let alert =
-            detail.kind.isSend
-            ? NSAlert.deleteSendConfirmation(sendName: detail.name)
-            : NSAlert.deleteConfirmation(itemName: detail.name)
-        alert.beginSheetModal(for: window) { [core] response in
-            if response == .alertFirstButtonReturn {
-                core.deleteSelected()
+        having(.delete) { [weak self] in
+            guard let self, let detail = self.core.snapshot.detail,
+                detail.isTrashed || detail.kind.isSend, let window = self.view.window
+            else { return }
+            let itemID = detail.id
+            let alert =
+                detail.kind.isSend
+                ? NSAlert.deleteSendConfirmation(sendName: detail.name)
+                : NSAlert.deleteConfirmation(itemName: detail.name)
+            self.confirmDeleting(alert, window) { [weak self] delete in
+                // What is showing now is still what was asked about.
+                guard delete, let self, self.core.snapshot.detail?.id == itemID else { return }
+                self.core.deleteSelected()
             }
         }
     }

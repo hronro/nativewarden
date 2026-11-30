@@ -518,8 +518,9 @@ pub unsafe extern "C" fn nw_app_set_setting(app: *const NwApp, setting: u32, val
 /// it can be had now. `field` is the position of the field among the item's, where a field
 /// is what is wanted, and is not looked at otherwise.
 ///
-/// A shell asks this before it shows, copies or opens anything of an item, whatever it is:
-/// which of those an item keeps back, the core says. False means that the item asks for the
+/// A shell asks this before it shows, copies or opens anything of an item, whatever it is,
+/// and before it moves the item to the trash or deletes it: which of those an item keeps
+/// back, the core says. False means that the item asks for the
 /// master password first. The core then asks for it, which the snapshot shows with
 /// `nw_snapshot_password_ask`, and the shell does what was wanted once that is
 /// `NW_PASSWORD_ASK_NONE` again and `nw_snapshot_detail_needs_password` is false for the same
@@ -539,6 +540,10 @@ pub unsafe extern "C" fn nw_app_ready_for(app: *const NwApp, wanted: u32, field:
             Wanted::Attachment
         } else if wanted == NwWanted::Editor as u32 {
             Wanted::Editor
+        } else if wanted == NwWanted::Trash as u32 {
+            Wanted::Trash
+        } else if wanted == NwWanted::Delete as u32 {
+            Wanted::Delete
         } else {
             return false;
         };

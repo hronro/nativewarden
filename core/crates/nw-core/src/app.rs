@@ -614,8 +614,12 @@ impl App {
         });
     }
 
-    /// Moves the selected item to the trash.
+    /// Moves the selected item to the trash. An item that asks for the master password
+    /// again is not moved before it has been given: see [`App::ready_for`].
     pub fn trash_selected(self: &Arc<Self>) {
+        if let Err(error) = self.check_password_given_for_selected() {
+            return self.fail(&error);
+        }
         self.change_selected(false, |app: Arc<App>, id: String| async move {
             app.core.trash(&by_id(&id, false)).await.map(|_| ())
         });
@@ -630,8 +634,12 @@ impl App {
 
     /// Deletes the selected item for good. Only an item in the trash can be: whatever is
     /// deleted has been thrown away once already. A Send has no trash, and is deleted from
-    /// where it is.
+    /// where it is. An item that asks for the master password again is not deleted before
+    /// it has been given: see [`App::ready_for`].
     pub fn delete_selected(self: &Arc<Self>) {
+        if let Err(error) = self.check_password_given_for_selected() {
+            return self.fail(&error);
+        }
         let is_send = self
             .ui()
             .view
@@ -884,6 +892,9 @@ impl App {
             if detail.is_none() {
                 // The item is gone, or the vault is locked: there is nothing selected any more.
                 ui.selected = None;
+                // And the master password was given for it while it was being looked at. An
+                // item that went into the trash asks again when it is come to there.
+                ui.verified = None;
             }
             // The master password is asked for the item that is shown, for as long as it
             // wants it: not for one that has gone, or that was told not to ask any more.

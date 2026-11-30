@@ -93,8 +93,9 @@ export GITHUB_TOKEN=$(nw get "GitHub token")
   ```
 - **`nw` does not ask for the master password again.** An item can be marked, with
   `--ask-again` or in an app, so that apps ask for the master password once more before they
-  show its secrets. `nw` is for scripts and hands the value over: what protects it is that
-  the vault locks.
+  show its secrets, edit it, move it to the trash or delete it. `nw` is for scripts: it
+  hands the value over, and `nw rm` removes what it is told to. What protects the item
+  there is that the vault locks.
 - **The server arbitrates.** An update names the revision it was based on, so if another
   client changed the item in the meantime the server refuses it rather than overwriting.
 
@@ -780,12 +781,15 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   it is by its kind, and its fields have roles of their own. Its link is a concealed field:
   `nw_app_reveal` makes it.
 - **An item can ask for the master password again**, and it is the core that does the
-  asking. Before a shell shows, copies or opens anything of an item it calls
-  `nw_app_ready_for`, whatever the thing is. Where the answer is no, the snapshot says that
-  the password is being asked for, for which item, whether the last answer was wrong and
-  whether one is being checked; the shell shows the question, passes on the answer, and goes
-  on with what was wanted once the item is open. Until then the library hands out nothing
-  concealed of that item, so a shell cannot forget to ask.
+  asking. Before a shell shows, copies or opens anything of an item, and before it moves the
+  item to the trash or deletes it, it calls `nw_app_ready_for`, whatever the thing is. Where
+  the answer is no, the snapshot says that the password is being asked for, for which item,
+  whether the last answer was wrong and whether one is being checked; the shell shows the
+  question, passes on the answer, and goes on with what was wanted once the item is open.
+  Until then the library hands out nothing concealed of that item and throws none of it
+  away, so a shell cannot forget to ask. The password is given for the item while it is
+  being looked at: one that went into the trash asks again there before it is deleted.
+  Taking it back out of the trash is not asked about.
 - **A request to use an SSH key is put the way the core says.** `nw_snapshot_ssh_question`
   is none, the device, or words. A shell that had the device vouch for the user says how it
   went with `nw_app_device_answered`, and the core does what that means: a proof opens a

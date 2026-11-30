@@ -304,7 +304,8 @@ impl FieldRole {
     }
 }
 
-/// Something of the selected item that a shell is about to show, copy or change.
+/// Something of the selected item that a shell is about to show, copy or change, or the
+/// item itself where it is about to be thrown away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {
     /// The value of one of its fields, by the field's position in [`Detail::fields`].
@@ -315,6 +316,10 @@ pub enum Wanted {
     Attachment,
     /// The editor, which shows every secret the item has.
     Editor,
+    /// The item moved to the trash.
+    Trash,
+    /// The item deleted for good.
+    Delete,
 }
 
 /// The master password being asked for again, by an item that wants it before what it
@@ -358,9 +363,26 @@ impl App {
         Ok(())
     }
 
+    /// The same for the selected item, going by what the view says of it.
+    pub(super) fn check_password_given_for_selected(&self) -> Result<()> {
+        let needs_password = self
+            .ui()
+            .view
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail.needs_password);
+        if needs_password {
+            return Err(Error::InvalidInput(
+                "this item asks for the master password first".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Says that something of the selected item is wanted, and returns whether it can be
     /// had now. A shell asks this before it shows, copies or opens anything of an item,
-    /// whatever it is: which of those an item keeps back is said here and nowhere else.
+    /// whatever it is, and before it throws the item away: which of those an item keeps
+    /// back is said here and nowhere else.
     ///
     /// It cannot be had when the item asks for the master password again, the thing is one
     /// it keeps for after that, and the password has not been given. The core then asks for
@@ -386,6 +408,12 @@ impl App {
                 // Not asked for when the item cannot be edited anyway: the core says why
                 // when it is tried.
                 Wanted::Editor => view.can.has(Command::Edit),
+                // An item that is kept behind the master password is not thrown away
+                // without it either: whoever finds the vault open could not read what it
+                // keeps, and is not to be able to lose it for its owner. Nor is this asked
+                // for when it cannot be done anyway.
+                Wanted::Trash => view.can.has(Command::MoveToTrash),
+                Wanted::Delete => view.can.has(Command::Delete),
             };
             if !kept {
                 return true;

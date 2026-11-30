@@ -667,6 +667,67 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: saved), Data("one two three".utf8))
         XCTAssertNil(core.snapshot.passwordAsk)
 
+        // Throwing the item away is kept for after the master password as well. Looked away
+        // from and back at, it asks; with no answer it stays where it is, by the button and
+        // by the menu alike.
+        stage.selectItem(named: "Visa")
+        stage.selectItem(named: "GitHub")
+        XCTAssertEqual(core.snapshot.detail?.needsPassword, true)
+        asked = []
+        answers = []
+        stage.click("detail.trash")
+        stage.delegate.moveToTrash(nil)
+        XCTAssertEqual(asked, [false, false])
+        XCTAssertNil(core.snapshot.problem, "it was asked for, which is not being refused")
+        XCTAssertTrue(stage.namesListed().contains("GitHub"))
+        // Asked of the core without the question, it is refused there: a shell that forgot
+        // to ask would throw nothing away.
+        core.trashSelected()
+        XCTAssertNotNil(core.snapshot.problem)
+        XCTAssertTrue(stage.namesListed().contains("GitHub"))
+        // Given the password, it goes.
+        answers = [password]
+        stage.click("detail.trash")
+        wait(for: core, toShow: "the item thrown away", timeout: 60) { snapshot in
+            snapshot.activity == .idle && snapshot.detail == nil
+        }
+        settle()
+        XCTAssertEqual(asked, [false, false, false])
+        XCTAssertNil(core.snapshot.problem)
+        XCTAssertFalse(stage.namesListed().contains("GitHub"))
+
+        // In the trash it asks again before it is deleted for good, and the password comes
+        // before the question about deleting: there is nothing to decide about an item that
+        // is not to be deleted.
+        stage.choosePlace("Trash")
+        stage.selectItem(named: "GitHub")
+        XCTAssertEqual(core.snapshot.detail?.needsPassword, true)
+        var deletionsAskedAbout = 0
+        view.confirmDeleting = { _, _, reply in
+            deletionsAskedAbout += 1
+            reply(false)
+        }
+        asked = []
+        answers = []
+        stage.click("detail.delete")
+        XCTAssertEqual(asked, [false])
+        XCTAssertEqual(deletionsAskedAbout, 0)
+        answers = [password]
+        stage.click("detail.delete")
+        wait(for: core, toShow: "the password accepted", timeout: 60) { snapshot in
+            snapshot.activity == .idle && snapshot.detail?.needsPassword == false
+        }
+        settle()
+        XCTAssertEqual(deletionsAskedAbout, 1)
+        XCTAssertEqual(stage.namesListed(), ["GitHub"], "the answer was no")
+        // Taking it out again loses nothing, and is not asked about.
+        asked = []
+        stage.click("detail.restore")
+        done("the item taken out again")
+        XCTAssertEqual(asked, [])
+        stage.choosePlace("All Items")
+        XCTAssertTrue(stage.namesListed().contains("GitHub"))
+
         // MARK: a Send
 
         stage.delegate.newTextSend(nil)

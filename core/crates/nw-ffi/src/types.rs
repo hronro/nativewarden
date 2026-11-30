@@ -295,8 +295,8 @@ pub enum NwDeviceAnswer {
     Unavailable = 3,
 }
 
-/// Something of the selected item that a shell is about to show, copy or change: see
-/// `nw_app_ready_for`.
+/// Something of the selected item that a shell is about to show, copy or change, or the
+/// item itself where it is about to be thrown away: see `nw_app_ready_for`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NwWanted {
@@ -308,6 +308,10 @@ pub enum NwWanted {
     Attachment = 2,
     /// The editor, which shows every secret the item has.
     Editor = 3,
+    /// The item moved to the trash.
+    Trash = 4,
+    /// The item deleted for good.
+    Delete = 5,
 }
 
 /// Whether the master password is being asked for again, for the selected item: see
