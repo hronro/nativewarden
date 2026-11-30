@@ -54,6 +54,12 @@ export GITHUB_TOKEN=$(nw get "GitHub token")
   the login across the network unencrypted, unless `--allow-unencrypted` is given. A server on
   this machine needs no such thing.
 
+- **A generated password is made the way the app's generator is set.** `nw generate`, and
+  `--generate` on `add` and `edit`, start from the generator settings in `settings.json`,
+  which are the ones the app's Password Generator shows. The flags say what is to differ for
+  this one password: `--length`, and for each kind of character a flag to use it and one to
+  leave it out, such as `--symbols` and `--no-symbols`.
+
 `nw --help` lists every command and option.
 
 ### Changing the vault
@@ -476,8 +482,10 @@ that was not among them.
 - **Verification codes.** On macOS 15 and later the system asks for the code itself where a
   site wants one, and is given it. Older systems have no place for codes from an app like this
   one, so there the code is put on the clipboard when the login is filled in, to be pasted
-  where the site asks for it next. It is marked as something clipboard managers are asked not
-  to keep.
+  where the site asks for it next. It is the app that puts it there, on the extension's word,
+  as it puts every secret it copies: marked as something clipboard managers are asked not to
+  keep, kept to this Mac, and taken off again after the time set in Settings. The extension
+  itself never touches the clipboard.
 - **A locked vault** is unlocked right where the login is asked for: with the master
   password, or with Touch ID or Apple Watch where the vault is set up for them. It is the app
   that asks the device, on the extension's word, and that holds what comes of it, so the
@@ -682,7 +690,15 @@ toolchain, and the only thing it takes from `core/` is a static library and a he
 ## How the pieces fit
 
 - **The core owns the logic**, including presentation state such as which screen is showing, the
-  filtered item list and form validation. A shell renders state and sends commands.
+  filtered item list and form validation. A shell renders state and sends commands. That goes
+  further than it may sound. The core says what each field of an item is, whether a click
+  copies it and what a browser may open for it; which heading a field goes under and what it
+  is edited with; which commands can be done just now and which an item has at all; when to
+  ask for the master password again, and whether the last answer was wrong; how a request to
+  use an SSH key is to be put, by a fingerprint or in words, and what the answer comes to;
+  what the one status line shows; and the small tables, such as the kinds of item there are
+  and what the number of each setting stands for. A shell has the words, the pictures and the
+  layout, and no rule of its own to get wrong or to get differently from the next shell.
 - **The shells own platform mechanism**: Keychain, Touch ID, Windows Hello, Secret Service, the
   clipboard. The core keeps the policy, such as what is stored, when to prompt and when to lock.
 - **The GUI shells link the core statically** through the C ABI in `nw-ffi`.
@@ -744,19 +760,36 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   is not in the snapshot: `nw_app_draft` returns a copy to build controls from. A shell passes
   on what is typed with `nw_app_draft_set_value` and the like, asks for rows to be added and
   removed, and calls `nw_app_save`. It builds its controls again only when the snapshot's
-  draft revision has gone up, which typing does not cause. The draft says what a control is
-  to be: a field has a role, may be concealed, may be one of a few choices, and may follow
-  from another field and only be shown.
+  draft revision has gone up, which typing does not cause. The draft says what each control
+  is to be, with `nw_draft_field_control`: a line of text, a secret, several lines, one of a
+  few choices, a yes or a no, a file, or something that is only shown. It also says which
+  groups the fields are edited in, in order, under which heading, and where more can be
+  added, and whether what is edited has a folder, can be a favourite and can ask for the
+  master password again, which a Send cannot.
+- **What can be done is the core's to say.** `nw_snapshot_can` says for each command whether
+  it can be done just now, which is what greys a menu item, and `nw_snapshot_offers` whether
+  what is selected has it to do at all, which is what its buttons are made from.
 - **The places to look in are the core's.** A snapshot lists them, for a sidebar: everything,
   the favourites, each kind of item, each folder, the Sends, the trash, each with a count.
   A shell gives them names and pictures and says which was chosen.
 - **A Send is listed, shown and edited through the same functions as an item.** It says what
   it is by its kind, and its fields have roles of their own. Its link is a concealed field:
   `nw_app_reveal` makes it.
-- **An item can ask for the master password again**, and the snapshot says when the
-  selected one does. Until `nw_app_confirm_password` has been given the right one, the
-  library hands out nothing concealed of that item and does not open it for editing, so a
-  shell cannot forget to ask.
+- **An item can ask for the master password again**, and it is the core that does the
+  asking. Before a shell shows, copies or opens anything of an item it calls
+  `nw_app_ready_for`, whatever the thing is. Where the answer is no, the snapshot says that
+  the password is being asked for, for which item, whether the last answer was wrong and
+  whether one is being checked; the shell shows the question, passes on the answer, and goes
+  on with what was wanted once the item is open. Until then the library hands out nothing
+  concealed of that item, so a shell cannot forget to ask.
+- **A request to use an SSH key is put the way the core says.** `nw_snapshot_ssh_question`
+  is none, the device, or words. A shell that had the device vouch for the user says how it
+  went with `nw_app_device_answered`, and the core does what that means: a proof opens a
+  locked vault and is the yes where a proof will do, calling it off is the no, and where no
+  proof came the question is put in words.
+- **What is to go on the clipboard from elsewhere is handed to the shell.** When what fills
+  logins in wants a code copied, the core says so in the snapshot and the shell takes it with
+  `nw_app_take_for_clipboard`, to copy as it copies its own secrets.
 - **Settings are numbers the library offers values for.** `nw_app_setting` and
   `nw_app_setting_choice` say what each is and what to offer; `nw_app_set_setting` changes
   one at once and writes it down.
