@@ -509,8 +509,10 @@ final class SshAgentTests: XCTestCase {
         XCTAssertEqual(
             request(.git, process: "ssh-keygen", parent: "git").purpose,
             "“ssh-keygen”, started by “git”, wants to sign a commit or a tag for git.")
+        // The core names the program that started the one that asks only where that says
+        // more: one called the same is not named, and the core's own tests say so.
         XCTAssertEqual(
-            request(.signature(namespace: "file"), parent: "ssh").purpose,
+            request(.signature(namespace: "file"), parent: nil).purpose,
             "“ssh” wants to sign something of the kind “file”.")
         XCTAssertEqual(
             request(.unknown, process: nil, parent: "zsh").purpose,

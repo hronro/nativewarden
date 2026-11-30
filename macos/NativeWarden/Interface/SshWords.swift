@@ -5,11 +5,11 @@ import AppKit
 // are found here.
 
 extension SshRequest {
-    /// Who is asking, in a few words: the program, and the one that started it if that says
-    /// more.
+    /// Who is asking, in a few words: the program, and the one that started it where the
+    /// core names one, which it does where that says more.
     var asker: String {
         switch (process, parent) {
-        case (let process?, let parent?) where parent != process:
+        case (let process?, let parent?):
             String(localized: "“\(process)”, started by “\(parent)”,")
         case (let process?, _):
             "“\(process)”"
@@ -59,7 +59,7 @@ extension SshRequest {
     var proofReason: String {
         let asker =
             switch (process, parent) {
-            case (let process?, let parent?) where parent != process:
+            case (let process?, let parent?):
                 String(localized: "“\(process)”, started by “\(parent)”,")
             case (let process?, _): "“\(process)”"
             default: String(localized: "a program on this Mac")

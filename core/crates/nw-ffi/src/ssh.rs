@@ -107,6 +107,31 @@ pub unsafe extern "C" fn nw_snapshot_ssh_request_in_words(snapshot: *const NwSna
     }
 }
 
+/// Whether unlocking the vault only leads to being asked about the waiting request, and is
+/// not the yes to it: what a shell says where it asks for the master password while the
+/// request waits. It is the yes for a request that wants nothing but an open vault, and
+/// for one the user is to say yes or no to where the vault can be unlocked with the device
+/// and the device's word will do. Everywhere else the user is asked once the vault is open.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_request_asks_after_unlock(
+    snapshot: *const NwSnapshot,
+) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, false, |snapshot| {
+            snapshot
+                .view
+                .ssh_request
+                .as_ref()
+                .is_some_and(|request| request.asks_after_unlock(snapshot.view.device_unlock))
+        })
+    }
+}
+
 /// The id of the item whose key the waiting request is for. Null if none is waiting.
 ///
 /// # Safety
@@ -185,8 +210,9 @@ pub unsafe extern "C" fn nw_snapshot_ssh_request_use(snapshot: *const NwSnapshot
 }
 
 /// What goes with `nw_snapshot_ssh_request_use`: for a login, the name of the account on
-/// the server; for a signature, what kind of thing is signed. Null otherwise. It is text
-/// out of the request, with nothing in it that is not for showing.
+/// the server; for a signature, what kind of thing is signed. Null otherwise, and where
+/// the request gave it as nothing: a shell then says what the request is for without it.
+/// It is text out of the request, with nothing in it that is not for showing.
 ///
 /// # Safety
 ///
@@ -222,7 +248,9 @@ pub unsafe extern "C" fn nw_snapshot_ssh_request_process(
 }
 
 /// The name of the program that started the one that made the waiting request: `git`, a
-/// shell, an editor. Null if the system did not say.
+/// shell, an editor. Null if the system did not say, and where it would say no more than
+/// `nw_snapshot_ssh_request_process` does: the program is not known, or the two are called
+/// the same. A shell names it wherever it is given.
 ///
 /// # Safety
 ///

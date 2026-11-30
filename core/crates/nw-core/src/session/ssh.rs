@@ -68,6 +68,17 @@ pub struct SshPeer {
     pub forwarded: bool,
 }
 
+impl SshPeer {
+    /// The program that started the one that asks, where saying so says more than naming
+    /// the one that asks: both are known, and they are not called the same. A shell says
+    /// who asks from the program and from this, and has no rule of its own about when the
+    /// second is worth saying.
+    pub fn starter(&self) -> Option<&str> {
+        let process = self.process.as_deref()?;
+        self.parent.as_deref().filter(|parent| *parent != process)
+    }
+}
+
 /// A request to sign that is waiting for the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshRequest {
@@ -93,6 +104,31 @@ pub struct SshRequest {
     /// either: a touch on a sensor answers a prompt that has room for a few words, and a
     /// request from another machine is not to be allowed by someone who was not told so.
     pub in_words: bool,
+}
+
+impl SshRequest {
+    /// Whether unlocking the vault only leads to being asked about the request, and is not
+    /// the yes to it. It is the yes for a request that wants nothing but an open vault. It
+    /// is for one the user is to say yes or no to as well, where the vault can be unlocked
+    /// with the device and the device's word will do for the request. Everywhere else the
+    /// user is asked once the vault is open. A shell says this where it asks for the
+    /// master password while the request waits, and does not work it out.
+    pub fn asks_after_unlock(&self, device_unlock: bool) -> bool {
+        self.needs_approval && (self.in_words || !device_unlock)
+    }
+
+    /// What goes with the purpose: for a login the name of the account on the server, for
+    /// a signature what kind of thing is signed. `None` for a purpose that has nothing to
+    /// go with it, and where the request gave it as nothing: a shell then says the purpose
+    /// without it.
+    pub fn purpose_detail(&self) -> Option<&str> {
+        let detail = match &self.purpose {
+            SshUse::Login { user } => user,
+            SshUse::Signature { namespace } => namespace,
+            SshUse::Git | SshUse::Unknown => return None,
+        };
+        Some(detail.as_str()).filter(|detail| !detail.is_empty())
+    }
 }
 
 /// How the SSH agent stands: what a shell without a screen of its own tells the user.
@@ -675,6 +711,55 @@ mod tests {
         let refused = core.ssh_sign(someone(), &blob_of(&ed25519), &data, 0).await;
         assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
         assert!(core.ssh_requests().is_empty());
+    }
+
+    #[test]
+    fn who_asks_and_what_for_is_said_as_far_as_it_says_something() {
+        let peer = |process: Option<&str>, parent: Option<&str>| SshPeer {
+            process: process.map(str::to_owned),
+            parent: parent.map(str::to_owned),
+            forwarded: false,
+        };
+        // The program that started the one that asks is worth saying where both are known
+        // and are not called the same.
+        assert_eq!(peer(Some("ssh"), Some("git")).starter(), Some("git"));
+        assert_eq!(peer(Some("ssh"), Some("ssh")).starter(), None);
+        assert_eq!(peer(Some("ssh"), None).starter(), None);
+        assert_eq!(peer(None, Some("git")).starter(), None);
+
+        let request = |purpose: SshUse| SshRequest {
+            id: 1,
+            item_id: String::new(),
+            key_name: String::new(),
+            fingerprint: String::new(),
+            purpose,
+            peer: SshPeer::default(),
+            needs_approval: true,
+            in_words: true,
+        };
+        let login = |user: &str| SshUse::Login { user: user.into() };
+        let signature = |namespace: &str| SshUse::Signature {
+            namespace: namespace.into(),
+        };
+        assert_eq!(request(login("git")).purpose_detail(), Some("git"));
+        assert_eq!(request(login("")).purpose_detail(), None);
+        assert_eq!(request(signature("file")).purpose_detail(), Some("file"));
+        assert_eq!(request(signature("")).purpose_detail(), None);
+        assert_eq!(request(SshUse::Git).purpose_detail(), None);
+        assert_eq!(request(SshUse::Unknown).purpose_detail(), None);
+
+        // What unlocking comes to for a request that waits: the yes, or only the question.
+        let waits = |needs_approval: bool, in_words: bool| SshRequest {
+            needs_approval,
+            in_words,
+            ..request(SshUse::Git)
+        };
+        assert!(!waits(false, false).asks_after_unlock(false));
+        assert!(!waits(false, false).asks_after_unlock(true));
+        assert!(waits(true, false).asks_after_unlock(false));
+        assert!(!waits(true, false).asks_after_unlock(true));
+        assert!(waits(true, true).asks_after_unlock(false));
+        assert!(waits(true, true).asks_after_unlock(true));
     }
 
     #[tokio::test]

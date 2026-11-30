@@ -5,7 +5,7 @@
 use std::{ffi::c_char, ptr};
 
 use nw_core::{
-    Activity, Challenge, Confirm, Editing, Emptiness, PlaceSection, Screen, SshUse, StatusLine,
+    Activity, Challenge, Confirm, Editing, Emptiness, PlaceSection, Screen, StatusLine,
     TwoFactorProvider,
 };
 
@@ -89,13 +89,9 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                 item_id: text(&request.item_id),
                 key_name: text(&request.key_name),
                 fingerprint: text(&request.fingerprint),
-                use_detail: match &request.purpose {
-                    SshUse::Login { user } => Some(text(user)),
-                    SshUse::Signature { namespace } => Some(text(namespace)),
-                    SshUse::Git | SshUse::Unknown => None,
-                },
+                use_detail: request.purpose_detail().map(text),
                 process: request.peer.process.as_deref().map(text),
-                parent: request.peer.parent.as_deref().map(text),
+                parent: request.peer.starter().map(text),
             }),
             password_ask_item: view.password_ask.as_ref().map(|ask| text(&ask.item_name)),
             confirm_subject: view.confirm.as_ref().map(|asked| text(&asked.subject)),
