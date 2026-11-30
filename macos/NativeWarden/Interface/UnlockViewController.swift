@@ -12,9 +12,6 @@ final class UnlockViewController: NSViewController {
     private let deviceProblem = NSTextField.paragraph()
     /// Says that `ssh` is waiting to use a key, when it is.
     private let sshNote = NSTextField.paragraph()
-    /// The request to use an SSH key that the device was last asked about, so that it is
-    /// asked once for each.
-    private var deviceAskedAbout: UInt64?
     /// Whether the device is being asked for its secret right now.
     private(set) var isAskingDevice = false
     /// Whether the device is still asked without the user saying so; see `askUnprompted`.
@@ -192,9 +189,8 @@ final class UnlockViewController: NSViewController {
         deviceProblem.isHidden = true
         update()
         // What is waiting for the vault to be unlocked, if anything is. Then the proof is
-        // asked for in so many words, and giving it is also the yes to the request.
+        // asked for in so many words, and the core is told what it was asked about.
         let waiting = core.snapshot.sshRequest
-        deviceAskedAbout = waiting?.id
         // A request that has to be answered in words is not what the proof is for: the
         // proof opens the vault, and the question follows.
         let reason =
@@ -202,26 +198,20 @@ final class UnlockViewController: NSViewController {
             ?? String(localized: "unlock your vault")
         Task { @MainActor [weak self, core, deviceUnlocker] in
             var failure: String?
+            // What the answer comes to is the core's to say: a proof opens the vault, and
+            // is the yes to what was waiting for it where the core lets a proof be one.
             do {
                 var secret = try await deviceUnlocker.secret(for: handle, reason: reason)
-                // If the vault was unlocked some other way in the meantime, it is unlocked.
-                if core.snapshot.screen == .locked {
-                    core.unlock(withDeviceSecret: secret)
-                }
+                core.deviceAnswered(.proved, secret: secret, about: waiting?.id)
                 secret.resetBytes(in: 0..<secret.count)
-                // The proof is also the yes to what was waiting for it, where the core
-                // lets a proof be one. Otherwise the vault is open now, and the question is
-                // put in words by what asks such questions.
-                if let waiting, !waiting.inWords, core.snapshot.screen == .unlocked,
-                    core.snapshot.sshRequest?.id == waiting.id
-                {
-                    core.answer(sshRequest: waiting.id, allow: true)
-                }
             } catch DeviceUnlockError.cancelled {
+                core.deviceAnswered(.declined, about: waiting?.id)
             } catch DeviceUnlockError.failed(let why) {
                 failure = why
+                core.deviceAnswered(.failed, about: waiting?.id)
             } catch {
                 failure = error.localizedDescription
+                core.deviceAnswered(.failed, about: waiting?.id)
             }
             guard let self else { return }
             self.isAskingDevice = false
@@ -284,15 +274,18 @@ final class UnlockViewController: NSViewController {
         deviceButton.isEnabled = !isBusy && !isAskingDevice
 
         // `ssh` waiting to use a key is a reason to unlock that the user should be told,
-        // and one to ask the device for, once: it is why the app came forward.
+        // and one to ask the device for: it is why the app came forward. When the device
+        // is to be asked, and that it is asked once, the core says.
         let waiting = snapshot.sshRequest
         sshNote.stringValue = waiting?.waitingNote ?? ""
         sshNote.isHidden = waiting == nil
-        if let waiting, waiting.id != deviceAskedAbout, !isAskingDevice, !isBusy,
-            !usableProofs.isEmpty
-        {
-            deviceAskedAbout = waiting.id
-            useDevice()
+        if let waiting, snapshot.sshQuestion == .device, !isAskingDevice, !isBusy {
+            if usableProofs.isEmpty {
+                // No proof can be given just now, which the core is told.
+                core.deviceAnswered(.unavailable, about: waiting.id)
+            } else {
+                useDevice()
+            }
         }
         if let shown, deviceButton.title != shown.name {
             deviceButton.title = shown.name

@@ -48,7 +48,7 @@ use crate::{
 mod sends;
 mod ssh;
 
-pub use ssh::{SshHostSetup, SshSetup};
+pub use ssh::{DeviceAnswer, SshHostSetup, SshQuestion, SshSetup};
 
 /// Which of the three screens a shell should be showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1266,6 +1266,8 @@ pub struct View {
     /// and passes the answer on with [`App::answer_ssh_request`]. A request can also go
     /// away by itself: when the program that made it gives up, or nobody answers in time.
     pub ssh_request: Option<Arc<SshRequest>>,
+    /// How a shell is to put that request to the person just now, if at all.
+    pub ssh_question: SshQuestion,
     /// The master password being asked for again, for the selected item: see
     /// [`App::ready_for`]. While this is set and nothing given is being checked, a shell
     /// asks for the password and passes the answer to [`App::confirm_password`], or says
@@ -1355,6 +1357,8 @@ struct Ui {
     verified: Option<String>,
     /// The master password being asked for again, for the selected item.
     asking: Option<Asking>,
+    /// The request to use an SSH key that the device has been asked about.
+    ssh_device_asked: Option<u64>,
     /// See [`View::settings_revision`].
     settings_revision: u64,
     view: Arc<View>,
@@ -1545,6 +1549,7 @@ impl App {
                 renaming: None,
                 verified: None,
                 asking: None,
+                ssh_device_asked: None,
                 settings_revision: 0,
                 view: Arc::new(View {
                     revision: 0,
@@ -1574,6 +1579,7 @@ impl App {
                     draft_changed: false,
                     draft_can_save: false,
                     ssh_request: None,
+                    ssh_question: SshQuestion::None,
                     password_ask: None,
                 }),
             }),
@@ -1729,7 +1735,8 @@ impl App {
 
     /// Unlocks the vault with the secret the device has produced again. There is no key to
     /// derive, so this is done before it returns: the vault is open, or there is a
-    /// [`Problem`].
+    /// [`Problem`]. A shell that had the device asked while a request to use an SSH key was
+    /// waiting says so with [`App::device_answered`] instead, which does this and more.
     pub fn unlock_with_device(&self, secret: &[u8]) {
         let result = self.core.unlock_with_device(secret);
         self.ui().problem = result.as_ref().err().map(Problem::from);
@@ -2837,6 +2844,14 @@ impl App {
                 )));
             }
 
+            let ssh_request = self.core.ssh_requests().into_iter().next();
+            let ssh_question = ssh::question(
+                ssh_request.as_ref(),
+                screen,
+                status.device_unlock,
+                ui.ssh_device_asked,
+            );
+
             let old = &ui.view;
             let items_changed = *old.items != rows;
             let places_changed = *old.places != places;
@@ -2884,13 +2899,14 @@ impl App {
                 draft_revision: 0,
                 draft_changed: false,
                 draft_can_save: false,
-                ssh_request: match self.core.ssh_requests().into_iter().next() {
+                ssh_request: match ssh_request {
                     // The same request as before is the same value, and no change.
                     Some(request) if old.ssh_request.as_deref() == Some(&request) => {
                         old.ssh_request.clone()
                     }
                     request => request.map(Arc::new),
                 },
+                ssh_question,
                 password_ask,
             };
             show_editor(&mut view, &ui);

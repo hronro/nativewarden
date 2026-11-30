@@ -3125,10 +3125,15 @@ fn a_request_to_use_an_ssh_key_is_shown_and_answered_through_the_c_abi() {
                 .map(|name| name.to_string_lossy().into_owned())
         );
         assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Unlocked);
+        // Nothing but words to ask with: the vault is not set up for the device.
+        assert_eq!(nw_snapshot_ssh_question(snapshot), NwSshQuestion::Words);
     });
     unsafe { nw_app_answer_ssh_request(app, first, true) };
     assert!(is_signature(&asked.join().unwrap()));
     gone(&shell);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_ssh_question(snapshot), NwSshQuestion::None);
+    });
 
     // No is an answer too, and `ssh` is told that it failed.
     let asked = ask(ssh_connection(&shell));
@@ -3161,6 +3166,8 @@ fn a_request_to_use_an_ssh_key_is_shown_and_answered_through_the_c_abi() {
     shell.read(|snapshot| unsafe {
         assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Locked);
         assert!(nw_snapshot_ssh_request_needs_approval(snapshot));
+        // That it waits is the lock screen's to say, and there is no question yet.
+        assert_eq!(nw_snapshot_ssh_question(snapshot), NwSshQuestion::None);
     });
     unsafe { nw_app_answer_ssh_request(app, third, true) };
     shell.read(|snapshot| unsafe { assert_eq!(nw_snapshot_ssh_request(snapshot), third) });
@@ -3173,6 +3180,103 @@ fn a_request_to_use_an_ssh_key_is_shown_and_answered_through_the_c_abi() {
     // Unlocking is not yet a yes.
     shell.read(|snapshot| unsafe { assert_eq!(nw_snapshot_ssh_request(snapshot), third) });
     unsafe { nw_app_answer_ssh_request(app, third, true) };
+    assert!(is_signature(&asked.join().unwrap()));
+    gone(&shell);
+
+    // MARK: with a device that can vouch for the user
+
+    let (secret, device_handle) = ([7_u8; 32], *b"what the device keeps");
+    unsafe {
+        nw_app_enable_device_unlock(
+            app,
+            secret.as_ptr(),
+            secret.len(),
+            device_handle.as_ptr(),
+            device_handle.len(),
+            password.as_ptr(),
+        );
+    }
+    assert_eq!(shell.settled("the device set up"), NwProblem::None);
+    let question =
+        |shell: &Shell| shell.read(|snapshot| unsafe { nw_snapshot_ssh_question(snapshot) });
+    let answered = |request: u64, answer: NwDeviceAnswer, secret: &[u8]| unsafe {
+        nw_app_device_answered(app, request, answer as u32, secret.as_ptr(), secret.len());
+    };
+
+    // How a request is put is the core's to say: now, by the device. A device that can
+    // give no proof just now is not asked again, and the question is put in words.
+    let asked = ask(ssh_connection(&shell));
+    let fourth = waiting(&shell);
+    assert_eq!(question(&shell), NwSshQuestion::Device);
+    answered(fourth, NwDeviceAnswer::Unavailable, &[]);
+    assert_eq!(question(&shell), NwSshQuestion::Words);
+    shell.read(|snapshot| unsafe { assert_eq!(nw_snapshot_ssh_request(snapshot), fourth) });
+    // A proof is the yes.
+    answered(fourth, NwDeviceAnswer::Proved, &secret);
+    assert!(is_signature(&asked.join().unwrap()));
+    gone(&shell);
+
+    // Calling the proof off is the no, and one that fails is neither.
+    let asked = ask(ssh_connection(&shell));
+    let fifth = waiting(&shell);
+    assert_eq!(question(&shell), NwSshQuestion::Device);
+    answered(fifth, NwDeviceAnswer::Failed, &[]);
+    assert_eq!(question(&shell), NwSshQuestion::Words);
+    answered(fifth, NwDeviceAnswer::Declined, &[]);
+    assert_eq!(asked.join().unwrap(), [5]);
+    gone(&shell);
+    // An answer about a request that is gone, or about none, or that is no answer, changes
+    // nothing.
+    answered(fifth, NwDeviceAnswer::Proved, &secret);
+    answered(0, NwDeviceAnswer::Declined, &[]);
+    unsafe { nw_app_device_answered(app, 0, 99, ptr::null(), 0) };
+    unsafe { nw_app_device_answered(ptr::null(), 0, 0, ptr::null(), 0) };
+    assert_eq!(question(&shell), NwSshQuestion::None);
+
+    // Locked, what waits is a reason to ask the device, and the proof is what opens the
+    // vault. A device that cannot be asked just now may be asked later; calling it off
+    // says nothing about the request, which goes on waiting.
+    unsafe { nw_app_lock(app) };
+    let asked = ask(ssh_connection(&shell));
+    let sixth = waiting(&shell);
+    assert_eq!(question(&shell), NwSshQuestion::Device);
+    answered(sixth, NwDeviceAnswer::Unavailable, &[]);
+    assert_eq!(question(&shell), NwSshQuestion::Device);
+    answered(sixth, NwDeviceAnswer::Declined, &[]);
+    assert_eq!(question(&shell), NwSshQuestion::None);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_ssh_request(snapshot), sixth);
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Locked);
+    });
+    // What is not the device's secret opens nothing and allows nothing.
+    answered(sixth, NwDeviceAnswer::Proved, &[8_u8; 32]);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Locked);
+        assert_ne!(nw_snapshot_problem(snapshot), NwProblem::None);
+        assert_eq!(nw_snapshot_ssh_request(snapshot), sixth);
+    });
+    // The proof the user then gives of their own accord opens the vault and is the yes.
+    answered(sixth, NwDeviceAnswer::Proved, &secret);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Unlocked);
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
+    });
+    assert!(is_signature(&asked.join().unwrap()));
+    gone(&shell);
+
+    // Opened with the password after the device was asked, the question is put in words.
+    unsafe { nw_app_lock(app) };
+    let asked = ask(ssh_connection(&shell));
+    let seventh = waiting(&shell);
+    answered(seventh, NwDeviceAnswer::Failed, &[]);
+    assert_eq!(question(&shell), NwSshQuestion::None);
+    unsafe { nw_app_unlock(app, password.as_ptr()) };
+    shell.until("the vault opened with the password", |snapshot| unsafe {
+        nw_snapshot_screen(snapshot) == NwScreen::Unlocked
+            && nw_snapshot_activity(snapshot) == NwActivity::Idle
+    });
+    assert_eq!(question(&shell), NwSshQuestion::Words);
+    unsafe { nw_app_answer_ssh_request(app, seventh, true) };
     assert!(is_signature(&asked.join().unwrap()));
     gone(&shell);
 

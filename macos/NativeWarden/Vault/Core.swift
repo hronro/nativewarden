@@ -198,6 +198,26 @@ final class Core {
         refresh()
     }
 
+    /// Says how it went when the device was asked to vouch for the user, with the secret
+    /// it gave if it did, and the request to use an SSH key that the user was told the
+    /// asking was for, if it was for one. What the answer comes to is the core's to say: a
+    /// proof opens a locked vault, and is the yes to the request where a proof will do.
+    func deviceAnswered(_ answer: DeviceAnswer, secret: Data = Data(), about request: UInt64?) {
+        let kind =
+            switch answer {
+            case .proved: NW_DEVICE_ANSWER_PROVED
+            case .declined: NW_DEVICE_ANSWER_DECLINED
+            case .failed: NW_DEVICE_ANSWER_FAILED
+            case .unavailable: NW_DEVICE_ANSWER_UNAVAILABLE
+            }
+        secret.withUnsafeBytes { bytes in
+            nw_app_device_answered(
+                handle.app, request ?? 0, kind.rawValue,
+                bytes.bindMemory(to: UInt8.self).baseAddress, secret.count)
+        }
+        refresh()
+    }
+
     /// Logs out, which removes the account's data from this Mac.
     func logOut() {
         nw_app_logout(handle.app)
@@ -763,6 +783,12 @@ extension Snapshot {
         } else {
             sshRequest = nil
         }
+        sshQuestion =
+            switch nw_snapshot_ssh_question(raw) {
+            case NW_SSH_QUESTION_DEVICE: .device
+            case NW_SSH_QUESTION_WORDS: .words
+            default: .none
+            }
         let ask = nw_snapshot_password_ask(raw)
         passwordAsk =
             ask == NW_PASSWORD_ASK_NONE

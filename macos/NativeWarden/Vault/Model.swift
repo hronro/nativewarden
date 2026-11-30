@@ -100,6 +100,30 @@ struct PasswordAsk: Equatable, Sendable {
     let isBeingChecked: Bool
 }
 
+/// How the waiting request to use an SSH key is to be put to the user just now. The core
+/// says which, and nothing here works it out.
+enum SshQuestion: Equatable, Sendable {
+    /// Not at all.
+    case none
+    /// By having the device vouch for the user, and telling the core how that went.
+    case device
+    /// In words.
+    case words
+}
+
+/// How it went when the device was asked to vouch for the user: what the core is told, and
+/// what it makes of it is the core's to say.
+enum DeviceAnswer: Equatable, Sendable {
+    /// The device vouched for them, and gave its secret.
+    case proved
+    /// The user called it off.
+    case declined
+    /// It was tried, and did not work.
+    case failed
+    /// It was not tried: no proof can be given just now.
+    case unavailable
+}
+
 /// A request to use one of the vault's SSH keys that is waiting for the user.
 struct SshRequest: Equatable, Sendable {
     /// What it is answered by.
@@ -542,6 +566,8 @@ struct Snapshot: Equatable, Sendable {
     /// The request to use an SSH key that is waiting for the user, the oldest if there are
     /// several. While the vault is locked it waits for that to change.
     var sshRequest: SshRequest?
+    /// How that request is to be put to the user just now, if at all.
+    var sshQuestion: SshQuestion
     /// The master password being asked for again, for the selected item. When to ask, and
     /// whether the last answer was wrong, the core says here.
     var passwordAsk: PasswordAsk?

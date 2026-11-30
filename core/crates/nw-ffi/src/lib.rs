@@ -44,9 +44,10 @@ use std::{
 
 use nw_agent::ServeError;
 use nw_core::{
-    Activity, App, Challenge, CharacterKind, Command, Core, Draft, Editing, ErrorCode, FieldRole,
-    ItemKind, Paths, Scope, Screen, SendKind, ServerUrls, Setting, SshUse, TwoFactorProvider,
-    UriMatch, ValueKind, View, Wanted, keep_house, linked_role,
+    Activity, App, Challenge, CharacterKind, Command, Core, DeviceAnswer, Draft, Editing,
+    ErrorCode, FieldRole, ItemKind, Paths, Scope, Screen, SendKind, ServerUrls, Setting,
+    SshQuestion, SshUse, TwoFactorProvider, UriMatch, ValueKind, View, Wanted, keep_house,
+    linked_role,
 };
 use zeroize::Zeroize;
 
@@ -290,6 +291,35 @@ pub enum NwSshHostSetup {
     PublicKey = 1,
     /// Lines for `~/.ssh/config`, in which `example.com` stands for the server.
     Config = 2,
+}
+
+/// How a shell is to put the waiting request to use an SSH key to the user just now: see
+/// `nw_snapshot_ssh_question`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwSshQuestion {
+    /// Not at all: nothing is waiting, or what waits wants only an open vault.
+    None = 0,
+    /// By having the device vouch for the user, with a fingerprint for one, and saying how
+    /// that went with `nw_app_device_answered`, whichever way it went.
+    Device = 1,
+    /// In words, with the answer given to `nw_app_answer_ssh_request`.
+    Words = 2,
+}
+
+/// How it went when a shell asked the device to vouch for the user: see
+/// `nw_app_device_answered`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwDeviceAnswer {
+    /// The device vouched for them, and gave the secret it keeps for that.
+    Proved = 0,
+    /// The user called it off.
+    Declined = 1,
+    /// It was tried, and did not work.
+    Failed = 2,
+    /// It was not tried: the device can give no proof just now.
+    Unavailable = 3,
 }
 
 /// Something of the selected item that a shell is about to show, copy or change: see
@@ -1067,6 +1097,52 @@ pub unsafe extern "C" fn nw_app_unlock_with_device(
         if let Some(secret) = unsafe { bytes_from(secret, secret_length) } {
             app.unlock_with_device(secret);
         }
+    });
+}
+
+/// Says how it went when the device was asked to vouch for the user, because
+/// `nw_snapshot_ssh_question` said to or because the user asked for it on the lock screen.
+/// `answer` is one of `NwDeviceAnswer`. `request` is the request to use an SSH key that the
+/// asking was for, the one the user was told the proof is for, or 0 if it was for none.
+/// `secret` is what the device gave with a proof, and is not looked at for the other answers.
+///
+/// What the answer comes to is the core's to say, and a shell does nothing more about it. A
+/// proof opens the vault if it is locked, as `nw_app_unlock_with_device` does, and is the
+/// yes to the request where a proof will do for one. Calling it off is the no to a request
+/// it was asked for alone, with the vault open. Where no proof came of it, the question is
+/// put in words once the vault is open, which `nw_snapshot_ssh_question` then says.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `secret` must be null or point to `secret_length` readable
+/// bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_device_answered(
+    app: *const NwApp,
+    request: u64,
+    answer: u32,
+    secret: *const u8,
+    secret_length: usize,
+) {
+    with_app(app, |app| {
+        let about = (request != 0).then_some(request);
+        let answer = if answer == NwDeviceAnswer::Proved as u32 {
+            // SAFETY: the caller promises `secret` is null or points to that many bytes.
+            match unsafe { bytes_from(secret, secret_length) } {
+                Some(secret) => DeviceAnswer::Proved(secret),
+                // A proof with nothing to show for it is none.
+                None => DeviceAnswer::Failed,
+            }
+        } else if answer == NwDeviceAnswer::Declined as u32 {
+            DeviceAnswer::Declined
+        } else if answer == NwDeviceAnswer::Failed as u32 {
+            DeviceAnswer::Failed
+        } else if answer == NwDeviceAnswer::Unavailable as u32 {
+            DeviceAnswer::Unavailable
+        } else {
+            return;
+        };
+        app.device_answered(about, answer);
     });
 }
 
@@ -2863,6 +2939,27 @@ pub unsafe extern "C" fn nw_snapshot_ssh_request(snapshot: *const NwSnapshot) ->
                 .ssh_request
                 .as_ref()
                 .map_or(0, |request| request.id)
+        })
+    }
+}
+
+/// How the waiting request is to be put to the user just now, if at all. A shell asks the
+/// way this says and no other: whether the device will do, how often it is asked and what
+/// follows when no proof comes of it are all settled in the core.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_ssh_question(snapshot: *const NwSnapshot) -> NwSshQuestion {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwSshQuestion::None, |snapshot| {
+            match snapshot.view.ssh_question {
+                SshQuestion::None => NwSshQuestion::None,
+                SshQuestion::Device => NwSshQuestion::Device,
+                SshQuestion::Words => NwSshQuestion::Words,
+            }
         })
     }
 }

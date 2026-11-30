@@ -415,6 +415,26 @@ typedef enum NwScope {
 } NwScope;
 
 /**
+ * How a shell is to put the waiting request to use an SSH key to the user just now: see
+ * `nw_snapshot_ssh_question`.
+ */
+typedef enum NwSshQuestion {
+  /**
+   * Not at all: nothing is waiting, or what waits wants only an open vault.
+   */
+  NW_SSH_QUESTION_NONE = 0,
+  /**
+   * By having the device vouch for the user, with a fingerprint for one, and saying how
+   * that went with `nw_app_device_answered`, whichever way it went.
+   */
+  NW_SSH_QUESTION_DEVICE = 1,
+  /**
+   * In words, with the answer given to `nw_app_answer_ssh_request`.
+   */
+  NW_SSH_QUESTION_WORDS = 2,
+} NwSshQuestion;
+
+/**
  * What a signature the SSH agent was asked for is wanted for, as far as the request says.
  * It is what a well-behaved `ssh` or `git` is doing, read from what it sent, and no proof.
  */
@@ -808,6 +828,29 @@ typedef enum NwWanted {
 } NwWanted;
 
 /**
+ * How it went when a shell asked the device to vouch for the user: see
+ * `nw_app_device_answered`.
+ */
+typedef enum NwDeviceAnswer {
+  /**
+   * The device vouched for them, and gave the secret it keeps for that.
+   */
+  NW_DEVICE_ANSWER_PROVED = 0,
+  /**
+   * The user called it off.
+   */
+  NW_DEVICE_ANSWER_DECLINED = 1,
+  /**
+   * It was tried, and did not work.
+   */
+  NW_DEVICE_ANSWER_FAILED = 2,
+  /**
+   * It was not tried: the device can give no proof just now.
+   */
+  NW_DEVICE_ANSWER_UNAVAILABLE = 3,
+} NwDeviceAnswer;
+
+/**
  * The app: the core, its background threads, and the state a shell draws.
  */
 typedef struct NwApp NwApp;
@@ -1104,6 +1147,30 @@ uint8_t *nw_app_device_unlock_handle(const struct NwApp *app, size_t *length);
 void nw_app_unlock_with_device(const struct NwApp *app,
                                const uint8_t *secret,
                                size_t secret_length);
+
+/**
+ * Says how it went when the device was asked to vouch for the user, because
+ * `nw_snapshot_ssh_question` said to or because the user asked for it on the lock screen.
+ * `answer` is one of `NwDeviceAnswer`. `request` is the request to use an SSH key that the
+ * asking was for, the one the user was told the proof is for, or 0 if it was for none.
+ * `secret` is what the device gave with a proof, and is not looked at for the other answers.
+ *
+ * What the answer comes to is the core's to say, and a shell does nothing more about it. A
+ * proof opens the vault if it is locked, as `nw_app_unlock_with_device` does, and is the
+ * yes to the request where a proof will do for one. Calling it off is the no to a request
+ * it was asked for alone, with the vault open. Where no proof came of it, the question is
+ * put in words once the vault is open, which `nw_snapshot_ssh_question` then says.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `secret` must be null or point to `secret_length` readable
+ * bytes.
+ */
+void nw_app_device_answered(const struct NwApp *app,
+                            uint64_t request,
+                            uint32_t answer,
+                            const uint8_t *secret,
+                            size_t secret_length);
 
 /**
  * Locks the vault.
@@ -2144,6 +2211,17 @@ char *nw_app_generate_password(const struct NwApp *app);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 uint64_t nw_snapshot_ssh_request(const struct NwSnapshot *snapshot);
+
+/**
+ * How the waiting request is to be put to the user just now, if at all. A shell asks the
+ * way this says and no other: whether the device will do, how often it is asked and what
+ * follows when no proof comes of it are all settled in the core.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwSshQuestion nw_snapshot_ssh_question(const struct NwSnapshot *snapshot);
 
 /**
  * Whether the user is to say yes or no to the waiting request. If not, it waits only for

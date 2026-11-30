@@ -6,8 +6,9 @@
 //! syntax that is easy to get wrong where a path has a space in it. So the lines are written
 //! here, once, for the platform the program runs on, and a shell shows them.
 
-use super::App;
+use super::{App, Problem, Screen};
 use crate::error::{Error, Result};
+use crate::session::{SshRequest, VaultState};
 
 /// How to point `ssh` at the agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +35,66 @@ pub struct SshHostSetup {
     pub config: String,
 }
 
+/// How a shell is to put the waiting request to use an SSH key to the person just now.
+///
+/// A shell that can have the device vouch for the person, with a fingerprint for one, has
+/// two ways to ask. Which one it is to use, how often, and what each answer comes to is
+/// said here, so that no shell works it out for itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SshQuestion {
+    /// Not at all. Nothing is waiting, or what waits wants no answer but an open vault,
+    /// which is for the lock screen to say.
+    #[default]
+    None,
+    /// By having the device vouch for the person, and saying how that went with
+    /// [`App::device_answered`], whichever way it went: also when the device cannot be
+    /// asked at all just now.
+    ///
+    /// While the vault is locked the proof is what opens it, and is asked for in the name
+    /// of the request where a proof will do as the yes to it: see [`SshRequest::in_words`].
+    Device,
+    /// In words: who asks, and what for. The answer goes to [`App::answer_ssh_request`].
+    Words,
+}
+
+/// How it went when a shell asked the device to vouch for the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceAnswer<'a> {
+    /// The device vouched for them, and gave the secret it keeps for that.
+    Proved(&'a [u8]),
+    /// The person called it off.
+    Declined,
+    /// It was tried, and did not work.
+    Failed,
+    /// It was not tried: the device can give no proof just now. A watch is out of reach,
+    /// a lid is closed.
+    Unavailable,
+}
+
+/// How the request at the head of the queue is to be put: see [`SshQuestion`].
+pub(super) fn question(
+    request: Option<&SshRequest>,
+    screen: Screen,
+    device_unlock: bool,
+    device_asked: Option<u64>,
+) -> SshQuestion {
+    let Some(request) = request else {
+        return SshQuestion::None;
+    };
+    // The device is asked once about a request: whatever came of it, what follows is the
+    // person's to start, or is asked in words.
+    let device = device_unlock && device_asked != Some(request.id);
+    match screen {
+        Screen::LoggedOut => SshQuestion::None,
+        // Something waiting for the vault is a reason to offer to open it with the device.
+        Screen::Locked if device => SshQuestion::Device,
+        Screen::Locked => SshQuestion::None,
+        Screen::Unlocked if !request.needs_approval => SshQuestion::None,
+        Screen::Unlocked if device && !request.in_words => SshQuestion::Device,
+        Screen::Unlocked => SshQuestion::Words,
+    }
+}
+
 impl SshSetup {
     /// How to point `ssh` at an agent that listens at `address`, on the platform this
     /// program was built for.
@@ -47,6 +108,55 @@ impl App {
     /// while the vault is open.
     pub fn answer_ssh_request(&self, id: u64, allow: bool) {
         self.core.answer_ssh_request(id, allow);
+        self.refresh();
+    }
+
+    /// Says how it went when the device was asked to vouch for the person: because
+    /// [`View::ssh_question`](super::View::ssh_question) said to, or because the person
+    /// asked for it on the lock screen. `about` is the request to use an SSH key that the
+    /// asking was for, if it was for one: the one the person was told the proof is for.
+    ///
+    /// What the answer comes to is decided here. A proof opens the vault if it is locked,
+    /// and is the yes to the request where a proof will do for one. Calling it off is the
+    /// no to a request it was asked for alone, with the vault open; on the lock screen it
+    /// says nothing about what waits behind it. And where no proof came of it, the question
+    /// is put in words once the vault is open: the view says so.
+    pub fn device_answered(&self, about: Option<u64>, answer: DeviceAnswer<'_>) {
+        let locked = self.core.status().state == VaultState::Locked;
+        // Whether a proof will do as the answer to the request it was asked about.
+        let answers = |app: &App| {
+            about.filter(|id| {
+                app.core.ssh_requests().first().is_some_and(|request| {
+                    request.id == *id && request.needs_approval && !request.in_words
+                })
+            })
+        };
+        // The device is not asked about the same request again, except where it was never
+        // asked: locked, a proof that cannot be given now may be given later, and the
+        // request waits either way.
+        if about.is_some() && !(locked && answer == DeviceAnswer::Unavailable) {
+            self.ui().ssh_device_asked = about;
+        }
+        match answer {
+            DeviceAnswer::Proved(secret) => {
+                if locked {
+                    let opened = self.core.unlock_with_device(secret);
+                    self.ui().problem = opened.as_ref().err().map(Problem::from);
+                    if opened.is_err() {
+                        return self.refresh();
+                    }
+                }
+                if let Some(id) = answers(self) {
+                    self.core.answer_ssh_request(id, true);
+                }
+            }
+            DeviceAnswer::Declined if !locked => {
+                if let Some(id) = answers(self) {
+                    self.core.answer_ssh_request(id, false);
+                }
+            }
+            DeviceAnswer::Declined | DeviceAnswer::Failed | DeviceAnswer::Unavailable => {}
+        }
         self.refresh();
     }
 
@@ -166,6 +276,53 @@ fn config_quoted(address: &str, windows: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SshUse;
+    use crate::session::SshPeer;
+
+    #[test]
+    fn how_a_request_is_put_follows_from_the_vault_the_device_and_the_request() {
+        let request = |needs_approval: bool, in_words: bool| SshRequest {
+            id: 7,
+            item_id: "item".into(),
+            key_name: "Deploy key".into(),
+            fingerprint: "SHA256:".into(),
+            purpose: SshUse::Git,
+            peer: SshPeer::default(),
+            needs_approval,
+            in_words,
+        };
+        let put = |request: &SshRequest, screen, device_unlock, device_asked| {
+            question(Some(request), screen, device_unlock, device_asked)
+        };
+        use SshQuestion::{Device, None as Nothing, Words};
+        let (plain, forwarded, free) = (
+            request(true, false),
+            request(true, true),
+            request(false, false),
+        );
+
+        // Nothing waiting, nothing to ask.
+        assert_eq!(question(None, Screen::Unlocked, true, None), Nothing);
+
+        // Open: by the device where the vault is set up for it and a proof will do, once.
+        assert_eq!(put(&plain, Screen::Unlocked, true, None), Device);
+        assert_eq!(put(&plain, Screen::Unlocked, true, Some(6)), Device);
+        assert_eq!(put(&plain, Screen::Unlocked, true, Some(7)), Words);
+        assert_eq!(put(&plain, Screen::Unlocked, false, None), Words);
+        // A request from another machine is always put in words.
+        assert_eq!(put(&forwarded, Screen::Unlocked, true, None), Words);
+        // One that needs no yes is not put at all.
+        assert_eq!(put(&free, Screen::Unlocked, true, None), Nothing);
+
+        // Locked: whatever waits is a reason to offer the device, once, and nothing else
+        // is asked until the vault is open.
+        for request in [&plain, &forwarded, &free] {
+            assert_eq!(put(request, Screen::Locked, true, None), Device);
+            assert_eq!(put(request, Screen::Locked, true, Some(7)), Nothing);
+            assert_eq!(put(request, Screen::Locked, false, None), Nothing);
+            assert_eq!(put(request, Screen::LoggedOut, true, None), Nothing);
+        }
+    }
 
     #[test]
     fn ssh_is_pointed_at_the_agent_in_words_its_readers_take() {
