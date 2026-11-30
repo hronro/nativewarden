@@ -7,7 +7,10 @@
 //!   only the user running the agent (and the system account).
 //! - **Another user creating the pipe first** and waiting for our client to send it the master
 //!   password. The agent insists on creating the first instance of the name, and the client
-//!   checks that the process at the other end runs as the same user before it sends anything.
+//!   checks two things before it sends anything: that the pipe itself belongs to this user,
+//!   and that the process at the other end runs as this user. The second alone would not
+//!   do: the system names the process that created the pipe by its number, and a number can
+//!   be another process's by the time it is looked up.
 
 use std::{
     ffi::c_void,
@@ -29,9 +32,11 @@ use windows_sys::Win32::{
     Security::{
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+            GetSecurityInfo, SE_KERNEL_OBJECT,
         },
-        EqualSid, GetTokenInformation, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
-        TOKEN_QUERY, TOKEN_USER, TokenUser,
+        EqualSid, GetTokenInformation, IsWellKnownSid, OWNER_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
+        TOKEN_USER, TokenOwner, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
     },
     System::{
         Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId},
@@ -83,6 +88,13 @@ pub(crate) fn connect(paths: &Paths) -> io::Result<Stream> {
         }
     };
 
+    if !belongs_to_current_user(&pipe).unwrap_or(false) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the agent's pipe was made by another user; refusing to talk to it",
+        ));
+    }
+
     let mut server_process = 0u32;
     // SAFETY: the handle is a pipe we own and the out-pointer is a valid `u32`.
     let found =
@@ -100,6 +112,57 @@ pub(crate) fn connect(paths: &Paths) -> io::Result<Stream> {
         ));
     }
     Ok(pipe)
+}
+
+/// Whether the pipe is one this user made: its owner is this user, or what the system makes
+/// the owner of things this user creates.
+///
+/// For an ordinary user the two are the same. For someone running with an administrator's
+/// rights, and for the system account, what they create belongs to the administrators'
+/// group, so a pipe that belongs to that group or to the system is taken too: whoever can
+/// make one of those can do as they like on the machine anyway. What this refuses is a pipe
+/// that some other ordinary user made under the agent's name, to be handed what a client
+/// sends.
+fn belongs_to_current_user(pipe: &fs::File) -> io::Result<bool> {
+    let mut owner: PSID = ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    // SAFETY: the handle is a pipe we own, the out-pointers are valid, and the ones that are
+    // not asked for are null, as the call allows. On success `owner` points into
+    // `descriptor`, which the system allocated and which is freed below.
+    let failed = unsafe {
+        GetSecurityInfo(
+            pipe.as_raw_handle() as HANDLE,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if failed != 0 {
+        return Err(io::Error::from_raw_os_error(failed as i32));
+    }
+    let ours = (|| {
+        if owner.is_null() {
+            return Ok(false);
+        }
+        let user = UserSid::current()?;
+        let default_owner = UserSid::of_current_process(TokenOwner)?;
+        // SAFETY: `owner` is valid until the descriptor is freed, and so are the two
+        // identifiers it is compared with for as long as their buffers live.
+        Ok(unsafe {
+            EqualSid(owner, user.sid()) != 0
+                || EqualSid(owner, default_owner.sid()) != 0
+                || IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0
+                || IsWellKnownSid(owner, WinLocalSystemSid) != 0
+        })
+    })();
+    // SAFETY: the descriptor was allocated by `GetSecurityInfo`, which documents `LocalFree`
+    // as the way to release it, and neither it nor `owner` is used after this.
+    unsafe { LocalFree(descriptor) };
+    ours
 }
 
 /// Completes when the process is sent Ctrl-C.
@@ -313,16 +376,24 @@ impl Drop for PipeSecurity {
     }
 }
 
-/// The user a process runs as, as the security identifier from its access token.
+/// A security identifier out of a process's access token: the user it runs as, or whoever
+/// comes to own what it creates.
 struct UserSid {
-    /// A `TOKEN_USER` followed by the identifier it points to. `u64` elements keep it aligned.
+    /// A `TOKEN_USER` or a `TOKEN_OWNER`, followed by the identifier it points to. Both
+    /// begin with the pointer to the identifier. `u64` elements keep it aligned.
     token_user: Vec<u64>,
 }
 
 impl UserSid {
     fn current() -> io::Result<Self> {
+        Self::of_current_process(TokenUser)
+    }
+
+    /// The identifier that `what` names in this process's own token: `TokenUser` or
+    /// `TokenOwner`.
+    fn of_current_process(what: TOKEN_INFORMATION_CLASS) -> io::Result<Self> {
         // SAFETY: this returns a pseudo-handle that is always valid and needs no closing.
-        Self::of_process(unsafe { GetCurrentProcess() })
+        Self::of_process(unsafe { GetCurrentProcess() }, what)
     }
 
     fn of_process_id(process_id: u32) -> io::Result<Self> {
@@ -331,13 +402,13 @@ impl UserSid {
         if process.is_null() {
             return Err(io::Error::last_os_error());
         }
-        let sid = Self::of_process(process);
+        let sid = Self::of_process(process, TokenUser);
         // SAFETY: the handle was opened above and is not used again.
         unsafe { CloseHandle(process) };
         sid
     }
 
-    fn of_process(process: HANDLE) -> io::Result<Self> {
+    fn of_process(process: HANDLE, what: TOKEN_INFORMATION_CLASS) -> io::Result<Self> {
         let mut token: HANDLE = ptr::null_mut();
         // SAFETY: `process` is a valid process handle and the out-pointer is valid.
         if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
@@ -347,13 +418,13 @@ impl UserSid {
         let mut needed = 0u32;
         // The first call only reports how much room the answer needs; it is expected to fail.
         // SAFETY: a null buffer of length zero is allowed for exactly this purpose.
-        unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut needed) };
+        unsafe { GetTokenInformation(token, what, ptr::null_mut(), 0, &mut needed) };
         let mut token_user = vec![0u64; (needed as usize).div_ceil(size_of::<u64>())];
         // SAFETY: the buffer is at least `needed` bytes long and suitably aligned.
         let filled = unsafe {
             GetTokenInformation(
                 token,
-                TokenUser,
+                what,
                 token_user.as_mut_ptr().cast::<c_void>(),
                 needed,
                 &mut needed,
@@ -369,8 +440,9 @@ impl UserSid {
     }
 
     fn sid(&self) -> PSID {
-        // SAFETY: the buffer was filled by `GetTokenInformation` with a `TOKEN_USER`, whose
-        // identifier pointer refers to memory inside the same buffer.
+        // SAFETY: the buffer was filled by `GetTokenInformation` with a `TOKEN_USER` or a
+        // `TOKEN_OWNER`. Each begins with a pointer to its identifier, which refers to
+        // memory inside the same buffer, so reading it as the first is right for both.
         unsafe { (*self.token_user.as_ptr().cast::<TOKEN_USER>()).User.Sid }
     }
 
