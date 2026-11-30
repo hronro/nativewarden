@@ -5,15 +5,15 @@
 use std::{ffi::c_char, ptr};
 
 use nw_core::{
-    Activity, Challenge, Editing, Emptiness, PlaceSection, Screen, SshUse, StatusLine,
+    Activity, Challenge, Confirm, Editing, Emptiness, PlaceSection, Screen, SshUse, StatusLine,
     TwoFactorProvider,
 };
 
 use super::{
-    DetailText, NwActivity, NwApp, NwChallenge, NwEditing, NwEmptiness, NwItemKind, NwPasswordAsk,
-    NwPlaceSection, NwProblem, NwScope, NwScreen, NwSnapshot, NwStatusLine, NwTwoFactorProvider,
-    PlaceText, RowText, SshRequestText, app_of, collection_of, command_of, folder_of, guard,
-    kind_number, optional, problem_code, read, scope_kind, scope_number, text,
+    DetailText, NwActivity, NwApp, NwChallenge, NwConfirm, NwEditing, NwEmptiness, NwItemKind,
+    NwPasswordAsk, NwPlaceSection, NwProblem, NwScope, NwScreen, NwSnapshot, NwStatusLine,
+    NwTwoFactorProvider, PlaceText, RowText, SshRequestText, app_of, collection_of, command_of,
+    folder_of, guard, kind_number, optional, problem_code, read, scope_kind, scope_number, text,
 };
 
 /// Takes a snapshot of the current state. The caller frees it with `nw_snapshot_free`.
@@ -98,6 +98,7 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                 parent: request.peer.parent.as_deref().map(text),
             }),
             password_ask_item: view.password_ask.as_ref().map(|ask| text(&ask.item_name)),
+            confirm_subject: view.confirm.as_ref().map(|asked| text(&asked.subject)),
             view,
         };
         Box::into_raw(Box::new(snapshot))
@@ -821,6 +822,52 @@ pub unsafe extern "C" fn nw_snapshot_password_ask_item(
     unsafe {
         read(snapshot, ptr::null(), |snapshot| {
             optional(&snapshot.password_ask_item)
+        })
+    }
+}
+
+/// What the core is asking the user about before it does it, or `NW_CONFIRM_NONE`. The
+/// commands that lose something that cannot be had back do not lose it: they put their
+/// question here. A shell asks the user, in its own words and with
+/// `nw_snapshot_confirm_subject` for what it is about, and passes the answer to
+/// `nw_app_answer_confirm`, which is what does the thing. When this goes back to
+/// `NW_CONFIRM_NONE` without an answer, what it was about has gone, and the shell takes its
+/// question off the screen.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_confirm(snapshot: *const NwSnapshot) -> NwConfirm {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwConfirm::None, |snapshot| {
+            match snapshot.view.confirm.as_ref().map(|asked| asked.what) {
+                None => NwConfirm::None,
+                Some(Confirm::LogOut) => NwConfirm::LogOut,
+                Some(Confirm::DeleteItem) => NwConfirm::DeleteItem,
+                Some(Confirm::DeleteSend) => NwConfirm::DeleteSend,
+                Some(Confirm::RemoveAttachment) => NwConfirm::RemoveAttachment,
+                Some(Confirm::DeleteFolder) => NwConfirm::DeleteFolder,
+                Some(Confirm::DiscardEdits) => NwConfirm::DiscardEdits,
+            }
+        })
+    }
+}
+
+/// What the thing the core is asking about would be done to, by its name: the item, the
+/// Send, the file, the folder, or the account's email address. Empty where there is nothing
+/// to name, and null if nothing is being asked about.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_confirm_subject(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            optional(&snapshot.confirm_subject)
         })
     }
 }

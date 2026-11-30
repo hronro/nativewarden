@@ -92,6 +92,48 @@
   <data name="LogOutConfirm" xml:space="preserve">
     <value>Log out</value>
   </data>
+  <data name="DeleteItemTitle" xml:space="preserve">
+    <value>Delete permanently?</value>
+  </data>
+  <data name="DeleteItemBody" xml:space="preserve">
+    <value>“{0}” will be gone from the server and from every device. This cannot be undone.</value>
+  </data>
+  <data name="DeleteSendTitle" xml:space="preserve">
+    <value>Delete this Send?</value>
+  </data>
+  <data name="DeleteSendBody" xml:space="preserve">
+    <value>“{0}” stops working for everyone who has its link. This cannot be undone.</value>
+  </data>
+  <data name="DeleteConfirm" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="RemoveFileTitle" xml:space="preserve">
+    <value>Remove this file?</value>
+  </data>
+  <data name="RemoveFileBody" xml:space="preserve">
+    <value>“{0}” is deleted from your vault. This cannot be undone.</value>
+  </data>
+  <data name="RemoveFileConfirm" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="DeleteFolderTitle" xml:space="preserve">
+    <value>Delete this folder?</value>
+  </data>
+  <data name="DeleteFolderBody" xml:space="preserve">
+    <value>The items in “{0}” stay in your vault, in no folder.</value>
+  </data>
+  <data name="DiscardTitle" xml:space="preserve">
+    <value>Discard your changes?</value>
+  </data>
+  <data name="DiscardBody" xml:space="preserve">
+    <value>What you changed has not been saved.</value>
+  </data>
+  <data name="DiscardConfirm" xml:space="preserve">
+    <value>Discard</value>
+  </data>
+  <data name="DiscardKeep" xml:space="preserve">
+    <value>Keep editing</value>
+  </data>
   <data name="Cancel" xml:space="preserve">
     <value>Cancel</value>
   </data>

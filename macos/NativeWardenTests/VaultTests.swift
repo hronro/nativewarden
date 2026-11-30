@@ -236,7 +236,7 @@ final class VaultTests: XCTestCase {
 
         // MARK: Logging out
 
-        core.logOut()
+        core.meaning { $0.logOut() }
         XCTAssertEqual(core.snapshot.screen, .loggedOut)
         XCTAssertEqual(stage.text("login.server"), Core.defaultServer)
         XCTAssertEqual(stage.text("login.email"), "", "nothing of the account is left behind")
@@ -297,15 +297,16 @@ final class VaultTests: XCTestCase {
         done("the file saved")
         XCTAssertEqual(try Data(contentsOf: saved), contents)
 
-        // Removed, once the user has said so.
-        var named: [String] = []
-        view.confirmRemovingAttachment = { name, _, reply in
-            named.append(name)
+        // Removed, once the user has said so: the core asks, by the file's name.
+        var asked: [Confirmation] = []
+        stage.controller.confirmations?.ask = { confirmation, _, reply in
+            asked.append(confirmation)
             reply(true)
+            return {}
         }
         stage.click("attachment.0.remove")
         done("the attachment removed")
-        XCTAssertEqual(named, ["router label.bin"])
+        XCTAssertEqual(asked, [Confirmation(what: .removeAttachment, subject: "router label.bin")])
         XCTAssertEqual(core.snapshot.detail?.attachments.count, 0)
         XCTAssertNil(stage.find("attachment.0.name"))
     }
@@ -460,7 +461,7 @@ final class VaultTests: XCTestCase {
         done("the login thrown away again")
         stage.choosePlace("Trash")
         stage.selectItem(named: "Bank (joint)")
-        core.deleteSelected()
+        core.meaning { $0.deleteSelected() }
         done("the login deleted")
         XCTAssertEqual(stage.namesListed(), [])
         stage.choosePlace("All Items")
@@ -540,7 +541,7 @@ final class VaultTests: XCTestCase {
         done("the folder renamed")
         XCTAssertEqual(core.snapshot.scope, .folder("Cards and Money"))
         XCTAssertEqual(stage.window.title, "Cards and Money")
-        core.deleteFolder("Cards and Money")
+        core.meaning { $0.deleteFolder("Cards and Money") }
         done("the folder deleted")
         XCTAssertEqual(core.snapshot.scope, .all)
         XCTAssertTrue(stage.namesListed().contains("Visa"))
@@ -673,9 +674,12 @@ final class VaultTests: XCTestCase {
         stage.selectItem(named: "GitHub")
         XCTAssertEqual(core.snapshot.detail?.needsPassword, true)
         var removalsAskedAbout = 0
-        view.confirmRemovingAttachment = { _, _, reply in
-            removalsAskedAbout += 1
-            reply(false)
+        stage.controller.confirmations?.ask = { confirmation, _, reply in
+            if confirmation.what == .removeAttachment {
+                removalsAskedAbout += 1
+                reply(false)
+            }
+            return {}
         }
         asked = []
         answers = []
@@ -732,9 +736,12 @@ final class VaultTests: XCTestCase {
         stage.selectItem(named: "GitHub")
         XCTAssertEqual(core.snapshot.detail?.needsPassword, true)
         var deletionsAskedAbout = 0
-        view.confirmDeleting = { _, _, reply in
-            deletionsAskedAbout += 1
-            reply(false)
+        stage.controller.confirmations?.ask = { confirmation, _, reply in
+            if confirmation.what == .deleteItem {
+                deletionsAskedAbout += 1
+                reply(false)
+            }
+            return {}
         }
         asked = []
         answers = []
@@ -806,7 +813,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(core.snapshot.detail?.fields.last?.role, .sendDisabled)
 
         // And deleted, which is for good.
-        core.deleteSelected()
+        core.meaning { $0.deleteSelected() }
         done("the Send deleted")
         XCTAssertEqual(stage.namesListed(), [])
         XCTAssertEqual(stage.text("vault.empty"), "Nothing Shared")

@@ -40,10 +40,13 @@ pub unsafe extern "C" fn nw_app_restore_selected(app: *const NwApp) {
     with_app(app, |app| app.restore_selected());
 }
 
-/// Deletes the selected item for good. Only an item in the trash can be deleted. A shell asks
-/// the user before it calls this: there is no way back. An item that asks for the master
-/// password again is not deleted until it has been given: a shell asks `nw_app_ready_for`
-/// with `NW_WANTED_DELETE` first, and one that does not gets a problem and no change.
+/// Asks whether to delete the selected item for good: there is no way back. Nothing is done
+/// yet: `nw_snapshot_confirm` becomes `NW_CONFIRM_DELETE_ITEM`, or `NW_CONFIRM_DELETE_SEND`
+/// for a Send, and a yes to that with `nw_app_answer_confirm` deletes it. Only an item in
+/// the trash can be deleted, and a Send; for anything else this is a problem and no
+/// question. An item that asks for the master password again is not deleted until it has
+/// been given: a shell says `nw_app_ready_for` with `NW_WANTED_DELETE` first, and one that
+/// does not gets a problem, no question and no change.
 ///
 /// # Safety
 ///
@@ -94,8 +97,9 @@ pub unsafe extern "C" fn nw_app_save(app: *const NwApp) {
     with_app(app, |app| app.save());
 }
 
-/// Closes the editor and forgets what was in it. A shell asks the user first if
-/// `nw_snapshot_draft_changed` says something would be lost.
+/// Closes the editor. If something was changed in it and not saved, that would be lost, and
+/// nothing is done yet: `nw_snapshot_confirm` becomes `NW_CONFIRM_DISCARD_EDITS`, and a yes
+/// to that with `nw_app_answer_confirm` closes it. With nothing to lose it closes at once.
 ///
 /// # Safety
 ///

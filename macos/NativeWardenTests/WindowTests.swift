@@ -70,7 +70,7 @@ final class WindowTests: XCTestCase {
         XCTAssertLessThan(narrow.column.frame.width, Metrics.contentWidth)
         XCTAssertEqual(
             narrow.column.frame.width, narrow.pane.frame.width - 2 * Metrics.margin, accuracy: 0.5)
-        core.cancelEdit()
+        core.meaning { $0.cancelEdit() }
         settle()
         let back = try column(in: stage, scrolledBy: "vault.detail")
         XCTAssertEqual(

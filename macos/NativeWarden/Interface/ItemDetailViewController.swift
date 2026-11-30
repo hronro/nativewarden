@@ -75,31 +75,6 @@ final class ItemDetailViewController: NSViewController {
         }
     }
 
-    /// Asks whether an attachment is really to be removed: its name, the window to ask in,
-    /// and what to call with the answer. The tests answer for themselves.
-    /// Asks whether to delete what is showing for good: the question, the window to ask it
-    /// in, and what to call with the answer. The tests answer for themselves.
-    var confirmDeleting: (NSAlert, NSWindow, @escaping (Bool) -> Void) -> Void = {
-        alert, window, answer in
-        alert.beginSheetModal(for: window) { response in
-            answer(response == .alertFirstButtonReturn)
-        }
-    }
-
-    var confirmRemovingAttachment: (String, NSWindow, @escaping (Bool) -> Void) -> Void = {
-        name, window, answer in
-        let alert = NSAlert()
-        alert.messageText = String(localized: "Remove “\(name)” from this item?")
-        alert.informativeText = String(
-            localized: "The file is deleted from your vault. This cannot be undone.")
-        alert.addButton(withTitle: String(localized: "Remove"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.buttons.first?.hasDestructiveAction = true
-        alert.beginSheetModal(for: window) { response in
-            answer(response == .alertFirstButtonReturn)
-        }
-    }
-
     /// Asks where the public half of an SSH key is to be saved, which is where `ssh` looks
     /// for such files unless it is told otherwise: the name to suggest, the window to ask
     /// in, and what to call with the answer. The tests answer for themselves.
@@ -558,10 +533,12 @@ final class ItemDetailViewController: NSViewController {
         case .showPastPassword(let index): showPastPassword(at: index)
         case .copyPastPassword(let index): putPastPasswordOnClipboard(at: index)
         case .saveAttachment(let index): chooseWhereToSaveAttachment(at: index)
-        case .removeAttachment(let index): askToRemoveAttachment(at: index)
+        // The same for a file: asked about by the core, and taken off on a yes.
+        case .removeAttachment(let index): core.removeAttachment(index)
         case .editor: core.editSelected()
         case .trash: core.trashSelected()
-        case .delete: askWhetherToDelete()
+        // The core asks whether it is meant before it deletes, and what it would delete.
+        case .delete: core.deleteSelected()
         }
     }
 
@@ -650,21 +627,6 @@ final class ItemDetailViewController: NSViewController {
         want(.delete)
     }
 
-    private func askWhetherToDelete() {
-        guard let detail = core.snapshot.detail, detail.isTrashed || detail.kind.isSend,
-            let window = view.window
-        else { return }
-        let itemID = detail.id
-        let alert =
-            detail.kind.isSend
-            ? NSAlert.deleteSendConfirmation(sendName: detail.name)
-            : NSAlert.deleteConfirmation(itemName: detail.name)
-        confirmDeleting(alert, window) { [weak self] delete in
-            // What is showing now is still what was asked about.
-            guard delete, let self, self.core.snapshot.detail?.id == itemID else { return }
-            self.core.deleteSelected()
-        }
-    }
 
     /// Whether a file can be attached to what is showing just now, which the core says.
     var canAttach: Bool {
@@ -687,17 +649,6 @@ final class ItemDetailViewController: NSViewController {
         want(.removeAttachment(index))
     }
 
-    private func askToRemoveAttachment(at index: Int) {
-        guard let detail = core.snapshot.detail, detail.attachments.indices.contains(index),
-            let window = view.window
-        else { return }
-        let itemID = detail.id
-        confirmRemovingAttachment(detail.attachments[index].name, window) { [weak self] remove in
-            // The item that is showing now is still the one that was asked about.
-            guard remove, let self, self.core.snapshot.detail?.id == itemID else { return }
-            self.core.removeAttachment(index)
-        }
-    }
 
     /// Saves one of the item's attached files to wherever the user says. The core is asked
     /// first whether the file can be had, so that the master password is asked for before

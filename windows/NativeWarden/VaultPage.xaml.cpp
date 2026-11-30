@@ -66,6 +66,17 @@ namespace winrt::NativeWarden::implementation
         m_confirming = DispatcherTimer{};
         m_confirming.Interval(std::chrono::milliseconds{ 1500 });
         m_confirmed = m_confirming.Tick([this](auto&&, auto&&) { EndConfirmation(); });
+        // Puts the question for the master password again, when the screen was not free.
+        m_askAgain = DispatcherQueue().CreateTimer();
+        m_askAgain.Interval(std::chrono::milliseconds{ 200 });
+        m_askAgain.IsRepeating(false);
+        m_askAgain.Tick([weak = get_weak()](auto&&, auto&&)
+        {
+            if (auto self = weak.get(); self && self->m_core)
+            {
+                self->FollowPasswordAsk(self->m_core->Take());
+            }
+        });
         m_following = m_core->Follow([this] { Update(); });
         Update();
     }
@@ -83,9 +94,13 @@ namespace winrt::NativeWarden::implementation
             m_confirming.Tick(m_confirmed);
             m_copied = nullptr;
         }
+        if (m_askAgain)
+        {
+            m_askAgain.Stop();
+        }
         if (m_question)
         {
-            m_question.Hide();
+            std::exchange(m_question, nullptr).Hide();
         }
         if (m_core)
         {
@@ -636,7 +651,7 @@ namespace winrt::NativeWarden::implementation
             // one nobody is waiting for.
             if (m_question)
             {
-                m_question.Hide();
+                std::exchange(m_question, nullptr).Hide();
             }
             while (auto granted = m_core->TakeGranted())
             {
@@ -683,22 +698,51 @@ namespace winrt::NativeWarden::implementation
         question.PrimaryButtonText(nw::Word(L"AskPasswordConfirm"));
         question.CloseButtonText(nw::Word(L"Cancel"));
         question.DefaultButton(ContentDialogButton::Primary);
+        // The answer is passed on as it is given, and not once the dialog has finished
+        // going away: by then the core may be asking again, and a late answer would be
+        // taken for an answer to that. A dialog that was taken off the screen because the
+        // asking was over is no longer the question, and what it closes with is no answer.
+        question.Closing([this, password](ContentDialog const& sender, ContentDialogClosingEventArgs const& args)
+        {
+            if (m_question != sender || !m_core)
+            {
+                return;
+            }
+            m_question = nullptr;
+            if (args.Result() == ContentDialogResult::Primary)
+            {
+                m_core->ConfirmPassword(password.Password());
+            }
+            else
+            {
+                // Whoever was asked would not say.
+                m_core->DeclinePassword();
+            }
+        });
 
         m_question = question;
-        auto answer = co_await question.ShowAsync();
-        m_question = nullptr;
-        if (!m_core)
+        try
         {
+            co_await question.ShowAsync();
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // The screen is not free for a dialog at this moment: another is still on it,
+            // or on its way off. The question is put again shortly.
+            if (m_question == question)
+            {
+                m_question = nullptr;
+            }
+            if (m_askAgain)
+            {
+                m_askAgain.Start();
+            }
             co_return;
         }
-        if (answer == ContentDialogResult::Primary)
+        // The dialog has gone, and the screen is free for whatever the core asks now.
+        if (m_core)
         {
-            m_core->ConfirmPassword(password.Password());
-        }
-        else
-        {
-            // Whoever was asked would not say, or the asking was over already.
-            m_core->DeclinePassword();
+            FollowPasswordAsk(m_core->Take());
         }
     }
 }

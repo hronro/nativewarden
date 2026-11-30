@@ -265,10 +265,25 @@ final class EditorTests: XCTestCase {
 
         // Giving up loses the change, which is asked about first, and leaves the item as it
         // was.
-        let question = NSAlert.discardConfirmation()
+        let question = NSAlert.confirmation(Confirmation(what: .discardEdits, subject: ""))
         XCTAssertEqual(question.buttons.map(\.title), ["Discard", "Keep Editing"])
         XCTAssertTrue(question.buttons[0].hasDestructiveAction)
-        core.cancelEdit()
+        // The core asks, and the editor stays until the answer is yes.
+        var asked: [Confirmation.What] = []
+        var discards = false
+        stage.controller.confirmations?.ask = { confirmation, _, reply in
+            asked.append(confirmation.what)
+            reply(discards)
+            return {}
+        }
+        stage.click("editor.cancel")
+        XCTAssertEqual(asked, [.discardEdits])
+        XCTAssertEqual(core.snapshot.editing, .item)
+        XCTAssertNil(core.snapshot.confirm)
+        XCTAssertEqual(stage.text("editor.name"), "Keyed Login (renamed)")
+        discards = true
+        stage.click("editor.cancel")
+        XCTAssertEqual(asked, [.discardEdits, .discardEdits])
         XCTAssertNil(core.snapshot.editing)
         XCTAssertNil(stage.find("editor.name"))
         XCTAssertEqual(stage.text("detail.name"), "Keyed Login")
@@ -287,28 +302,43 @@ final class EditorTests: XCTestCase {
     func testQuittingWithSomethingChangedIsAskedAboutFirst() throws {
         try open()
         var asked = 0
-        var discards = false
-        stage.delegate.confirmDiscardingEdits = {
-            asked += 1
-            return discards
-        }
+        var replies: [Bool] = []
+        stage.delegate.replyToQuitting = { replies.append($0) }
         // Nothing open, or an editor with nothing changed in it: there is nothing to lose,
         // and nothing is asked.
         XCTAssertEqual(stage.delegate.applicationShouldTerminate(NSApp), .terminateNow)
         edit("Keyless Login")
         XCTAssertEqual(stage.delegate.applicationShouldTerminate(NSApp), .terminateNow)
-        XCTAssertEqual(asked, 0)
+        XCTAssertNil(core.snapshot.confirm)
+        XCTAssertNil(core.snapshot.editing, "quitting closes an editor that loses nothing")
 
-        // Something changed and not saved: quitting would lose it, so it is asked about,
-        // and the answer decides.
+        // Something changed and not saved: quitting would lose it, so the core asks, the
+        // app waits to quit, and the answer decides.
+        edit("Keyless Login")
         stage.type("a password that was just made", into: "editor.field.1")
         XCTAssertTrue(core.snapshot.draftChanged)
-        XCTAssertEqual(stage.delegate.applicationShouldTerminate(NSApp), .terminateCancel)
+        stage.controller.confirmations?.ask = { confirmation, _, _ in
+            XCTAssertEqual(confirmation.what, .discardEdits)
+            asked += 1
+            return {}
+        }
+        XCTAssertEqual(stage.delegate.applicationShouldTerminate(NSApp), .terminateLater)
         XCTAssertEqual(asked, 1)
+        XCTAssertEqual(replies, [], "not until there is an answer")
+        core.answerConfirm(false)
+        XCTAssertEqual(replies, [false])
         XCTAssertEqual(core.snapshot.editing, .item, "kept, to go on editing")
-        discards = true
-        XCTAssertEqual(stage.delegate.applicationShouldTerminate(NSApp), .terminateNow)
+        XCTAssertEqual(stage.delegate.applicationShouldTerminate(NSApp), .terminateLater)
         XCTAssertEqual(asked, 2)
+        core.answerConfirm(true)
+        XCTAssertEqual(replies, [false, true])
+        XCTAssertNil(core.snapshot.editing)
+        // An answer that was not about quitting is not one to it.
+        edit("Keyless Login")
+        stage.type("something else", into: "editor.field.1")
+        stage.click("editor.cancel")
+        core.answerConfirm(true)
+        XCTAssertEqual(replies, [false, true])
     }
 
     func testANewLoginStartsEmptyAndNeedsAName() throws {
@@ -335,7 +365,7 @@ final class EditorTests: XCTestCase {
         stage.type("Example", into: "editor.name")
         XCTAssertEqual(isEnabled("editor.save"), true)
 
-        core.cancelEdit()
+        core.meaning { $0.cancelEdit() }
         XCTAssertNil(stage.find("editor.name"))
         XCTAssertEqual(stage.text("vault.noSelection"), "No Item Selected")
     }

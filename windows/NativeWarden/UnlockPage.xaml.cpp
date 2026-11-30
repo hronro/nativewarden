@@ -4,7 +4,6 @@
 #include "UnlockPage.g.cpp"
 #endif
 
-#include "LogOut.h"
 #include "Words.h"
 
 using namespace winrt;
@@ -66,7 +65,11 @@ namespace winrt::NativeWarden::implementation
 
     void UnlockPage::OnLogOut(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
     {
-        nw::AskToLogOut(XamlRoot());
+        // The core asks whether it is meant, and the window puts the question.
+        if (m_core)
+        {
+            m_core->Logout();
+        }
     }
 
     void UnlockPage::Update()

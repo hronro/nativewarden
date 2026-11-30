@@ -596,7 +596,7 @@ final class AutoFillTests: XCTestCase {
         waitUntil("the system is told again") { system.written.count == 2 }
 
         // With nobody logged in there is nothing to suggest.
-        core.logOut()
+        core.meaning { $0.logOut() }
         waitUntil("the suggestions are gone") { system.removals == 1 }
         XCTAssertEqual(system.written.count, 2)
     }

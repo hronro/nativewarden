@@ -62,6 +62,30 @@ extension NSAlert {
         return alert
     }
 
+    /// The question for what the core asks before it does something that cannot be taken
+    /// back. The first button says yes, and the second no.
+    static func confirmation(_ confirmation: Confirmation) -> NSAlert {
+        switch confirmation.what {
+        case .logOut: logOutConfirmation(email: confirmation.subject)
+        case .deleteItem: deleteConfirmation(itemName: confirmation.subject)
+        case .deleteSend: deleteSendConfirmation(sendName: confirmation.subject)
+        case .removeAttachment: removeAttachmentConfirmation(fileName: confirmation.subject)
+        case .deleteFolder: deleteFolderConfirmation(folderName: confirmation.subject)
+        case .discardEdits: discardConfirmation()
+        }
+    }
+
+    /// The question asked before a file is taken off an item.
+    static func removeAttachmentConfirmation(fileName: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Remove “\(fileName)” from this item?")
+        alert.informativeText = String(
+            localized: "The file is deleted from your vault. This cannot be undone.")
+        alert.addButton(withTitle: String(localized: "Remove")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        return alert
+    }
+
     /// The question asked before an item is deleted for good.
     static func deleteConfirmation(itemName: String) -> NSAlert {
         let alert = NSAlert()

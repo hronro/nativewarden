@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{Commands, Detail, Editing, PasswordAsk, SshQuestion};
+use super::{Commands, Confirmation, Detail, Editing, PasswordAsk, SshQuestion};
 use crate::{
     error::{Error, ErrorCode},
     model::{CollectionView, ItemKind, ItemSummary, TwoFactorProvider},
@@ -340,6 +340,12 @@ pub struct View {
     /// asks for the password and passes the answer to [`App::confirm_password`], or says
     /// with [`App::decline_password`] that there is none.
     pub password_ask: Option<PasswordAsk>,
+    /// What the core asks before it does something that cannot be taken back: logging out,
+    /// deleting, discarding what was edited. A command that would lose something puts its
+    /// question here and does nothing more. A shell asks the user, in its own words, and
+    /// answers with [`App::answer_confirm`]. The question goes away by itself when what it
+    /// was about does, and a shell then takes it off the screen.
+    pub confirm: Option<Confirmation>,
 }
 
 /// Whether an item is among what a scope shows.

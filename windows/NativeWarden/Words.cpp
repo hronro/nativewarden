@@ -314,4 +314,28 @@ namespace nw
         }
         return {};
     }
+
+    Question Asked(NwConfirm what, std::wstring_view subject)
+    {
+        switch (what)
+        {
+        case NW_CONFIRM_LOG_OUT:
+            // An address can be long, and the body is where there is room for one.
+            return { Word(L"LogOutTitle"), subject.empty() ? Word(L"LogOutBody") : Word(L"LogOutBodyFor", subject),
+                     Word(L"LogOutConfirm"), Word(L"Cancel") };
+        case NW_CONFIRM_DELETE_ITEM:
+            return { Word(L"DeleteItemTitle"), Word(L"DeleteItemBody", subject), Word(L"DeleteConfirm"), Word(L"Cancel") };
+        case NW_CONFIRM_DELETE_SEND:
+            return { Word(L"DeleteSendTitle"), Word(L"DeleteSendBody", subject), Word(L"DeleteConfirm"), Word(L"Cancel") };
+        case NW_CONFIRM_REMOVE_ATTACHMENT:
+            return { Word(L"RemoveFileTitle"), Word(L"RemoveFileBody", subject), Word(L"RemoveFileConfirm"), Word(L"Cancel") };
+        case NW_CONFIRM_DELETE_FOLDER:
+            return { Word(L"DeleteFolderTitle"), Word(L"DeleteFolderBody", subject), Word(L"DeleteConfirm"), Word(L"Cancel") };
+        case NW_CONFIRM_DISCARD_EDITS:
+            return { Word(L"DiscardTitle"), Word(L"DiscardBody"), Word(L"DiscardConfirm"), Word(L"DiscardKeep") };
+        case NW_CONFIRM_NONE:
+            break;
+        }
+        return {};
+    }
 }

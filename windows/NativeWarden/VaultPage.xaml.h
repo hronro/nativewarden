@@ -94,6 +94,7 @@ namespace winrt::NativeWarden::implementation
 
         // The question that is on the screen, while one is.
         Microsoft::UI::Xaml::Controls::ContentDialog m_question{ nullptr };
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_askAgain{ nullptr };
     };
 }
 

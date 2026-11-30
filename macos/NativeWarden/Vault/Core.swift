@@ -250,9 +250,17 @@ final class Core {
         return String(cString: secret)
     }
 
-    /// Logs out, which removes the account's data from this Mac.
+    /// Asks whether to log out, which removes the account's data from this Mac. The
+    /// snapshot then has the question as `confirm`, and a yes to it is what logs out.
     func logOut() {
         nw_app_logout(handle.app)
+        refresh()
+    }
+
+    /// Answers what the snapshot's `confirm` says the core is asking about. Yes does it; no
+    /// leaves everything as it is. This is the only way any of those things is done.
+    func answerConfirm(_ yes: Bool) {
+        nw_app_answer_confirm(handle.app, yes)
         refresh()
     }
 
@@ -299,7 +307,8 @@ final class Core {
         refresh()
     }
 
-    /// Deletes a folder. What was in it stays in the vault, in no folder.
+    /// Asks whether to delete a folder: the snapshot then has the question as `confirm`,
+    /// and a yes to it deletes the folder. What was in it stays in the vault, in no folder.
     func deleteFolder(_ name: String) {
         nw_app_delete_folder(handle.app, name)
         refresh()
@@ -474,8 +483,9 @@ final class Core {
         refresh()
     }
 
-    /// Takes one of the selected item's attached files off it, for good, by its position
-    /// in `ItemDetail.attachments`.
+    /// Asks whether to take one of the selected item's attached files off it, for good, by
+    /// its position in `ItemDetail.attachments`: the snapshot then has the question as
+    /// `confirm`, and a yes to it takes the file off.
     func removeAttachment(_ attachment: Int) {
         nw_app_remove_attachment(handle.app, attachment)
         refresh()
@@ -507,7 +517,9 @@ final class Core {
         refresh()
     }
 
-    /// Deletes the selected item, which has to be in the trash, for good.
+    /// Asks whether to delete the selected item for good, which has to be in the trash, or
+    /// the selected Send: the snapshot then has the question as `confirm`, and a yes to it
+    /// deletes.
     func deleteSelected() {
         nw_app_delete_selected(handle.app)
         refresh()
@@ -543,7 +555,8 @@ final class Core {
         refresh()
     }
 
-    /// Closes the editor and forgets what was in it.
+    /// Closes the editor. If something was changed in it and not saved, the core asks
+    /// first, with the snapshot's `confirm`, and a yes to that closes it.
     func cancelEdit() {
         nw_app_cancel_edit(handle.app)
         refresh()
@@ -893,6 +906,19 @@ extension Snapshot {
             case NW_SSH_QUESTION_WORDS: .words
             default: .none
             }
+        let what: Confirmation.What? =
+            switch nw_snapshot_confirm(raw) {
+            case NW_CONFIRM_LOG_OUT: .logOut
+            case NW_CONFIRM_DELETE_ITEM: .deleteItem
+            case NW_CONFIRM_DELETE_SEND: .deleteSend
+            case NW_CONFIRM_REMOVE_ATTACHMENT: .removeAttachment
+            case NW_CONFIRM_DELETE_FOLDER: .deleteFolder
+            case NW_CONFIRM_DISCARD_EDITS: .discardEdits
+            default: nil
+            }
+        confirm = what.map {
+            Confirmation(what: $0, subject: string(nw_snapshot_confirm_subject(raw)) ?? "")
+        }
         let ask = nw_snapshot_password_ask(raw)
         passwordAsk =
             ask == NW_PASSWORD_ASK_NONE

@@ -268,6 +268,7 @@ Invoke-Test $Platform $Configuration {
     Invoke-Pressed 'AccountLogOut'
     Wait-Until 'the question' { Find 'PrimaryButton' } 10
     Assert-Equal (Get-Said 'PrimaryButton') 'Log out' 'The button that says yes'
+    Assert-True ((Get-Said 'ConfirmBody') -like "*$email*") 'the question says whose vault would be removed'
     Save-Picture 'log-out'
     Invoke-Pressed 'CloseButton'
     Wait-Until 'the question to go' { -not (Find 'PrimaryButton') } 10

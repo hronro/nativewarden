@@ -4,7 +4,8 @@
 #include "MainWindow.g.cpp"
 #endif
 
-#include "LogOut.h"
+#include <winrt/Microsoft.UI.Xaml.Automation.h>
+
 #include "LoginPage.xaml.h"
 #include "UnlockPage.xaml.h"
 #include "VaultPage.xaml.h"
@@ -92,15 +93,104 @@ namespace winrt::NativeWarden::implementation
 
     void MainWindow::OnLogOut(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
     {
-        nw::AskToLogOut(Content().XamlRoot());
+        // The core asks whether it is meant: see `FollowConfirm`.
+        if (m_core)
+        {
+            m_core->Logout();
+        }
     }
 
     // Which screen is showing is the core's to say. A screen is made when the core comes to
     // it and let go of when the core leaves it; what is on it follows the core by itself.
+    void MainWindow::FollowConfirm(nw::Snapshot const& snapshot)
+    {
+        auto what = nw_snapshot_confirm(snapshot.get());
+        auto subject = nw::Wide(nw_snapshot_confirm_subject(snapshot.get()));
+        if (m_question && (what != m_asked || subject != m_askedOf))
+        {
+            // Answered some other way, or what it was about has gone, or another question
+            // took its place. Taken off the screen, it is answered by nobody.
+            std::exchange(m_question, nullptr).Hide();
+        }
+        if (what != NW_CONFIRM_NONE && !m_question)
+        {
+            Ask(what, std::move(subject));
+        }
+    }
+
+    winrt::fire_and_forget MainWindow::Ask(NwConfirm what, std::wstring subject)
+    {
+        auto alive = get_strong();
+        auto words = nw::Asked(what, subject);
+
+        ContentDialog question;
+        question.XamlRoot(Content().XamlRoot());
+        question.Title(box_value(words.title));
+        TextBlock says;
+        says.Text(words.body);
+        says.TextWrapping(TextWrapping::Wrap);
+        Automation::AutomationProperties::SetAutomationId(says, L"ConfirmBody");
+        question.Content(says);
+        question.PrimaryButtonText(words.yes);
+        question.CloseButtonText(words.no);
+        // Return says no: what a yes loses is not put back by a keystroke.
+        question.DefaultButton(ContentDialogButton::Close);
+        // The answer is passed on as it is given, and not once the dialog has finished
+        // going away: by then the core may be asking something else, and the answer would
+        // be taken for an answer to that. A dialog that `FollowConfirm` took off the screen
+        // is no longer the question, and what it closes with is no answer.
+        question.Closing([this](ContentDialog const& sender, ContentDialogClosingEventArgs const& args)
+        {
+            if (m_question == sender && m_core)
+            {
+                m_question = nullptr;
+                m_core->AnswerConfirm(args.Result() == ContentDialogResult::Primary);
+            }
+        });
+
+        m_question = question;
+        m_asked = what;
+        m_askedOf = subject;
+        try
+        {
+            co_await question.ShowAsync();
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // The screen is not free for a dialog at this moment: another is still on it,
+            // or on its way off. The question is put again shortly.
+            if (m_question == question)
+            {
+                m_question = nullptr;
+            }
+            if (!m_askAgain)
+            {
+                m_askAgain = DispatcherQueue().CreateTimer();
+                m_askAgain.Interval(std::chrono::milliseconds{ 200 });
+                m_askAgain.IsRepeating(false);
+                m_askAgain.Tick([weak = get_weak()](auto&&, auto&&)
+                {
+                    if (auto self = weak.get(); self && self->m_core)
+                    {
+                        self->FollowConfirm(self->m_core->Take());
+                    }
+                });
+            }
+            m_askAgain.Start();
+            co_return;
+        }
+        // The dialog has gone, and the screen is free for whatever the core asks now.
+        if (m_core)
+        {
+            FollowConfirm(m_core->Take());
+        }
+    }
+
     void MainWindow::Update()
     {
         auto snapshot = m_core->Take();
         auto screen = snapshot.Screen();
+        FollowConfirm(snapshot);
 
         // The search and the account are an open vault's. Whether each thing in the
         // account's menu can be done just now is the core's to say.

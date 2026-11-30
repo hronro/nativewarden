@@ -342,7 +342,9 @@ pub unsafe extern "C" fn nw_app_note_away(app: *const NwApp) {
     with_app(app, |app| app.note_away());
 }
 
-/// Logs out and removes the account's data from this machine.
+/// Asks whether to log out, which removes the account's data from this machine. Nothing is
+/// done yet: `nw_snapshot_confirm` becomes `NW_CONFIRM_LOG_OUT`, and a yes to that with
+/// `nw_app_answer_confirm` is what logs out.
 ///
 /// # Safety
 ///
@@ -351,6 +353,21 @@ pub unsafe extern "C" fn nw_app_note_away(app: *const NwApp) {
 pub unsafe extern "C" fn nw_app_logout(app: *const NwApp) {
     // SAFETY: the caller promises `app` is null or valid.
     with_app(app, |app| app.logout());
+}
+
+/// Answers what `nw_snapshot_confirm` says the core is asking about. Yes does it; no leaves
+/// everything as it is. Either way the question is over. This is the only way any of those
+/// things is done, so a shell that does not ask cannot lose anything. A yes when nothing is
+/// being asked about is a problem; a no then is nothing, since a question can go away by
+/// itself while a shell is still showing it.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_answer_confirm(app: *const NwApp, yes: bool) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.answer_confirm(yes));
 }
 
 /// Starts downloading the vault again.
@@ -735,7 +752,9 @@ pub unsafe extern "C" fn nw_app_rename_folder(
     });
 }
 
-/// Deletes the folder called `name`. What was in it stays in the vault, in no folder.
+/// Asks whether to delete the folder called `name`. Nothing is done yet:
+/// `nw_snapshot_confirm` becomes `NW_CONFIRM_DELETE_FOLDER`, and a yes to that with
+/// `nw_app_answer_confirm` deletes it. What was in it stays in the vault, in no folder.
 ///
 /// # Safety
 ///
@@ -790,11 +809,13 @@ pub unsafe extern "C" fn nw_app_attach_file(app: *const NwApp, path: *const c_ch
     });
 }
 
-/// Takes one of the selected item's attached files off it, for good, by its position among
-/// them. The shell has asked the user first, and before that `nw_app_ready_for` with
-/// `NW_WANTED_REMOVE_ATTACHMENT`: nothing is taken off an item that asks for the master password
-/// again until it has been given. The activity is `NW_ACTIVITY_SAVING` meanwhile; a failure
-/// is a problem.
+/// Asks whether to take one of the selected item's attached files off it, for good, by its
+/// position among them. Nothing is done yet: `nw_snapshot_confirm` becomes
+/// `NW_CONFIRM_REMOVE_ATTACHMENT`, and a yes to that with `nw_app_answer_confirm` takes the
+/// file off; the activity is `NW_ACTIVITY_SAVING` meanwhile, and a failure is a problem.
+/// Before this a shell says `nw_app_ready_for` with `NW_WANTED_REMOVE_ATTACHMENT`: nothing
+/// is taken off an item that asks for the master password again until it has been given,
+/// and without it this is a problem and no question.
 ///
 /// # Safety
 ///

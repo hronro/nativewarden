@@ -100,7 +100,12 @@ namespace nw
         void CancelLogin();
         void Unlock(std::wstring_view password);
         void Lock();
+        // Asks whether to log out: the snapshot then says the core is asking, and a yes
+        // to that is what logs out.
         void Logout();
+        // Answers what the snapshot says the core is asking about before it does it. Yes
+        // does it; no leaves everything as it is.
+        void AnswerConfirm(bool yes);
 
         // Looking at the vault: fetch it again; look in one of the places the snapshot
         // lists, by its position; filter the list; select an item, or none with nothing.

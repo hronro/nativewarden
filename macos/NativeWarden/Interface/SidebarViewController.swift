@@ -335,15 +335,9 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         }
     }
 
-    /// A folder goes without what is in it, which is said before it does.
+    /// A folder goes without what is in it, which the core has said before it does.
     func askToDelete(folder name: String) {
-        guard let window = view.window else { return }
-        let alert = NSAlert.deleteFolderConfirmation(folderName: name)
-        alert.beginSheetModal(for: window) { [core] response in
-            if response == .alertFirstButtonReturn {
-                core.deleteFolder(name)
-            }
-        }
+        core.deleteFolder(name)
     }
 }
 

@@ -610,6 +610,41 @@ typedef enum NwPasswordAsk {
 } NwPasswordAsk;
 
 /**
+ * What the core is asking the user about before it does it, because it cannot be taken
+ * back: see `nw_snapshot_confirm`.
+ */
+typedef enum NwConfirm {
+  /**
+   * Nothing is being asked about.
+   */
+  NW_CONFIRM_NONE = 0,
+  /**
+   * Logging out, which removes the account's data from this machine.
+   */
+  NW_CONFIRM_LOG_OUT = 1,
+  /**
+   * Deleting the selected item for good.
+   */
+  NW_CONFIRM_DELETE_ITEM = 2,
+  /**
+   * Deleting the selected Send.
+   */
+  NW_CONFIRM_DELETE_SEND = 3,
+  /**
+   * Taking a file off the selected item.
+   */
+  NW_CONFIRM_REMOVE_ATTACHMENT = 4,
+  /**
+   * Deleting a folder. What is in it stays in the vault, in no folder.
+   */
+  NW_CONFIRM_DELETE_FOLDER = 5,
+  /**
+   * Closing the editor, which loses what was changed in it and not saved.
+   */
+  NW_CONFIRM_DISCARD_EDITS = 6,
+} NwConfirm;
+
+/**
  * What the editor is open on.
  */
 typedef enum NwEditing {
@@ -1455,13 +1490,28 @@ void nw_app_lock(const struct NwApp *app);
 void nw_app_note_away(const struct NwApp *app);
 
 /**
- * Logs out and removes the account's data from this machine.
+ * Asks whether to log out, which removes the account's data from this machine. Nothing is
+ * done yet: `nw_snapshot_confirm` becomes `NW_CONFIRM_LOG_OUT`, and a yes to that with
+ * `nw_app_answer_confirm` is what logs out.
  *
  * # Safety
  *
  * `app` must be null or valid.
  */
 void nw_app_logout(const struct NwApp *app);
+
+/**
+ * Answers what `nw_snapshot_confirm` says the core is asking about. Yes does it; no leaves
+ * everything as it is. Either way the question is over. This is the only way any of those
+ * things is done, so a shell that does not ask cannot lose anything. A yes when nothing is
+ * being asked about is a problem; a no then is nothing, since a question can go away by
+ * itself while a shell is still showing it.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_answer_confirm(const struct NwApp *app, bool yes);
 
 /**
  * Starts downloading the vault again.
@@ -1681,7 +1731,9 @@ void nw_app_create_folder(const struct NwApp *app, const char *name);
 void nw_app_rename_folder(const struct NwApp *app, const char *name, const char *new_name);
 
 /**
- * Deletes the folder called `name`. What was in it stays in the vault, in no folder.
+ * Asks whether to delete the folder called `name`. Nothing is done yet:
+ * `nw_snapshot_confirm` becomes `NW_CONFIRM_DELETE_FOLDER`, and a yes to that with
+ * `nw_app_answer_confirm` deletes it. What was in it stays in the vault, in no folder.
  *
  * # Safety
  *
@@ -1714,11 +1766,13 @@ void nw_app_save_attachment(const struct NwApp *app, size_t attachment, const ch
 void nw_app_attach_file(const struct NwApp *app, const char *path);
 
 /**
- * Takes one of the selected item's attached files off it, for good, by its position among
- * them. The shell has asked the user first, and before that `nw_app_ready_for` with
- * `NW_WANTED_REMOVE_ATTACHMENT`: nothing is taken off an item that asks for the master password
- * again until it has been given. The activity is `NW_ACTIVITY_SAVING` meanwhile; a failure
- * is a problem.
+ * Asks whether to take one of the selected item's attached files off it, for good, by its
+ * position among them. Nothing is done yet: `nw_snapshot_confirm` becomes
+ * `NW_CONFIRM_REMOVE_ATTACHMENT`, and a yes to that with `nw_app_answer_confirm` takes the
+ * file off; the activity is `NW_ACTIVITY_SAVING` meanwhile, and a failure is a problem.
+ * Before this a shell says `nw_app_ready_for` with `NW_WANTED_REMOVE_ATTACHMENT`: nothing
+ * is taken off an item that asks for the master password again until it has been given,
+ * and without it this is a problem and no question.
  *
  * # Safety
  *
@@ -1784,10 +1838,13 @@ void nw_app_trash_selected(const struct NwApp *app);
 void nw_app_restore_selected(const struct NwApp *app);
 
 /**
- * Deletes the selected item for good. Only an item in the trash can be deleted. A shell asks
- * the user before it calls this: there is no way back. An item that asks for the master
- * password again is not deleted until it has been given: a shell asks `nw_app_ready_for`
- * with `NW_WANTED_DELETE` first, and one that does not gets a problem and no change.
+ * Asks whether to delete the selected item for good: there is no way back. Nothing is done
+ * yet: `nw_snapshot_confirm` becomes `NW_CONFIRM_DELETE_ITEM`, or `NW_CONFIRM_DELETE_SEND`
+ * for a Send, and a yes to that with `nw_app_answer_confirm` deletes it. Only an item in
+ * the trash can be deleted, and a Send; for anything else this is a problem and no
+ * question. An item that asks for the master password again is not deleted until it has
+ * been given: a shell says `nw_app_ready_for` with `NW_WANTED_DELETE` first, and one that
+ * does not gets a problem, no question and no change.
  *
  * # Safety
  *
@@ -1830,8 +1887,9 @@ void nw_app_edit_selected(const struct NwApp *app);
 void nw_app_save(const struct NwApp *app);
 
 /**
- * Closes the editor and forgets what was in it. A shell asks the user first if
- * `nw_snapshot_draft_changed` says something would be lost.
+ * Closes the editor. If something was changed in it and not saved, that would be lost, and
+ * nothing is done yet: `nw_snapshot_confirm` becomes `NW_CONFIRM_DISCARD_EDITS`, and a yes
+ * to that with `nw_app_answer_confirm` closes it. With nothing to lose it closes at once.
  *
  * # Safety
  *
@@ -2772,6 +2830,32 @@ enum NwPasswordAsk nw_snapshot_password_ask(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 const char *nw_snapshot_password_ask_item(const struct NwSnapshot *snapshot);
+
+/**
+ * What the core is asking the user about before it does it, or `NW_CONFIRM_NONE`. The
+ * commands that lose something that cannot be had back do not lose it: they put their
+ * question here. A shell asks the user, in its own words and with
+ * `nw_snapshot_confirm_subject` for what it is about, and passes the answer to
+ * `nw_app_answer_confirm`, which is what does the thing. When this goes back to
+ * `NW_CONFIRM_NONE` without an answer, what it was about has gone, and the shell takes its
+ * question off the screen.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwConfirm nw_snapshot_confirm(const struct NwSnapshot *snapshot);
+
+/**
+ * What the thing the core is asking about would be done to, by its name: the item, the
+ * Send, the file, the folder, or the account's email address. Empty where there is nothing
+ * to name, and null if nothing is being asked about.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_confirm_subject(const struct NwSnapshot *snapshot);
 
 /**
  * How many items a place has, whatever is being searched for.

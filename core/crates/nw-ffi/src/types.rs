@@ -334,6 +334,27 @@ pub enum NwWanted {
     Delete = 8,
 }
 
+/// What the core is asking the user about before it does it, because it cannot be taken
+/// back: see `nw_snapshot_confirm`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwConfirm {
+    /// Nothing is being asked about.
+    None = 0,
+    /// Logging out, which removes the account's data from this machine.
+    LogOut = 1,
+    /// Deleting the selected item for good.
+    DeleteItem = 2,
+    /// Deleting the selected Send.
+    DeleteSend = 3,
+    /// Taking a file off the selected item.
+    RemoveAttachment = 4,
+    /// Deleting a folder. What is in it stays in the vault, in no folder.
+    DeleteFolder = 5,
+    /// Closing the editor, which loses what was changed in it and not saved.
+    DiscardEdits = 6,
+}
+
 /// Whether the master password is being asked for again, for the selected item: see
 /// `nw_snapshot_password_ask`.
 #[repr(C)]

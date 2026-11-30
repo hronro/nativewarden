@@ -37,4 +37,15 @@ namespace nw
     winrt::hstring Shown(std::wstring_view value, NwValueKind kind);
     // What the app is busy with.
     winrt::hstring Name(NwActivity activity);
+    // The question for what the core asks before it does something that cannot be taken
+    // back: its title, what it says, and what the buttons that say yes and no are called.
+    // `subject` is what it would be done to, by name.
+    struct Question
+    {
+        winrt::hstring title;
+        winrt::hstring body;
+        winrt::hstring yes;
+        winrt::hstring no;
+    };
+    Question Asked(NwConfirm what, std::wstring_view subject);
 }

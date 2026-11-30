@@ -1088,17 +1088,9 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         core.save()
     }
 
-    /// Closes the editor. If that would lose something, it is asked about first.
+    /// Closes the editor. If that would lose something, the core asks about it first.
     @objc func cancel() {
-        guard core.snapshot.draftChanged, let window = view.window else {
-            return core.cancelEdit()
-        }
-        let alert = NSAlert.discardConfirmation()
-        alert.beginSheetModal(for: window) { [core] response in
-            if response == .alertFirstButtonReturn {
-                core.cancelEdit()
-            }
-        }
+        core.cancelEdit()
     }
 }
 

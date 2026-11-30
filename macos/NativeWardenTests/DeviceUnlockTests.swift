@@ -431,7 +431,7 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertTrue(try box(.watch).isEnabled, "the open vault lets it be turned on")
         try toggle(.watch)
         XCTAssertTrue(core.snapshot.deviceUnlock)
-        core.logOut()
+        core.meaning { $0.logOut() }
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertNil(core.deviceUnlockHandle)
         XCTAssertEqual(try box(.watch).state, .off)

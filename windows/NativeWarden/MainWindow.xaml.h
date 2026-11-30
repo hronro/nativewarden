@@ -29,6 +29,18 @@ namespace winrt::NativeWarden::implementation
 
     private:
         void Update();
+        // Puts to the user what the core asks before it does something that cannot be
+        // taken back, in the system's dialog, and passes the answer on. When to ask, and
+        // about what, is the core's to say; a question goes when what it was about does.
+        void FollowConfirm(nw::Snapshot const& snapshot);
+        winrt::fire_and_forget Ask(NwConfirm what, std::wstring subject);
+
+        // The question that is on the screen, while one is, and what it asks.
+        Microsoft::UI::Xaml::Controls::ContentDialog m_question{ nullptr };
+        NwConfirm m_asked{ NW_CONFIRM_NONE };
+        std::wstring m_askedOf;
+        // Puts the question again, when the screen was not free for it.
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_askAgain{ nullptr };
 
         std::shared_ptr<nw::Core> m_core;
         uint32_t m_following{ 0 };

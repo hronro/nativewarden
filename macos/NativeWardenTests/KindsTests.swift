@@ -39,7 +39,7 @@ final class KindsTests: XCTestCase {
             XCTAssertEqual(stage.text("editor.title"), "New \(kind.label)")
             // One thing at a time: nothing else is made while this is open.
             XCTAssertFalse(stage.offers(action))
-            core.cancelEdit()
+            core.meaning { $0.cancelEdit() }
         }
         XCTAssertNil(AppDelegate.newItemAction(for: .other))
         // The toolbar's button offers the same five, and so does the File menu.
@@ -107,7 +107,7 @@ final class KindsTests: XCTestCase {
         stage.render(as: "editor-identity")
 
         // A note is its name and its notes.
-        core.cancelEdit()
+        core.meaning { $0.cancelEdit() }
         stage.delegate.newSecureNote(nil)
         XCTAssertEqual(core.draft()?.fields.map(\.role), [.notes])
         XCTAssertNotNil(stage.find("editor.field.0", as: NSTextView.self))
@@ -224,9 +224,11 @@ final class KindsTests: XCTestCase {
         // Removing asks first, by the file's name, and no means no.
         var named: [String] = []
         var meansIt = false
-        view.confirmRemovingAttachment = { name, _, reply in
-            named.append(name)
+        stage.controller.confirmations?.ask = { confirmation, _, reply in
+            XCTAssertEqual(confirmation.what, .removeAttachment)
+            named.append(confirmation.subject)
             reply(meansIt)
+            return {}
         }
         stage.click("attachment.0.remove")
         XCTAssertEqual(named, [detail.attachments[0].name])
@@ -391,7 +393,7 @@ final class KindsTests: XCTestCase {
         // A number of times that is no number keeps it from being saved.
         stage.type("many", into: "editor.field.3")
         XCTAssertFalse(core.snapshot.draftCanSave)
-        core.cancelEdit()
+        core.meaning { $0.cancelEdit() }
 
         // A file is chosen, and what the core is told is where it is.
         stage.delegate.newFileSend(nil)
@@ -463,7 +465,7 @@ final class KindsTests: XCTestCase {
         XCTAssertEqual(core.draft()?.asksForPassword, false)
         stage.click("editor.askAgain")
         XCTAssertEqual(core.draft()?.asksForPassword, true)
-        core.cancelEdit()
+        core.meaning { $0.cancelEdit() }
 
         // A note has no field for another to stand for.
         stage.delegate.newSecureNote(nil)
@@ -604,5 +606,51 @@ final class KindsTests: XCTestCase {
         XCTAssertEqual(
             stage.find("editor.folder", as: NSPopUpButton.self)?.titleOfSelectedItem, "Test Folder")
         XCTAssertFalse(stage.offers(#selector(AppDelegate.newFolder(_:))), "not while editing")
+    }
+
+    func testWhatCannotBeTakenBackIsAskedAboutByTheCore() throws {
+        try open()
+        var up: [Confirmation] = []
+        var withdrawn = 0
+        stage.controller.confirmations?.ask = { confirmation, _, _ in
+            up.append(confirmation)
+            return { withdrawn += 1 }
+        }
+        XCTAssertEqual(stage.controller.confirmations?.isAsking, false)
+
+        // Logging out puts the core's question up, about the account, and does nothing.
+        stage.delegate.logOut(nil)
+        XCTAssertEqual(up, [Confirmation(what: .logOut, subject: core.snapshot.account?.email ?? "?")])
+        XCTAssertEqual(stage.controller.confirmations?.isAsking, true)
+        XCTAssertEqual(core.snapshot.screen, .unlocked)
+
+        // A later question takes the place of an earlier one, which comes off the screen.
+        stage.delegate.newLogin(nil)
+        stage.type("Something", into: "editor.name")
+        stage.click("editor.cancel")
+        XCTAssertEqual(up.map(\.what), [.logOut, .discardEdits])
+        XCTAssertEqual(withdrawn, 1)
+
+        // A question goes when what it was about does: a locked vault has no editor.
+        core.lock()
+        XCTAssertNil(core.snapshot.confirm)
+        XCTAssertEqual(withdrawn, 2)
+        XCTAssertEqual(stage.controller.confirmations?.isAsking, false)
+
+        // Each is asked in this app's words. The first button is the one that says yes.
+        let logOut = NSAlert.confirmation(Confirmation(what: .logOut, subject: "someone@example.com"))
+        XCTAssertEqual(logOut.messageText, "Log out of someone@example.com?")
+        XCTAssertEqual(logOut.buttons.map(\.title), ["Log Out", "Cancel"])
+        let item = NSAlert.confirmation(Confirmation(what: .deleteItem, subject: "GitHub"))
+        XCTAssertEqual(item.messageText, "Delete “GitHub” permanently?")
+        XCTAssertEqual(item.buttons.map(\.title), ["Delete", "Cancel"])
+        let file = NSAlert.confirmation(Confirmation(what: .removeAttachment, subject: "a.txt"))
+        XCTAssertEqual(file.messageText, "Remove “a.txt” from this item?")
+        XCTAssertEqual(file.buttons.map(\.title), ["Remove", "Cancel"])
+        let folder = NSAlert.confirmation(Confirmation(what: .deleteFolder, subject: "Work"))
+        XCTAssertEqual(folder.messageText, "Delete the folder “Work”?")
+        for question in [logOut, item, file, folder] {
+            XCTAssertTrue(question.buttons[0].hasDestructiveAction)
+        }
     }
 }

@@ -135,6 +135,7 @@ pub struct NwSnapshot {
     ssh_request: Option<SshRequestText>,
     /// The name of the item the master password is being asked for again.
     password_ask_item: Option<CString>,
+    confirm_subject: Option<CString>,
 }
 
 /// The texts of a request to use an SSH key.

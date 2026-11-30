@@ -14,6 +14,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
     /// What asks the user whether an SSH key may be used. It needs the window to ask in,
     /// so it is made once the window is.
     private(set) var sshRequests: SshRequestController?
+    /// What asks the user what the core asks before it does something that cannot be
+    /// taken back.
+    private(set) var confirmations: ConfirmationController?
 
     private let searchItem = NSSearchToolbarItem(itemIdentifier: .search)
     private var shownScreen: Screen?
@@ -53,6 +56,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
         if isHostingTests {
             // A test has no front to come to, and must not take the user's.
             sshRequests?.comeForward = {}
+        }
+        confirmations = ConfirmationController(core: core, window: window)
+        if isHostingTests {
+            // A test's window gets no sheet: the tests answer the core, or put their own
+            // answer here.
+            confirmations?.ask = { _, _, _ in {} }
         }
         core.follow(self) { $0.update() }
         update()

@@ -229,15 +229,10 @@ final class UnlockViewController: NSViewController {
         core.unlock(password: passwordField.stringValue)
     }
 
-    /// Logging out removes the copy of the vault on this Mac, so it is asked about first.
+    /// Logging out removes the copy of the vault on this Mac, so the core asks about it
+    /// first.
     @objc private func askToLogOut() {
-        guard let window = view.window else { return }
-        let alert = NSAlert.logOutConfirmation(account: core.snapshot.account)
-        alert.beginSheetModal(for: window) { [core] response in
-            if response == .alertFirstButtonReturn {
-                core.logOut()
-            }
-        }
+        core.logOut()
     }
 
     private func update() {
@@ -292,13 +287,13 @@ final class UnlockViewController: NSViewController {
 
 extension NSAlert {
     /// The question asked before logging out.
-    static func logOutConfirmation(account: Account?) -> NSAlert {
+    static func logOutConfirmation(email: String) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        if let account {
-            alert.messageText = String(localized: "Log out of \(account.email)?")
-        } else {
+        if email.isEmpty {
             alert.messageText = String(localized: "Log out?")
+        } else {
+            alert.messageText = String(localized: "Log out of \(email)?")
         }
         alert.informativeText = String(
             localized:

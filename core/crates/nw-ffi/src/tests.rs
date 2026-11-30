@@ -355,6 +355,7 @@ fn null_arguments_are_answered_with_nulls_and_zeros() {
         nw_app_unlock(nothing, ptr::null());
         nw_app_lock(nothing);
         nw_app_logout(nothing);
+        nw_app_answer_confirm(nothing, true);
         nw_app_sync(nothing);
         nw_app_set_search(nothing, ptr::null());
         nw_app_select(nothing, ptr::null());
@@ -1269,8 +1270,40 @@ fn an_item_is_made_and_changed_through_the_c_abi() {
         assert!(nw_snapshot_draft_changed(snapshot));
         assert!(nw_snapshot_draft_can_save(snapshot));
     });
+    // Something would be lost, so the core asks before it closes the editor, and does not
+    // close it on a no.
     unsafe { nw_app_cancel_edit(app) };
     shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_confirm(snapshot), NwConfirm::DiscardEdits);
+        assert_eq!(
+            string(nw_snapshot_confirm_subject(snapshot)).as_deref(),
+            Some("")
+        );
+        assert_ne!(nw_snapshot_editing(snapshot), NwEditing::None);
+    });
+    unsafe { nw_app_answer_confirm(app, false) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_confirm(snapshot), NwConfirm::None);
+        assert_ne!(nw_snapshot_editing(snapshot), NwEditing::None);
+        assert!(nw_snapshot_draft_changed(snapshot));
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
+    });
+    // A no to nothing is nothing, and a yes to nothing is refused.
+    unsafe { nw_app_answer_confirm(app, false) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
+    });
+    unsafe { nw_app_answer_confirm(app, true) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
+        assert_ne!(nw_snapshot_editing(snapshot), NwEditing::None);
+    });
+    unsafe {
+        nw_app_cancel_edit(app);
+        nw_app_answer_confirm(app, true);
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_confirm(snapshot), NwConfirm::None);
         assert_eq!(nw_snapshot_editing(snapshot), NwEditing::None);
         assert_eq!(
             string(nw_snapshot_detail_name(snapshot)).as_deref(),
@@ -1414,8 +1447,39 @@ fn an_item_is_made_and_changed_through_the_c_abi() {
     assert_eq!(shell.settled("the item trashed"), NwProblem::None);
     unsafe { nw_app_set_scope(app, NwScope::Trash as u32) };
     shell.select("Example");
+    // Deleting is asked about, by the item's name, and is not done until the answer is yes.
+    let asked = || {
+        shell.read(|snapshot| unsafe {
+            (
+                nw_snapshot_confirm(snapshot),
+                string(nw_snapshot_confirm_subject(snapshot)),
+            )
+        })
+    };
+    assert_eq!(asked(), (NwConfirm::None, None));
     unsafe { nw_app_delete_selected(app) };
+    assert_eq!(asked(), (NwConfirm::DeleteItem, Some("Example".to_owned())));
+    assert_eq!(shell.names(), ["Example"]);
+    unsafe { nw_app_answer_confirm(app, false) };
+    assert_eq!(asked(), (NwConfirm::None, None));
+    assert_eq!(shell.names(), ["Example"]);
+    // The question is about the item that is being looked at, and goes when that does.
+    unsafe {
+        nw_app_delete_selected(app);
+        nw_app_select(app, ptr::null());
+    }
+    assert_eq!(asked(), (NwConfirm::None, None));
+    unsafe { nw_app_answer_confirm(app, true) };
+    assert_eq!(shell.settled("a yes to nothing"), NwProblem::InvalidInput);
+    assert_eq!(shell.names(), ["Example"]);
+    shell.select("Example");
+    assert_eq!(asked(), (NwConfirm::None, None));
+    unsafe {
+        nw_app_delete_selected(app);
+        nw_app_answer_confirm(app, true);
+    }
     assert_eq!(shell.settled("the item deleted"), NwProblem::None);
+    assert_eq!(asked(), (NwConfirm::None, None));
     assert!(shell.names().is_empty());
     unsafe { nw_app_set_scope(app, NwScope::All as u32) };
     assert_eq!(shell.names(), ["GitHub (work)"]);
@@ -2026,6 +2090,16 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
         nw_app_set_scope_folder(app, taken.as_ptr());
         nw_app_delete_folder(app, taken.as_ptr());
     }
+    // Asked about first, by the folder's name.
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_confirm(snapshot), NwConfirm::DeleteFolder);
+        assert_eq!(
+            string(nw_snapshot_confirm_subject(snapshot)).as_deref(),
+            Some("Work")
+        );
+    });
+    assert_eq!(folders(&shell), ["Personal", "Trips", "Work"]);
+    unsafe { nw_app_answer_confirm(app, true) };
     assert_eq!(shell.settled("the folder deleted"), NwProblem::None);
     assert_eq!(folders(&shell), ["Personal", "Trips"]);
     shell.read(|snapshot| unsafe {
@@ -2042,12 +2116,40 @@ fn every_kind_of_item_and_the_places_they_are_in_through_the_c_abi() {
 
     // MARK: logging out takes the kept icons along
 
-    unsafe { nw_app_logout(app) };
+    // Logging out is asked about, by the account, and a later question takes the place of
+    // an earlier one.
+    unsafe {
+        nw_app_delete_folder(app, renamed.as_ptr());
+        nw_app_logout(app);
+    }
     shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_confirm(snapshot), NwConfirm::LogOut);
+        assert_eq!(
+            string(nw_snapshot_confirm_subject(snapshot)),
+            string(nw_snapshot_email(snapshot))
+        );
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Unlocked);
+    });
+    assert!(cache.exists());
+    // It is still asked of a vault that has been locked meanwhile.
+    unsafe { nw_app_lock(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Locked);
+        assert_eq!(nw_snapshot_confirm(snapshot), NwConfirm::LogOut);
+    });
+    unsafe { nw_app_answer_confirm(app, true) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_confirm(snapshot), NwConfirm::None);
+        assert!(nw_snapshot_confirm_subject(snapshot).is_null());
         assert_eq!(nw_snapshot_screen(snapshot), NwScreen::LoggedOut);
         assert_eq!(nw_snapshot_place_count(snapshot), 0);
     });
     assert!(!cache.exists());
+    // With nobody logged in there is nothing to ask.
+    unsafe { nw_app_logout(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_confirm(snapshot), NwConfirm::None);
+    });
     // And with the vault closed no icon is given out, known a moment ago or not.
     unsafe { assert!(nw_app_icon(app, host.as_ptr(), &mut length).is_null()) };
 
@@ -2354,6 +2456,10 @@ fn a_send_is_made_shown_changed_and_deleted_through_the_c_abi() {
     // MARK: deleting it
 
     unsafe { nw_app_delete_selected(app) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_confirm(snapshot), NwConfirm::DeleteSend);
+    });
+    unsafe { nw_app_answer_confirm(app, true) };
     assert_eq!(shell.settled("the Send deleted"), NwProblem::None);
     assert!(shell.names().is_empty());
     shell.read(|snapshot| unsafe {

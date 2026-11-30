@@ -218,6 +218,6 @@ final class GeneratorTests: XCTestCase {
         let second = try XCTUnwrap(draftPassword())
         XCTAssertEqual(second.count, 16)
         XCTAssertTrue(second.allSatisfy(\.isNumber), second)
-        core.cancelEdit()
+        core.meaning { $0.cancelEdit() }
     }
 }

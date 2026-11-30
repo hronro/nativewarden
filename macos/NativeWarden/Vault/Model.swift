@@ -732,4 +732,31 @@ struct Snapshot: Equatable, Sendable {
     /// The master password being asked for again, for the selected item. When to ask, and
     /// whether the last answer was wrong, the core says here.
     var passwordAsk: PasswordAsk?
+    /// What the core asks before it does something that cannot be taken back. A command
+    /// that would lose something puts its question here and does nothing more;
+    /// `Core.answerConfirm` is what does it.
+    var confirm: Confirmation?
+}
+
+/// A question the core asks before it does something that cannot be taken back.
+struct Confirmation: Equatable, Sendable {
+    enum What: Equatable, Sendable {
+        /// Logging out, which removes the account's data from this Mac.
+        case logOut
+        /// Deleting the selected item for good.
+        case deleteItem
+        /// Deleting the selected Send.
+        case deleteSend
+        /// Taking a file off the selected item.
+        case removeAttachment
+        /// Deleting a folder. What is in it stays in the vault.
+        case deleteFolder
+        /// Closing the editor, which loses what was changed in it and not saved.
+        case discardEdits
+    }
+
+    let what: What
+    /// What it would be done to, by name: the item, the Send, the file, the folder, or the
+    /// account's email address. Empty where there is nothing to name.
+    let subject: String
 }

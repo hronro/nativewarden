@@ -39,6 +39,7 @@ use crate::{
 };
 
 mod commands;
+mod confirm;
 mod detail;
 mod draft;
 mod editor;
@@ -49,6 +50,8 @@ mod ssh;
 mod view;
 
 pub use commands::{Command, Commands};
+use confirm::Confirming;
+pub use confirm::{Confirm, Confirmation};
 pub use detail::{
     Detail, DetailField, FieldGroup, FieldRole, PasswordAsk, TotpCode, ValueKind, Wanted,
     linked_role,
@@ -118,6 +121,8 @@ struct Ui {
     /// What was wanted of the item the master password has just been given for, until the
     /// shell takes it to do it: see [`App::take_granted`].
     granted: Option<Wanted>,
+    /// What is being asked about before it is done: see [`View::confirm`].
+    confirming: Option<Confirming>,
     /// The request to use an SSH key that the device has been asked about.
     ssh_device_asked: Option<u64>,
     /// See [`View::settings_revision`].
@@ -185,6 +190,7 @@ impl App {
                 verified: None,
                 asking: None,
                 granted: None,
+                confirming: None,
                 ssh_device_asked: None,
                 settings_revision: 0,
                 view: Arc::new(View {
@@ -225,6 +231,7 @@ impl App {
                     ssh_request: None,
                     ssh_question: SshQuestion::None,
                     password_ask: None,
+                    confirm: None,
                 }),
             }),
             icons: Icons::new(),
@@ -417,8 +424,14 @@ impl App {
         }
     }
 
-    /// Logs out and removes the account's data from this machine.
+    /// Asks whether to log out, which removes the account's data from this machine: the
+    /// view then has the question as [`View::confirm`], and a yes to it logs out. Nothing
+    /// is asked where nobody is logged in.
     pub fn logout(&self) {
+        self.ask_to(Confirming::LogOut);
+    }
+
+    fn log_out_now(&self) {
         let result = self.core.logout();
         {
             let mut ui = self.ui();
@@ -500,9 +513,25 @@ impl App {
         });
     }
 
-    /// Deletes the folder called `name`. Its items stay in the vault, in no folder.
+    /// Asks whether to delete the folder called `name`: the view then has the question as
+    /// [`View::confirm`], and a yes to it deletes the folder. Its items stay in the vault,
+    /// in no folder. A folder that is not there is not asked about, and the problem says
+    /// that it is not.
     pub fn delete_folder(self: &Arc<Self>, name: &str) {
-        let name = name.to_owned();
+        let is_there = self
+            .core
+            .peek_folders()
+            .is_ok_and(|folders| folders.iter().any(|folder| folder == name));
+        if is_there {
+            self.ask_to(Confirming::DeleteFolder {
+                name: name.to_owned(),
+            });
+        } else {
+            self.delete_folder_now(name.to_owned());
+        }
+    }
+
+    fn delete_folder_now(self: &Arc<Self>, name: String) {
         self.run(Activity::Saving, move |app: Arc<App>| async move {
             app.core.delete_folder(&name).await
         });
@@ -552,9 +581,11 @@ impl App {
         });
     }
 
-    /// Takes an attachment off the selected item, for good, by its position in
-    /// [`Detail::attachments`]. Not off an item that asks for the master password again and
-    /// has not been given it: its files are kept for after that, to be read or to be lost.
+    /// Asks whether to take an attachment off the selected item, for good, by its position
+    /// in [`Detail::attachments`]: the view then has the question as [`View::confirm`], and
+    /// a yes to it takes the file off. Not off an item that asks for the master password
+    /// again and has not been given it: its files are kept for after that, to be read or to
+    /// be lost, and that is not asked about.
     pub fn remove_attachment(self: &Arc<Self>, attachment: usize) {
         if let Err(error) = self.check_password_given_for_selected() {
             return self.fail(&error);
@@ -562,10 +593,22 @@ impl App {
         let detail = self.ui().view.detail.clone();
         let chosen = detail.as_ref().and_then(|detail| {
             let attachment = detail.attachments.get(attachment)?;
-            Some((detail.id.clone(), detail.trashed, attachment.id.clone()))
+            Some((detail.id.clone(), attachment.id.clone()))
         });
-        let Some((item, trashed, attachment)) = chosen else {
+        let Some((item, attachment)) = chosen else {
             return self.fail(&Error::NoSuchField("that attachment".into()));
+        };
+        self.ask_to(Confirming::RemoveAttachment { item, attachment });
+    }
+
+    fn remove_attachment_now(self: &Arc<Self>, item: String, attachment: String) {
+        // Only off the item that is still the one being looked at, wherever it is now.
+        let detail = self.ui().view.detail.clone();
+        let Some(trashed) = detail
+            .filter(|detail| detail.id == item)
+            .map(|detail| detail.trashed)
+        else {
+            return self.refresh();
         };
         self.run(Activity::Saving, move |app: Arc<App>| async move {
             app.core
@@ -674,14 +717,31 @@ impl App {
         });
     }
 
-    /// Deletes the selected item for good. Only an item in the trash can be: whatever is
-    /// deleted has been thrown away once already. A Send has no trash, and is deleted from
-    /// where it is. An item that asks for the master password again is not deleted before
-    /// it has been given: see [`App::ready_for`].
+    /// Asks whether to delete the selected item for good: the view then has the question as
+    /// [`View::confirm`], and a yes to it deletes the item. Only an item in the trash can
+    /// be deleted: whatever is deleted has been thrown away once already. A Send has no
+    /// trash, and is deleted from where it is. What cannot be deleted is not asked about,
+    /// and the problem says why. Nor is an item that asks for the master password again,
+    /// before it has been given: see [`App::ready_for`].
     pub fn delete_selected(self: &Arc<Self>) {
         if let Err(error) = self.check_password_given_for_selected() {
             return self.fail(&error);
         }
+        let (item, can_delete) = {
+            let ui = self.ui();
+            (
+                ui.view.detail.as_ref().map(|detail| detail.id.clone()),
+                ui.view.can.has(Command::Delete),
+            )
+        };
+        match item {
+            Some(item) if can_delete => self.ask_to(Confirming::Delete { item }),
+            // Nothing to ask about: doing it says what is wrong.
+            _ => self.delete_now(),
+        }
+    }
+
+    fn delete_now(self: &Arc<Self>) {
         let is_send = self
             .ui()
             .view
@@ -987,6 +1047,21 @@ impl App {
                 ui.ssh_device_asked,
             );
 
+            // What is being asked about is asked for as long as it is there to be done.
+            let confirm = ui.confirming.as_ref().and_then(|confirming| {
+                confirm::confirmation(
+                    confirming,
+                    screen,
+                    status.email.as_deref(),
+                    detail.as_ref(),
+                    &folders,
+                    ui.editor.is_some(),
+                )
+            });
+            if confirm.is_none() {
+                ui.confirming = None;
+            }
+
             let old = &ui.view;
             let items_changed = *old.items != rows;
             let places_changed = *old.places != places;
@@ -1056,6 +1131,7 @@ impl App {
                 },
                 ssh_question,
                 password_ask,
+                confirm,
             };
             show_editor(&mut view, &ui);
             let changed = view != **old;

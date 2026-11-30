@@ -149,6 +149,11 @@ namespace nw
         nw_app_lock(m_app);
     }
 
+    void Core::AnswerConfirm(bool yes)
+    {
+        nw_app_answer_confirm(m_app, yes);
+    }
+
     void Core::Logout()
     {
         nw_app_logout(m_app);

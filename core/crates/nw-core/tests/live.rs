@@ -1297,6 +1297,7 @@ async fn a_shell_logs_in_searches_and_looks_at_an_item() {
     assert!(view.detail.is_none() && view.detail_revision > shown);
 
     shell.app.logout();
+    shell.app.answer_confirm(true);
     let view = shell.app.view();
     assert_eq!(view.screen, Screen::LoggedOut);
     assert!(view.account.is_none() && view.items.is_empty());
@@ -1446,6 +1447,7 @@ async fn a_shell_is_asked_for_a_two_step_code_and_can_try_again() {
 
     // And a login that is waiting can be abandoned.
     shell.app.logout();
+    shell.app.answer_confirm(true);
     shell
         .app
         .login(&account.server, &account.email, &account.password, true);

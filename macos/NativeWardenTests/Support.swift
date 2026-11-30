@@ -809,6 +809,15 @@ final class FakeAutoFill: AutoFillSystem {
 // MARK: Logging in without the screen
 
 extension Core {
+    /// Does one of the things the core asks about first, and says yes to the question: for
+    /// a test that is about what happens then, and not about being asked.
+    func meaning(_ command: (Core) -> Void) {
+        command(self)
+        if snapshot.confirm != nil {
+            answerConfirm(true)
+        }
+    }
+
     /// Logs in as the login screen does: says where to, says that plain HTTP is meant in
     /// case that is what the address is, and sends who it is.
     func login(server: String, email: String, password: String) {

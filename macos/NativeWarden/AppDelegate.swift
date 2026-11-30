@@ -158,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     }
 
     private func coreDidChange() {
+        followQuitting()
         // A test's app has no place in the user's menu bar. With the icon there or gone,
         // the app may belong somewhere else than it did.
         if !isHostingTests, applyShellSettings() {
@@ -247,23 +248,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         window?.showWindow(nil)
     }
 
-    /// Asks whether what is being edited is to be thrown away: what quitting would do to
-    /// it. The tests answer for themselves.
-    var confirmDiscardingEdits: () -> Bool = {
-        NSAlert.discardConfirmation().runModal() == .alertFirstButtonReturn
+    /// Tells the system whether the app quits after all, once that had to wait for an
+    /// answer. The tests have no app to quit.
+    var replyToQuitting: (Bool) -> Void = { quits in
+        NSApp.reply(toApplicationShouldTerminate: quits)
     }
+    /// Whether quitting is waiting for the core's question about the editor to be answered.
+    private var isWaitingToQuit = false
 
     /// Quitting takes the editor with it, and what was changed there and not saved is gone:
-    /// a password that was just made and already given to a website, for one. Closing the
-    /// editor asks before it loses something, and so does this. Whether there is something
-    /// to lose is the core's to say.
+    /// a password that was just made and already given to a website, for one. So quitting
+    /// closes the editor first, as Cancel does, and the core asks before that loses
+    /// something. Whether there is something to lose, and so whether to ask, is the core's
+    /// to say; the app quits if the editor is closed once the core has no more to ask.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let core, core.snapshot.editing != nil, core.snapshot.draftChanged else {
-            return .terminateNow
+        guard let core, core.snapshot.editing != nil else { return .terminateNow }
+        core.cancelEdit()
+        guard core.snapshot.confirm?.what == .discardEdits else {
+            return core.snapshot.editing == nil ? .terminateNow : .terminateCancel
         }
         // So that what the question is about can be seen behind it.
         showMainWindow(nil)
-        return confirmDiscardingEdits() ? .terminateNow : .terminateCancel
+        isWaitingToQuit = true
+        return .terminateLater
+    }
+
+    /// Goes on with quitting, or calls it off, once the question about the editor is over.
+    private func followQuitting() {
+        guard isWaitingToQuit, let core, core.snapshot.confirm?.what != .discardEdits else {
+            return
+        }
+        isWaitingToQuit = false
+        replyToQuitting(core.snapshot.editing == nil)
     }
 
     /// A secret that is still on the clipboard does not outlive the app that was going to
@@ -320,15 +336,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         core?.lock()
     }
 
+    /// Logging out is asked about by the core, in the main window.
     @objc func logOut(_ sender: Any?) {
-        guard let core, let window = mainWindow?.window else { return }
-        mainWindow?.showWindow(nil)
-        let alert = NSAlert.logOutConfirmation(account: core.snapshot.account)
-        alert.beginSheetModal(for: window) { response in
-            if response == .alertFirstButtonReturn {
-                core.logOut()
-            }
-        }
+        guard let core else { return }
+        showMainWindow(nil)
+        core.logOut()
     }
 
     @objc func findInVault(_ sender: Any?) {

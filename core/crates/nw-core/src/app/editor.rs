@@ -471,8 +471,26 @@ impl App {
         });
     }
 
-    /// Closes the editor and forgets what was in it.
+    /// Closes the editor. If something was changed in it and not saved, that would be lost,
+    /// and is asked about first: the view then has the question as
+    /// [`View::confirm`](super::View::confirm), and a yes to it closes the editor.
     pub fn cancel_edit(&self) {
+        let would_lose = {
+            let ui = self.ui();
+            if ui.activity == Activity::Saving {
+                return;
+            }
+            ui.editor.as_ref().is_some_and(Editor::is_changed)
+        };
+        if would_lose {
+            self.ask_to(super::Confirming::DiscardEdits);
+        } else {
+            self.close_editor();
+        }
+    }
+
+    /// Closes the editor and forgets what was in it.
+    pub(super) fn close_editor(&self) {
         {
             let mut ui = self.ui();
             if ui.activity == Activity::Saving {

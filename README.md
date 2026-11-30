@@ -873,6 +873,14 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   forget to ask. The password is given for the item while it is being looked at: one that
   went into the trash asks again there before it is deleted. Taking it back out of the
   trash is not asked about.
+- **What cannot be taken back is asked about first, and it is the core that asks.** Logging
+  out, deleting an item, a Send or a folder, taking a file off an item, and closing an
+  editor with changes in it do not happen when their command is called: the command puts a
+  question into the snapshot, `nw_snapshot_confirm`, with the name of what it is about. A
+  shell asks the user, in its own words, and `nw_app_answer_confirm` is what does the
+  thing. A shell that never asks cannot lose anything, and no shell decides when to ask.
+  The question goes away by itself when what it was about does, and the shell then takes
+  it off the screen. What cannot be done anyway is not asked about: the command says why.
 - **A request to use an SSH key is put the way the core says.** `nw_snapshot_ssh_question`
   is none, the device, or words. A shell that had the device vouch for the user says how it
   went with `nw_app_device_answered`, and the core does what that means: a proof opens a
