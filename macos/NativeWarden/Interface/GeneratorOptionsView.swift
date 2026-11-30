@@ -63,8 +63,7 @@ final class GeneratorOptionsView: NSView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.showChoices() }
         showChoices()
     }
 
@@ -97,12 +96,6 @@ final class GeneratorOptionsView: NSView {
             view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -10),
         ])
         return holder
-    }
-
-    /// The choices can be made somewhere else as well: in the other place this view is
-    /// shown, or from the command line. The controls follow.
-    @objc private func coreDidChange() {
-        showChoices()
     }
 
     /// Brings the controls in line with the settings as they are.

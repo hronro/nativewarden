@@ -148,8 +148,7 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.update() }
         update()
     }
 
@@ -195,10 +194,6 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     }
 
     // MARK: What the core says
-
-    @objc private func coreDidChange() {
-        update()
-    }
 
     private var selectedProvider: TwoFactorProvider? {
         let index = providerPopUp.indexOfSelectedItem

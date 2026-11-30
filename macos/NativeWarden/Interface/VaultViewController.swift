@@ -55,8 +55,7 @@ final class VaultViewController: NSSplitViewController {
             splitView.autosaveName = "VaultColumns"
         }
 
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.update() }
         update()
     }
 
@@ -74,10 +73,6 @@ final class VaultViewController: NSSplitViewController {
     }
 
     private var hasPlacedDividers = false
-
-    @objc private func coreDidChange() {
-        update()
-    }
 
     private func update() {
         let isEditing = core.snapshot.editing != nil

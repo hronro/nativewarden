@@ -31,12 +31,7 @@ final class RootViewController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
-        update()
-    }
-
-    @objc private func coreDidChange() {
+        core.follow(self) { $0.update() }
         update()
     }
 

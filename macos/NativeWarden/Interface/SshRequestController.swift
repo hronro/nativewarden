@@ -58,12 +58,7 @@ final class SshRequestController {
         self.core = core
         self.deviceUnlocker = deviceUnlocker
         self.window = window
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
-    }
-
-    @objc private func coreDidChange() {
-        update()
+        core.follow(self) { $0.update() }
     }
 
     /// Whether the question is up as a sheet just now.

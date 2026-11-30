@@ -54,8 +54,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
             // A test has no front to come to, and must not take the user's.
             sshRequests?.comeForward = {}
         }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.update() }
         update()
     }
 
@@ -72,10 +71,6 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
 
     @objc private func searchChanged() {
         core.setSearch(searchField.stringValue)
-    }
-
-    @objc private func coreDidChange() {
-        update()
     }
 
     private func update() {

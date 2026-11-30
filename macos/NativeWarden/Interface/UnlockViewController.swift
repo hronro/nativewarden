@@ -118,8 +118,7 @@ final class UnlockViewController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.update() }
         NotificationCenter.default.addObserver(
             self, selector: #selector(appBecameActive),
             name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -239,10 +238,6 @@ final class UnlockViewController: NSViewController {
                 core.logOut()
             }
         }
-    }
-
-    @objc private func coreDidChange() {
-        update()
     }
 
     private func update() {

@@ -15,8 +15,7 @@ final class IconStore {
 
     init(core: Core) {
         self.core = core
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.coreDidChange() }
     }
 
     /// The icon of this host, if there is one and it has arrived.
@@ -41,7 +40,7 @@ final class IconStore {
         return image
     }
 
-    @objc private func coreDidChange() {
+    private func coreDidChange() {
         // Which sites a vault has logins for is not kept in sight of a vault that is closed.
         if core.snapshot.screen != .unlocked {
             images = [:]

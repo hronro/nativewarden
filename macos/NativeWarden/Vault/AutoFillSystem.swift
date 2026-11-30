@@ -133,12 +133,7 @@ final class FillSuggestions {
     init(core: Core, system: any AutoFillSystem) {
         self.core = core
         self.system = system
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
-        update()
-    }
-
-    @objc private func coreDidChange() {
+        core.follow(self) { $0.update() }
         update()
     }
 

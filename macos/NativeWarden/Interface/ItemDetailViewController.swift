@@ -169,8 +169,7 @@ final class ItemDetailViewController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.update() }
         update()
     }
 
@@ -180,10 +179,6 @@ final class ItemDetailViewController: NSViewController {
     }
 
     // MARK: What the core says
-
-    @objc private func coreDidChange() {
-        update()
-    }
 
     private func update() {
         let snapshot = core.snapshot

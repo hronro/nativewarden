@@ -168,8 +168,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.update() }
         update()
     }
 
@@ -183,10 +182,6 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     }
 
     // MARK: What the core says
-
-    @objc private func coreDidChange() {
-        update()
-    }
 
     private func update() {
         let snapshot = core.snapshot

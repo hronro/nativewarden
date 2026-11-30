@@ -279,8 +279,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         show(.general)
         window.center()
 
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.update() }
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification,
             object: window)
@@ -356,10 +355,6 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         item.target = self
         item.action = #selector(paneChosen(_:))
         return item
-    }
-
-    @objc private func coreDidChange() {
-        update()
     }
 
     private func update() {

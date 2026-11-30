@@ -8,8 +8,8 @@ extension Notification.Name {
 
 /// The Rust core, as the app holds it.
 ///
-/// Commands return at once. What comes of them shows up in `snapshot`, and a
-/// `coreDidChange` notification says when to look. Everything happens on the main thread:
+/// Commands return at once. What comes of them shows up in `snapshot`, and whatever asked
+/// to `follow` the core is told when to look. Everything happens on the main thread:
 /// the core is told how to get there, and announces its changes that way.
 @MainActor
 final class Core {
@@ -21,6 +21,19 @@ final class Core {
 
     /// The state as of the last change.
     private(set) var snapshot: Snapshot
+
+    /// One that is told when the snapshot has changed, for as long as it is there.
+    private final class Follower {
+        weak var owner: AnyObject?
+        let changed: @MainActor (AnyObject) -> Void
+
+        init(owner: AnyObject, changed: @escaping @MainActor (AnyObject) -> Void) {
+            self.owner = owner
+            self.changed = changed
+        }
+    }
+
+    private var followers: [Follower] = []
 
     private let handle: Handle
 
@@ -648,7 +661,30 @@ final class Core {
         let next = Snapshot(readingFrom: handle.app, after: snapshot)
         guard next.revision != snapshot.revision else { return }
         snapshot = next
+        // In the order they asked to be told. One that tells the core something in answer
+        // brings about a change of its own, which goes round before this one has: so the
+        // list is gone through as it stood.
+        for follower in followers {
+            if let owner = follower.owner {
+                follower.changed(owner)
+            }
+        }
         NotificationCenter.default.post(name: .coreDidChange, object: self)
+    }
+
+    /// Has `owner` told whenever the snapshot has changed, on the main thread, for as long
+    /// as it lives: `changed` is handed the owner, so that it need not hold on to it, and
+    /// there is nothing to undo when the owner goes. This is the one way a part of the app
+    /// follows the core. The `coreDidChange` notification is still posted after all of
+    /// them, for whatever only wants to know that something changed.
+    func follow<Owner: AnyObject>(_ owner: Owner, _ changed: @escaping @MainActor (Owner) -> Void) {
+        followers.removeAll { $0.owner == nil }
+        followers.append(
+            Follower(owner: owner) { owner in
+                if let owner = owner as? Owner {
+                    changed(owner)
+                }
+            })
     }
 }
 

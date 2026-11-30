@@ -97,8 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         statusItem.menu = { [weak core] in
             StatusItemController.menu(offeringToLock: core?.snapshot.can.contains(.lock) ?? false)
         }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.coreDidChange() }
     }
 
     /// What the system posts when this Mac is left, and where: when it is about to sleep
@@ -158,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         settingsWindow?.refreshAutoFill()
     }
 
-    @objc private func coreDidChange() {
+    private func coreDidChange() {
         // A test's app has no place in the user's menu bar. With the icon there or gone,
         // the app may belong somewhere else than it did.
         if !isHostingTests, applyShellSettings() {

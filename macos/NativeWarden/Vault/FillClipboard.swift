@@ -18,11 +18,10 @@ final class FillClipboard {
         self.core = core
         self.clipboard = clipboard
         seen = core.snapshot.clipboardAsked
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.coreDidChange() }
     }
 
-    @objc private func coreDidChange() {
+    private func coreDidChange() {
         let asked = core.snapshot.clipboardAsked
         guard asked != seen else { return }
         seen = asked

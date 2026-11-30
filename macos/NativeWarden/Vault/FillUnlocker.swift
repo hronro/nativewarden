@@ -24,11 +24,10 @@ final class FillUnlocker {
         self.core = core
         self.deviceUnlocker = deviceUnlocker
         seen = core.snapshot.deviceUnlockAsked
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(coreDidChange), name: .coreDidChange, object: core)
+        core.follow(self) { $0.coreDidChange() }
     }
 
-    @objc private func coreDidChange() {
+    private func coreDidChange() {
         let snapshot = core.snapshot
         guard snapshot.deviceUnlockAsked != seen else { return }
         seen = snapshot.deviceUnlockAsked
