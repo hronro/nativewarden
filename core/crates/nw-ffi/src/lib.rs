@@ -23,6 +23,16 @@
 //! - **Snapshots hold no secrets.** A concealed field has no value in a snapshot.
 //!   `nw_app_reveal` returns one when the user asks, as a string the shell frees with
 //!   `nw_string_free`.
+//! - **Who frees what is said by the kind of thing it is.** A text read out of a snapshot,
+//!   a draft or a list belongs to that and goes with it. A text a function makes and
+//!   returns is the shell's to free with `nw_string_free`, which wipes it first, since it
+//!   may be a secret. A few texts belong to the library and are never freed, and the
+//!   function that returns one says so.
+//! - **What a shell is to do is said, and not left to it.** The snapshot says which commands
+//!   can be done, what each field is and is edited with, which heading it goes under, when
+//!   the master password is to be asked for again, how a request to use an SSH key is to be
+//!   put, and what the status line shows. A shell that works one of these out for itself
+//!   will sooner or later work it out differently from the next shell.
 //! - **An item is edited in the core.** `nw_app_edit_selected` and `nw_app_new_item` open an
 //!   editor, and the snapshot says that it is open. What is in it, the draft, holds the item's
 //!   secrets and so is not in the snapshot: `nw_app_draft` returns a copy, to build the
@@ -32,6 +42,10 @@
 //! - **Nothing here unwinds into C.** A null pointer, an index out of range or text that is not
 //!   UTF-8 gets a null or zero answer, never a crash.
 //! - **Strings are UTF-8 and NUL-terminated**, in both directions.
+//! - **An enum a shell passes in is passed as a number.** A value that is none of the enum's
+//!   would be undefined behaviour in Rust if it were taken as the enum, so such parameters
+//!   are `uint32_t`, and a number that stands for nothing is refused like any other bad
+//!   input.
 
 use std::{
     ffi::{CString, c_void},
