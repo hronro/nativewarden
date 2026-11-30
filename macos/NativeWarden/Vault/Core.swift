@@ -895,7 +895,8 @@ extension Snapshot {
                 parent: string(nw_snapshot_ssh_request_parent(raw)),
                 isForwarded: nw_snapshot_ssh_request_forwarded(raw),
                 needsApproval: nw_snapshot_ssh_request_needs_approval(raw),
-                inWords: nw_snapshot_ssh_request_in_words(raw))
+                inWords: nw_snapshot_ssh_request_in_words(raw),
+                asksAfterUnlock: nw_snapshot_ssh_request_asks_after_unlock(raw))
         } else {
             sshRequest = nil
         }

@@ -357,7 +357,11 @@ final class SshAgentTests: XCTestCase {
         }
         let note = try XCTUnwrap(stage.text("unlock.sshRequest"))
         XCTAssertTrue(note.contains("wants to log in to a server as “git”"), note)
-        XCTAssertTrue(note.contains("Unlock the vault to let it use the SSH key “Deploy key”"), note)
+        // Nothing here unlocks the vault with the device, so unlocking only leads to the
+        // question, and the note says so.
+        XCTAssertTrue(
+            note.contains("Unlock the vault to be asked whether it may use the SSH key “Deploy key”"),
+            note)
         XCTAssertTrue(asked.isEmpty, "there is nothing to say yes to while it is locked")
         stage.render(as: "unlock-ssh-request")
 
@@ -494,12 +498,12 @@ final class SshAgentTests: XCTestCase {
     func testTheQuestionSaysWhoWantsTheKeyAndWhatFor() {
         func request(
             _ use: SshUse, process: String? = "ssh", parent: String? = "git",
-            forwarded: Bool = false
+            forwarded: Bool = false, asksAfterUnlock: Bool? = nil
         ) -> SshRequest {
             SshRequest(
                 id: 1, itemID: "an-id", keyName: "Deploy key", fingerprint: "SHA256:abc", use: use,
                 process: process, parent: parent, isForwarded: forwarded, needsApproval: true,
-                inWords: forwarded)
+                inWords: forwarded, asksAfterUnlock: asksAfterUnlock ?? forwarded)
         }
         XCTAssertEqual(
             request(.login(user: "git")).purpose,
@@ -529,10 +533,15 @@ final class SshAgentTests: XCTestCase {
         XCTAssertEqual(
             request(.unknown, process: nil, parent: nil).proofReason,
             "let a program on this Mac make a signature with the SSH key “Deploy key”")
-        // Where the question waits for the vault to be unlocked, one that will be put in
-        // words says so, and why.
+        // Where the request waits for the vault to be unlocked, the note says what
+        // unlocking comes to, which the core says: the yes, or only the question. One from
+        // another machine says that as well.
         XCTAssertTrue(
-            request(.git).waitingNote.contains("Unlock the vault to let it use the SSH key"))
+            request(.git, asksAfterUnlock: false).waitingNote
+                .contains("Unlock the vault to let it use the SSH key"))
+        let asked = request(.git, asksAfterUnlock: true).waitingNote
+        XCTAssertTrue(asked.contains("to be asked whether it may use the SSH key"), asked)
+        XCTAssertFalse(asked.contains("another computer"), asked)
         let fromAfar = request(.git, forwarded: true).waitingNote
         XCTAssertTrue(fromAfar.contains("to be asked whether it may use the SSH key"), fromAfar)
         XCTAssertTrue(fromAfar.contains("another computer"), fromAfar)

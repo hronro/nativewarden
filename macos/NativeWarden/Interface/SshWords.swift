@@ -35,10 +35,11 @@ extension SshRequest {
     }
 
     /// What is said where the vault is locked and the request waits for that to change.
-    /// One that will be asked about in words once the vault is open says so, with the
-    /// warning that goes with it: unlocking is then not yet a yes.
+    /// One that will be asked about once the vault is open says so, with the warning that
+    /// goes with a request from another machine: unlocking is then not yet a yes. Whether
+    /// unlocking is the yes or only leads to the question is the core's to say.
     var waitingNote: String {
-        if inWords {
+        if asksAfterUnlock {
             return [
                 String(
                     localized:

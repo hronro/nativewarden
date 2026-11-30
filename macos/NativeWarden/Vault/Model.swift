@@ -176,6 +176,11 @@ struct SshRequest: Equatable, Sendable {
     /// Whether the yes has to be a yes to the question in words, as the core decides: a
     /// fingerprint is then no answer, and neither is unlocking the vault with one.
     let inWords: Bool
+    /// Whether unlocking the vault only leads to being asked about the request, and is not
+    /// the yes to it: what the lock screen says while the request waits. The core says it,
+    /// from whether the user is to be asked at all, whether the device's word will do, and
+    /// whether the vault can be unlocked with the device.
+    let asksAfterUnlock: Bool
 }
 
 /// How to point `ssh` at the SSH agent.
