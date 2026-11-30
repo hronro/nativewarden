@@ -26,14 +26,23 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
 
     private var shownDraftRevision: UInt64?
     private var shownProblem: Problem?
-    /// Which field of the draft each control is for. A field's position is how the core
-    /// knows it.
-    private var valueFields: [ObjectIdentifier: Int] = [:]
-    private var labelFields: [ObjectIdentifier: Int] = [:]
-    /// The fields that are typed into over several lines: the notes, and a private key.
-    private var longFields: [(view: NSTextView, index: Int)] = []
-    private var secretFields: [Int: SecretField] = [:]
-    private var secretAreas: [Int: SecretArea] = [:]
+    /// What was made for one field of the draft: the controls that show and take its name
+    /// and its value.
+    private struct FieldControls {
+        /// Where the field's own name is typed, for one that has a name.
+        var label: NSTextField?
+        /// Where its value is typed: one field, or the two of a secret, of which one shows.
+        var values: [NSTextField] = []
+        /// Where a value of several lines is typed: the notes, and a private key.
+        var long: NSTextView?
+        /// What conceals and reveals the value, for a secret of one line and of several.
+        var secret: SecretField?
+        var area: SecretArea?
+    }
+
+    /// What was made for each field, by the field's position, which is how the core knows
+    /// it.
+    private var controls: [Int: FieldControls] = [:]
     /// The secrets there is one of in an item, if the user has asked to see them. Each
     /// keeps its place, so it can stay in sight when the rows are built again. A custom
     /// field that was being looked at is concealed again.
@@ -201,8 +210,8 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         for input in inputs {
             input.isEnabled = !isSaving
         }
-        for long in longFields {
-            long.view.isEditable = !isSaving
+        for made in controls.values {
+            made.long?.isEditable = !isSaving
         }
         if isSaving {
             spinner.startAnimation(nil)
@@ -220,21 +229,16 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     private func rebuild(from draft: Draft, editing: Editing?) {
         // Where the cursor was, to put it back: the rows are about to be made anew.
         let focused = focusedField()
-        for (index, secret) in secretFields where draft.fields.indices.contains(index) {
-            remember(whether: secret.isRevealed, for: draft.fields[index].role)
-        }
-        for (index, area) in secretAreas where draft.fields.indices.contains(index) {
-            remember(whether: area.isRevealed, for: draft.fields[index].role)
+        for (index, made) in controls where draft.fields.indices.contains(index) {
+            if let isRevealed = made.secret?.isRevealed ?? made.area?.isRevealed {
+                remember(whether: isRevealed, for: draft.fields[index].role)
+            }
         }
         for view in form.arrangedSubviews {
             form.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        valueFields = [:]
-        labelFields = [:]
-        longFields = []
-        secretFields = [:]
-        secretAreas = [:]
+        controls = [:]
         inputs = [nameField]
         roles = draft.fields.map(\.role)
         folders = draft.folders
@@ -309,11 +313,9 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
                 restoreFocus(to: focused)
             }
         }
-        for (index, secret) in secretFields where shownSecrets.contains(draft.fields[index].role) {
-            secret.isRevealed = true
-        }
-        for (index, area) in secretAreas where shownSecrets.contains(draft.fields[index].role) {
-            area.isRevealed = true
+        for (index, made) in controls where shownSecrets.contains(draft.fields[index].role) {
+            made.secret?.isRevealed = true
+            made.area?.isRevealed = true
         }
     }
 
@@ -509,7 +511,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             labelField.textColor = .secondaryLabelColor
             labelField.setAccessibilityLabel(String(localized: "Field Name"))
             labelField.named(name + ".label")
-            labelFields[ObjectIdentifier(labelField)] = index
+            controls[index, default: FieldControls()].label = labelField
             inputs.append(labelField)
             label = labelField
             described = field.label.isEmpty ? String(localized: "Custom Field") : field.label
@@ -548,10 +550,10 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
             let secret = SecretField(
                 value: field.value, named: name, described: described, delegate: self)
             for inner in secret.fields {
-                valueFields[ObjectIdentifier(inner)] = index
+                controls[index, default: FieldControls()].values.append(inner)
                 inputs.append(inner)
             }
-            secretFields[index] = secret
+            controls[index, default: FieldControls()].secret = secret
             control = secret
             let reveal = NSButton.symbol(
                 .show, described: String(localized: "Show"), target: secret,
@@ -567,7 +569,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
                 value.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
             }
             value.named(name)
-            valueFields[ObjectIdentifier(value)] = index
+            controls[index, default: FieldControls()].values.append(value)
             inputs.append(value)
             control = value
         }
@@ -698,7 +700,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
 
     private func notesRow(for field: DraftField, at index: Int, named name: String) -> NSView {
         let text = textView(field.value, named: name, described: field.role.editingLabel)
-        longFields.append((text, index))
+        controls[index, default: FieldControls()].long = text
 
         let scroll = NSScrollView()
         scroll.documentView = text
@@ -721,7 +723,7 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     /// at once or has to ask for it.
     private func sharedTextRow(for field: DraftField, at index: Int, named name: String) -> NSView {
         let text = textView(field.value, named: name, described: field.role.editingLabel)
-        longFields.append((text, index))
+        controls[index, default: FieldControls()].long = text
         let scroll = NSScrollView()
         scroll.documentView = text
         scroll.hasVerticalScroller = true
@@ -798,9 +800,9 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         let described = field.role.editingLabel
         let text = textView(field.value, named: name, described: described)
         text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        longFields.append((text, index))
+        controls[index, default: FieldControls()].long = text
         let area = SecretArea(textView: text)
-        secretAreas[index] = area
+        controls[index, default: FieldControls()].area = area
 
         let reveal = NSButton.symbol(
             .show, described: String(localized: "Show"), target: area,
@@ -863,28 +865,45 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     /// The field that is being typed into, if one is.
     private func focusedField() -> Focus? {
         guard let editor = view.window?.firstResponder as? NSTextView else { return nil }
-        if let long = longFields.first(where: { $0.view === editor }) {
-            guard roles.indices.contains(long.index) else { return nil }
+        if let index = field(typedInto: editor) {
+            guard roles.indices.contains(index) else { return nil }
             return Focus(
-                index: long.index, role: roles[long.index], selection: editor.selectedRange(),
+                index: index, role: roles[index], selection: editor.selectedRange(),
                 isLabel: false)
         }
         // A field is typed into through an editor the window lends it.
-        guard let field = editor.delegate as? NSTextField else { return nil }
-        let identifier = ObjectIdentifier(field)
-        let isLabel = labelFields[identifier] != nil
-        guard let index = valueFields[identifier] ?? labelFields[identifier],
-            roles.indices.contains(index)
+        guard let field = editor.delegate as? NSTextField, let place = place(of: field),
+            roles.indices.contains(place.index)
         else { return nil }
         return Focus(
-            index: index, role: roles[index], selection: editor.selectedRange(), isLabel: isLabel)
+            index: place.index, role: roles[place.index], selection: editor.selectedRange(),
+            isLabel: place.isLabel)
+    }
+
+    /// The field of the draft that a text field is for, and whether it is where the
+    /// field's name is typed rather than its value.
+    private func place(of field: NSTextField) -> (index: Int, isLabel: Bool)? {
+        for (index, made) in controls {
+            if made.label === field {
+                return (index, true)
+            }
+            if made.values.contains(where: { $0 === field }) {
+                return (index, false)
+            }
+        }
+        return nil
+    }
+
+    /// The field of the draft whose value of several lines is typed into `text`.
+    private func field(typedInto text: NSTextView) -> Int? {
+        controls.first { $0.value.long === text }?.key
     }
 
     private func restoreFocus(to focus: Focus) {
-        if let long = longFields.first(where: { $0.index == focus.index }) {
-            view.window?.makeFirstResponder(long.view)
-            let length = (long.view.string as NSString).length
-            long.view.setSelectedRange(
+        if let long = controls[focus.index]?.long {
+            view.window?.makeFirstResponder(long)
+            let length = (long.string as NSString).length
+            long.setSelectedRange(
                 NSRange(location: min(focus.selection.location, length), length: 0))
             return
         }
@@ -897,25 +916,12 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
     }
 
     private func labelField(forFieldAt index: Int) -> NSTextField? {
-        func search(_ view: NSView) -> NSTextField? {
-            if let field = view as? NSTextField, labelFields[ObjectIdentifier(field)] == index {
-                return field
-            }
-            return view.subviews.lazy.compactMap(search).first
-        }
-        return search(form)
+        controls[index]?.label
     }
 
+    /// Where the value of a field is typed: of the two a secret has, the one that shows.
     private func valueField(forFieldAt index: Int) -> NSTextField? {
-        func search(_ view: NSView) -> NSTextField? {
-            if let field = view as? NSTextField, !field.isHidden,
-                valueFields[ObjectIdentifier(field)] == index
-            {
-                return field
-            }
-            return view.subviews.lazy.compactMap(search).first
-        }
-        return search(form)
+        controls[index]?.values.first { !$0.isHidden }
     }
 
     private func focusValue(ofFieldAt index: Int?) {
@@ -930,18 +936,19 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
         guard let field = notification.object as? NSTextField else { return }
         if field === nameField {
             core.setDraftName(field.stringValue)
-        } else if let index = valueFields[ObjectIdentifier(field)] {
-            core.setDraftValue(field.stringValue, ofField: index)
-        } else if let index = labelFields[ObjectIdentifier(field)] {
-            core.setDraftLabel(field.stringValue, ofField: index)
+        } else if let place = place(of: field) {
+            if place.isLabel {
+                core.setDraftLabel(field.stringValue, ofField: place.index)
+            } else {
+                core.setDraftValue(field.stringValue, ofField: place.index)
+            }
         }
     }
 
     func textDidChange(_ notification: Notification) {
-        guard let text = notification.object as? NSTextView,
-            let long = longFields.first(where: { $0.view === text })
+        guard let text = notification.object as? NSTextView, let index = field(typedInto: text)
         else { return }
-        core.setDraftValue(text.string, ofField: long.index)
+        core.setDraftValue(text.string, ofField: index)
     }
 
     @objc private func addWebsite() {
@@ -1022,10 +1029,9 @@ final class ItemEditorViewController: NSViewController, NSTextFieldDelegate, NST
 
     /// Takes what is on the clipboard as the private key. The core says what it makes of it.
     @objc private func pasteKey(_ sender: NSButton) {
-        guard let pasted = clipboard.string,
-            let long = longFields.first(where: { $0.index == sender.tag })
+        guard let pasted = clipboard.string, let long = controls[sender.tag]?.long
         else { return }
-        long.view.string = pasted
+        long.string = pasted
         core.setDraftValue(pasted, ofField: sender.tag)
     }
 
