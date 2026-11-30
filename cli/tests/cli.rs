@@ -581,17 +581,29 @@ fn an_item_that_cannot_be_made_is_a_usage_error() {
         .failed_with(2);
     assert!(run.stderr.contains("line 2"), "{}", run.stderr);
     assert!(!run.stderr.contains("secret without"), "{}", run.stderr);
-    let run = profile
-        .nw_with_input(
-            &["add", "Visa", "--type", "card", "--values-stdin"],
-            "colour=blue\n",
-        )
-        .failed_with(2);
-    assert!(
-        run.stderr.contains("\"colour\" is not a part"),
-        "{}",
-        run.stderr
-    );
+    // A line that names nothing is named by its number too, with the names there are. What
+    // stood before its `=` is not said back, as a name given as an argument is: such a line
+    // may be a secret that landed on the wrong line, and many a secret has an `=` in it.
+    for stray in [
+        "colour=blue\n",
+        "password=one\nc2VjcmV0IHRleHQ==\n",
+        "hunter2=x\n",
+    ] {
+        let run = profile
+            .nw_with_input(&["add", "Visa", "--type", "card", "--values-stdin"], stray)
+            .failed_with(2);
+        let line = stray.lines().count();
+        assert!(
+            run.stderr
+                .contains(&format!("line {line} of standard input")),
+            "{}",
+            run.stderr
+        );
+        assert!(run.stderr.contains("cardholder") && run.stderr.contains("hidden-field:NAME"));
+        for said_back in ["colour", "c2VjcmV0", "hunter2", "blue"] {
+            assert!(!run.stderr.contains(said_back), "{}", run.stderr);
+        }
+    }
     // A password is given or generated, not both.
     let run = profile
         .nw_with_input(

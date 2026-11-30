@@ -1399,9 +1399,20 @@ impl StdinValues {
                 values.hidden_fields.push(format!("{field}={value}"));
             } else if let Some(field) = name.strip_prefix("field:") {
                 values.fields.push(format!("{field}={value}"));
-            } else {
-                // A part of a card or an identity, if it is anything: said by `parts_named`.
+            } else if Property::named(name).is_some() {
                 values.parts.push(format!("{name}={value}"));
+            } else {
+                // Not a name of anything. What stands before the `=` is not said back, as
+                // it would be for a name given as an argument: a line here may be a secret
+                // that was meant for another line, and many a secret has an `=` in it.
+                let parts: Vec<&str> = Property::ALL.iter().map(|part| part.name()).collect();
+                return Err(invalid(format!(
+                    "line {} of standard input names nothing that can be set; the names are \
+                     password, totp, field:NAME, hidden-field:NAME, and the parts of a card or \
+                     an identity, which are {}",
+                    number + 1,
+                    parts.join(", ")
+                )));
             }
         }
         Ok(values)
