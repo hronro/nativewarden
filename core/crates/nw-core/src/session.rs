@@ -132,10 +132,24 @@ impl Vault {
         })?;
         let raw = std::mem::take(&mut data.ciphers);
         let total = raw.len();
-        let ciphers: Vec<Cipher> = raw
+        let mut ciphers: Vec<Cipher> = raw
             .into_iter()
             .filter_map(|cipher| serde_json::from_value(cipher).ok())
             .collect();
+        // An id is one item's. Everything that changes an item finds it by its id, and holds
+        // what the server then sends against the copy that was read here: so if two entries
+        // claim one id, which of them that copy is would be the server's to choose, by the
+        // order it lists them in. One that does not decrypt, put first, would stand in for
+        // the one the user was shown. Neither is taken: an id that two claim is nobody's.
+        let twice = claimed_twice(ciphers.iter().map(|cipher| cipher.id.as_str()));
+        ciphers.retain(|cipher| !twice.contains(&cipher.id.to_ascii_lowercase()));
+        // The same goes for Sends, which are found by their ids in the same way.
+        fn id_of(send: &serde_json::Value) -> Option<&str> {
+            send.get("id").and_then(|id| id.as_str())
+        }
+        let twice = claimed_twice(data.sends.iter().filter_map(id_of));
+        data.sends
+            .retain(|send| id_of(send).is_some_and(|id| !twice.contains(&id.to_ascii_lowercase())));
         Ok(Self {
             synced_at: cache.synced_at,
             unparsed: total - ciphers.len(),
@@ -143,6 +157,20 @@ impl Vault {
             ciphers,
         })
     }
+}
+
+/// The ids, of those given, that more than one entry has: in lower case, since an id is the
+/// same id however its letters are written.
+fn claimed_twice<'a>(ids: impl Iterator<Item = &'a str>) -> std::collections::HashSet<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut twice = std::collections::HashSet::new();
+    for id in ids {
+        let id = id.to_ascii_lowercase();
+        if !seen.insert(id.clone()) {
+            twice.insert(id);
+        }
+    }
+    twice
 }
 
 /// What exists only while the vault is unlocked.
@@ -605,6 +633,63 @@ mod tests {
         check(include_str!(
             "../tests/vectors/bitwarden/users/v1-pbkdf2-min-iterations.json"
         ));
+    }
+
+    #[test]
+    fn an_id_that_two_entries_claim_is_nobodys() {
+        const CLASSIC: &str =
+            include_str!("../tests/vectors/bitwarden/users/v1-pbkdf2-password.json");
+        let vector: Value = serde_json::from_str(CLASSIC).unwrap();
+        let genuine: Vec<Value> = vector["vault"]["ciphers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|cipher| cipher["encrypted"].clone())
+            .collect();
+        assert!(genuine.len() >= 2);
+        let victim = genuine[0]["id"].as_str().unwrap().to_owned();
+
+        // What a server would send to have a change to the first item encrypted under a key
+        // of its own making: an entry that says it is that item, kept under an organisation
+        // it invented, with nothing in it that decrypts, and listed ahead of the real one.
+        // Its id is the same id, written in the other case.
+        let mut decoy = genuine[0].clone();
+        decoy["id"] = json!(victim.to_uppercase());
+        decoy["organizationId"] = json!("11111111-1111-4111-8111-111111111111");
+        let mut listed = vec![decoy];
+        listed.extend(genuine.iter().cloned());
+        let send = |id: &str| json!({ "id": id, "name": "a Send" });
+        let cache = VaultCache {
+            synced_at: 0,
+            data: json!({
+                "profile": {},
+                "folders": [],
+                "ciphers": listed,
+                "sends": [send("one"), send("ONE"), send("two"), json!({ "name": "has no id" })],
+            }),
+        };
+        let vault = Vault::parse(&cache).unwrap();
+
+        // Neither claimant is an item of the vault, so nothing can be shown as it or
+        // changed as it, whichever of the two a search by id would have found first.
+        assert!(
+            vault
+                .ciphers
+                .iter()
+                .all(|cipher| !cipher.id.eq_ignore_ascii_case(&victim))
+        );
+        assert_eq!(vault.ciphers.len(), genuine.len() - 1);
+        // They are counted among what could not be read, so that their absence is said.
+        assert_eq!(vault.unparsed, 2);
+        // The same for Sends, and one with no id is no Send either.
+        let kept: Vec<&str> = vault
+            .data
+            .sends
+            .iter()
+            .filter_map(|send| send["id"].as_str())
+            .collect();
+        assert_eq!(kept, ["two"]);
+        assert_eq!(vault.data.sends.len(), 1);
     }
 
     #[test]
