@@ -322,7 +322,8 @@ impl App {
 
     /// Starts unlocking the vault with the master password.
     pub fn unlock(self: &Arc<Self>, password: &str) {
-        let password = password.to_owned();
+        // Written over when the attempt is done with it, as it is everywhere else it goes.
+        let password = zeroize::Zeroizing::new(password.to_owned());
         self.run(Activity::Unlocking, move |app: Arc<App>| async move {
             app.core.unlock(&password).await.map(|_| ())
         });

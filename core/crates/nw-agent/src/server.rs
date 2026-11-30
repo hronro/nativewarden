@@ -7,9 +7,10 @@ use std::{fs, io, sync::Arc};
 
 use nw_core::{Core, ErrorCode, Paths, VERSION, create_private_dir};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::Notify,
 };
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     platform,
@@ -252,27 +253,108 @@ pub(crate) enum Host {
 /// notes, some tens of kilobytes; a line that goes on past this is not a request.
 const LONGEST_REQUEST: u64 = 4 * 1024 * 1024;
 
-/// Reads one line of no more than `longest` bytes. Gives nothing at the end of the stream,
-/// and an error for a line that is longer.
-async fn line_of<R: AsyncRead + Unpin>(
-    reader: &mut BufReader<R>,
-    longest: u64,
-) -> io::Result<Option<String>> {
-    let mut line = Vec::new();
-    let read = (&mut *reader)
-        .take(longest + 1)
-        .read_until(b'\n', &mut line)
-        .await?;
-    if read == 0 {
-        return Ok(None);
+/// Reads requests a line at a time, and writes over what it has read once a line has been
+/// taken from it, as the client's reader does for answers. A request may carry the master
+/// password, and this is the process that goes on running: the standard library's reader
+/// would keep whatever was last read in its buffer for as long as the connection lasts,
+/// and hand the buffer back as it is when the connection ends.
+struct Requests<R> {
+    stream: R,
+    /// What was read and not yet taken as a line.
+    pending: Zeroizing<Vec<u8>>,
+    /// How much of that, from its start, is known to have no newline in it.
+    searched: usize,
+}
+
+impl<R: AsyncRead + Unpin> Requests<R> {
+    fn new(stream: R) -> Self {
+        Self {
+            stream,
+            pending: Zeroizing::new(Vec::new()),
+            searched: 0,
+        }
     }
-    if line.last() != Some(&b'\n') && line.len() as u64 > longest {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a request longer than any request is",
-        ));
+
+    /// The next line of no more than `longest` bytes, without the newline that ends it.
+    /// Gives nothing at the end of the stream, and an error for a line that is longer.
+    async fn next(&mut self, longest: u64) -> io::Result<Option<Zeroizing<String>>> {
+        let mut chunk = Zeroizing::new([0_u8; 8 * 1024]);
+        loop {
+            let ends = self.pending[self.searched..]
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map(|found| self.searched + found);
+            self.searched = self.pending.len();
+            if ends.unwrap_or(self.pending.len()) as u64 > longest {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "a request longer than any request is",
+                ));
+            }
+            if let Some(end) = ends {
+                let line = self.pending[..end].to_vec();
+                // What follows the line moves to the front, and where it was is cleared.
+                let rest = self.pending.len() - (end + 1);
+                self.pending.copy_within(end + 1.., 0);
+                self.pending[rest..].zeroize();
+                self.pending.truncate(rest);
+                self.searched = 0;
+                return text(line).map(Some);
+            }
+            let read = self.stream.read(&mut chunk[..]).await?;
+            if read == 0 {
+                // The stream has ended. What was sent last without a newline is a line too.
+                if self.pending.is_empty() {
+                    return Ok(None);
+                }
+                let line = self.pending.to_vec();
+                self.pending.zeroize();
+                self.searched = 0;
+                return text(line).map(Some);
+            }
+            // Room is made by hand, in a new buffer, so that the old one is written over
+            // and not just handed back as it is, which is what growing a vector does.
+            if self.pending.capacity() - self.pending.len() < read {
+                let wanted = (self.pending.len() + read).next_power_of_two();
+                let mut larger = Zeroizing::new(Vec::with_capacity(wanted));
+                larger.extend_from_slice(&self.pending);
+                self.pending = larger;
+            }
+            self.pending.extend_from_slice(&chunk[..read]);
+        }
     }
-    String::from_utf8(line).map(Some).map_err(io::Error::other)
+}
+
+/// A line as text, to be written over when it is let go of. Bytes that are no text are
+/// written over here: the error says only that they were none.
+fn text(line: Vec<u8>) -> io::Result<Zeroizing<String>> {
+    String::from_utf8(line)
+        .map(Zeroizing::new)
+        .map_err(|error| {
+            error.into_bytes().zeroize();
+            io::Error::new(io::ErrorKind::InvalidData, "a request that is not text")
+        })
+}
+
+/// Bytes on their way out, written over when they are let go of and wherever they were
+/// while there got to be more of them. An answer may be a password that was asked for.
+struct Outgoing(Zeroizing<Vec<u8>>);
+
+impl io::Write for Outgoing {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.0.capacity() - self.0.len() < bytes.len() {
+            let wanted = (self.0.len() + bytes.len()).next_power_of_two().max(1024);
+            let mut larger = Zeroizing::new(Vec::with_capacity(wanted));
+            larger.extend_from_slice(&self.0);
+            self.0 = larger;
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Talks to one client until it hangs up: a greeting, then a reply for every request.
@@ -295,11 +377,10 @@ where
     };
     send(&mut write, &greeting).await?;
 
-    let mut reader = BufReader::new(read);
-    while let Some(line) = line_of(&mut reader, LONGEST_REQUEST).await? {
-        // A request may carry the master password. The line it came as is written over as
-        // soon as it has been read, whatever comes of it.
-        let line = zeroize::Zeroizing::new(line);
+    let mut requests = Requests::new(read);
+    // A request may carry the master password. The line it came as is written over as soon
+    // as it has been read, whatever comes of it, and so is where it was read into.
+    while let Some(line) = requests.next(LONGEST_REQUEST).await? {
         let reply = match serde_json::from_str::<Envelope>(&line) {
             Ok(envelope)
                 if envelope.protocol == PROTOCOL
@@ -439,8 +520,81 @@ async fn send<T: serde::Serialize>(
     write: &mut (impl AsyncWriteExt + Unpin),
     message: &T,
 ) -> io::Result<()> {
-    let mut line = serde_json::to_vec(message).map_err(io::Error::other)?;
-    line.push(b'\n');
-    write.write_all(&line).await?;
+    let mut line = Outgoing(Zeroizing::new(Vec::new()));
+    serde_json::to_writer(&mut line, message).map_err(io::Error::other)?;
+    io::Write::write_all(&mut line, b"\n")?;
+    write.write_all(&line.0).await?;
     write.flush().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn requests_are_read_a_line_at_a_time_and_nothing_of_them_is_left_behind() {
+        // Two lines and a last one that no newline ends, as a client that goes away
+        // mid-word leaves one.
+        let sent = b"{\"unlock\":\"the master password\"}\nsecond\nlast".to_vec();
+        let mut requests = Requests::new(&sent[..]);
+        let mut read = Vec::new();
+        while let Some(line) = requests.next(LONGEST_REQUEST).await.unwrap() {
+            read.push(line.to_string());
+            // What is still waiting to be taken is the rest and nothing before it: the
+            // line that was taken is not kept where it was read into.
+            let kept = String::from_utf8_lossy(&requests.pending).into_owned();
+            assert!(!kept.contains("master password"), "{kept}");
+        }
+        assert_eq!(
+            read,
+            ["{\"unlock\":\"the master password\"}", "second", "last"]
+        );
+        assert!(requests.pending.is_empty());
+        assert!(requests.next(LONGEST_REQUEST).await.unwrap().is_none());
+
+        // A line that comes in pieces is one line.
+        let (mut far, near) = tokio::io::duplex(8);
+        let writing = tokio::spawn(async move {
+            for piece in [&b"a line in "[..], b"three ", b"pieces\nand the next\n"] {
+                far.write_all(piece).await.unwrap();
+            }
+        });
+        let mut requests = Requests::new(near);
+        assert_eq!(
+            requests.next(64).await.unwrap().unwrap().as_str(),
+            "a line in three pieces"
+        );
+        assert_eq!(
+            requests.next(64).await.unwrap().unwrap().as_str(),
+            "and the next"
+        );
+        writing.await.unwrap();
+        assert!(requests.next(64).await.unwrap().is_none());
+
+        // One that goes on past the longest there is, is no request, and neither is one
+        // that is not text. Neither is said back in the error.
+        let endless = [b'x'; 100];
+        let refused = Requests::new(&endless[..]).next(16).await.unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        let mut requests = Requests::new(&b"sixteen of them.\nseventeen of them\n"[..]);
+        assert_eq!(requests.next(16).await.unwrap().unwrap().len(), 16);
+        let refused = requests.next(16).await.unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        let not_text = b"a secret \xff\xfe\n".to_vec();
+        let refused = Requests::new(&not_text[..]).next(64).await.unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        assert!(!refused.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn what_goes_out_is_written_whole_however_it_grows() {
+        let mut outgoing = Outgoing(Zeroizing::new(Vec::new()));
+        let message: Vec<String> = (0..500).map(|number| format!("value {number}")).collect();
+        serde_json::to_writer(&mut outgoing, &message).unwrap();
+        io::Write::write_all(&mut outgoing, b"\n").unwrap();
+        assert_eq!(
+            outgoing.0.as_slice(),
+            [serde_json::to_vec(&message).unwrap(), b"\n".to_vec()].concat()
+        );
+    }
 }

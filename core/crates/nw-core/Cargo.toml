@@ -10,7 +10,9 @@ publish.workspace = true
 # a second time, after a token is refreshed, without being copied.
 bytes = "1"
 data-encoding = "2"
-hmac = "0.13"
+# `zeroize` here and on the hashes has each wipe what it worked with: a code is worked out
+# from a secret that is as good as the code for ever.
+hmac = { version = "0.13", features = ["zeroize"] }
 # Every use of this is in `src/crypto.rs`.
 nw-crypto = { workspace = true }
 # reqwest with rustls and no crypto provider of its own: we supply the provider (ring)
@@ -19,8 +21,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha1 = "0.11"
-sha2 = "0.11"
+sha1 = { version = "0.11", features = ["zeroize"] }
+sha2 = { version = "0.11", features = ["zeroize"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 # The connection a server announces changes over is a WebSocket. It is made with the same
