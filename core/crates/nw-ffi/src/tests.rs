@@ -2,16 +2,17 @@
 //! pointers, with a callback, and sometimes with arguments a careful caller would never pass.
 
 use std::{
-    ffi::CStr,
+    ffi::{CStr, c_char},
+    ptr,
     sync::{
         atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering},
         mpsc,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use nw_agent::protocol::Reply;
-use nw_core::VaultState;
+use nw_core::{Paths, VaultState};
 
 use nw_agent::{Client, protocol::Request};
 

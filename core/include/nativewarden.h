@@ -541,51 +541,6 @@ typedef enum NwPlaceSection {
 } NwPlaceSection;
 
 /**
- * How a shell is to put the waiting request to use an SSH key to the user just now: see
- * `nw_snapshot_ssh_question`.
- */
-typedef enum NwSshQuestion {
-  /**
-   * Not at all: nothing is waiting, or what waits wants only an open vault.
-   */
-  NW_SSH_QUESTION_NONE = 0,
-  /**
-   * By having the device vouch for the user, with a fingerprint for one, and saying how
-   * that went with `nw_app_device_answered`, whichever way it went.
-   */
-  NW_SSH_QUESTION_DEVICE = 1,
-  /**
-   * In words, with the answer given to `nw_app_answer_ssh_request`.
-   */
-  NW_SSH_QUESTION_WORDS = 2,
-} NwSshQuestion;
-
-/**
- * What a signature the SSH agent was asked for is wanted for, as far as the request says.
- * It is what a well-behaved `ssh` or `git` is doing, read from what it sent, and no proof.
- */
-typedef enum NwSshUse {
-  /**
-   * Nothing the agent recognises.
-   */
-  NW_SSH_USE_UNKNOWN = 0,
-  /**
-   * Logging in to a server. `nw_snapshot_ssh_request_use_detail` is the account's name
-   * there.
-   */
-  NW_SSH_USE_LOGIN = 1,
-  /**
-   * Signing a commit or a tag, for git.
-   */
-  NW_SSH_USE_GIT = 2,
-  /**
-   * Signing something else. `nw_snapshot_ssh_request_use_detail` is what kind of thing,
-   * as whoever asked named it.
-   */
-  NW_SSH_USE_SIGNATURE = 3,
-} NwSshUse;
-
-/**
  * Whether the master password is being asked for again, for the selected item: see
  * `nw_snapshot_password_ask`.
  */
@@ -658,6 +613,51 @@ typedef enum NwValueKind {
    */
   NW_VALUE_KIND_STANDS_FOR = 5,
 } NwValueKind;
+
+/**
+ * How a shell is to put the waiting request to use an SSH key to the user just now: see
+ * `nw_snapshot_ssh_question`.
+ */
+typedef enum NwSshQuestion {
+  /**
+   * Not at all: nothing is waiting, or what waits wants only an open vault.
+   */
+  NW_SSH_QUESTION_NONE = 0,
+  /**
+   * By having the device vouch for the user, with a fingerprint for one, and saying how
+   * that went with `nw_app_device_answered`, whichever way it went.
+   */
+  NW_SSH_QUESTION_DEVICE = 1,
+  /**
+   * In words, with the answer given to `nw_app_answer_ssh_request`.
+   */
+  NW_SSH_QUESTION_WORDS = 2,
+} NwSshQuestion;
+
+/**
+ * What a signature the SSH agent was asked for is wanted for, as far as the request says.
+ * It is what a well-behaved `ssh` or `git` is doing, read from what it sent, and no proof.
+ */
+typedef enum NwSshUse {
+  /**
+   * Nothing the agent recognises.
+   */
+  NW_SSH_USE_UNKNOWN = 0,
+  /**
+   * Logging in to a server. `nw_snapshot_ssh_request_use_detail` is the account's name
+   * there.
+   */
+  NW_SSH_USE_LOGIN = 1,
+  /**
+   * Signing a commit or a tag, for git.
+   */
+  NW_SSH_USE_GIT = 2,
+  /**
+   * Signing something else. `nw_snapshot_ssh_request_use_detail` is what kind of thing,
+   * as whoever asked named it.
+   */
+  NW_SSH_USE_SIGNATURE = 3,
+} NwSshUse;
 
 /**
  * What the number that a setting is stands for: see `nw_setting_kind`.
@@ -2240,6 +2240,19 @@ char *nw_app_totp(const struct NwApp *app,
                   uint32_t *period);
 
 /**
+ * Makes a password as the settings say one is made: the `NW_SETTING_GENERATOR_` ones. For a
+ * shell to show and to copy. It is kept nowhere, and the next call makes another.
+ *
+ * Returns null only if something is badly wrong. The caller frees the result with
+ * `nw_string_free`, promptly.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+char *nw_app_generate_password(const struct NwApp *app);
+
+/**
  * Takes a snapshot of the current state. The caller frees it with `nw_snapshot_free`.
  * Returns null only if `app` is null.
  *
@@ -2545,17 +2558,522 @@ uint64_t nw_snapshot_device_unlock_asked(const struct NwSnapshot *snapshot);
 uint64_t nw_snapshot_clipboard_asked(const struct NwSnapshot *snapshot);
 
 /**
- * Makes a password as the settings say one is made: the `NW_SETTING_GENERATOR_` ones. For a
- * shell to show and to copy. It is kept nowhere, and the next call makes another.
- *
- * Returns null only if something is badly wrong. The caller frees the result with
- * `nw_string_free`, promptly.
+ * A number that goes up whenever a setting has been changed with `nw_app_set_setting`. A
+ * shell that keeps a setting to act on, such as how long a secret stays on the clipboard,
+ * reads it again.
  *
  * # Safety
  *
- * `app` must be null or valid.
+ * `snapshot` must be null or a snapshot that has not been freed.
  */
-char *nw_app_generate_password(const struct NwApp *app);
+uint64_t nw_snapshot_settings_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the master password is being asked for again, for the selected item: after
+ * `nw_app_ready_for` said that something of the item cannot be had before. While it is
+ * `NW_PASSWORD_ASK_WANTED` or `NW_PASSWORD_ASK_WRONG`, a shell asks the user for the master
+ * password and passes it to `nw_app_confirm_password`, or calls `nw_app_decline_password`
+ * if none is given.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwPasswordAsk nw_snapshot_password_ask(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the item the master password is being asked for again. Null if it is not
+ * being asked for.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_password_ask_item(const struct NwSnapshot *snapshot);
+
+/**
+ * How many items a place has, whatever is being searched for.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_place_items(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * A number that goes up whenever an icon has arrived that `nw_app_icon` did not have when
+ * it was asked. A shell then asks again for the icons it is showing.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_icons_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the vault that is open is one this client changes. It is not for an account on
+ * Bitwarden's newer encryption, which is read and not written: there a shell offers nothing
+ * that would add an item or edit one. Moving an item to the trash and back, and deleting
+ * one, are possible all the same.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_can_change(const struct NwSnapshot *snapshot);
+
+/**
+ * What the editor is open on, or `NW_EDITING_NONE`. While it is open the selection and the
+ * scope stay as they are, and a shell shows the editor in place of the selected item.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwEditing nw_snapshot_editing(const struct NwSnapshot *snapshot);
+
+/**
+ * A number that goes up whenever the draft has to be fetched again with `nw_app_draft`:
+ * when the editor opens, when a field is added or removed, and when the core itself sets a
+ * value, as it does with a generated password. What a shell passes on of the user's typing
+ * does not count, so that typing never rebuilds the editor under the user's hands.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_draft_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the item being edited differs from what it was when the editor opened, which is
+ * to say whether closing the editor would lose something.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_draft_changed(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the item being edited can be saved: it has changed, and nothing in it is missing.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_draft_can_save(const struct NwSnapshot *snapshot);
+
+/**
+ * A number that goes up whenever the item list changes, so that a shell can leave its list
+ * alone when it has not.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_items_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * How many items match the search.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_item_count(const struct NwSnapshot *snapshot);
+
+/**
+ * The id of an item in the list, which is what `nw_app_select` takes. Null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_item_id(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The name of an item in the list. Null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_item_name(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * A second line for an item in the list: its username, or an empty string. Null if out of
+ * range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_item_subtitle(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The host whose icon stands for an item in the list, which is what `nw_app_icon` takes:
+ * the website a login is for. Null for an item that has none, which a shell shows with a
+ * picture of its kind, and for every item when the user has switched icons off.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_item_icon(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * What kind of item this is, for an icon.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwItemKind nw_snapshot_item_kind(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Whether an item in the list is marked as a favourite.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_item_favorite(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Whether a command can be done now, which is what a menu item or a button for it is
+ * enabled by. `command` is one of `NwCommand`; for anything else the answer is no.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_can(const struct NwSnapshot *snapshot, uint32_t command);
+
+/**
+ * Whether what is selected has a command to do at all, whether or not it can be done just
+ * now: an item in the trash offers to be restored and not to be edited. A shell makes the
+ * buttons beside an item from this. `command` is one of `NwCommand`.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_offers(const struct NwSnapshot *snapshot, uint32_t command);
+
+/**
+ * Whether the selected item asks for the master password before anything concealed in it
+ * is shown, copied or edited, and has not been given it yet. Until it has,
+ * `nw_app_reveal`, `nw_app_totp` and `nw_app_past_password` return null for it and
+ * `nw_app_edit_selected` is refused. A shell does not work out from this when to ask for
+ * the password: it asks `nw_app_ready_for` before it does any of those.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_needs_password(const struct NwSnapshot *snapshot);
+
+/**
+ * How many collections the selected item is in.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_detail_collection_count(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of one of the collections the selected item is in. Null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_collection_name(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * How many passwords the selected item had before the one it has now. Each is fetched
+ * with `nw_app_past_password`, newest first.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_detail_past_password_count(const struct NwSnapshot *snapshot);
+
+/**
+ * When one of the selected item's earlier passwords was replaced, in seconds since 1970,
+ * or -1 if that was not recorded, or out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+int64_t nw_snapshot_detail_past_password_date(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * A number that goes up whenever the selected item or its contents change.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_detail_revision(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether an item is selected. The accessors below describe it.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_has_detail(const struct NwSnapshot *snapshot);
+
+/**
+ * The selected item's id, or null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_id(const struct NwSnapshot *snapshot);
+
+/**
+ * The selected item's name, or null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_name(const struct NwSnapshot *snapshot);
+
+/**
+ * What kind of item is selected.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwItemKind nw_snapshot_detail_kind(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the selected item is marked as a favourite.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_favorite(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the selected item is in the trash, where it can be restored or deleted and nothing
+ * else.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_trashed(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the folder the selected item is in, or null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_folder(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the organisation that owns the selected item, or null.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_organization(const struct NwSnapshot *snapshot);
+
+/**
+ * How many fields the selected item has. Only fields with a value are counted.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_detail_field_count(const struct NwSnapshot *snapshot);
+
+/**
+ * What a field of the selected item is.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwFieldRole nw_snapshot_detail_field_role(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * A custom field's own name. An empty string for the other fields; null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_field_label(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * A field's value, or null if it is concealed or out of range. A concealed value is
+ * fetched with `nw_app_reveal` when the user asks for it.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_field_value(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * What a field's value is: text, a yes or a no, a moment, and so on. A shell goes by this
+ * to say the value in its own words, and not by which field it is.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwValueKind nw_snapshot_detail_field_kind(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Whether a field is something to copy: a click on it copies its value, which for a
+ * concealed one is fetched with `nw_app_reveal` and for a code with `nw_app_totp`. A
+ * checkbox is not, nor a field that only stands for another, nor what a Send says about
+ * itself.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_field_copies(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * What a browser is to open for a field: for an address that is a website's, that address,
+ * with `https://` in front if it names no scheme. Null for every other field, and for an
+ * address that is not a website's. What an item says its address is, is data, and a
+ * system opens whatever some program has registered for: a shell opens what is given
+ * here and nothing else.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_field_opens(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The heading a field of the selected item goes under.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwFieldGroup nw_snapshot_detail_field_group(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Whether values like a field's are typed or compared character by character, and so read
+ * better with every character as wide as the next.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_field_fixed_width(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * Whether a field's value is a secret that stays hidden until the user asks to see it.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_detail_field_concealed(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * How an address is matched: for a field whose role is `NW_FIELD_ROLE_URI`. The default
+ * for every other field.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwUriMatch nw_snapshot_detail_field_matching(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The host whose icon stands for the selected item, as `nw_snapshot_item_icon` gives for
+ * an item in the list. Null if it has none.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_icon(const struct NwSnapshot *snapshot);
+
+/**
+ * When the selected item was made, in seconds since 1970, or -1 if that is not known.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+int64_t nw_snapshot_detail_created(const struct NwSnapshot *snapshot);
+
+/**
+ * When the selected item was last changed, in seconds since 1970, or -1 if that is not
+ * known.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+int64_t nw_snapshot_detail_revised(const struct NwSnapshot *snapshot);
+
+/**
+ * How many files are attached to the selected item.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_detail_attachment_count(const struct NwSnapshot *snapshot);
+
+/**
+ * The name to suggest for saving a file attached to the selected item. The name it was
+ * attached under was chosen by whoever attached it, and could be a path: this is the part
+ * of it that is a file's name and nothing more. Null if out of range or if no such part
+ * is left, and a shell then suggests a name of its own.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_attachment_save_name(const struct NwSnapshot *snapshot,
+                                                    size_t index);
+
+/**
+ * The name of a file attached to the selected item, as it is shown. Null if out of range.
+ * The name was chosen by whoever attached the file: to save the file under, a shell
+ * suggests `nw_snapshot_detail_attachment_save_name`.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_detail_attachment_name(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The size in bytes of a file attached to the selected item, as it is stored, which is a
+ * little more than the file itself. -1 if the server did not say, or out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+int64_t nw_snapshot_detail_attachment_size(const struct NwSnapshot *snapshot, size_t index);
 
 /**
  * The request to use one of the vault's SSH keys that is waiting for the user, by the
@@ -2728,414 +3246,6 @@ char *nw_app_ssh_setup(const struct NwApp *app, uint32_t part);
 char *nw_app_ssh_host_setup(const struct NwApp *app, const char *item_id, uint32_t part);
 
 /**
- * A number that goes up whenever a setting has been changed with `nw_app_set_setting`. A
- * shell that keeps a setting to act on, such as how long a secret stays on the clipboard,
- * reads it again.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-uint64_t nw_snapshot_settings_revision(const struct NwSnapshot *snapshot);
-
-/**
- * Whether the master password is being asked for again, for the selected item: after
- * `nw_app_ready_for` said that something of the item cannot be had before. While it is
- * `NW_PASSWORD_ASK_WANTED` or `NW_PASSWORD_ASK_WRONG`, a shell asks the user for the master
- * password and passes it to `nw_app_confirm_password`, or calls `nw_app_decline_password`
- * if none is given.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-enum NwPasswordAsk nw_snapshot_password_ask(const struct NwSnapshot *snapshot);
-
-/**
- * The name of the item the master password is being asked for again. Null if it is not
- * being asked for.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_password_ask_item(const struct NwSnapshot *snapshot);
-
-/**
- * Whether the selected item asks for the master password before anything concealed in it
- * is shown, copied or edited, and has not been given it yet. Until it has,
- * `nw_app_reveal`, `nw_app_totp` and `nw_app_past_password` return null for it and
- * `nw_app_edit_selected` is refused. A shell does not work out from this when to ask for
- * the password: it asks `nw_app_ready_for` before it does any of those.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_detail_needs_password(const struct NwSnapshot *snapshot);
-
-/**
- * How many collections the selected item is in.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-size_t nw_snapshot_detail_collection_count(const struct NwSnapshot *snapshot);
-
-/**
- * The name of one of the collections the selected item is in. Null if out of range.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_collection_name(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * How many passwords the selected item had before the one it has now. Each is fetched
- * with `nw_app_past_password`, newest first.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-size_t nw_snapshot_detail_past_password_count(const struct NwSnapshot *snapshot);
-
-/**
- * When one of the selected item's earlier passwords was replaced, in seconds since 1970,
- * or -1 if that was not recorded, or out of range.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-int64_t nw_snapshot_detail_past_password_date(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * How many items a place has, whatever is being searched for.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-size_t nw_snapshot_place_items(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * A number that goes up whenever an icon has arrived that `nw_app_icon` did not have when
- * it was asked. A shell then asks again for the icons it is showing.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-uint64_t nw_snapshot_icons_revision(const struct NwSnapshot *snapshot);
-
-/**
- * Whether the vault that is open is one this client changes. It is not for an account on
- * Bitwarden's newer encryption, which is read and not written: there a shell offers nothing
- * that would add an item or edit one. Moving an item to the trash and back, and deleting
- * one, are possible all the same.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_can_change(const struct NwSnapshot *snapshot);
-
-/**
- * What the editor is open on, or `NW_EDITING_NONE`. While it is open the selection and the
- * scope stay as they are, and a shell shows the editor in place of the selected item.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-enum NwEditing nw_snapshot_editing(const struct NwSnapshot *snapshot);
-
-/**
- * A number that goes up whenever the draft has to be fetched again with `nw_app_draft`:
- * when the editor opens, when a field is added or removed, and when the core itself sets a
- * value, as it does with a generated password. What a shell passes on of the user's typing
- * does not count, so that typing never rebuilds the editor under the user's hands.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-uint64_t nw_snapshot_draft_revision(const struct NwSnapshot *snapshot);
-
-/**
- * Whether the item being edited differs from what it was when the editor opened, which is
- * to say whether closing the editor would lose something.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_draft_changed(const struct NwSnapshot *snapshot);
-
-/**
- * Whether the item being edited can be saved: it has changed, and nothing in it is missing.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_draft_can_save(const struct NwSnapshot *snapshot);
-
-/**
- * A number that goes up whenever the item list changes, so that a shell can leave its list
- * alone when it has not.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-uint64_t nw_snapshot_items_revision(const struct NwSnapshot *snapshot);
-
-/**
- * How many items match the search.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-size_t nw_snapshot_item_count(const struct NwSnapshot *snapshot);
-
-/**
- * The id of an item in the list, which is what `nw_app_select` takes. Null if out of range.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_item_id(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * The name of an item in the list. Null if out of range.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_item_name(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * A second line for an item in the list: its username, or an empty string. Null if out of
- * range.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_item_subtitle(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * The host whose icon stands for an item in the list, which is what `nw_app_icon` takes:
- * the website a login is for. Null for an item that has none, which a shell shows with a
- * picture of its kind, and for every item when the user has switched icons off.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_item_icon(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * What kind of item this is, for an icon.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-enum NwItemKind nw_snapshot_item_kind(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * Whether an item in the list is marked as a favourite.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_item_favorite(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * A number that goes up whenever the selected item or its contents change.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-uint64_t nw_snapshot_detail_revision(const struct NwSnapshot *snapshot);
-
-/**
- * Whether an item is selected. The accessors below describe it.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_has_detail(const struct NwSnapshot *snapshot);
-
-/**
- * The selected item's id, or null.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_id(const struct NwSnapshot *snapshot);
-
-/**
- * The selected item's name, or null.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_name(const struct NwSnapshot *snapshot);
-
-/**
- * What kind of item is selected.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-enum NwItemKind nw_snapshot_detail_kind(const struct NwSnapshot *snapshot);
-
-/**
- * Whether the selected item is marked as a favourite.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_detail_favorite(const struct NwSnapshot *snapshot);
-
-/**
- * Whether the selected item is in the trash, where it can be restored or deleted and nothing
- * else.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_detail_trashed(const struct NwSnapshot *snapshot);
-
-/**
- * The name of the folder the selected item is in, or null.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_folder(const struct NwSnapshot *snapshot);
-
-/**
- * The name of the organisation that owns the selected item, or null.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_organization(const struct NwSnapshot *snapshot);
-
-/**
- * How many fields the selected item has. Only fields with a value are counted.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-size_t nw_snapshot_detail_field_count(const struct NwSnapshot *snapshot);
-
-/**
- * What a field of the selected item is.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-enum NwFieldRole nw_snapshot_detail_field_role(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * A custom field's own name. An empty string for the other fields; null if out of range.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_field_label(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * A field's value, or null if it is concealed or out of range. A concealed value is
- * fetched with `nw_app_reveal` when the user asks for it.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_field_value(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * Whether a command can be done now, which is what a menu item or a button for it is
- * enabled by. `command` is one of `NwCommand`; for anything else the answer is no.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_can(const struct NwSnapshot *snapshot, uint32_t command);
-
-/**
- * Whether what is selected has a command to do at all, whether or not it can be done just
- * now: an item in the trash offers to be restored and not to be edited. A shell makes the
- * buttons beside an item from this. `command` is one of `NwCommand`.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_offers(const struct NwSnapshot *snapshot, uint32_t command);
-
-/**
- * What a field's value is: text, a yes or a no, a moment, and so on. A shell goes by this
- * to say the value in its own words, and not by which field it is.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-enum NwValueKind nw_snapshot_detail_field_kind(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * Whether a field is something to copy: a click on it copies its value, which for a
- * concealed one is fetched with `nw_app_reveal` and for a code with `nw_app_totp`. A
- * checkbox is not, nor a field that only stands for another, nor what a Send says about
- * itself.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_detail_field_copies(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * What a browser is to open for a field: for an address that is a website's, that address,
- * with `https://` in front if it names no scheme. Null for every other field, and for an
- * address that is not a website's. What an item says its address is, is data, and a
- * system opens whatever some program has registered for: a shell opens what is given
- * here and nothing else.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_field_opens(const struct NwSnapshot *snapshot, size_t index);
-
-/**
  * A verification code as it is shown, which is not as it is typed or copied: in two halves
  * with a space between, where it has halves to speak of. Null for null. The caller frees
  * the result with `nw_string_free`.
@@ -3176,116 +3286,6 @@ const char *nw_generator_symbols(void);
  * one is a digit in the next. A number that is no scalar value is `NW_CHARACTER_KIND_OTHER`.
  */
 enum NwCharacterKind nw_character_kind(uint32_t character);
-
-/**
- * The heading a field of the selected item goes under.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-enum NwFieldGroup nw_snapshot_detail_field_group(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * Whether values like a field's are typed or compared character by character, and so read
- * better with every character as wide as the next.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_detail_field_fixed_width(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * Whether a field's value is a secret that stays hidden until the user asks to see it.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-bool nw_snapshot_detail_field_concealed(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * How an address is matched: for a field whose role is `NW_FIELD_ROLE_URI`. The default
- * for every other field.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-enum NwUriMatch nw_snapshot_detail_field_matching(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * The host whose icon stands for the selected item, as `nw_snapshot_item_icon` gives for
- * an item in the list. Null if it has none.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_icon(const struct NwSnapshot *snapshot);
-
-/**
- * When the selected item was made, in seconds since 1970, or -1 if that is not known.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-int64_t nw_snapshot_detail_created(const struct NwSnapshot *snapshot);
-
-/**
- * When the selected item was last changed, in seconds since 1970, or -1 if that is not
- * known.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-int64_t nw_snapshot_detail_revised(const struct NwSnapshot *snapshot);
-
-/**
- * How many files are attached to the selected item.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-size_t nw_snapshot_detail_attachment_count(const struct NwSnapshot *snapshot);
-
-/**
- * The name to suggest for saving a file attached to the selected item. The name it was
- * attached under was chosen by whoever attached it, and could be a path: this is the part
- * of it that is a file's name and nothing more. Null if out of range or if no such part
- * is left, and a shell then suggests a name of its own.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_attachment_save_name(const struct NwSnapshot *snapshot,
-                                                    size_t index);
-
-/**
- * The name of a file attached to the selected item, as it is shown. Null if out of range.
- * The name was chosen by whoever attached the file: to save the file under, a shell
- * suggests `nw_snapshot_detail_attachment_save_name`.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-const char *nw_snapshot_detail_attachment_name(const struct NwSnapshot *snapshot, size_t index);
-
-/**
- * The size in bytes of a file attached to the selected item, as it is stored, which is a
- * little more than the file itself. -1 if the server did not say, or out of range.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-int64_t nw_snapshot_detail_attachment_size(const struct NwSnapshot *snapshot, size_t index);
 
 /**
  * Starts answering whatever fills logins in, on a socket at `socket`: a path the app and

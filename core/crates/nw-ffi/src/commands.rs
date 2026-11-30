@@ -1,0 +1,773 @@
+//! Commands. None of these block; each leads to a change of state.
+
+use std::{ffi::c_char, ptr};
+
+use nw_core::{DeviceAnswer, Scope, TwoFactorProvider, Wanted, linked_role};
+
+use super::{
+    NwApp, NwDeviceAnswer, NwFieldRole, NwWanted, SecretText, app_of, bytes_from, field_role,
+    guard, kind_of, scope_of, setting_of, str_from, with_app,
+};
+
+/// Whether a login can be completed with a two-step method: one of `NwTwoFactorProvider`.
+/// It can with the ones where a code is typed. The others need a browser or a hardware
+/// protocol, and are among what `nw_snapshot_two_factor_provider` lists only for an account
+/// that has no method this client can use, so that a shell can say why the login goes no
+/// further.
+#[unsafe(no_mangle)]
+pub extern "C" fn nw_two_factor_can_complete(provider: u32) -> bool {
+    TwoFactorProvider::from_wire_id(provider).is_supported()
+}
+
+/// Starts logging in. The outcome is `NW_SCREEN_UNLOCKED`, a challenge, or a problem.
+///
+/// A server whose address is plain HTTP and is not this machine, which is what
+/// `nw_server_is_unencrypted` says of an address, is logged in to only if
+/// `allow_unencrypted` is true: the user has been told that the login would cross the
+/// network unencrypted and has said that this is meant. Otherwise the outcome is a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; the strings must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_login(
+    app: *const NwApp,
+    server: *const c_char,
+    email: *const c_char,
+    password: *const c_char,
+    allow_unencrypted: bool,
+) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        let (Some(app), server, email, password) = (
+            unsafe { app_of(app) },
+            unsafe { str_from(server) },
+            unsafe { str_from(email) },
+            unsafe { str_from(password) },
+        ) else {
+            return;
+        };
+        app.login(
+            server.unwrap_or_default(),
+            email.unwrap_or_default(),
+            password.unwrap_or_default(),
+            allow_unencrypted,
+        );
+    });
+}
+
+/// Answers a two-step login challenge. `provider` is an `NwTwoFactorProvider` value.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `code` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_answer_two_factor(
+    app: *const NwApp,
+    provider: u32,
+    code: *const c_char,
+) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let (Some(app), Some(code)) = (unsafe { app_of(app) }, unsafe { str_from(code) }) {
+            app.answer_two_factor(TwoFactorProvider::from_wire_id(provider), code);
+        }
+    });
+}
+
+/// Asks the server to email a two-step login code, once the user has chosen email as the method.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_request_email_code(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.request_email_code());
+}
+
+/// Answers a new-device challenge with the code the server emailed.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `code` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_answer_device_verification(app: *const NwApp, code: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let (Some(app), Some(code)) = (unsafe { app_of(app) }, unsafe { str_from(code) }) {
+            app.answer_device_verification(code);
+        }
+    });
+}
+
+/// Abandons a login that is waiting for a code.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_cancel_login(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.cancel_login());
+}
+
+/// Starts unlocking the vault with the master password.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `password` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_unlock(app: *const NwApp, password: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let (Some(app), Some(password)) = (unsafe { app_of(app) }, unsafe { str_from(password) })
+        {
+            app.unlock(password);
+        }
+    });
+}
+
+/// Sets the vault up to be unlocked with this device instead of the master password, as
+/// with Touch ID on a Mac.
+///
+/// `secret` is `secret_length` bytes, at least thirty-two, that only the device can
+/// produce and only once its owner has proved to be there. The user key is kept on disk,
+/// wrapped under a key made from them; the secret itself is kept nowhere, and the shell
+/// forgets it once this returns. `handle` is `handle_length` bytes of whatever the shell
+/// needs in order to have the same secret made again, kept as they are and handed back by
+/// `nw_app_device_unlock_handle`. The vault has to be open, and `password` has to be the
+/// master password, which the shell asks for there and then: this decides who can open the
+/// vault from now on, and its being open is not proof of who is sitting at it. Checking the
+/// password takes as long as unlocking does and is done in the background. Afterwards
+/// `nw_snapshot_device_unlock` says that it is set up, or there is a problem:
+/// `NW_PROBLEM_WRONG_PASSWORD` if that is what it was.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `secret` and `handle` must each be null or point to as many
+/// readable bytes as the length next to it says; `password` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_enable_device_unlock(
+    app: *const NwApp,
+    secret: *const u8,
+    secret_length: usize,
+    handle: *const u8,
+    handle_length: usize,
+    password: *const c_char,
+) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        let (Some(app), secret, handle, password) = (
+            unsafe { app_of(app) },
+            unsafe { bytes_from(secret, secret_length) },
+            unsafe { bytes_from(handle, handle_length) },
+            unsafe { str_from(password) },
+        ) else {
+            return;
+        };
+        if let (Some(secret), Some(handle), Some(password)) = (secret, handle, password) {
+            app.enable_device_unlock(secret, handle, password);
+        }
+    });
+}
+
+/// Stops the vault from being unlocked with this device, and removes what was kept for it.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_disable_device_unlock(app: *const NwApp) {
+    with_app(app, |app| app.disable_device_unlock());
+}
+
+/// Returns what the shell gave to be kept when unlocking with this device was set up, and
+/// stores how many bytes that is in `length`. Null if it is not set up. The caller frees the
+/// result with `nw_bytes_free`, passing the same length.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `length` must be null or point to writable storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_device_unlock_handle(
+    app: *const NwApp,
+    length: *mut usize,
+) -> *mut u8 {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let Some(app) = (unsafe { app_of(app) }) else {
+            return ptr::null_mut();
+        };
+        if length.is_null() {
+            return ptr::null_mut();
+        }
+        let Some(handle) = app.device_unlock_handle() else {
+            return ptr::null_mut();
+        };
+        let bytes: Box<[u8]> = handle.into_boxed_slice();
+        // SAFETY: the caller promises `length` is writable, and it is not null.
+        unsafe { *length = bytes.len() };
+        Box::into_raw(bytes).cast()
+    })
+}
+
+/// Unlocks the vault with the secret the device has produced again: the same bytes that
+/// were given to `nw_app_enable_device_unlock`. Unlike `nw_app_unlock` there is no key to
+/// derive, so this is done when it returns: the screen is the open vault, or there is a
+/// problem. A secret that is not the right one opens nothing.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `secret` must be null or point to `secret_length` readable
+/// bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_unlock_with_device(
+    app: *const NwApp,
+    secret: *const u8,
+    secret_length: usize,
+) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `secret` is null or points to that many bytes.
+        if let Some(secret) = unsafe { bytes_from(secret, secret_length) } {
+            app.unlock_with_device(secret);
+        }
+    });
+}
+
+/// Says how it went when the device was asked to vouch for the user, because
+/// `nw_snapshot_ssh_question` said to or because the user asked for it on the lock screen.
+/// `answer` is one of `NwDeviceAnswer`. `request` is the request to use an SSH key that the
+/// asking was for, the one the user was told the proof is for, or 0 if it was for none.
+/// `secret` is what the device gave with a proof, and is not looked at for the other answers.
+///
+/// What the answer comes to is the core's to say, and a shell does nothing more about it. A
+/// proof opens the vault if it is locked, as `nw_app_unlock_with_device` does, and is the
+/// yes to the request where a proof will do for one. Calling it off is the no to a request
+/// it was asked for alone, with the vault open. Where no proof came of it, the question is
+/// put in words once the vault is open, which `nw_snapshot_ssh_question` then says.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `secret` must be null or point to `secret_length` readable
+/// bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_device_answered(
+    app: *const NwApp,
+    request: u64,
+    answer: u32,
+    secret: *const u8,
+    secret_length: usize,
+) {
+    with_app(app, |app| {
+        let about = (request != 0).then_some(request);
+        let answer = if answer == NwDeviceAnswer::Proved as u32 {
+            // SAFETY: the caller promises `secret` is null or points to that many bytes.
+            match unsafe { bytes_from(secret, secret_length) } {
+                Some(secret) => DeviceAnswer::Proved(secret),
+                // A proof with nothing to show for it is none.
+                None => DeviceAnswer::Failed,
+            }
+        } else if answer == NwDeviceAnswer::Declined as u32 {
+            DeviceAnswer::Declined
+        } else if answer == NwDeviceAnswer::Failed as u32 {
+            DeviceAnswer::Failed
+        } else if answer == NwDeviceAnswer::Unavailable as u32 {
+            DeviceAnswer::Unavailable
+        } else {
+            return;
+        };
+        app.device_answered(about, answer);
+    });
+}
+
+/// Returns what was handed over for the clipboard since `nw_snapshot_clipboard_asked` last
+/// went up, which the core then keeps no longer. A shell puts it on the clipboard as it puts
+/// its own secrets there: marked as one, taken off again after a while, and kept to this
+/// machine. Null if nothing is waiting. The caller frees the result with `nw_string_free`,
+/// promptly.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_take_for_clipboard(app: *const NwApp) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller promises `app` is null or valid.
+        match unsafe { app_of(app) }.and_then(|app| app.take_for_clipboard()) {
+            Some(secret) => SecretText::from(String::clone(&secret)).into_raw(),
+            None => ptr::null_mut(),
+        }
+    })
+}
+
+/// Locks the vault.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_lock(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.lock());
+}
+
+/// Says that the machine has been left: it is going to sleep, its screen was locked, or the
+/// person's session was switched away from. A shell calls this whenever it sees one of
+/// those, and decides nothing itself: the core locks the vault if
+/// `NW_SETTING_LOCK_WHEN_AWAY` says to.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_note_away(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.note_away());
+}
+
+/// Logs out and removes the account's data from this machine.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_logout(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.logout());
+}
+
+/// Starts downloading the vault again.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_sync(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.sync());
+}
+
+/// Filters the item list to what contains `text` in its name, username or address. Null or an
+/// empty string shows everything.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `text` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_search(app: *const NwApp, text: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let Some(app) = unsafe { app_of(app) } {
+            // SAFETY: as above.
+            app.set_search(unsafe { str_from(text) }.unwrap_or_default());
+        }
+    });
+}
+
+/// Selects the item to show in detail, by id. Null selects none.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `item_id` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_select(app: *const NwApp, item_id: *const c_char) {
+    guard((), || {
+        // SAFETY: the caller's promises, as stated above.
+        if let Some(app) = unsafe { app_of(app) } {
+            // SAFETY: as above.
+            app.select(unsafe { str_from(item_id) });
+        }
+    });
+}
+
+/// Chooses which of the vault's items the list shows. `scope` is one of the `NwScope`
+/// values that need nothing said next to them: everything, the favourites, the trash, or
+/// what is in no folder. Anything else is ignored, and so is the call while the editor is
+/// open. Nothing stays selected that is not in the scope.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_scope(app: *const NwApp, scope: u32) {
+    with_app(app, |app| {
+        if let Some(scope) = scope_of(scope) {
+            app.set_scope(scope);
+        }
+    });
+}
+
+/// Makes the list show the items of one kind. `kind` is an `NwItemKind` value other than
+/// `NW_ITEM_KIND_OTHER`; anything else is ignored.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_scope_kind(app: *const NwApp, kind: u32) {
+    with_app(app, |app| {
+        if let Some(kind) = kind_of(kind) {
+            app.set_scope(Scope::Kind(kind));
+        }
+    });
+}
+
+/// Makes the list show the items in the folder with this name. If there is no such folder
+/// the list goes back to showing everything.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `folder` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_scope_folder(app: *const NwApp, folder: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `folder` is null or NUL-terminated.
+        if let Some(folder) = unsafe { str_from(folder) } {
+            app.set_scope(Scope::Folder(folder.to_owned()));
+        }
+    });
+}
+
+/// Makes the list show the items in the collection with this id, which is what
+/// `nw_snapshot_place_collection` gives. If there is no such collection the list goes back
+/// to showing everything.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `collection` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_scope_collection(app: *const NwApp, collection: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `collection` is null or NUL-terminated.
+        if let Some(collection) = unsafe { str_from(collection) } {
+            app.set_scope(Scope::Collection(collection.to_owned()));
+        }
+    });
+}
+
+/// What a setting is. `setting` is an `NwSetting` value; anything else gives zero.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_setting(app: *const NwApp, setting: u32) -> u64 {
+    guard(0, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let app = unsafe { app_of(app) };
+        app.zip(setting_of(setting))
+            .map_or(0, |(app, setting)| app.setting(setting).0)
+    })
+}
+
+/// How many values a shell offers for a setting: the usual ones, in the order to offer
+/// them, and whatever it is set to if that is none of them.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_setting_choice_count(app: *const NwApp, setting: u32) -> usize {
+    guard(0, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let app = unsafe { app_of(app) };
+        app.zip(setting_of(setting))
+            .map_or(0, |(app, setting)| app.setting(setting).1.len())
+    })
+}
+
+/// One of the values a shell offers for a setting. Zero if out of range, which is also a
+/// value: ask `nw_app_setting_choice_count` first.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_setting_choice(
+    app: *const NwApp,
+    setting: u32,
+    index: usize,
+) -> u64 {
+    guard(0, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        let app = unsafe { app_of(app) };
+        app.zip(setting_of(setting))
+            .and_then(|(app, setting)| app.setting(setting).1.get(index).copied())
+            .unwrap_or(0)
+    })
+}
+
+/// Changes a setting, at once and for good: it is written to `settings.json`, and
+/// `nw_snapshot_settings_revision` goes up. `setting` is an `NwSetting` value; anything else
+/// is ignored. If it cannot be written, that is a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_setting(app: *const NwApp, setting: u32, value: u64) {
+    with_app(app, |app| {
+        if let Some(setting) = setting_of(setting) {
+            app.set_setting(setting, value);
+        }
+    });
+}
+
+/// Says that something of the selected item is wanted, one of `NwWanted`, and returns whether
+/// it can be had now. `field` is the position of the field among the item's, where a field
+/// is what is wanted, and is not looked at otherwise.
+///
+/// A shell asks this before it shows, copies or opens anything of an item, whatever it is:
+/// which of those an item keeps back, the core says. False means that the item asks for the
+/// master password first. The core then asks for it, which the snapshot shows with
+/// `nw_snapshot_password_ask`, and the shell does what was wanted once that is
+/// `NW_PASSWORD_ASK_NONE` again and `nw_snapshot_detail_needs_password` is false for the same
+/// item. If the ask ends any other way, what was wanted is dropped.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_ready_for(app: *const NwApp, wanted: u32, field: usize) -> bool {
+    guard(false, || {
+        let wanted = if wanted == NwWanted::Field as u32 {
+            Wanted::Field(field)
+        } else if wanted == NwWanted::PastPassword as u32 {
+            Wanted::PastPassword
+        } else if wanted == NwWanted::Attachment as u32 {
+            Wanted::Attachment
+        } else if wanted == NwWanted::Editor as u32 {
+            Wanted::Editor
+        } else {
+            return false;
+        };
+        // SAFETY: the caller promises `app` is null or valid.
+        unsafe { app_of(app) }.is_some_and(|app| app.ready_for(wanted))
+    })
+}
+
+/// Checks the master password that the user gave when `nw_snapshot_password_ask` said to ask
+/// for it. The activity is `NW_ACTIVITY_VERIFYING` while it is checked, which takes as long
+/// as unlocking, and the ask is `NW_PASSWORD_ASK_CHECKING`. Right, the ask is over and the
+/// item no longer needs the password, until another is selected or the vault is locked.
+/// Wrong, the ask is `NW_PASSWORD_ASK_WRONG`, and that is not a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `password` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_confirm_password(app: *const NwApp, password: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `password` is null or NUL-terminated.
+        if let Some(password) = unsafe { str_from(password) } {
+            app.confirm_password(password);
+        }
+    });
+}
+
+/// Ends the asking for the master password without one: the user would not give it. What
+/// was wanted of the item is not had.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_decline_password(app: *const NwApp) {
+    with_app(app, |app| app.decline_password());
+}
+
+/// Returns one of the passwords an item had before, by its position among them. Null if
+/// there is no such item or password, the vault is locked, or the item still needs the
+/// master password. The caller frees the result with `nw_string_free`, promptly.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `item_id` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_past_password(
+    app: *const NwApp,
+    item_id: *const c_char,
+    index: usize,
+) -> *mut c_char {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller's promises, as stated above.
+        let (Some(app), Some(item_id)) = (unsafe { app_of(app) }, unsafe { str_from(item_id) })
+        else {
+            return ptr::null_mut();
+        };
+        match app.past_password(item_id, index) {
+            Ok(password) => SecretText::from(password).into_raw(),
+            Err(_) => ptr::null_mut(),
+        }
+    })
+}
+
+/// Which of an item's own fields a custom field stands for, when its role is
+/// `NW_FIELD_ROLE_CUSTOM_LINKED`: its value, and each of its choices where it is edited, is
+/// a number, and this is the field with that number. `NW_FIELD_ROLE_CUSTOM` for a number
+/// this library has no field for.
+#[unsafe(no_mangle)]
+pub extern "C" fn nw_linked_field_role(linked_id: u32) -> NwFieldRole {
+    guard(NwFieldRole::Custom, || {
+        linked_role(linked_id).map_or(NwFieldRole::Custom, field_role)
+    })
+}
+
+/// Makes a folder with this name. A name that another folder has is refused, with a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `name` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_create_folder(app: *const NwApp, name: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `name` is null or NUL-terminated.
+        if let Some(name) = unsafe { str_from(name) } {
+            app.create_folder(name);
+        }
+    });
+}
+
+/// Gives the folder called `name` another name. A list that was showing the folder goes on
+/// showing it.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `name` and `new_name` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_rename_folder(
+    app: *const NwApp,
+    name: *const c_char,
+    new_name: *const c_char,
+) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises both are null or NUL-terminated.
+        if let (Some(name), Some(new_name)) =
+            (unsafe { str_from(name) }, unsafe { str_from(new_name) })
+        {
+            app.rename_folder(name, new_name);
+        }
+    });
+}
+
+/// Deletes the folder called `name`. What was in it stays in the vault, in no folder.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `name` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_delete_folder(app: *const NwApp, name: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `name` is null or NUL-terminated.
+        if let Some(name) = unsafe { str_from(name) } {
+            app.delete_folder(name);
+        }
+    });
+}
+
+/// Fetches one of the selected item's attached files, by its position among them, decrypts
+/// it and writes it to the file at `path`, replacing what is there: the shell has asked the
+/// user where to put it. While it is being fetched the activity is
+/// `NW_ACTIVITY_DOWNLOADING`; a failure is a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `path` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_save_attachment(
+    app: *const NwApp,
+    attachment: usize,
+    path: *const c_char,
+) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `path` is null or NUL-terminated.
+        if let Some(path) = unsafe { str_from(path) } {
+            app.save_attachment(attachment, std::path::Path::new(path));
+        }
+    });
+}
+
+/// Attaches the file at `path`, which has to be its full path, to the selected item, under
+/// the file's own name. The file is encrypted before any of it leaves. While it is on its
+/// way the activity is `NW_ACTIVITY_SAVING`; afterwards the item's detail lists it, or there
+/// is a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `path` must be null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_attach_file(app: *const NwApp, path: *const c_char) {
+    with_app(app, |app| {
+        // SAFETY: the caller promises `path` is null or NUL-terminated.
+        if let Some(path) = unsafe { str_from(path) } {
+            app.attach_file(std::path::Path::new(path));
+        }
+    });
+}
+
+/// Takes one of the selected item's attached files off it, for good, by its position among
+/// them. The shell has asked the user first. The activity is `NW_ACTIVITY_SAVING` meanwhile;
+/// a failure is a problem.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_remove_attachment(app: *const NwApp, attachment: usize) {
+    with_app(app, |app| app.remove_attachment(attachment));
+}
+
+/// Returns the icon of a website, by the host that `nw_snapshot_item_icon` or
+/// `nw_snapshot_detail_icon` named, as the bytes of an image file: a PNG, an ICO, or another
+/// format a toolkit reads. Stores how many bytes there are in `length`.
+///
+/// This never waits. Null means there is no icon, or none yet: what is not known is found
+/// out in the background, and if an icon turns up, `nw_snapshot_icons_revision` goes up and
+/// the shell asks again for the ones it is showing. The caller frees the result with
+/// `nw_bytes_free`, passing the same length.
+///
+/// # Safety
+///
+/// `app` must be null or valid; `host` must be null or NUL-terminated; `length` must be null
+/// or point to writable storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_icon(
+    app: *const NwApp,
+    host: *const c_char,
+    length: *mut usize,
+) -> *mut u8 {
+    guard(ptr::null_mut(), || {
+        // SAFETY: the caller's promises, as stated above.
+        let (Some(app), Some(host)) = (unsafe { app_of(app) }, unsafe { str_from(host) }) else {
+            return ptr::null_mut();
+        };
+        if length.is_null() {
+            return ptr::null_mut();
+        }
+        let Some(icon) = app.icon(host).filter(|icon| !icon.is_empty()) else {
+            return ptr::null_mut();
+        };
+        let bytes: Box<[u8]> = icon.as_slice().into();
+        // SAFETY: the caller promises `length` is writable, and it is not null.
+        unsafe { *length = bytes.len() };
+        Box::into_raw(bytes).cast()
+    })
+}
+
+/// Frees bytes that this library returned, such as an icon. `length` is the length that was
+/// returned with them. Null is ignored.
+///
+/// # Safety
+///
+/// `bytes` must be null or a pointer from this library that has not been freed, and `length`
+/// the length it came with.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_bytes_free(bytes: *mut u8, length: usize) {
+    guard((), || {
+        if !bytes.is_null() {
+            // SAFETY: the caller promises the pointer and the length came from here.
+            drop(unsafe { Box::from_raw(ptr::slice_from_raw_parts_mut(bytes, length)) });
+        }
+    });
+}
