@@ -697,9 +697,18 @@ A folder is made, given another name and deleted, from the list of what can be m
 from a button that is there while a folder is looked in. A text or a file is shared by Send,
 in the same editor; its link is copied, its password taken off, and it is deleted.
 
+It is an SSH agent, if the settings say so: it lets `ssh` and `git` use the keys in the vault,
+on the pipes the core listens on. When a program wants to sign with a key, the app comes
+forward and asks, in the system's dialog, who is asking and what for, with no as the answer
+Return gives. While the vault is locked the lock screen says what is waiting and what
+unlocking will come to. The settings show where the agent listens and copy the lines that
+point `ssh` at it, and an SSH key item has the lines that make `ssh` use that key for one
+server. Whether to ask, how, and what the lines are, the core says.
+
 The settings are a page of the navigation pane, where Windows apps have them: when the vault
 locks, how long a copied secret stays on the clipboard, how often the vault is fetched
-again, and what a generated password is made of, with an example of one. Which settings
+again, whether the icons of websites are shown, what a generated password is made of, with an
+example of one, and the SSH agent. Which settings
 there are, what kind of thing each is and which values to offer for it are the core's to
 say, and a change is made and kept by the core at once.
 
@@ -1409,7 +1418,8 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
   which it has. The Windows app shows a vault and what its items hold, makes, edits and
   deletes items of every kind, folders and Sends, and has its settings. Its settings are
-  reached only while the vault is open;
+  reached only while the vault is open; a request to use an SSH key is put in words only,
+  since nothing here has the device vouch for its user yet;
   it has no Windows Hello, no icon of its own, no tray icon, no SSH agent of its own and no
   installer. Locking when the PC is left was tried by telling the app what the system tells
   it, not by locking the screen of the machine it was tested on. It has been run against

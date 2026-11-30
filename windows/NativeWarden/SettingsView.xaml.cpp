@@ -6,6 +6,7 @@
 
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 
+#include "Clipboard.h"
 #include "Words.h"
 
 using namespace winrt;
@@ -85,8 +86,60 @@ namespace winrt::NativeWarden::implementation
         AddSetting(generator, NW_SETTING_GENERATOR_AVOID_AMBIGUOUS);
         AddExample(generator);
 
+        // The SSH agent: whether there is one, when it asks, and, while there is one,
+        // what points `ssh` at it. Where it listens and what the lines are, the core says.
+        auto agent = AddGroup(L"SettingsSshAgent");
+        AddSetting(agent, NW_SETTING_SSH_AGENT);
+        AddSetting(agent, NW_SETTING_SSH_AGENT_ASK);
+        if (m_core->Setting(NW_SETTING_SSH_AGENT) != 0)
+        {
+            AddAgentSetup(agent);
+        }
+
         m_isBuilding = false;
         m_hasBuilt = true;
+    }
+
+    void SettingsView::AddAgentSetup(StackPanel const& rows)
+    {
+        Border divider;
+        divider.Style(nw::Styled(L"FieldDivider"));
+        rows.Children().Append(divider);
+
+        StackPanel texts;
+        texts.Padding(Thickness{ 16, 12, 16, 12 });
+        texts.Spacing(8);
+        TextBlock caption;
+        caption.Text(nw::Word(L"SshListensAt"));
+        caption.Style(nw::Styled(L"FieldLabel"));
+        texts.Children().Append(caption);
+        TextBlock address;
+        address.Text(m_core->SshSetup(NW_SSH_SETUP_ADDRESS));
+        address.Style(nw::Styled(L"FieldValueFixed"));
+        AutomationProperties::SetAutomationId(address, L"SshAddress");
+        texts.Children().Append(address);
+
+        StackPanel buttons;
+        buttons.Orientation(Orientation::Horizontal);
+        buttons.Spacing(8);
+        auto copies = [this, &buttons](wchar_t const* word, wchar_t const* id, NwSshSetup part)
+        {
+            Button copy;
+            copy.Content(box_value(nw::Word(word)));
+            AutomationProperties::SetAutomationId(copy, id);
+            copy.Click([this, part](auto&&, auto&&)
+            {
+                if (m_core)
+                {
+                    nw::Copy(m_core->SshSetup(part), false, 0);
+                }
+            });
+            buttons.Children().Append(copy);
+        };
+        copies(L"SshCopyShell", L"SshCopyShell", NW_SSH_SETUP_SHELL);
+        copies(L"SshCopyConfig", L"SshCopyConfig", NW_SSH_SETUP_CONFIG);
+        texts.Children().Append(buttons);
+        rows.Children().Append(texts);
     }
 
     StackPanel SettingsView::AddGroup(wchar_t const* word)

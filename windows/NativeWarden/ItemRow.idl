@@ -1,19 +1,22 @@
 namespace NativeWarden
 {
     // One line of the list of items, as the list's template reads it. What it says of
-    // itself as text is its name, which is what a screen reader reads for its row.
+    // itself as text is its name, which is what a screen reader reads for its row. Its
+    // icon can come later than the rest, and says so when it does.
     [bindable]
     [default_interface]
-    runtimeclass ItemRow : Windows.Foundation.IStringable
+    runtimeclass ItemRow : Windows.Foundation.IStringable, Microsoft.UI.Xaml.Data.INotifyPropertyChanged
     {
-        ItemRow(String id, String name, String secondLine, String glyph, Microsoft.UI.Xaml.Media.ImageSource icon);
+        ItemRow(String id, String name, String secondLine, String glyph, String iconHost, Microsoft.UI.Xaml.Media.ImageSource icon);
         String Id{ get; };
         String Name{ get; };
         String SecondLine{ get; };
         String Glyph{ get; };
-        // The icon of the website the item is for, where there is one to show, and
-        // whether there is: the picture of its kind is shown where there is not.
-        Microsoft.UI.Xaml.Media.ImageSource Icon{ get; };
+        // The host whose icon stands for the item, if the core named one; the icon, where
+        // there is one to show; and whether there is: the picture of its kind is shown
+        // where there is not.
+        String IconHost{ get; };
+        Microsoft.UI.Xaml.Media.ImageSource Icon;
         Boolean HasIcon{ get; };
         Boolean HasNoIcon{ get; };
     }

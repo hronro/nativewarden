@@ -82,10 +82,10 @@
                                 </Grid.ColumnDefinitions>
                                 <!-- The icon of the item's website, or the picture of its kind. -->
                                 <Grid Width="20" Height="20" VerticalAlignment="Center">
-                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="20" Visibility="{x:Bind HasNoIcon}"
+                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="20" Visibility="{x:Bind HasNoIcon, Mode=OneWay}"
                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <Image Source="{x:Bind Icon}" Width="20" Height="20" Stretch="Uniform"
-                                           Visibility="{x:Bind HasIcon}" AutomationProperties.AutomationId="RowIcon" />
+                                    <Image Source="{x:Bind Icon, Mode=OneWay}" Width="20" Height="20" Stretch="Uniform"
+                                           Visibility="{x:Bind HasIcon, Mode=OneWay}" AutomationProperties.AutomationId="RowIcon" />
                                 </Grid>
                                 <StackPanel Grid.Column="1">
                                     <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
@@ -110,8 +110,11 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
                 <!-- Which of these an item has, and which can be done just now, the core says. -->
+                <!-- What is done most is on the bar, and the rest under its button for more. The
+                     bar always has room for what is on it, so nothing moves between the two. -->
                 <CommandBar x:Name="ItemCommands" DefaultLabelPosition="Right" Background="Transparent"
-                            IsOpen="False" HorizontalAlignment="Right" Margin="0,4,12,0" Visibility="Collapsed">
+                            IsOpen="False" IsDynamicOverflowEnabled="False" HorizontalAlignment="Right"
+                            Margin="0,4,12,0" Visibility="Collapsed">
                     <AppBarButton x:Name="CommandEdit" x:Uid="CommandEdit" Click="OnEdit">
                         <AppBarButton.Icon><FontIcon Glyph="&#xE70F;" /></AppBarButton.Icon>
                         <AppBarButton.KeyboardAccelerators>
@@ -121,14 +124,8 @@
                     <AppBarToggleButton x:Name="CommandFavorite" x:Uid="CommandFavorite" Click="OnFavorite">
                         <AppBarToggleButton.Icon><FontIcon Glyph="&#xE734;" /></AppBarToggleButton.Icon>
                     </AppBarToggleButton>
-                    <AppBarButton x:Name="CommandAttach" x:Uid="CommandAttach" Click="OnAttach">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE723;" /></AppBarButton.Icon>
-                    </AppBarButton>
                     <AppBarButton x:Name="CommandCopyLink" x:Uid="CommandCopyLink" Click="OnCopyLink">
                         <AppBarButton.Icon><FontIcon Glyph="&#xE71B;" /></AppBarButton.Icon>
-                    </AppBarButton>
-                    <AppBarButton x:Name="CommandRemovePassword" x:Uid="CommandRemovePassword" Click="OnRemoveSendPassword">
-                        <AppBarButton.Icon><FontIcon Glyph="&#xE785;" /></AppBarButton.Icon>
                     </AppBarButton>
                     <AppBarButton x:Name="CommandTrash" x:Uid="CommandTrash" Click="OnTrash">
                         <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
@@ -139,6 +136,17 @@
                     <AppBarButton x:Name="CommandDelete" x:Uid="CommandDelete" Click="OnDelete">
                         <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
                     </AppBarButton>
+                    <CommandBar.SecondaryCommands>
+                        <AppBarButton x:Name="CommandAttach" x:Uid="CommandAttach" Click="OnAttach">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE723;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarButton x:Name="CommandSetUpSsh" x:Uid="CommandSetUpSsh" Click="OnSetUpSsh">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE756;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarButton x:Name="CommandRemovePassword" x:Uid="CommandRemovePassword" Click="OnRemoveSendPassword">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE785;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                    </CommandBar.SecondaryCommands>
                 </CommandBar>
                 <ScrollViewer x:Name="DetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
                               Visibility="Collapsed">

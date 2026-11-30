@@ -854,6 +854,78 @@
   <data name="DurationDays" xml:space="preserve">
     <value>{0} days</value>
   </data>
+  <data name="SettingsSshAgent" xml:space="preserve">
+    <value>SSH agent</value>
+  </data>
+  <data name="SshListensAt" xml:space="preserve">
+    <value>ssh looks for the agent where it is told to. It listens at:</value>
+  </data>
+  <data name="SshCopyShell" xml:space="preserve">
+    <value>Copy line for a shell</value>
+  </data>
+  <data name="SshCopyConfig" xml:space="preserve">
+    <value>Copy lines for ~/.ssh/config</value>
+  </data>
+  <data name="SshAskTitle" xml:space="preserve">
+    <value>Allow the SSH key “{0}” to be used?</value>
+  </data>
+  <data name="SshAllow" xml:space="preserve">
+    <value>Allow</value>
+  </data>
+  <data name="SshDeny" xml:space="preserve">
+    <value>Deny</value>
+  </data>
+  <data name="SshAskerUnknown" xml:space="preserve">
+    <value>A program on this PC</value>
+  </data>
+  <data name="SshAskerProgram" xml:space="preserve">
+    <value>“{0}”</value>
+  </data>
+  <data name="SshAskerStarted" xml:space="preserve">
+    <value>“{0}”, started by “{1}”,</value>
+  </data>
+  <data name="SshPurposeLoginAs" xml:space="preserve">
+    <value>{0} wants to log in to a server as “{1}”.</value>
+  </data>
+  <data name="SshPurposeLogin" xml:space="preserve">
+    <value>{0} wants to log in to a server.</value>
+  </data>
+  <data name="SshPurposeGit" xml:space="preserve">
+    <value>{0} wants to sign a commit or a tag for git.</value>
+  </data>
+  <data name="SshPurposeSignatureOf" xml:space="preserve">
+    <value>{0} wants to sign something of the kind “{1}”.</value>
+  </data>
+  <data name="SshPurposeUnknown" xml:space="preserve">
+    <value>{0} wants a signature, and does not say what for.</value>
+  </data>
+  <data name="SshForwarded" xml:space="preserve">
+    <value>This comes from another computer, over a connection that forwards your SSH agent. Whoever is in charge of that computer can ask this.</value>
+  </data>
+  <data name="SshWaitingAsk" xml:space="preserve">
+    <value>{0} Unlock the vault to be asked whether it may use the SSH key “{1}”, or leave it locked to refuse.</value>
+  </data>
+  <data name="SshWaitingLet" xml:space="preserve">
+    <value>{0} Unlock the vault to let it use the SSH key “{1}”, or leave it locked to refuse.</value>
+  </data>
+  <data name="CommandSetUpSsh.Label" xml:space="preserve">
+    <value>Use for a server</value>
+  </data>
+  <data name="SshSetupTitle" xml:space="preserve">
+    <value>Use this key for one server</value>
+  </data>
+  <data name="SshSetupExplains" xml:space="preserve">
+    <value>ssh is told which key to use for a server by a file that holds the key’s public half. Save it as “{0}” in the .ssh folder of your profile, and add these lines to the config file there, with the server’s name in place of example.com.</value>
+  </data>
+  <data name="SshSetupCopy" xml:space="preserve">
+    <value>Copy lines</value>
+  </data>
+  <data name="SshSetupSave" xml:space="preserve">
+    <value>Save public key…</value>
+  </data>
+  <data name="SshSetupDone" xml:space="preserve">
+    <value>Done</value>
+  </data>
   <data name="ActionCopy" xml:space="preserve">
     <value>Copy</value>
   </data>

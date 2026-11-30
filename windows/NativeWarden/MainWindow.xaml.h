@@ -35,6 +35,16 @@ namespace winrt::NativeWarden::implementation
         void FollowConfirm(nw::Snapshot const& snapshot);
         winrt::fire_and_forget Ask(NwConfirm what, std::wstring subject);
 
+        // Puts to the user a request to use one of the vault's SSH keys, the way the core
+        // says to put it, and passes the answer on. Whether to ask, how, and what follows
+        // from the answer are the core's to say.
+        void FollowSshRequest(nw::Snapshot const& snapshot);
+        winrt::fire_and_forget AskAboutKey(uint64_t request, hstring title, hstring body);
+        // The request the window last came forward for, and the one a question is up for.
+        uint64_t m_noticedRequest{ 0 };
+        uint64_t m_askedRequest{ 0 };
+        Microsoft::UI::Xaml::Controls::ContentDialog m_keyQuestion{ nullptr };
+
         // The question that is on the screen, while one is, and what it asks.
         Microsoft::UI::Xaml::Controls::ContentDialog m_question{ nullptr };
         NwConfirm m_asked{ NW_CONFIRM_NONE };

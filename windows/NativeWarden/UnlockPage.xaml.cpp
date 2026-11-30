@@ -89,6 +89,18 @@ namespace winrt::NativeWarden::implementation
         Submit().IsEnabled(!isBusy);
         LogOut().IsEnabled(!isBusy && snapshot.Can(NW_COMMAND_LOG_OUT));
 
+        // A request to use an SSH key waits for the vault to be unlocked, and that is said
+        // here: what unlocking then comes to is the core's to say.
+        if (nw_snapshot_ssh_request(snapshot.get()) != 0)
+        {
+            WaitingBar().Message(nw::SshWaiting(snapshot.get()));
+            WaitingBar().IsOpen(true);
+        }
+        else
+        {
+            WaitingBar().IsOpen(false);
+        }
+
         auto problem = snapshot.Problem();
         if (problem == NW_PROBLEM_NONE)
         {

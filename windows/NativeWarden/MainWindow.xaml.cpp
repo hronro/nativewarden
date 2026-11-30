@@ -9,6 +9,7 @@
 #include "LoginPage.xaml.h"
 #include "UnlockPage.xaml.h"
 #include "VaultPage.xaml.h"
+#include "Desktop.h"
 #include "Words.h"
 
 using namespace winrt;
@@ -172,7 +173,9 @@ namespace winrt::NativeWarden::implementation
                 {
                     if (auto self = weak.get(); self && self->m_core)
                     {
-                        self->FollowConfirm(self->m_core->Take());
+                        auto snapshot = self->m_core->Take();
+                        self->FollowConfirm(snapshot);
+                        self->FollowSshRequest(snapshot);
                     }
                 });
             }
@@ -186,11 +189,118 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
+    void MainWindow::FollowSshRequest(nw::Snapshot const& snapshot)
+    {
+        auto raw = snapshot.get();
+        auto request = nw_snapshot_ssh_request(raw);
+        auto question = nw_snapshot_ssh_question(raw);
+        if (m_keyQuestion && (request != m_askedRequest || question != NW_SSH_QUESTION_WORDS))
+        {
+            // The request is gone, or answered some other way, and the question with it.
+            std::exchange(m_keyQuestion, nullptr).Hide();
+        }
+        if (request == 0)
+        {
+            m_noticedRequest = 0;
+            return;
+        }
+        if (request != m_noticedRequest)
+        {
+            // Whoever asked is in a terminal somewhere, or behind another window, and waits.
+            m_noticedRequest = request;
+            nw::ComeForward();
+        }
+        // While the vault is locked the request waits for that to change, which the lock
+        // screen says. Open, the question is put the way the core says.
+        if (snapshot.Screen() != NW_SCREEN_UNLOCKED)
+        {
+            return;
+        }
+        switch (question)
+        {
+        case NW_SSH_QUESTION_NONE:
+            break;
+        case NW_SSH_QUESTION_DEVICE:
+            // This app has nothing yet by which the device vouches for its user. Saying
+            // so has the core put the question in words.
+            m_core->DeviceAnswered(request, NW_DEVICE_ANSWER_UNAVAILABLE);
+            break;
+        case NW_SSH_QUESTION_WORDS:
+            if (!m_keyQuestion)
+            {
+                std::wstring body{ nw::SshPurpose(raw) };
+                if (nw_snapshot_ssh_request_forwarded(raw))
+                {
+                    body += L"\n\n" + std::wstring{ nw::Word(L"SshForwarded") };
+                }
+                body += L"\n\n" + nw::Wide(nw_snapshot_ssh_request_fingerprint(raw));
+                AskAboutKey(request, nw::Word(L"SshAskTitle", nw::Wide(nw_snapshot_ssh_request_key_name(raw))), hstring{ body });
+            }
+            break;
+        }
+    }
+
+    winrt::fire_and_forget MainWindow::AskAboutKey(uint64_t request, hstring title, hstring body)
+    {
+        auto alive = get_strong();
+
+        ContentDialog question;
+        question.XamlRoot(Content().XamlRoot());
+        question.Title(box_value(title));
+        TextBlock says;
+        says.Text(body);
+        says.TextWrapping(TextWrapping::Wrap);
+        says.IsTextSelectionEnabled(true);
+        Automation::AutomationProperties::SetAutomationId(says, L"SshAskBody");
+        question.Content(says);
+        question.PrimaryButtonText(nw::Word(L"SshAllow"));
+        question.CloseButtonText(nw::Word(L"SshDeny"));
+        // The question comes up over whatever was being done, and Return may have been on
+        // its way to something else. So Return says no.
+        question.DefaultButton(ContentDialogButton::Close);
+        // Answered as the answer is given: see `Ask`.
+        question.Closing([this, request](ContentDialog const& sender, ContentDialogClosingEventArgs const& args)
+        {
+            if (m_keyQuestion == sender && m_core)
+            {
+                m_keyQuestion = nullptr;
+                m_core->AnswerSshRequest(request, args.Result() == ContentDialogResult::Primary);
+            }
+        });
+
+        m_keyQuestion = question;
+        m_askedRequest = request;
+        try
+        {
+            co_await question.ShowAsync();
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // The screen is not free for a dialog at this moment. It is put again shortly.
+            if (m_keyQuestion == question)
+            {
+                m_keyQuestion = nullptr;
+            }
+            if (m_askAgain)
+            {
+                m_askAgain.Start();
+            }
+            co_return;
+        }
+        if (m_core)
+        {
+            auto snapshot = m_core->Take();
+            FollowConfirm(snapshot);
+            FollowSshRequest(snapshot);
+        }
+    }
+
     void MainWindow::Update()
     {
         auto snapshot = m_core->Take();
         auto screen = snapshot.Screen();
         FollowConfirm(snapshot);
+        FollowSshRequest(snapshot);
 
         // The search and the account are an open vault's. Whether each thing in the
         // account's menu can be done just now is the core's to say.

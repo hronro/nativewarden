@@ -220,16 +220,15 @@ namespace winrt::NativeWarden::implementation
             Places().SelectedItem(nullptr);
         }
 
-        // An icon has turned up, or the icons are no longer shown: they are asked for
-        // again, and what shows one is drawn again.
+        // An icon has turned up: the icons are asked for again.
         auto iconsChanged = m_hasShown && m_iconsRevision != nw_snapshot_icons_revision(raw);
         m_iconsRevision = nw_snapshot_icons_revision(raw);
         if (iconsChanged)
         {
             m_icons.clear();
         }
-        auto itemsChanged = !m_hasShown || iconsChanged || m_itemsRevision != nw_snapshot_items_revision(raw);
-        auto detailChanged = !m_hasShown || iconsChanged || m_detailRevision != nw_snapshot_detail_revision(raw);
+        auto itemsChanged = !m_hasShown || m_itemsRevision != nw_snapshot_items_revision(raw);
+        auto detailChanged = !m_hasShown || m_detailRevision != nw_snapshot_detail_revision(raw);
         m_itemsRevision = nw_snapshot_items_revision(raw);
         m_detailRevision = nw_snapshot_detail_revision(raw);
         if (itemsChanged)
@@ -258,6 +257,23 @@ namespace winrt::NativeWarden::implementation
         {
             ShowDetail(snapshot);
         }
+        if (iconsChanged)
+        {
+            // Each picture is put where it belongs, and nothing else is drawn again: not
+            // the list, with what is selected in it, nor the item, with what it shows.
+            if (!itemsChanged)
+            {
+                for (auto const& row : m_rows)
+                {
+                    auto listed = row.as<NativeWarden::ItemRow>();
+                    listed.Icon(IconOf(std::wstring{ listed.IconHost() }));
+                }
+            }
+            if (!detailChanged)
+            {
+                ShowDetailPicture();
+            }
+        }
         m_hasShown = true;
         m_isApplying = false;
 
@@ -279,12 +295,17 @@ namespace winrt::NativeWarden::implementation
         show(CommandEdit(), NW_COMMAND_EDIT);
         show(CommandFavorite(), NW_COMMAND_TOGGLE_FAVORITE);
         show(CommandAttach(), NW_COMMAND_ATTACH_FILE);
+        show(CommandSetUpSsh(), NW_COMMAND_SET_UP_SSH);
         show(CommandCopyLink(), NW_COMMAND_COPY_SEND_LINK);
         show(CommandRemovePassword(), NW_COMMAND_REMOVE_SEND_PASSWORD);
         show(CommandTrash(), NW_COMMAND_MOVE_TO_TRASH);
         show(CommandRestore(), NW_COMMAND_RESTORE);
         show(CommandDelete(), NW_COMMAND_DELETE);
         CommandFavorite().IsChecked(snapshot.HasDetail() && nw_snapshot_detail_favorite(snapshot.get()));
+        // The button for more is there while there is more: one of the commands under it.
+        auto hasMore = snapshot.Offers(NW_COMMAND_ATTACH_FILE) || snapshot.Offers(NW_COMMAND_SET_UP_SSH)
+            || snapshot.Offers(NW_COMMAND_REMOVE_SEND_PASSWORD);
+        ItemCommands().OverflowButtonVisibility(hasMore ? CommandBarOverflowButtonVisibility::Visible : CommandBarOverflowButtonVisibility::Collapsed);
         // Something can be made if any of the things in the menu can. What can be done
         // with the folder that is being looked in is offered while one is.
         NewButton().IsEnabled(
@@ -427,6 +448,32 @@ namespace winrt::NativeWarden::implementation
         return known->second;
     }
 
+    // The icon of the selected item's website, or the picture of its kind.
+    void VaultPage::ShowDetailPicture()
+    {
+        if (!m_detailPicture)
+        {
+            return;
+        }
+        m_detailPicture.Children().Clear();
+        if (auto icon = IconOf(m_detailIconHost))
+        {
+            Image picture;
+            picture.Source(icon);
+            picture.Width(32);
+            picture.Height(32);
+            AutomationProperties::SetAutomationId(picture, L"DetailIcon");
+            m_detailPicture.Children().Append(picture);
+        }
+        else
+        {
+            FontIcon picture;
+            picture.Glyph(m_detailGlyph);
+            picture.FontSize(32);
+            m_detailPicture.Children().Append(picture);
+        }
+    }
+
     void VaultPage::ShowItems(nw::Snapshot const& snapshot)
     {
         auto raw = snapshot.get();
@@ -438,12 +485,14 @@ namespace winrt::NativeWarden::implementation
             // The second line is the one the core gives, or what kind of thing it is.
             auto second = nw::Wide(nw_snapshot_item_subtitle(raw, index));
             // The host whose icon stands for the item, where the core names one.
+            auto host = nw::Wide(nw_snapshot_item_icon(raw, index));
             m_rows.Append(make<ItemRow>(
                 hstring{ nw::Wide(nw_snapshot_item_id(raw, index)) },
                 hstring{ nw::Wide(nw_snapshot_item_name(raw, index)) },
                 second.empty() ? nw::Name(kind) : hstring{ second },
                 nw::Glyph(kind),
-                IconOf(nw::Wide(nw_snapshot_item_icon(raw, index)))));
+                hstring{ host },
+                IconOf(host)));
         }
 
         // Whether there is nothing to list, and whether that is for want of items or of
@@ -474,6 +523,7 @@ namespace winrt::NativeWarden::implementation
         m_past.clear();
         m_saveButtons.clear();
         m_removeButtons.clear();
+        m_detailPicture = nullptr;
         Detail().Children().Clear();
 
         auto isAnother = m_itemId != (snapshot.HasDetail() ? snapshot.DetailId() : std::wstring{});
@@ -497,24 +547,14 @@ namespace winrt::NativeWarden::implementation
         narrow.Width(GridLengthHelper::Auto());
         header.ColumnDefinitions().Append(narrow);
         header.ColumnDefinitions().Append(ColumnDefinition{});
-        if (auto icon = IconOf(nw::Wide(nw_snapshot_detail_icon(raw))))
-        {
-            Image picture;
-            picture.Source(icon);
-            picture.Width(32);
-            picture.Height(32);
-            picture.VerticalAlignment(VerticalAlignment::Center);
-            AutomationProperties::SetAutomationId(picture, L"DetailIcon");
-            header.Children().Append(picture);
-        }
-        else
-        {
-            FontIcon picture;
-            picture.Glyph(nw::Glyph(kind));
-            picture.FontSize(32);
-            picture.VerticalAlignment(VerticalAlignment::Center);
-            header.Children().Append(picture);
-        }
+        m_detailPicture = Grid{};
+        m_detailPicture.Width(32);
+        m_detailPicture.Height(32);
+        m_detailPicture.VerticalAlignment(VerticalAlignment::Center);
+        m_detailIconHost = nw::Wide(nw_snapshot_detail_icon(raw));
+        m_detailGlyph = nw::Glyph(kind);
+        ShowDetailPicture();
+        header.Children().Append(m_detailPicture);
         StackPanel titles;
         TextBlock name;
         name.Text(nw::Wide(nw_snapshot_detail_name(raw)));
@@ -944,6 +984,75 @@ namespace winrt::NativeWarden::implementation
             {
                 Want(NW_WANTED_COPY_FIELD, field);
             }
+        }
+    }
+
+    void VaultPage::OnSetUpSsh(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        ShowSshSetup();
+    }
+
+    winrt::fire_and_forget VaultPage::ShowSshSetup()
+    {
+        auto alive = get_strong();
+        if (!m_core || m_itemId.empty())
+        {
+            co_return;
+        }
+        // The name for the file, what goes in it, and the lines for ssh's configuration
+        // are the core's to say: the public half of a key is no secret.
+        auto fileName = m_core->SshHostSetup(m_itemId, NW_SSH_HOST_SETUP_FILE_NAME);
+        auto publicKey = m_core->SshHostSetup(m_itemId, NW_SSH_HOST_SETUP_PUBLIC_KEY);
+        auto config = m_core->SshHostSetup(m_itemId, NW_SSH_HOST_SETUP_CONFIG);
+        if (!fileName || !publicKey || !config)
+        {
+            co_return;
+        }
+
+        StackPanel content;
+        content.Spacing(12);
+        TextBlock explains;
+        explains.Text(nw::Word(L"SshSetupExplains", *fileName));
+        explains.TextWrapping(TextWrapping::Wrap);
+        content.Children().Append(explains);
+        TextBlock lines;
+        lines.Text(*config);
+        lines.Style(nw::Styled(L"FieldValueFixed"));
+        AutomationProperties::SetAutomationId(lines, L"SshSetupLines");
+        content.Children().Append(lines);
+
+        ContentDialog dialog;
+        dialog.XamlRoot(XamlRoot());
+        dialog.Title(box_value(nw::Word(L"SshSetupTitle")));
+        dialog.Content(content);
+        dialog.PrimaryButtonText(nw::Word(L"SshSetupCopy"));
+        dialog.SecondaryButtonText(nw::Word(L"SshSetupSave"));
+        dialog.CloseButtonText(nw::Word(L"SshSetupDone"));
+        dialog.DefaultButton(ContentDialogButton::Primary);
+
+        auto answer = ContentDialogResult::None;
+        try
+        {
+            answer = co_await dialog.ShowAsync();
+        }
+        catch (winrt::hresult_error const&)
+        {
+            co_return;
+        }
+        if (answer == ContentDialogResult::Primary)
+        {
+            nw::Copy(*config, false, 0);
+        }
+        else if (answer == ContentDialogResult::Secondary)
+        {
+            // The system's dialog, once this one has gone: see `SaveAttachment`.
+            DispatcherQueue().TryEnqueue([name = *fileName, key = *publicKey]
+            {
+                if (auto path = nw::ChooseWhereToSave(name))
+                {
+                    nw::WriteText(*path, key);
+                }
+            });
         }
     }
 

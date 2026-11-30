@@ -12,6 +12,8 @@ namespace nw
     winrt::hstring Word(std::wstring_view name);
     // The same, with `{0}` in it replaced.
     winrt::hstring Word(std::wstring_view name, std::wstring_view inserted);
+    // The same, with `{0}`, `{1}` and so on replaced, each by the text at that place.
+    winrt::hstring Word(std::wstring_view name, std::initializer_list<std::wstring_view> inserted);
 
     // What went wrong, in a sentence.
     winrt::hstring Summary(NwProblem problem);
@@ -65,6 +67,11 @@ namespace nw
     winrt::hstring NoChoiceLabel(NwFieldRole role);
     winrt::hstring AddLabel(NwFieldRole role);
     winrt::hstring Name(NwUriMatch matching);
+    // What is said of a request to use one of the vault's SSH keys, as the snapshot has
+    // it: what it is wanted for, as a sentence that begins with who is asking; and what is
+    // said of it where the vault is locked and the request waits for that to change.
+    winrt::hstring SshPurpose(NwSnapshot const* snapshot);
+    winrt::hstring SshWaiting(NwSnapshot const* snapshot);
     // What a setting is called, and what one of the values it can have is called.
     winrt::hstring Title(NwSetting setting);
     winrt::hstring Value(NwSetting setting, uint64_t value);

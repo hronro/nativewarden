@@ -271,7 +271,7 @@ Invoke-Test $Platform $Configuration {
     Select-Listed 'Items' 'GitHub'
     Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'GitHub' } 15
     Assert-True (-not (Find 'Attachment0.Name')) 'it has no files to begin with'
-    Invoke-Pressed 'CommandAttach'
+    Invoke-More 'CommandAttach'
     Set-FileChosen $attached
     Wait-Until 'the file on the item' { (Get-Said 'Attachment0.Name') -eq (Split-Path $attached -Leaf) } 60
     Assert-True (Test-Shown 'Attachment0.Size') 'the size of the file is said'
@@ -668,6 +668,78 @@ Invoke-Test $Platform $Configuration {
     Wait-Until 'the settings' { Test-Shown 'Setting3' } 10
     Invoke-Pressed 'Setting3'
     Wait-Until 'the change written down' { (Get-WrittenSettings).website_icons -eq $true } 10
+
+    Step 'turning the SSH agent on'
+    Assert-True (-not (Test-Ticked 'Setting4')) 'there is no SSH agent unless it is turned on'
+    Assert-True (-not (Find 'SshAddress')) 'and so nothing to point ssh at'
+    Invoke-Pressed 'Setting4'
+    Wait-Until 'where the agent listens' { Find 'SshAddress' } 15
+    $agent = Get-Said 'SshAddress'
+    Assert-True ($agent -like '\\.\pipe\*') 'the agent listens on a pipe'
+    Assert-Equal (Get-Chosen 'Setting5') 'Every time' 'When the agent asks, unless that is changed'
+    Invoke-Pressed 'SshCopyConfig'
+    Wait-Until 'the lines for ssh on the clipboard' { (Get-Copied) -like '*IdentityAgent*' } 10
+    Save-Picture 'settings-ssh'
+
+    Step 'listing the vault''s keys with ssh-add'
+    $env:SSH_AUTH_SOCK = $agent
+    $listed = (& ssh-add -l 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    Assert-True ($listed -like '*Deploy key*') "ssh-add lists the key in the vault: $listed"
+
+    Step 'being asked before a program signs with a key, and saying no and then yes'
+    Select-Listed 'Places' 'All items' $aPlace
+    Wait-Until 'the vault again' { Test-Shown 'Items' } 10
+    Select-Listed 'Items' 'Deploy key'
+    Wait-Until 'the key' { (Get-Said 'DetailName') -eq 'Deploy key' } 15
+    $keyFile = Join-Path ([IO.Path]::GetTempPath()) ('nw-key-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.pub')
+    $signed = Join-Path ([IO.Path]::GetTempPath()) ('nw-signed-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt')
+    [IO.File]::WriteAllText($keyFile, (Get-Said 'Field0.Value') + "`n")
+    [IO.File]::WriteAllText($signed, 'what is signed')
+    $sign = { Start-Process -FilePath 'ssh-keygen' -ArgumentList '-Y', 'sign', '-f', $keyFile, '-n', 'file', $signed -PassThru -WindowStyle Hidden }
+    $signing = & $sign
+    Wait-Until 'the question about the key' { Find 'SshAskBody' } 30
+    Assert-True ((Get-Said 'SshAskBody') -like '*wants to sign something of the kind*file*') "the question says what the key is wanted for: $(Get-Said 'SshAskBody')"
+    Assert-Equal (Get-Said 'PrimaryButton') 'Allow' 'The button that says yes'
+    Assert-Equal (Get-Said 'CloseButton') 'Deny' 'The button that says no'
+    Save-Picture 'ssh-ask'
+    Invoke-Pressed 'CloseButton'
+    Assert-True ($signing.WaitForExit(20000)) 'the program was answered'
+    Assert-True ($signing.ExitCode -ne 0) 'and was refused'
+    Assert-True (-not (Test-Path "$signed.sig")) 'nothing was signed'
+    $signing = & $sign
+    Wait-Until 'the question about the key' { Find 'SshAskBody' } 30
+    Invoke-Pressed 'PrimaryButton'
+    Assert-True ($signing.WaitForExit(20000)) 'the program was answered'
+    Assert-Equal $signing.ExitCode 0 'The exit code of a program that was allowed the key'
+    Assert-True (Test-Path "$signed.sig") 'the file was signed'
+
+    Step 'having the lines that make ssh use the key for one server'
+    Invoke-More 'CommandSetUpSsh'
+    Wait-Until 'the lines' { Find 'SshSetupLines' } 10
+    Assert-True ((Get-Said 'SshSetupLines') -like '*example.com*') 'the lines stand for a server to be named'
+    Invoke-Pressed 'PrimaryButton'
+    Wait-Until 'the lines on the clipboard' { (Get-Copied) -like '*example.com*' } 10
+
+    Step 'a program that asks for a key while the vault is locked'
+    Invoke-Pressed 'AccountButton'
+    Wait-Until 'the account''s menu' { Find 'AccountLock' } 10
+    Invoke-Pressed 'AccountLock'
+    Wait-Until 'the locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20
+    Assert-True (-not (Get-Reported 'WaitingBar')) 'nothing waits for the vault yet'
+    Remove-Item -LiteralPath "$signed.sig" -Force -ErrorAction SilentlyContinue
+    $signing = & $sign
+    Wait-Until 'word of what waits' { (Get-Reported 'WaitingBar') -like '*Unlock the vault to be asked*Deploy key*' } 30
+    Save-Picture 'unlock-waiting'
+    Set-Typed 'Password' $password
+    Invoke-Pressed 'Submit'
+    Wait-Until 'the question about the key' { Find 'SshAskBody' } 60
+    Invoke-Pressed 'CloseButton'
+    Assert-True ($signing.WaitForExit(20000)) 'the program was answered'
+    Assert-True ($signing.ExitCode -ne 0) 'and was refused'
+    Remove-Item -LiteralPath $keyFile, $signed -Force -ErrorAction SilentlyContinue
+    Wait-Until 'the open vault' { Find 'Items' } 60
+    Select-Control 'SettingsItem'
+    Wait-Until 'the settings' { Test-Shown 'Setting13' } 10
 
     Step 'not being locked out when the PC is left, once that is turned off'
     Invoke-Pressed 'Setting13'

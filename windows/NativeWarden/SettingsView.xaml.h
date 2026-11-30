@@ -26,6 +26,8 @@ namespace winrt::NativeWarden::implementation
         Microsoft::UI::Xaml::Controls::StackPanel AddGroup(wchar_t const* word);
         // One setting, as a row of a card: what it is called, and the control it is chosen with.
         void AddSetting(Microsoft::UI::Xaml::Controls::StackPanel const& rows, NwSetting setting);
+        // What points `ssh` at the agent: where it listens, and lines to copy.
+        void AddAgentSetup(Microsoft::UI::Xaml::Controls::StackPanel const& rows);
         // A password as the settings make one just now, to see what they come to.
         void AddExample(Microsoft::UI::Xaml::Controls::StackPanel const& rows);
 

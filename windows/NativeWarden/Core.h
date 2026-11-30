@@ -195,6 +195,15 @@ namespace nw
         // background, and says with the snapshot's count of icons when to ask again.
         std::vector<uint8_t> Icon(std::wstring_view host);
 
+        // The SSH agent. A request to use a key that is waiting for the user is answered,
+        // by the number the snapshot gives it; where the core says the device is to vouch
+        // for the user, it is told how that went. What points `ssh` at the agent, and at
+        // the key of one item for one server, comes in parts, each to show or to copy.
+        void AnswerSshRequest(uint64_t request, bool allows);
+        void DeviceAnswered(uint64_t request, NwDeviceAnswer answer);
+        std::wstring SshSetup(NwSshSetup part);
+        std::optional<std::wstring> SshHostSetup(std::wstring_view itemId, NwSshHostSetup part);
+
         // The settings: what one is set to, the values to offer for it in the order to
         // offer them, and a change to one, which the core makes at once and keeps.
         uint64_t Setting(NwSetting setting) const;

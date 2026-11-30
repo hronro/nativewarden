@@ -30,6 +30,7 @@ namespace winrt::NativeWarden::implementation
         void OnRenameFolder(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnDeleteFolder(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnCopyLink(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnSetUpSsh(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnRemoveSendPassword(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnEdit(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnFavorite(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -80,6 +81,9 @@ namespace winrt::NativeWarden::implementation
         void ShowPast(size_t index);
         void CopyPast(size_t index);
         void SaveAttachment(size_t index);
+        // Shows what makes `ssh` use the selected item's key for one server, which the core
+        // gives, with ways to copy the lines and to save the file they name.
+        winrt::fire_and_forget ShowSshSetup();
         // Asks for the name of a folder: of a new one, or another for the one that has
         // `current`. What the core makes of the name is the core's to say.
         winrt::fire_and_forget AskFolderName(std::wstring current);
@@ -135,6 +139,13 @@ namespace winrt::NativeWarden::implementation
         std::map<std::wstring, Microsoft::UI::Xaml::Media::ImageSource> m_icons;
         uint64_t m_iconsRevision{ 0 };
         Microsoft::UI::Xaml::Media::ImageSource IconOf(std::wstring const& host);
+        // The picture beside the selected item: where it is drawn, the host whose icon it
+        // is if the core named one, and the picture of the item's kind for where there is
+        // no icon. It is drawn again by itself when an icon turns up.
+        Microsoft::UI::Xaml::Controls::Grid m_detailPicture{ nullptr };
+        std::wstring m_detailIconHost;
+        hstring m_detailGlyph;
+        void ShowDetailPicture();
         // The things in the menu of what can be made, with the command each one is.
         std::vector<std::pair<Microsoft::UI::Xaml::Controls::MenuFlyoutItem, NwCommand>> m_makes;
         Microsoft::UI::Xaml::DispatcherTimer m_clock{ nullptr };

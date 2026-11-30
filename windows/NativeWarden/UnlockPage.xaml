@@ -23,6 +23,8 @@
 
             <PasswordBox x:Name="Password" x:Uid="UnlockPassword" />
             <InfoBar x:Name="ProblemBar" Severity="Error" IsOpen="False" IsClosable="False" />
+            <!-- What waits for the vault to be unlocked: a program that wants to use an SSH key. -->
+            <InfoBar x:Name="WaitingBar" Severity="Informational" IsOpen="False" IsClosable="False" />
 
             <Grid Margin="0,8,0,0">
                 <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Left">

@@ -133,11 +133,21 @@ function Get-Listed([string]$List, [string]$Like = '*') {
     @(Get-Rows $List $Like | ForEach-Object { $_.Current.Name })
 }
 
-# Chooses the row of a list that is called something, as a click on it does.
+# Chooses the row of a list that is called something, as a click on it does. A list draws
+# its rows as it has room for them, and reuses what it drew: a row that was found a moment
+# ago may stand for another item by the time it is told to do something, when the list has
+# just come back onto the screen. So the row is found, chosen, and looked at again.
 function Select-Listed([string]$List, [string]$Name, [string]$Like = '*') {
-    $row = Get-Rows $List $Like | Where-Object { $_.Current.Name -eq $Name } | Select-Object -First 1
-    if (-not $row) { throw "There is no '$Name' in '$List', which has: $((Get-Listed $List $Like) -join ', ')." }
-    $row.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    $chosen = [Windows.Automation.SelectionItemPattern]::Pattern
+    foreach ($try in 1..10) {
+        $row = Get-Rows $List $Like | Where-Object { $_.Current.Name -eq $Name } | Select-Object -First 1
+        if (-not $row) { throw "There is no '$Name' in '$List', which has: $((Get-Listed $List $Like) -join ', ')." }
+        try { $row.GetCurrentPattern($chosen).Select() } catch { Start-Sleep -Milliseconds 200; continue }
+        Start-Sleep -Milliseconds 200
+        $again = Get-Rows $List $Like | Where-Object { $_.Current.Name -eq $Name } | Select-Object -First 1
+        if ($again -and $again.GetCurrentPattern($chosen).Current.IsSelected) { return }
+    }
+    throw "'$Name' in '$List' could not be chosen."
 }
 
 # Whether a row of a list is the one that is chosen.
@@ -307,6 +317,18 @@ function Set-Searched([string]$Text) {
     $box = Find 'TextBox' (Need 'Search')
     if (-not $box) { throw 'The search has no box to type in.' }
     $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
+}
+
+# Presses one of the commands that are kept under the bar's button for more: opens what is
+# under the button, and presses the command once it is there.
+function Invoke-More([string]$Id) {
+    Invoke-Pressed 'MoreButton'
+    $deadline = (Get-Date).AddSeconds(10)
+    while (-not (Find $Id)) {
+        if ((Get-Date) -gt $deadline) { throw "There is no '$Id' under the button for more." }
+        Start-Sleep -Milliseconds 150
+    }
+    Invoke-Pressed $Id
 }
 
 # The first control whose name in the XAML is like a pattern. Nothing if there is none.

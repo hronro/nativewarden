@@ -305,6 +305,26 @@ namespace nw
         return icon;
     }
 
+    void Core::AnswerSshRequest(uint64_t request, bool allows)
+    {
+        nw_app_answer_ssh_request(m_app, request, allows);
+    }
+
+    void Core::DeviceAnswered(uint64_t request, NwDeviceAnswer answer)
+    {
+        nw_app_device_answered(m_app, request, answer, nullptr, 0);
+    }
+
+    std::wstring Core::SshSetup(NwSshSetup part)
+    {
+        return Taken(nw_app_ssh_setup(m_app, part)).value_or(std::wstring{});
+    }
+
+    std::optional<std::wstring> Core::SshHostSetup(std::wstring_view itemId, NwSshHostSetup part)
+    {
+        return Taken(nw_app_ssh_host_setup(m_app, Narrow{ itemId }.get(), part));
+    }
+
     uint64_t Core::Setting(NwSetting setting) const
     {
         return nw_app_setting(m_app, setting);

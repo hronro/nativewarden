@@ -79,6 +79,23 @@ namespace nw
         return s_window;
     }
 
+    void ComeForward()
+    {
+        if (!s_window)
+        {
+            return;
+        }
+        if (IsIconic(s_window))
+        {
+            ShowWindow(s_window, SW_RESTORE);
+        }
+        if (!SetForegroundWindow(s_window))
+        {
+            FLASHWINFO flash{ sizeof(flash), s_window, FLASHW_ALL | FLASHW_TIMERNOFG, 3, 0 };
+            FlashWindowEx(&flash);
+        }
+    }
+
     std::optional<std::wstring> ChooseFileToOpen()
     {
         winrt::com_ptr<IFileOpenDialog> dialog;
@@ -105,6 +122,20 @@ namespace nw
         dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
         dialog->SetFileName(std::wstring{ suggestedName }.c_str());
         return Chosen(dialog.get());
+    }
+
+    bool WriteText(std::wstring const& path, std::wstring_view text)
+    {
+        auto bytes = winrt::to_string(text);
+        auto file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            return false;
+        }
+        DWORD written = 0;
+        auto isWritten = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) && written == bytes.size();
+        CloseHandle(file);
+        return isWritten;
     }
 
     winrt::Microsoft::UI::Xaml::Media::ImageSource Picture(std::vector<uint8_t> const& bytes)

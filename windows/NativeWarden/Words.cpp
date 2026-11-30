@@ -26,6 +26,72 @@ namespace nw
         return winrt::hstring{ text };
     }
 
+    winrt::hstring Word(std::wstring_view name, std::initializer_list<std::wstring_view> inserted)
+    {
+        std::wstring text{ Word(name) };
+        size_t place = 0;
+        for (auto const& piece : inserted)
+        {
+            auto mark = L"{" + std::to_wstring(place++) + L"}";
+            if (auto at = text.find(mark); at != std::wstring::npos)
+            {
+                text.replace(at, mark.size(), piece);
+            }
+        }
+        return winrt::hstring{ text };
+    }
+
+    namespace
+    {
+        // The text of a snapshot, as a wide string. Empty for none.
+        std::wstring Text(char const* text)
+        {
+            return text ? std::wstring{ winrt::to_hstring(text) } : std::wstring{};
+        }
+    }
+
+    winrt::hstring SshPurpose(NwSnapshot const* snapshot)
+    {
+        // Who is asking: the program, and the one that started it where the core names
+        // one, which it does where that says more.
+        auto process = Text(nw_snapshot_ssh_request_process(snapshot));
+        auto parent = Text(nw_snapshot_ssh_request_parent(snapshot));
+        std::wstring asker{ process.empty() ? Word(L"SshAskerUnknown")
+                            : parent.empty() ? Word(L"SshAskerProgram", process)
+                                             : Word(L"SshAskerStarted", { process, parent }) };
+        // What for, with what goes with it where the core gives that.
+        auto detail = Text(nw_snapshot_ssh_request_use_detail(snapshot));
+        switch (nw_snapshot_ssh_request_use(snapshot))
+        {
+        case NW_SSH_USE_LOGIN:
+            return detail.empty() ? Word(L"SshPurposeLogin", asker) : Word(L"SshPurposeLoginAs", { asker, detail });
+        case NW_SSH_USE_GIT:
+            return Word(L"SshPurposeGit", asker);
+        case NW_SSH_USE_SIGNATURE:
+            return detail.empty() ? Word(L"SshPurposeUnknown", asker) : Word(L"SshPurposeSignatureOf", { asker, detail });
+        case NW_SSH_USE_UNKNOWN:
+            break;
+        }
+        return Word(L"SshPurposeUnknown", asker);
+    }
+
+    winrt::hstring SshWaiting(NwSnapshot const* snapshot)
+    {
+        std::wstring purpose{ SshPurpose(snapshot) };
+        auto key = Text(nw_snapshot_ssh_request_key_name(snapshot));
+        // Whether unlocking is the yes, or only leads to the question, is the core's to say.
+        if (!nw_snapshot_ssh_request_asks_after_unlock(snapshot))
+        {
+            return Word(L"SshWaitingLet", { purpose, key });
+        }
+        std::wstring note{ Word(L"SshWaitingAsk", { purpose, key }) };
+        if (nw_snapshot_ssh_request_forwarded(snapshot))
+        {
+            note += L" " + std::wstring{ Word(L"SshForwarded") };
+        }
+        return winrt::hstring{ note };
+    }
+
     winrt::hstring Summary(NwProblem problem)
     {
         switch (problem)
