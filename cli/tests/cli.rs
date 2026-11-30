@@ -1182,7 +1182,9 @@ async fn sync_and_the_trash() {
             ..LoginSpec::default()
         })
         .await;
-    profile.nw(&["get", "Added later"]).failed_with(3);
+    // It is here once the vault has been fetched again. Whether it is missing before that
+    // is not asked: the server announces the change, and the agent may have fetched by
+    // itself already.
     profile.nw(&["sync"]).ok();
     assert_eq!(profile.nw(&["get", "Added later"]).ok().stdout, "new\n");
 
@@ -3632,13 +3634,9 @@ async fn sends_from_the_command_line() {
         protected.stdout
     );
     elsewhere.nw(&["send", "rm", "Protected"]).ok();
-    assert!(
-        profile
-            .nw(&["send", "list"])
-            .ok()
-            .stdout
-            .contains("Protected")
-    );
+    // What the other installation deleted is gone here once the vault has been fetched
+    // again. Whether it is still listed before that is not asked: the server announces
+    // the change, and the agent may have fetched by itself already.
     profile.nw(&["sync"]).ok();
     assert!(
         !profile
