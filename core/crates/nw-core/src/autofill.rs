@@ -246,9 +246,12 @@ fn site_of(url: &Url) -> Option<String> {
 }
 
 /// The one place where the same domain is not enough: scripts that anybody can publish
-/// are served under `script.google.com`, and are not to be offered a Google login.
-fn is_set_apart(login_site: &str, target_host: &str) -> bool {
-    login_site == "google.com" && target_host == "script.google.com"
+/// are served under `script.google.com`, and are not to be offered a Google login. Nor one
+/// that counts as Google's by way of the domains that are taken for one another: a login
+/// saved for YouTube is a Google login. So nothing is offered there for its domain. A login
+/// that is meant for that very host says so by matching the host.
+fn is_set_apart(target_host: &str) -> bool {
+    target_host == "script.google.com"
 }
 
 /// Whether a login's address, matched the way it says, is for `target`.
@@ -276,8 +279,7 @@ pub(crate) fn is_for(
             else {
                 return false;
             };
-            equivalents.same_site(&saved_site, &asked_site)
-                && !is_set_apart(&saved_site, &asked_host)
+            equivalents.same_site(&saved_site, &asked_site) && !is_set_apart(&asked_host)
         }
         UriMatch::Host => {
             let (Some(saved), Some(asked)) = (read(address), read(target)) else {
@@ -557,6 +559,24 @@ mod tests {
             UriMatch::Host,
             "https://script.google.com/macros/x",
             &none()
+        ));
+        // A login saved for something that counts as Google's is a Google login too: with
+        // the domains that are taken for one another, as the server hands them out, one
+        // for YouTube is offered on Google's pages, and still not to such a script.
+        let googles = Equivalents::from_sync(Some(&json!({
+            "GlobalEquivalentDomains": [
+                {"Domains": ["youtube.com", "google.com", "gmail.com"], "Excluded": false}
+            ],
+        })));
+        let is = |saved: &str, asked: &str| is_for(saved, UriMatch::Default, asked, &googles);
+        assert!(is("https://www.youtube.com", "https://accounts.google.com"));
+        assert!(!is(
+            "https://www.youtube.com",
+            "https://script.google.com/macros/x"
+        ));
+        assert!(!is(
+            "https://mail.gmail.com",
+            "https://script.google.com/macros/x"
         ));
     }
 
