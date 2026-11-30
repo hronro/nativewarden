@@ -5,11 +5,12 @@
 use std::{ffi::c_char, ptr};
 
 use nw_core::{
-    Activity, Challenge, Editing, PlaceSection, Screen, SshUse, StatusLine, TwoFactorProvider,
+    Activity, Challenge, Editing, Emptiness, PlaceSection, Screen, SshUse, StatusLine,
+    TwoFactorProvider,
 };
 
 use super::{
-    DetailText, NwActivity, NwApp, NwChallenge, NwEditing, NwItemKind, NwPasswordAsk,
+    DetailText, NwActivity, NwApp, NwChallenge, NwEditing, NwEmptiness, NwItemKind, NwPasswordAsk,
     NwPlaceSection, NwProblem, NwScope, NwScreen, NwSnapshot, NwStatusLine, NwTwoFactorProvider,
     PlaceText, RowText, SshRequestText, app_of, collection_of, command_of, folder_of, guard,
     kind_number, optional, problem_code, read, scope_kind, scope_number, text,
@@ -927,6 +928,27 @@ pub unsafe extern "C" fn nw_snapshot_draft_changed(snapshot: *const NwSnapshot) 
 pub unsafe extern "C" fn nw_snapshot_draft_can_save(snapshot: *const NwSnapshot) -> bool {
     // SAFETY: the caller promises `snapshot` is null or valid.
     unsafe { read(snapshot, false, |snapshot| snapshot.view.draft_can_save) }
+}
+
+/// Whether the list has nothing in it, and why: the place has nothing, or nothing in it
+/// matches the search. A shell says the one or the other in the list's place, and does not
+/// look at the search to tell which.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_items_empty(snapshot: *const NwSnapshot) -> NwEmptiness {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwEmptiness::No, |snapshot| {
+            match snapshot.view.empty {
+                None => NwEmptiness::No,
+                Some(Emptiness::NothingThere) => NwEmptiness::NothingThere,
+                Some(Emptiness::NothingFound) => NwEmptiness::NothingFound,
+            }
+        })
+    }
 }
 
 /// A number that goes up whenever the item list changes, so that a shell can leave its list

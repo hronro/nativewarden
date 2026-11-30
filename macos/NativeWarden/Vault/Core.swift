@@ -910,6 +910,12 @@ extension Snapshot {
         draftCanSave = nw_snapshot_draft_can_save(raw)
 
         itemsRevision = nw_snapshot_items_revision(raw)
+        listEmpty =
+            switch nw_snapshot_items_empty(raw) {
+            case NW_EMPTINESS_NOTHING_THERE: .nothingThere
+            case NW_EMPTINESS_NOTHING_FOUND: .nothingFound
+            default: nil
+            }
         if let previous, previous.itemsRevision == itemsRevision {
             items = previous.items
         } else {

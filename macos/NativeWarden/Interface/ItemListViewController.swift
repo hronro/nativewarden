@@ -97,17 +97,20 @@ final class ItemListViewController: NSViewController, NSTableViewDataSource, NST
             tableView.deselectAll(nil)
         }
 
-        if rows.isEmpty {
+        // Whether there is nothing to list, and whether that is for want of items or of
+        // matches, is the core's to say.
+        switch snapshot.listEmpty {
+        case .nothingThere:
+            emptyView.show(snapshot.scope.mark, title: snapshot.scope.emptyLabel)
+        case .nothingFound:
             let search = snapshot.search.trimmingCharacters(in: .whitespaces)
-            if search.isEmpty {
-                emptyView.show(snapshot.scope.mark, title: snapshot.scope.emptyLabel)
-            } else {
-                emptyView.show(
-                    .nothingFound, title: String(localized: "No Results for “\(search)”"),
-                    message: String(localized: "Nothing in \(snapshot.scope.label) matches."))
-            }
+            emptyView.show(
+                .nothingFound, title: String(localized: "No Results for “\(search)”"),
+                message: String(localized: "Nothing in \(snapshot.scope.label) matches."))
+        case nil:
+            break
         }
-        emptyView.isHidden = !rows.isEmpty
+        emptyView.isHidden = snapshot.listEmpty == nil
     }
 
     // MARK: The table

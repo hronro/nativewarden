@@ -136,6 +136,18 @@ pub enum NwPlaceSection {
     Apart = 4,
 }
 
+/// Whether the list has nothing in it, and why: see `nw_snapshot_items_empty`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwEmptiness {
+    /// It has something, or there is no vault to list.
+    No = 0,
+    /// The place that is being looked in has nothing.
+    NothingThere = 1,
+    /// It has, and none of it matches what is searched for.
+    NothingFound = 2,
+}
+
 /// What the one line is for that says how things stand with the vault: see
 /// `nw_snapshot_status`.
 #[repr(C)]

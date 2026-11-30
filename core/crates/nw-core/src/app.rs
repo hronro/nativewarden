@@ -58,8 +58,8 @@ pub use editor::Editing;
 pub use settings::{Setting, SettingKind};
 pub use ssh::{DeviceAnswer, SshHostSetup, SshQuestion, SshSetup};
 pub use view::{
-    AccountView, Activity, Challenge, LoginForm, Place, PlaceSection, Problem, Row, Scope, Screen,
-    StatusLine, View, item_kinds,
+    AccountView, Activity, Challenge, Emptiness, LoginForm, Place, PlaceSection, Problem, Row,
+    Scope, Screen, StatusLine, View, item_kinds,
 };
 
 use commands::commands_of;
@@ -205,6 +205,7 @@ impl App {
                     device_unlock_asked: 0,
                     clipboard_asked: 0,
                     items: Arc::new(Vec::new()),
+                    empty: None,
                     items_revision: 0,
                     detail: None,
                     detail_revision: 0,
@@ -1009,6 +1010,14 @@ impl App {
                 device_unlock: status.device_unlock,
                 device_unlock_asked: self.core.device_unlock_asked(),
                 clipboard_asked: self.core.clipboard_asked(),
+                // Nothing is said of an empty list while there is no vault to list.
+                empty: (screen == Screen::Unlocked && rows.is_empty()).then_some(
+                    if needle.is_empty() {
+                        Emptiness::NothingThere
+                    } else {
+                        Emptiness::NothingFound
+                    },
+                ),
                 items: if items_changed {
                     Arc::new(rows)
                 } else {

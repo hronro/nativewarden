@@ -227,6 +227,14 @@ struct Place: Equatable, Sendable {
     var label: String { name ?? scope.label }
 }
 
+/// Why the list has nothing in it, which the core says.
+enum Emptiness: Equatable, Sendable {
+    /// The place that is being looked in has nothing.
+    case nothingThere
+    /// It has, and none of it matches what is searched for.
+    case nothingFound
+}
+
 /// The part of the list of places that a place is in. Places of one part follow one another.
 enum PlaceSection: Equatable, Sendable {
     /// What holds everything, and the favourites.
@@ -682,6 +690,8 @@ struct Snapshot: Equatable, Sendable {
     var deviceUnlockAsked: UInt64
     /// Goes up whenever `items` changes.
     var itemsRevision: UInt64
+    /// Why the list is empty, where it is.
+    var listEmpty: Emptiness?
     var items: [ItemRow]
     /// Goes up whenever `detail` changes.
     var detailRevision: UInt64

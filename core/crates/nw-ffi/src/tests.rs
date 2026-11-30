@@ -251,6 +251,8 @@ fn a_new_app_is_logged_out_and_its_snapshot_can_be_read_in_full() {
         assert_eq!(string(nw_snapshot_search(snapshot)).as_deref(), Some(""));
         assert_eq!(nw_snapshot_scope(snapshot), NwScope::All);
         assert_eq!(nw_snapshot_item_count(snapshot), 0);
+        // With no vault open there is no list to call empty.
+        assert_eq!(nw_snapshot_items_empty(snapshot), NwEmptiness::No);
         assert!(!nw_snapshot_has_detail(snapshot));
         assert!(nw_snapshot_detail_id(snapshot).is_null());
         assert_eq!(nw_snapshot_detail_field_count(snapshot), 0);
@@ -828,6 +830,30 @@ fn the_whole_first_slice_through_the_c_abi() {
             Some("bank")
         );
     });
+    // Why a list has nothing in it is said: here, nothing matches. With nothing searched
+    // for, a place that has nothing says that.
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_items_empty(snapshot), NwEmptiness::No);
+    });
+    let nothing_like_it = c("  no such thing anywhere ");
+    unsafe { nw_app_set_search(shell.app, nothing_like_it.as_ptr()) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_item_count(snapshot), 0);
+        assert_eq!(nw_snapshot_items_empty(snapshot), NwEmptiness::NothingFound);
+    });
+    let only_spaces = c("   ");
+    unsafe {
+        nw_app_set_search(shell.app, only_spaces.as_ptr());
+        nw_app_set_scope(shell.app, NwScope::Trash as u32);
+    }
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_item_count(snapshot), 0);
+        assert_eq!(nw_snapshot_items_empty(snapshot), NwEmptiness::NothingThere);
+    });
+    unsafe {
+        nw_app_set_scope(shell.app, NwScope::All as u32);
+        assert_eq!(nw_snapshot_items_empty(ptr::null()), NwEmptiness::No);
+    }
     unsafe { nw_app_set_search(shell.app, ptr::null()) };
 
     // The detail of one item, and its secrets on request.

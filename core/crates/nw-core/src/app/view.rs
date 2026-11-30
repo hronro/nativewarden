@@ -204,6 +204,15 @@ pub struct LoginForm {
     pub takes_code: bool,
 }
 
+/// Why the list has nothing in it, for a shell to say in the list's place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Emptiness {
+    /// The place that is being looked in has nothing.
+    NothingThere,
+    /// It has, and none of it matches what is searched for.
+    NothingFound,
+}
+
 /// One line of the item list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -290,6 +299,8 @@ pub struct View {
     pub items: Arc<Vec<Row>>,
     /// Goes up whenever `items` changes, so a shell can leave its list alone otherwise.
     pub items_revision: u64,
+    /// Why `items` is empty, where it is.
+    pub empty: Option<Emptiness>,
     /// The selected item.
     pub detail: Option<Arc<Detail>>,
     /// Goes up whenever `detail` changes.

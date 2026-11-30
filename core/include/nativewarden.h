@@ -583,6 +583,24 @@ typedef enum NwEditing {
 } NwEditing;
 
 /**
+ * Whether the list has nothing in it, and why: see `nw_snapshot_items_empty`.
+ */
+typedef enum NwEmptiness {
+  /**
+   * It has something, or there is no vault to list.
+   */
+  NW_EMPTINESS_NO = 0,
+  /**
+   * The place that is being looked in has nothing.
+   */
+  NW_EMPTINESS_NOTHING_THERE = 1,
+  /**
+   * It has, and none of it matches what is searched for.
+   */
+  NW_EMPTINESS_NOTHING_FOUND = 2,
+} NwEmptiness;
+
+/**
  * What the value of a field of the selected item is, so that a shell knows how to put it.
  * A value is always handed over as text; this says what the text is.
  */
@@ -2796,6 +2814,17 @@ bool nw_snapshot_draft_changed(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 bool nw_snapshot_draft_can_save(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the list has nothing in it, and why: the place has nothing, or nothing in it
+ * matches the search. A shell says the one or the other in the list's place, and does not
+ * look at the search to tell which.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwEmptiness nw_snapshot_items_empty(const struct NwSnapshot *snapshot);
 
 /**
  * A number that goes up whenever the item list changes, so that a shell can leave its list
