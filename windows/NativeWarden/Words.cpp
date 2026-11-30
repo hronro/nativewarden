@@ -491,6 +491,71 @@ namespace nw
         return Word(L"MatchDefault");
     }
 
+    winrt::hstring Title(NwSetting setting)
+    {
+        switch (setting)
+        {
+        case NW_SETTING_LOCK_TIMEOUT: return Word(L"SettingLockTimeout");
+        case NW_SETTING_SYNC_INTERVAL: return Word(L"SettingSyncInterval");
+        case NW_SETTING_CLEAR_CLIPBOARD: return Word(L"SettingClearClipboard");
+        case NW_SETTING_WEBSITE_ICONS: return Word(L"SettingWebsiteIcons");
+        case NW_SETTING_SSH_AGENT: return Word(L"SettingSshAgent");
+        case NW_SETTING_SSH_AGENT_ASK: return Word(L"SettingSshAgentAsk");
+        case NW_SETTING_GENERATOR_LENGTH: return Word(L"SettingGeneratorLength");
+        case NW_SETTING_GENERATOR_LOWERCASE: return Word(L"SettingGeneratorLowercase");
+        case NW_SETTING_GENERATOR_UPPERCASE: return Word(L"SettingGeneratorUppercase");
+        case NW_SETTING_GENERATOR_DIGITS: return Word(L"SettingGeneratorDigits");
+        case NW_SETTING_GENERATOR_SYMBOLS: return Word(L"SettingGeneratorSymbols");
+        case NW_SETTING_GENERATOR_AVOID_AMBIGUOUS: return Word(L"SettingGeneratorAvoidAmbiguous");
+        case NW_SETTING_STATUS_ICON: return Word(L"SettingStatusIcon");
+        case NW_SETTING_LOCK_WHEN_AWAY: return Word(L"SettingLockWhenAway");
+        }
+        return {};
+    }
+
+    winrt::hstring Value(NwSetting setting, uint64_t value)
+    {
+        // What kind of thing the number is, the core says.
+        switch (nw_setting_kind(setting))
+        {
+        case NW_SETTING_KIND_YES_OR_NO:
+            return Word(value != 0 ? L"ValueYes" : L"ValueNo");
+        case NW_SETTING_KIND_COUNT:
+            return Word(L"SettingCharacters", std::to_wstring(value));
+        case NW_SETTING_KIND_SSH_ASK:
+            switch (value)
+            {
+            case NW_SSH_ASK_ALWAYS: return Word(L"SshAskAlways");
+            case NW_SSH_ASK_UNTIL_LOCKED: return Word(L"SshAskUntilLocked");
+            default: return Word(L"SshAskNever");
+            }
+        case NW_SETTING_KIND_DURATION:
+            break;
+        }
+        // A length of time, in the largest unit that says it whole. Zero is never, which
+        // for fetching the vault again is only when asked.
+        if (value == 0)
+        {
+            return Word(setting == NW_SETTING_SYNC_INTERVAL ? L"DurationOnlyWhenAsked" : L"DurationNever");
+        }
+        struct Unit
+        {
+            uint64_t seconds;
+            wchar_t const* one;
+            wchar_t const* several;
+        };
+        for (auto const& unit : { Unit{ 86400, L"DurationDay", L"DurationDays" }, Unit{ 3600, L"DurationHour", L"DurationHours" },
+                                  Unit{ 60, L"DurationMinute", L"DurationMinutes" } })
+        {
+            if (value % unit.seconds == 0)
+            {
+                auto count = value / unit.seconds;
+                return count == 1 ? Word(unit.one) : Word(unit.several, std::to_wstring(count));
+            }
+        }
+        return value == 1 ? Word(L"DurationSecond") : Word(L"DurationSeconds", std::to_wstring(value));
+    }
+
     std::wstring_view Tag(NwItemKind kind)
     {
         switch (kind)

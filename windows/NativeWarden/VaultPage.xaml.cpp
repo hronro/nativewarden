@@ -153,10 +153,17 @@ namespace winrt::NativeWarden::implementation
         {
             return;
         }
-        if (auto place = args.SelectedItem().try_as<NavigationViewItem>())
+        if (args.IsSettingsSelected())
         {
+            m_isShowingSettings = true;
+        }
+        else if (auto place = args.SelectedItem().try_as<NavigationViewItem>())
+        {
+            m_isShowingSettings = false;
             m_core->ChoosePlace(unbox_value<uint32_t>(place.Tag()));
         }
+        // The place may be the one the core was at already, which is no news from it.
+        Update();
     }
 
     void VaultPage::OnItemChosen(Windows::Foundation::IInspectable const&, SelectionChangedEventArgs const&)
@@ -189,9 +196,19 @@ namespace winrt::NativeWarden::implementation
             m_placesRevision = nw_snapshot_places_revision(raw);
             ShowPlaces(snapshot);
         }
+        // The settings or the vault, whichever was chosen in the pane.
+        Settings().Visibility(m_isShowingSettings ? Visibility::Visible : Visibility::Collapsed);
+        VaultView().Visibility(m_isShowingSettings ? Visibility::Collapsed : Visibility::Visible);
         // Which place is the one being shown, the core says.
         auto current = nw_snapshot_place_current(raw);
-        if (current < m_places.size())
+        if (m_isShowingSettings)
+        {
+            if (Places().SelectedItem() != Places().SettingsItem())
+            {
+                Places().SelectedItem(Places().SettingsItem());
+            }
+        }
+        else if (current < m_places.size())
         {
             if (Places().SelectedItem() != m_places[current])
             {

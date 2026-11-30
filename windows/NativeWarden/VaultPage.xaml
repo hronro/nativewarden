@@ -11,7 +11,7 @@
     Loaded="OnLoaded" Unloaded="OnUnloaded">
 
     <NavigationView x:Name="Places" PaneDisplayMode="Left" OpenPaneLength="240"
-                    IsSettingsVisible="False" IsBackButtonVisible="Collapsed"
+                    IsSettingsVisible="True" IsBackButtonVisible="Collapsed"
                     IsPaneToggleButtonVisible="False" IsTitleBarAutoPaddingEnabled="False"
                     SelectionChanged="OnPlaceChosen">
         <!-- The one line about the vault as a whole: what it is busy with, or when it was last fetched. -->
@@ -21,6 +21,9 @@
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
         </NavigationView.PaneFooter>
         <Grid>
+        <!-- The settings, in place of the vault while the pane's own item for them is chosen. -->
+        <local:SettingsView x:Name="Settings" Visibility="Collapsed" />
+        <Grid x:Name="VaultView">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -147,6 +150,7 @@
                 <!-- The editor, in place of the item while one is being made or changed. -->
                 <local:ItemEditor x:Name="Editor" Grid.RowSpan="2" Visibility="Collapsed" />
             </Grid>
+        </Grid>
         </Grid>
     </NavigationView>
 </UserControl>

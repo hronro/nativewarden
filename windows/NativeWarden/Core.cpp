@@ -292,6 +292,32 @@ namespace nw
         nw_app_note_away(m_app);
     }
 
+    uint64_t Core::Setting(NwSetting setting) const
+    {
+        return nw_app_setting(m_app, setting);
+    }
+
+    std::vector<uint64_t> Core::SettingChoices(NwSetting setting) const
+    {
+        std::vector<uint64_t> choices;
+        auto count = nw_app_setting_choice_count(m_app, setting);
+        for (size_t at = 0; at < count; ++at)
+        {
+            choices.push_back(nw_app_setting_choice(m_app, setting, at));
+        }
+        return choices;
+    }
+
+    void Core::SetSetting(NwSetting setting, uint64_t value)
+    {
+        nw_app_set_setting(m_app, setting, value);
+    }
+
+    std::optional<std::wstring> Core::GeneratePassword()
+    {
+        return Taken(nw_app_generate_password(m_app));
+    }
+
     void Core::CreateFolder(std::wstring_view name)
     {
         nw_app_create_folder(m_app, Narrow{ name }.get());

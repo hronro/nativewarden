@@ -695,6 +695,12 @@ A folder is made, given another name and deleted, from the list of what can be m
 from a button that is there while a folder is looked in. A text or a file is shared by Send,
 in the same editor; its link is copied, its password taken off, and it is deleted.
 
+The settings are a page of the navigation pane, where Windows apps have them: when the vault
+locks, how long a copied secret stays on the clipboard, how often the vault is fetched
+again, and what a generated password is made of, with an example of one. Which settings
+there are, what kind of thing each is and which values to offer for it are the core's to
+say, and a change is made and kept by the core at once.
+
 A secret that was copied is kept out of the clipboard's history, and taken off the clipboard
 again after the time the settings give it, or when the app is closed before that, if nothing
 else has been copied since. The search is in the title bar, with the account and what is
@@ -1400,9 +1406,8 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
   which it has. The Windows app shows a vault and what its items hold, makes, edits and
-  deletes items of every kind, folders and Sends. It shows no website icons; what a
-  generated password is made of cannot be chosen in it; it has no settings window, so the
-  settings are those of `settings.json`;
+  deletes items of every kind, folders and Sends, and has its settings. It shows no website
+  icons; its settings are reached only while the vault is open;
   it has no Windows Hello, no icon of its own, no tray icon, no SSH agent of its own and no
   installer. Locking when the PC is left was tried by telling the app what the system tells
   it, not by locking the screen of the machine it was tested on. It has been run against

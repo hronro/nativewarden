@@ -631,6 +631,40 @@ Invoke-Test $Platform $Configuration {
     Select-Listed 'Places' 'All items' $aPlace
     Wait-Until 'everything again' { (Get-Listed 'Items').Count -eq 9 } 10
 
+    Step 'looking at the settings, and changing some'
+    Select-Control 'SettingsItem'
+    Wait-Until 'the settings' { Test-Shown 'Setting0' } 10
+    Assert-True (-not (Test-Shown 'Items')) 'the settings are there in place of the vault'
+    Assert-Equal (Get-Chosen 'Setting0') '1 hour' 'How long the vault stays open, as it is set'
+    Assert-Equal (Get-Chosen 'Setting2') "$clearAfter seconds" 'How long a copied secret stays, as the profile has it'
+    Assert-True (Test-Ticked 'Setting13') 'the vault is locked when the PC is left, unless that is turned off'
+    Save-Picture 'settings'
+    Select-Chosen 'Setting0' '15 minutes'
+    Wait-Until 'the change written down' { (Get-WrittenSettings).lock_timeout_secs -eq 900 } 10
+    Assert-Equal (Get-Chosen 'Setting0') '15 minutes' 'How long the vault stays open, once changed'
+
+    Step 'choosing what a generated password is made of'
+    Select-Chosen 'Setting6' '32 characters'
+    Wait-Until 'a password of that length' { (Get-Said 'GeneratorExample').Length -eq 32 } 10
+    Invoke-Pressed 'Setting10'
+    Wait-Until 'a password without symbols' { (Get-Said 'GeneratorExample') -match '^[A-Za-z0-9]{32}$' } 10
+    $example = Get-Said 'GeneratorExample'
+    Invoke-Pressed 'GeneratorAnother'
+    Wait-Until 'another password' { (Get-Said 'GeneratorExample') -ne $example } 10
+    Assert-True ((Get-Said 'GeneratorExample') -match '^[A-Za-z0-9]{32}$') 'the other is made the same way'
+
+    Step 'not being locked out when the PC is left, once that is turned off'
+    Invoke-Pressed 'Setting13'
+    Wait-Until 'the change written down' { (Get-WrittenSettings).lock_when_away -eq $false } 10
+    Send-SessionLocked
+    Start-Sleep -Seconds 2
+    Assert-True (Test-Shown 'Setting13') 'the vault is still open'
+    Invoke-Pressed 'Setting13'
+    Wait-Until 'the change written down' { (Get-WrittenSettings).lock_when_away -eq $true } 10
+    Select-Listed 'Places' 'All items' $aPlace
+    Wait-Until 'the vault again' { Test-Shown 'Items' } 10
+    Assert-True (-not (Test-Shown 'Setting0')) 'the settings have made way for it'
+
     Step 'being locked out when the PC is left'
     Send-SessionLocked
     Wait-Until 'the locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20

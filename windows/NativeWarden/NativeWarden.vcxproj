@@ -143,6 +143,9 @@
     <ClInclude Include="UnlockPage.xaml.h">
       <DependentUpon>UnlockPage.xaml</DependentUpon>
     </ClInclude>
+    <ClInclude Include="SettingsView.xaml.h">
+      <DependentUpon>SettingsView.xaml</DependentUpon>
+    </ClInclude>
     <ClInclude Include="ItemEditor.xaml.h">
       <DependentUpon>ItemEditor.xaml</DependentUpon>
     </ClInclude>
@@ -162,6 +165,7 @@
     <Page Include="LoginPage.xaml" />
     <Page Include="UnlockPage.xaml" />
     <Page Include="ItemEditor.xaml" />
+    <Page Include="SettingsView.xaml" />
     <Page Include="VaultPage.xaml" />
   </ItemGroup>
   <ItemGroup>
@@ -178,6 +182,9 @@
     </ClCompile>
     <ClCompile Include="UnlockPage.xaml.cpp">
       <DependentUpon>UnlockPage.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="SettingsView.xaml.cpp">
+      <DependentUpon>SettingsView.xaml</DependentUpon>
     </ClCompile>
     <ClCompile Include="ItemEditor.xaml.cpp">
       <DependentUpon>ItemEditor.xaml</DependentUpon>
@@ -206,6 +213,10 @@
     <Midl Include="UnlockPage.idl">
       <SubType>Code</SubType>
       <DependentUpon>UnlockPage.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="SettingsView.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>SettingsView.xaml</DependentUpon>
     </Midl>
     <Midl Include="ItemEditor.idl">
       <SubType>Code</SubType>

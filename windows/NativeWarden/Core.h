@@ -190,6 +190,14 @@ namespace nw
         // core's to say.
         void NoteAway();
 
+        // The settings: what one is set to, the values to offer for it in the order to
+        // offer them, and a change to one, which the core makes at once and keeps.
+        uint64_t Setting(NwSetting setting) const;
+        std::vector<uint64_t> SettingChoices(NwSetting setting) const;
+        void SetSetting(NwSetting setting, uint64_t value);
+        // A password as the settings say one is made, to show and to copy.
+        std::optional<std::wstring> GeneratePassword();
+
         // Folders, each by its name. Deleting one is asked about by the core first; what
         // is in it stays in the vault.
         void CreateFolder(std::wstring_view name);

@@ -65,6 +65,9 @@ namespace nw
     winrt::hstring NoChoiceLabel(NwFieldRole role);
     winrt::hstring AddLabel(NwFieldRole role);
     winrt::hstring Name(NwUriMatch matching);
+    // What a setting is called, and what one of the values it can have is called.
+    winrt::hstring Title(NwSetting setting);
+    winrt::hstring Value(NwSetting setting, uint64_t value);
     // A name for a kind of item or of field that is not shown to anybody: what a control
     // made for it is named after, so that a test and a screen reader's script can find it.
     std::wstring_view Tag(NwItemKind kind);

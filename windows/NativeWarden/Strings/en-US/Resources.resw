@@ -752,6 +752,108 @@
   <data name="CommandRemovePassword.Label" xml:space="preserve">
     <value>Remove password</value>
   </data>
+  <data name="SettingsTitle" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="SettingsSecurity" xml:space="preserve">
+    <value>Security</value>
+  </data>
+  <data name="SettingsVault" xml:space="preserve">
+    <value>Vault</value>
+  </data>
+  <data name="SettingsGenerator" xml:space="preserve">
+    <value>Password generator</value>
+  </data>
+  <data name="SettingsExample" xml:space="preserve">
+    <value>For example</value>
+  </data>
+  <data name="SettingsAnother" xml:space="preserve">
+    <value>Another</value>
+  </data>
+  <data name="SettingLockTimeout" xml:space="preserve">
+    <value>Lock the vault after</value>
+  </data>
+  <data name="SettingLockWhenAway" xml:space="preserve">
+    <value>Lock the vault when this PC sleeps or its screen is locked</value>
+  </data>
+  <data name="SettingSyncInterval" xml:space="preserve">
+    <value>Fetch the vault again every</value>
+  </data>
+  <data name="SettingClearClipboard" xml:space="preserve">
+    <value>Clear a copied secret after</value>
+  </data>
+  <data name="SettingWebsiteIcons" xml:space="preserve">
+    <value>Show the icons of websites</value>
+  </data>
+  <data name="SettingSshAgent" xml:space="preserve">
+    <value>Let ssh and git use the SSH keys in the vault</value>
+  </data>
+  <data name="SettingSshAgentAsk" xml:space="preserve">
+    <value>Ask before a key is used</value>
+  </data>
+  <data name="SettingGeneratorLength" xml:space="preserve">
+    <value>Length</value>
+  </data>
+  <data name="SettingGeneratorLowercase" xml:space="preserve">
+    <value>Lower-case letters</value>
+  </data>
+  <data name="SettingGeneratorUppercase" xml:space="preserve">
+    <value>Upper-case letters</value>
+  </data>
+  <data name="SettingGeneratorDigits" xml:space="preserve">
+    <value>Digits</value>
+  </data>
+  <data name="SettingGeneratorSymbols" xml:space="preserve">
+    <value>Symbols</value>
+  </data>
+  <data name="SettingGeneratorAvoidAmbiguous" xml:space="preserve">
+    <value>Leave out characters that look alike: l, I, O, 1 and 0</value>
+  </data>
+  <data name="SettingStatusIcon" xml:space="preserve">
+    <value>Keep NativeWarden in the notification area</value>
+  </data>
+  <data name="SettingCharacters" xml:space="preserve">
+    <value>{0} characters</value>
+  </data>
+  <data name="SshAskAlways" xml:space="preserve">
+    <value>Every time</value>
+  </data>
+  <data name="SshAskUntilLocked" xml:space="preserve">
+    <value>The first time after unlocking</value>
+  </data>
+  <data name="SshAskNever" xml:space="preserve">
+    <value>Never</value>
+  </data>
+  <data name="DurationNever" xml:space="preserve">
+    <value>Never</value>
+  </data>
+  <data name="DurationOnlyWhenAsked" xml:space="preserve">
+    <value>Only when asked</value>
+  </data>
+  <data name="DurationSecond" xml:space="preserve">
+    <value>1 second</value>
+  </data>
+  <data name="DurationSeconds" xml:space="preserve">
+    <value>{0} seconds</value>
+  </data>
+  <data name="DurationMinute" xml:space="preserve">
+    <value>1 minute</value>
+  </data>
+  <data name="DurationMinutes" xml:space="preserve">
+    <value>{0} minutes</value>
+  </data>
+  <data name="DurationHour" xml:space="preserve">
+    <value>1 hour</value>
+  </data>
+  <data name="DurationHours" xml:space="preserve">
+    <value>{0} hours</value>
+  </data>
+  <data name="DurationDay" xml:space="preserve">
+    <value>1 day</value>
+  </data>
+  <data name="DurationDays" xml:space="preserve">
+    <value>{0} days</value>
+  </data>
   <data name="ActionCopy" xml:space="preserve">
     <value>Copy</value>
   </data>

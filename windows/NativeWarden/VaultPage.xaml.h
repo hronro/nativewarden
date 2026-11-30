@@ -4,6 +4,7 @@
 #include "Core.h"
 #include "ItemEditor.xaml.h"
 #include "ItemRow.h"
+#include "SettingsView.xaml.h"
 
 namespace winrt::NativeWarden::implementation
 {
@@ -112,6 +113,9 @@ namespace winrt::NativeWarden::implementation
         bool m_isApplying{ false };
 
         bool m_hasShown{ false };
+        // Whether the settings are showing in place of the vault: which of the two is on
+        // the screen is this window's own affair, as a window of settings would be.
+        bool m_isShowingSettings{ false };
         uint64_t m_placesRevision{ 0 };
         uint64_t m_itemsRevision{ 0 };
         uint64_t m_detailRevision{ 0 };

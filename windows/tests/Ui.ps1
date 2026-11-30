@@ -186,6 +186,22 @@ function Select-Chosen($Box, [string]$Choice) {
     try { $opens.Collapse() } catch {}
 }
 
+# What a box of choices has chosen, by what the choice is called. Nothing if it has none.
+function Get-Chosen([string]$Id) {
+    $chosen = (Need $Id).GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+    if ($chosen.Count -gt 0) { $chosen[0].Current.Name }
+}
+
+# Chooses a control that is one of several, as a click on it does.
+function Select-Control([string]$Id) {
+    (Need $Id).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+}
+
+# The settings the app's profile has written down, as the app left them.
+function Get-WrittenSettings {
+    Get-Content -LiteralPath (Join-Path $script:Profile 'settings.json') -Raw | ConvertFrom-Json
+}
+
 # Whether a control can be used just now.
 function Test-Enabled([string]$Id) {
     $control = Find $Id
