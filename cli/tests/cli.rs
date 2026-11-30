@@ -561,9 +561,45 @@ fn an_item_that_cannot_be_made_is_a_usage_error() {
         run.stderr
     );
     assert!(run.stderr.contains("cardholder") && run.stderr.contains("postal-code"));
-    profile
+    // What is not in the form it should have is not repeated in what is said about it: it
+    // may be a secret that was mistyped, and what is said ends up on a screen or in a log.
+    let run = profile
         .nw(&["add", "Visa", "--type", "card", "--set", "number"])
         .failed_with(2);
+    assert!(run.stderr.contains("--set"), "{}", run.stderr);
+    let run = profile
+        .nw(&["add", "Mail", "--hidden-field", "pin 1234"])
+        .failed_with(2);
+    assert!(run.stderr.contains("--hidden-field"), "{}", run.stderr);
+    assert!(!run.stderr.contains("1234"), "{}", run.stderr);
+    // So with what comes on standard input, where the line is named by its number.
+    let run = profile
+        .nw_with_input(
+            &["add", "Mail", "--values-stdin"],
+            "password=one\nsecret without a name\n",
+        )
+        .failed_with(2);
+    assert!(run.stderr.contains("line 2"), "{}", run.stderr);
+    assert!(!run.stderr.contains("secret without"), "{}", run.stderr);
+    let run = profile
+        .nw_with_input(
+            &["add", "Visa", "--type", "card", "--values-stdin"],
+            "colour=blue\n",
+        )
+        .failed_with(2);
+    assert!(
+        run.stderr.contains("\"colour\" is not a part"),
+        "{}",
+        run.stderr
+    );
+    // A password is given or generated, not both.
+    let run = profile
+        .nw_with_input(
+            &["add", "Mail", "--values-stdin", "--generate"],
+            "password=one\n",
+        )
+        .failed_with(2);
+    assert!(run.stderr.contains("generated"), "{}", run.stderr);
     // A private key is for an SSH key item.
     let run = profile
         .nw_with_input(&["add", "Mail", "--private-key-stdin"], "a key\n")
@@ -954,6 +990,35 @@ async fn a_locked_vault_fails_fast_and_silently_without_a_prompt() {
     );
     profile.nw(&["list"]).failed_with(5);
 
+    // So it is where asking was not ruled out and there is nobody to ask: a command run
+    // with no terminal, by a timer or over a pipe. It says where the master password does
+    // go, which is not into whatever the command itself reads from standard input.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let mut command = profile.command(&["get", "GitHub"]);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // SAFETY: between the fork and the exec this only leaves the session, and with it
+        // whatever terminal the tests were started from.
+        unsafe {
+            command.pre_exec(|| {
+                let _ = rustix::process::setsid();
+                Ok(())
+            });
+        }
+        let run = Run::from(command.output().expect("run nw")).failed_with(5);
+        assert!(run.stderr.contains("locked"), "{}", run.stderr);
+        assert!(
+            run.stderr.contains("unlock --password-stdin"),
+            "{}",
+            run.stderr
+        );
+        assert!(run.stdout.is_empty());
+    }
+
     profile
         .nw_with_input(&["unlock", "--password-stdin"], "not the password\n")
         .failed_with(7);
@@ -1330,6 +1395,82 @@ async fn two_step_login_by_email_and_choosing_between_methods() {
         "{}",
         run.stderr
     );
+}
+
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn what_is_to_stay_out_of_sight_is_given_on_standard_input() {
+    let account = account_with_github().await;
+    let profile = Profile::new();
+    profile.login(&account).ok();
+    let read = |item: &str, field: &str| profile.nw(&["get", item, "-f", field]).ok().stdout;
+
+    // A login: its password, its authenticator key and a concealed field, none of them on
+    // the command line, beside what is no secret, which is.
+    profile
+        .nw_with_input(
+            &[
+                "--no-prompt",
+                "add",
+                "Bank",
+                "--username",
+                "me",
+                "--values-stdin",
+            ],
+            "password=correct horse = battery\ntotp=JBSWY3DPEHPK3PXP\n\n\
+             hidden-field:PIN=1234\nfield:Branch=Main Street\n",
+        )
+        .ok();
+    // A value is everything after the first `=`, as it is in an argument.
+    assert_eq!(read("Bank", "password"), "correct horse = battery\n");
+    assert_eq!(read("Bank", "PIN"), "1234\n");
+    assert_eq!(read("Bank", "Branch"), "Main Street\n");
+    assert_eq!(read("Bank", "username"), "me\n");
+    let code = read("Bank", "totp");
+    assert!(
+        code.trim().len() == 6 && code.trim().bytes().all(|byte| byte.is_ascii_digit()),
+        "{code}"
+    );
+    let item = profile.nw(&["get", "Bank", "--json"]).ok().json();
+    let pin = item["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["name"] == "PIN")
+        .unwrap()
+        .clone();
+    assert_eq!(pin["type"], "hidden", "{pin}");
+
+    // A card: its number and its security code.
+    profile
+        .nw_with_input(
+            &[
+                "--no-prompt",
+                "add",
+                "Visa",
+                "--type",
+                "card",
+                "--set",
+                "cardholder=Me Myself",
+                "--values-stdin",
+            ],
+            "number=4111111111111111\ncode=123\n",
+        )
+        .ok();
+    assert_eq!(read("Visa", "number"), "4111111111111111\n");
+    assert_eq!(read("Visa", "cvv"), "123\n");
+    assert_eq!(read("Visa", "cardholder"), "Me Myself\n");
+
+    // And a change is given the same way.
+    profile
+        .nw_with_input(
+            &["--no-prompt", "edit", "Bank", "--values-stdin"],
+            "password=another one\nhidden-field:PIN=9999\n",
+        )
+        .ok();
+    assert_eq!(read("Bank", "password"), "another one\n");
+    assert_eq!(read("Bank", "PIN"), "9999\n");
+    assert_eq!(read("Bank", "Branch"), "Main Street\n");
 }
 
 #[tokio::test]

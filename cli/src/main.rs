@@ -136,7 +136,9 @@ enum Command {
     ///
     /// Values given as arguments are visible to other programs on this machine while the
     /// command runs and may be kept in your shell's history. A password is therefore never
-    /// taken as an argument: it is read from standard input or generated.
+    /// taken as an argument: it is read from standard input or generated. Anything else
+    /// that is to stay out of sight, an authenticator key, a card's security code, a
+    /// concealed field, goes on standard input with --values-stdin.
     Add {
         /// The new item's name
         name: String,
@@ -159,6 +161,11 @@ enum Command {
         /// Read the notes from standard input
         #[arg(long, group = "from_stdin", conflicts_with = "notes")]
         notes_stdin: bool,
+        /// Read values from standard input, one to a line, each as NAME=VALUE, so that
+        /// they are on no command line. NAME is `password`, `totp`, a part that --set
+        /// takes, or `field:NAME` or `hidden-field:NAME` for a custom field
+        #[arg(long, group = "from_stdin")]
+        values_stdin: bool,
         /// Have apps ask for the master password again before they show the item's secrets
         #[arg(long)]
         ask_again: bool,
@@ -244,6 +251,11 @@ enum Command {
         /// Read a card's new number from the first line of standard input
         #[arg(long, conflicts_with = "password_stdin")]
         number_stdin: bool,
+        /// Read new values from standard input, one to a line, each as NAME=VALUE, so that
+        /// they are on no command line. NAME is `password`, `totp`, a part that --set
+        /// takes, or `field:NAME` or `hidden-field:NAME` for a custom field
+        #[arg(long, conflicts_with_all = ["password_stdin", "number_stdin"])]
+        values_stdin: bool,
         /// Have apps ask for the master password again before they show the item's secrets
         #[arg(long, conflicts_with = "no_ask_again")]
         ask_again: bool,
@@ -769,13 +781,24 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             favorite,
             fields,
             hidden_fields,
+            values_stdin,
         } => {
+            let given = if values_stdin {
+                StdinValues::read()?
+            } else {
+                StdinValues::default()
+            };
+            let (parts, fields, hidden_fields) = given.added_to(parts, fields, hidden_fields);
+            let totp = given.totp.or(totp);
             let password = if password_stdin {
                 Some(terminal::line_from_stdin()?)
             } else if generate {
+                if given.password.is_some() {
+                    return Err(invalid("a password was given and one is to be generated"));
+                }
                 Some(generator.generate()?)
             } else {
-                None
+                given.password
             };
             let mut properties = parts_named(&parts)?;
             if number_stdin {
@@ -843,6 +866,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             fields,
             hidden_fields,
             remove_fields,
+            values_stdin,
         } => {
             // Either a new value or an instruction to clear it, or neither.
             let set_or_clear = |value: Option<String>, clear: bool| match (value, clear) {
@@ -850,12 +874,24 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 (None, true) => Some(None),
                 (None, false) => None,
             };
+            let given = if values_stdin {
+                StdinValues::read()?
+            } else {
+                StdinValues::default()
+            };
+            let (parts, fields, hidden_fields) = given.added_to(parts, fields, hidden_fields);
+            let totp = given.totp.or(totp);
+            if given.password.is_some() && (generate || no_password) {
+                return Err(invalid(
+                    "a password was given and one is to be generated or removed",
+                ));
+            }
             let new_password = if password_stdin {
                 Some(terminal::line_from_stdin()?)
             } else if generate {
                 Some(generator.generate()?)
             } else {
-                None
+                given.password
             };
 
             let mut changes = Vec::new();
@@ -1200,7 +1236,18 @@ fn unlock_interactively(client: &mut Client, prompting: bool) -> Result<(), Prob
     }
     const ATTEMPTS: usize = 3;
     for attempt in 1..=ATTEMPTS {
-        let password = terminal::password("Master password: ")?;
+        // With no terminal there is nobody to ask, which is the vault being locked and the
+        // password not to be had: the same as when asking was ruled out, and said so that
+        // whoever reads it knows where the master password does go. It does not go into
+        // whatever this command reads from standard input.
+        let password = terminal::password("Master password: ").map_err(|_| Problem {
+            code: ErrorCode::Locked,
+            message: format!(
+                "the vault is locked, and there is no terminal to ask for the master password \
+                 on; unlock it first, with `{NAME} unlock --password-stdin`"
+            ),
+            candidates: Vec::new(),
+        })?;
         match call(client, Request::Unlock { password })? {
             Reply::Failure(failure)
                 if failure.code == ErrorCode::WrongPassword && attempt < ATTEMPTS =>
@@ -1317,22 +1364,91 @@ fn parts_named(arguments: &[String]) -> Result<Vec<(Property, String)>, Problem>
     arguments
         .iter()
         .map(|argument| {
-            let (name, value) = argument
-                .split_once('=')
-                .filter(|(name, _)| !name.is_empty())
-                .ok_or_else(|| invalid(format!("\"{argument}\" is not in the form NAME=VALUE")))?;
+            let (name, value) = named_value(argument, "--set")?;
             Ok((part_named(name)?, value.to_owned()))
         })
         .collect()
 }
 
+/// Takes `NAME=VALUE` apart. What does not have that form is not repeated in what is said
+/// about it: it may be a secret that was mistyped, and what is said ends up on a screen or
+/// in a log.
+fn named_value<'a>(argument: &'a str, option: &str) -> Result<(&'a str, &'a str), Problem> {
+    argument
+        .split_once('=')
+        .filter(|(name, _)| !name.is_empty())
+        .ok_or_else(|| {
+            invalid(format!(
+                "what was given to {option} is not in the form NAME=VALUE"
+            ))
+        })
+}
+
+/// Values that were read from standard input, each under its name, so that none of them
+/// was on the command line: see `--values-stdin`.
+#[derive(Default)]
+struct StdinValues {
+    password: Option<String>,
+    totp: Option<String>,
+    parts: Vec<String>,
+    fields: Vec<String>,
+    hidden_fields: Vec<String>,
+}
+
+impl StdinValues {
+    /// Reads standard input to its end: a `NAME=VALUE` to a line. A line with nothing on it
+    /// is passed over.
+    fn read() -> Result<Self, Problem> {
+        let mut values = Self::default();
+        for (number, line) in terminal::all_of_stdin()?.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let (name, value) = line
+                .split_once('=')
+                .map(|(name, value)| (name.trim(), value))
+                .filter(|(name, _)| !name.is_empty())
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "line {} of standard input is not in the form NAME=VALUE",
+                        number + 1
+                    ))
+                })?;
+            if name == "password" {
+                values.password = Some(value.to_owned());
+            } else if name == "totp" {
+                values.totp = Some(value.to_owned());
+            } else if let Some(field) = name.strip_prefix("hidden-field:") {
+                values.hidden_fields.push(format!("{field}={value}"));
+            } else if let Some(field) = name.strip_prefix("field:") {
+                values.fields.push(format!("{field}={value}"));
+            } else {
+                // A part of a card or an identity, if it is anything: said by `parts_named`.
+                values.parts.push(format!("{name}={value}"));
+            }
+        }
+        Ok(values)
+    }
+
+    /// What the options gave, with what standard input gave after it.
+    fn added_to(
+        &self,
+        mut parts: Vec<String>,
+        mut fields: Vec<String>,
+        mut hidden_fields: Vec<String>,
+    ) -> (Vec<String>, Vec<String>, Vec<String>) {
+        parts.extend(self.parts.iter().cloned());
+        fields.extend(self.fields.iter().cloned());
+        hidden_fields.extend(self.hidden_fields.iter().cloned());
+        (parts, fields, hidden_fields)
+    }
+}
+
 /// Turns `NAME=VALUE` arguments into custom fields.
 fn field_inputs(plain: &[String], hidden: &[String]) -> Result<Vec<FieldInput>, Problem> {
     let parse = |argument: &String, hidden: bool| {
-        let (name, value) = argument
-            .split_once('=')
-            .filter(|(name, _)| !name.is_empty())
-            .ok_or_else(|| invalid(format!("\"{argument}\" is not in the form NAME=VALUE")))?;
+        let option = if hidden { "--hidden-field" } else { "--field" };
+        let (name, value) = named_value(argument, option)?;
         Ok(FieldInput {
             name: name.to_owned(),
             value: value.to_owned(),
