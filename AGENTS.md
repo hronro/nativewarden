@@ -20,7 +20,7 @@ core/                 the Rust workspace. Run cargo from here: there is no Cargo
   include/            nativewarden.h, generated from nw-ffi and committed
 cli/                  the `nw` command
 macos/                the macOS app: Swift + AppKit (the only app so far)
-windows/              C++/WinRT + WinUI 3 (not started)
+windows/              the Windows app: C++/WinRT + WinUI 3 (just started)
 linux/                Vala + GTK4 (not started)
 ```
 

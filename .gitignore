@@ -14,3 +14,15 @@ xcuserdata/
 # it is, and are never committed. See macos/Signing.xcconfig.
 /macos/Signing.detected.xcconfig
 /macos/Signing.local.xcconfig
+
+# Windows. The solution and the project are committed; the packages NuGet restores, the core
+# as it is built for the app, what Visual Studio builds and what it keeps for each user are not.
+/windows/packages/
+/windows/build/
+/windows/NativeWarden/ARM64/
+/windows/NativeWarden/x64/
+/windows/NativeWarden/Generated Files/
+/windows/.vs/
+*.vcxproj.user
+/windows/ARM64/
+/windows/x64/

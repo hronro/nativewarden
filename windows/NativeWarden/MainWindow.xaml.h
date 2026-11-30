@@ -1,0 +1,35 @@
+#pragma once
+
+#include "MainWindow.g.h"
+#include "Core.h"
+
+namespace winrt::NativeWarden::implementation
+{
+    struct MainWindow : MainWindowT<MainWindow>
+    {
+        MainWindow()
+        {
+            // Xaml objects should not call InitializeComponent during construction.
+            // See https://github.com/microsoft/cppwinrt/tree/master/nuget#initializecomponent
+        }
+        ~MainWindow();
+
+        // Shows what the core says is showing, now and after every change.
+        void Follow(std::shared_ptr<nw::Core> core);
+        // Says that the core could not be opened, and why.
+        void ShowCoreProblem(std::wstring const& problem);
+
+    private:
+        void Update();
+
+        std::shared_ptr<nw::Core> m_core;
+        uint32_t m_following{ 0 };
+    };
+}
+
+namespace winrt::NativeWarden::factory_implementation
+{
+    struct MainWindow : MainWindowT<MainWindow, implementation::MainWindow>
+    {
+    };
+}

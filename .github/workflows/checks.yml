@@ -1,6 +1,6 @@
 # The checks: the formatter, the linter and the tests on every platform, the tests that need a
-# server, and the macOS app's own tests. Nothing starts this by itself. A pull request, a push
-# to master and a release each call it.
+# server, the macOS app's own tests, and the Windows app built and started. Nothing starts
+# this by itself. A pull request, a push to master and a release each call it.
 name: Checks
 
 on:
@@ -107,3 +107,38 @@ jobs:
       - name: Build and test
         working-directory: macos
         run: xcodebuild test -project NativeWarden.xcodeproj -scheme NativeWarden -destination 'platform=macOS'
+
+  windows-app:
+    name: Windows app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # MSBuild has the core built for an explicit target, which the Rust tests do not, so
+      # this cache is separate from theirs.
+      - uses: ./.github/actions/rust
+        with:
+          cache: windows-app
+      # Builds the app as Visual Studio does on a developer's machine, core and all, for
+      # x64: it is developed on ARM64, so this is where the other kind of machine is built
+      # for. The packages are restored first, by MSBuild itself.
+      - name: Build
+        working-directory: windows
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) {
+            Write-Host '::error::MSBuild was not found on this runner.'
+            exit 1
+          }
+          Write-Host "Building with $(& $vswhere -latest -products * -property displayName) $(& $vswhere -latest -products * -property catalog_productDisplayVersion)."
+          & $msbuild NativeWarden.slnx -t:Restore -p:RestorePackagesConfig=true -nologo -v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=x64 -m -nologo -v:minimal
+          exit $LASTEXITCODE
+      # A build can succeed and the app still not start. This starts it, on a profile of its
+      # own, and reads what its window says.
+      - name: Start the app
+        working-directory: windows
+        shell: pwsh
+        run: ./smoke-test.ps1 -Platform x64

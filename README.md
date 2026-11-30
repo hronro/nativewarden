@@ -8,7 +8,8 @@ What exists today is the core, the command line `nw`, [the C library](#the-c-lib
 are built on, and [the macOS app](#the-macos-app). `nw` runs on macOS, Linux and Windows and
 can log in, sync, read a vault, make changes to it and share by Send. The macOS app shows a
 vault by kind and by folder, makes and edits items of every kind, and shares by Send. The
-Windows and Linux apps have not been started. See [what is missing](#what-is-missing).
+[Windows app](#the-windows-app) has been started and so far only opens the core and says what
+it reports. The Linux app has not been started. See [what is missing](#what-is-missing).
 
 ## The command line
 
@@ -673,6 +674,37 @@ run. Everything around it has: the tests use keys in the real Secure Enclave, on
 the same but for asking and one for a watch that is made and never used, and a stand-in for
 the sensor and the watch.
 
+## The Windows app
+
+It has been started, and is not yet an app to use: it opens the core, follows it, and shows
+which of the core's screens is showing. What it is built on is in place.
+
+- **C++/WinRT and WinUI 3**, from the Windows App SDK, with the interface written in XAML. It
+  is an ordinary program in a folder with the Windows App SDK beside it, so nothing has to be
+  installed for it to run, and it is not a package.
+- **The core is linked in** as a static library, as in the macOS app. MSBuild runs
+  `windows/build-core.ps1` before it compiles, which runs cargo for the platform and
+  configuration being built. The compiler says which system libraries the core needs, and
+  the build stops if the project does not link one of them.
+- **It is built for ARM64 and x64.** It is developed on ARM64; GitHub builds it for x64.
+
+To build it, install Visual Studio 2026 with the workloads "Desktop development with C++" and
+"WinUI application development", and in the second its optional C++ parts ("C++ WinUI app
+development tools" and the Universal Windows Platform tools for C++). Building for ARM64 also
+takes "C++ Clang tools for Windows": see [building and testing](#building-and-testing). Then
+open `windows/NativeWarden.slnx`, or from a command prompt:
+
+```
+cd windows
+msbuild NativeWarden.slnx -t:Restore -p:RestorePackagesConfig=true
+msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=x64
+.\smoke-test.ps1 -Platform x64
+```
+
+The last line starts what was built, on a profile of its own, and checks that it comes up and
+that its window says what the core says. Like `nw`, the app keeps its files in
+`%LOCALAPPDATA%\nativewarden` unless `NW_DATA_DIR` names another directory.
+
 ## Layout
 
 ```
@@ -687,7 +719,7 @@ core/                 the Rust workspace (run cargo from here)
     nw-testkit/       test support: creates accounts and items on a test server
   reference/          Bitwarden's own implementation, as a program the tests compare with
 macos/                Swift + AppKit: an Xcode project, and a script that builds the core
-windows/              C++/WinRT + WinUI 3 (not started)
+windows/              C++/WinRT + WinUI 3: a Visual Studio solution, and a script that builds the core
 linux/                Vala + GTK4 (not started)
 cli/                  the `nw` command, a member of the core/ workspace
 ```
@@ -984,7 +1016,8 @@ a data directory of its own, so it does not touch whatever you use `bw` for.
 On GitHub there are four workflows:
 
 - **A pull request is checked**: the formatter, the linter and the tests on Linux, macOS and
-  Windows, the server-backed tests on Linux, and the macOS app's own tests that need no server.
+  Windows, the server-backed tests on Linux, the macOS app's own tests that need no server,
+  and the Windows app built for x64 and started.
 - **A push to `master`** is checked the same way, and the macOS app is built as it would be
   handed out: optimised, for both kinds of Mac, in a disk image, which is kept with the run.
   It is signed ad hoc. Started by hand, the same workflow signs and notarises instead, which is
@@ -1042,8 +1075,9 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the SSH agent](#the-ssh-agent).
 - **The Windows and Linux apps.** The macOS app reads and changes a vault; see
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
-  which it has. The core's side of unlocking with the device is there for Windows Hello and
-  the like to use.
+  which it has. The Windows app is a window that follows the core and nothing more yet; the
+  Linux app has not been started. The core's side of unlocking with the device is there for
+  Windows Hello and the like to use.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the
