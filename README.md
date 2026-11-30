@@ -48,7 +48,11 @@ export GITHUB_TOKEN=$(nw get "GitHub token")
   derivation and no network.
 - **A locked vault asks once.** The first terminal prompts for the master password; later ones
   find the vault already unlocked. With `--no-prompt` a locked vault is an immediate failure
-  instead, for places where nobody can answer.
+  instead, for places where nobody can answer, and so it is where there is no terminal to ask
+  on: exit code 5, and a line that says to unlock with `nw unlock --password-stdin`.
+- **A server over plain HTTP takes saying so.** `nw login` refuses an address that would send
+  the login across the network unencrypted, unless `--allow-unencrypted` is given. A server on
+  this machine needs no such thing.
 
 `nw --help` lists every command and option.
 
@@ -71,9 +75,16 @@ export GITHUB_TOKEN=$(nw get "GitHub token")
 - **A changed password goes into the item's history**, as it does in Bitwarden's own clients.
 - **Passwords are never arguments.** They are read from standard input or generated, because
   arguments are visible to other programs and end up in shell history. The same goes for a
-  private key, and a card's number can be read that way too, with `--number-stdin`. Other
-  values, such as a username, a custom field or a part given with `--set`, are arguments, so
-  think before putting a secret in one.
+  private key, and a card's number can be read that way too, with `--number-stdin`.
+- **Nothing else that is secret has to be one.** `--values-stdin` reads a `NAME=VALUE` to a
+  line from standard input: `password`, `totp` for the authenticator key, any part that
+  `--set` takes, such as a card's `code`, and `field:NAME` or `hidden-field:NAME` for a
+  custom field. A username, an address and the like are arguments as before.
+
+  ```sh
+  printf 'password=%s\ntotp=%s\nhidden-field:PIN=%s\n' "$PW" "$KEY" "$PIN" |
+    nw add Bank --username me --values-stdin
+  ```
 - **`nw` does not ask for the master password again.** An item can be marked, with
   `--ask-again` or in an app, so that apps ask for the master password once more before they
   show its secrets. `nw` is for scripts and hands the value over: what protects it is that
@@ -156,8 +167,18 @@ The vault stays unlocked in a background process, the agent, which `nw` starts o
 talks to over a local connection that only your user can reach: a Unix socket, or a named pipe
 on Windows. The keys exist only in the agent's
 memory: `nw lock`, `nw agent stop`, a reboot, or an hour without use (by default) all discard
-them. A GUI app hosts the same agent itself, so the app and the command line share one unlocked
-vault: unlock in either and both are unlocked.
+them. The hour counts the time the machine is asleep: a vault left open when the lid was
+closed is not still open the next morning. A GUI app hosts the same agent itself, so the app
+and the command line share one unlocked vault: unlock in either and both are unlocked. An app
+also locks the vault when the machine goes to sleep, when its screen is locked and when
+another user is switched to, unless that is turned off (`lock_when_away`), so that the
+machine's own lock is never all that stands in front of an open vault. The agent that `nw`
+starts cannot tell those things, and goes by the time.
+
+`nw agent stop` stops the agent. One of another version of nativewarden, which may not
+understand being asked, is stopped by ending its process, and only if it is this program
+started as the agent: an app that hosts the agent is never ended that way, and the command
+says to quit or update that app instead.
 
 ### Staying up to date
 
@@ -213,14 +234,23 @@ put a private key on a server or take an item out of a vault.
 **Before a key is used, you are asked**, unless you say otherwise. There are three settings:
 every time, which is how it starts out; the first time for each key after the vault was
 unlocked; and never. An item that asks for the master password again is asked about every
-time, whatever the setting.
+time, whatever the setting. So is a request that reaches this machine over a connection that
+forwards the agent, from another machine: the settings are about this machine's programs,
+and a yes to such a request is remembered for nothing.
 
 - The app does the asking. It comes forward and says which key is wanted, what for as far as
   the request gives that away (logging in to a server as whom, signing a commit for git, or
-  signing something else), and which program asked and which one started it. A request that
-  reaches this Mac over a connection that forwards the agent says so, with a warning.
+  signing something else), and which program asked and which one started it. The program's
+  name is what the system calls it, which is a hint and no proof: a program can be called
+  anything.
 - Where Touch ID or an Apple Watch unlocks the vault, the proof is the answer: giving it is
-  the yes and calling it off is the no. Otherwise, or if that fails, there are two buttons.
+  the yes and calling it off is the no. The sentence the system shows with it says who asks
+  and what for as well as which key. Otherwise, or if that fails, there are two buttons, and
+  Return presses the one that says no: the question comes up over whatever was being typed.
+- A request from another machine is always put in words, with a warning, and never answered
+  by a fingerprint: the system's prompt has no room to say where it comes from. Unlocking
+  the vault with a fingerprint while such a request waits opens the vault and no more.
+- No more than eight requests wait at once. A further one is refused.
 - With only the command line running there is nothing to ask with. Anything but `--ask never`
   then refuses every request, and `nw ssh-agent` says so. With `never`, a key is used
   whenever something asks while the vault is unlocked, by any program that runs as you.
@@ -282,7 +312,8 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
 - `account.json` holds the session tokens and your keys, still wrapped with the master key.
 - `vault.json` is the last copy of the vault, still encrypted exactly as the server sent it.
 - `settings.json` is optional. `lock_timeout_secs` (default 3600, 0 for never),
-  `sync_interval_secs` (default 3600, 0 for only on `nw sync`), `clear_clipboard_secs`
+  `lock_when_away` (default true; whether an app locks the vault when the machine sleeps,
+  its screen is locked or another user is switched to), `sync_interval_secs` (default 3600, 0 for only on `nw sync`), `clear_clipboard_secs`
   (default 90, 0 for never; how long a secret copied in an app stays on the clipboard) and
   `website_icons` (default true; see below) are the settings so far, with `ssh_agent`
   (default false) and `ssh_agent_ask` (`always`, which is the default, `until_locked` or
@@ -327,8 +358,11 @@ What it does:
 
 - **Logging in**, to Bitwarden's service or a server of your own, with a two-step code from an
   authenticator app, by email or from a YubiKey when the account asks for one, and with the
-  code a server emails to verify a new device.
-- **Unlocking and locking**, and logging out.
+  code a server emails to verify a new device. A server whose address is plain HTTP is logged
+  in to only with a box ticked that says so. A login that waits for its code is forgotten
+  after ten minutes, master password and all.
+- **Unlocking and locking**, and logging out. The vault locks by itself after a while without
+  use, and when the Mac goes to sleep, its screen is locked or another user is switched to.
 - **A sidebar of places to look in**: everything, the favourites, each kind of item, each
   folder and what is in none, each collection of an organisation, the Sends, and the trash,
   each with how many items it has.
@@ -337,8 +371,8 @@ What it does:
 - **One item**, with its fields in groups. Passwords and other secrets show as dots until you
   ask to see one; a password that is shown has its digits and its punctuation in colours of
   their own. A click on a field copies it. A copied secret is marked so that clipboard
-  managers leave it alone, and is taken off the clipboard again after a minute and a half if
-  it is still there. Verification codes are shown live with the time each has left. The
+  managers leave it alone, is kept to this Mac and not handed to your other devices, and is
+  taken off the clipboard again after a minute and a half if it is still there. Verification codes are shown live with the time each has left. The
   passwords an item had before are listed with when each was replaced.
 - **Attached files** are listed and saved, added with the paperclip button or by dropping a
   file on the item, and removed, which asks first. A file is encrypted on this Mac before
@@ -387,8 +421,8 @@ What it does:
   [staying up to date](#staying-up-to-date).
 - **Settings**, in a window with three pages: General (the menu bar, opening at login,
   icons, how often the vault is fetched), Security (how long until the
-  vault locks, how long a copied secret stays on the clipboard, Touch ID and Apple Watch),
-  and SSH Agent.
+  vault locks, whether it locks when the Mac is left, how long a copied secret stays on the
+  clipboard, Touch ID and Apple Watch), and SSH Agent.
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
   either unlocks both, and locking in either locks both.
 
@@ -458,6 +492,14 @@ that was not among them.
   running the extension says so and offers to start it. It then starts without a window, so
   that the one place that asks for the vault to be unlocked is where the login was asked for.
   Opening the app at login keeps it there.
+- **The two talk to each other and to nothing else.** Anything you run could reach that
+  socket, or could have got to the place first and be answering there, and what is typed into
+  the extension includes the master password. So before a word is said, each end asks the
+  system whose code the process at the other end is running, and goes on only if Apple
+  vouches that it was signed by the same developer as itself. The app takes the place over
+  when it starts, whatever was there. If something else does answer, the extension says so,
+  sends it nothing, and offers to open the app. Only on that socket, where it knows who asks,
+  does the app put up its Touch ID prompt on another process's word.
 - **What the system is told** so that it can suggest logins by itself: for each login with a
   username and a password, the site it belongs to and the username, and nothing else. The
   list is kept up while the vault is open, left as it is while it is locked, and emptied when
@@ -564,8 +606,10 @@ key in a form only this Mac's enclave can use, and the ordinary key's public hal
 opens anything on another machine, or on this one without the proof.
 
 There is one key, whose rule is "a fingerprint", "a watch" or "either", so changing what is
-turned on makes a new key and throws the old one away. That takes the open vault and asks
-nothing of you.
+turned on makes a new key and throws the old one away. That takes the open vault and the
+master password, which is asked for in a sheet: it decides who can open the vault from then
+on, and an open vault is not proof of who is sitting at it. Turning the last one off takes
+neither.
 
 What follows from that:
 
@@ -582,6 +626,14 @@ What follows from that:
   for.
 - **`nw` does not use it.** `nw unlock` asks for the master password. A vault unlocked in the
   app is unlocked for `nw` too, as always.
+- **What is kept is good for this Mac's enclave, whoever asks it.** The enclave's key is kept
+  in `device-unlock.json` in a form that only this Mac's Secure Enclave can use, and that is
+  the whole of its tie to anything: the key belongs to no app. A program that runs as you
+  can read that file and ask the enclave itself. What it cannot do is give the proof. It
+  would have to get your finger or your watch, asked for under its own name and not
+  NativeWarden's. A prompt for a fingerprint that you did not ask for is one to call off.
+  Keeping the key where only NativeWarden can reach it would take a signed build with a
+  provisioning profile, which is what this way of doing it avoids.
 - **An item that asks for the master password again** still asks for the master password.
 - It needs nothing from Apple beyond what an ordinary build has: no entitlement and no
   provisioning profile.
@@ -781,9 +833,51 @@ Where there was a choice, it takes the stricter one:
   own implementation would read and no client writes, such as padding that only looks right
   from the end; a test keeps the list.
 - A server names the key derivation settings before a client has proved anything to it, so
-  settings too weak to be safe are refused.
-- Keys are wiped from memory when they are no longer needed. They are not locked into memory,
-  so one could still reach swap or a core dump.
+  settings too weak to be safe are refused, and so are settings that ask for more work than
+  any server hands out, which would keep the machine busy for as long as a server liked.
+- Keys are wiped from memory when they are no longer needed, and so is what the ciphers and
+  the key derivation worked with. They are not locked into memory, so one could still reach
+  swap. A process that holds them leaves no core file when it crashes.
+
+The server is not trusted with more than it has to be, which is the ciphertext and who may
+have it. Where it could have had more, it is held to this:
+
+- **What an edit adds is encrypted under the keys the item was read with.** An edit fetches
+  the item fresh, and a fresh copy says which organisation's key, or which key of its own,
+  it is kept under. A key for an organisation is whatever was encrypted to the account's
+  public key, which a server holds, so a copy that named an organisation of the server's own
+  making would have had the new values written for the server to read. An edit is made only
+  to a copy that says the same about its keys as the one that was read and shown; a Send
+  likewise.
+- **An address is read only with its checksum.** Each field of an item is encrypted on its
+  own, with nothing in it that says which field it is, so a server could put a password
+  where an address belongs, to be shown in the clear. Bitwarden's clients keep an encrypted
+  hash beside each address for that reason. In an item with a key of its own, an address
+  without the hash, or with another's, is dropped; an older item has none and is taken as it
+  is.
+- **The master password is checked against the open vault.** Where an item asks for it
+  again, or a way to unlock with the device is set up, the password has to open the very key
+  the vault is open with, and not just whatever key the server last sent wrapped.
+- **Answers have a size, and addresses are not followed.** An answer from the API is read up
+  to 256 MB and what the server announces up to 256 KB. A server that answers "ask over
+  there" is not followed, so a login is never posted anywhere but where it was sent; only a
+  file is fetched from wherever the server says it is kept, by a client that says nothing
+  about who is asking.
+
+Some of what a server says in the clear decides things all the same, and is taken on trust,
+as it is by Bitwarden's clients: which domains count as one another when a login is looked
+for, how each address is matched, and whether an item asks for the master password again. A
+server that lied about those could have a login offered on another site, or a question not
+asked. It could not read anything by it.
+
+What is wiped, and what is not. The text of a secret that leaves the core is written over
+when it is let go of: a field that was revealed, a generated password, a code, the draft of
+an item in the editor, the login the AutoFill extension is handed, the master password on its
+way to the key it is made into, and each line that crosses the socket between the command
+line or the extension and whatever holds the vault. What is not: the fields of the items
+while the vault is open, which are ordinary strings and are let go of as the vault locks
+without being written over, and whatever copy a shell makes to put a secret into a text
+field, which is the system's to keep.
 
 It has not been audited. Until this crate, the project used Bitwarden's own implementation,
 which is part of software that Bitwarden has audited by outside firms and that far more people
@@ -834,7 +928,7 @@ If Bitwarden's own command-line client, `bw`, is installed, two of those tests u
 independent check on what this client writes. They are skipped when it is not. It is run with
 a data directory of its own, so it does not touch whatever you use `bw` for.
 
-On GitHub there are three workflows:
+On GitHub there are four workflows:
 
 - **A pull request is checked**: the formatter, the linter and the tests on Linux, macOS and
   Windows, the server-backed tests on Linux, and the macOS app's own tests that need no server.
@@ -847,6 +941,18 @@ On GitHub there are three workflows:
   image published as a GitHub release. A tag with more after its three numbers, such as
   `v1.2.0-beta.1`, is published as a pre-release. The tag has to say the version that
   `core/Cargo.toml` says, which is the one `nw --version` and the app report.
+- **The dependencies are looked up** in the RustSec advisory database, when the lock file
+  changes and every Monday. A known vulnerability fails that run. It stands in the way of
+  nothing else: it is a notice to look.
+
+A build that is signed is put together so that as little as possible is near the certificate.
+The core is built first, which is where everything that is not this project's or Apple's
+runs: cargo fetches the dependencies and runs their build scripts. Only then is the
+certificate put on the machine, and the build that signs is told that the core is there
+already and runs no cargo. The secrets are handed only to a build that signs, never to the
+one a push makes. The release publishes the disk image only after holding it against the
+digest the build said it has. The actions are named by the commit they are, and the tools
+the tests install by their version.
 
 Signing and notarising take six secrets in the repository's settings, and nothing in the
 repository itself: `APPLE_TEAM_ID`, `DEVELOPER_ID_CERTIFICATE_P12` (the certificate and its key,
@@ -898,8 +1004,12 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   the collections it is in, and can be edited. An item cannot be made in an organisation or
   moved into one, and collections cannot be changed.
 - **`nw` has no command for folders**, which the app makes, renames and deletes.
-- **Filling logins into a browser** is not there at all, so how an address is matched is
-  kept for the clients that do.
+- **How an address is matched is each login's to say, and one thing is the same for all.** A
+  login saved for `https://` is offered on the same site over `http://` too, as Bitwarden's
+  clients do it, and by domain or by host the port is not looked at. Stricter than
+  Bitwarden's rules: an address that is not a website's, such as the `androidapp://` ones its
+  mobile apps save, is never matched as one, and matched by its beginning an address has to
+  be at the same host as well.
 - **Attachments on Bitwarden's hosted service have not been tried.** There a file goes to a
   storage service and not to the server, by the same request a Send's file makes, and neither
   has run against it. Against Vaultwarden, attaching, saving and removing are tested, and the
