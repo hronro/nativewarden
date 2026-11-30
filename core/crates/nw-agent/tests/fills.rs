@@ -13,7 +13,7 @@ use std::{
 };
 
 use nw_agent::{
-    Client, FillPeer, FillPeerCheck,
+    Client, FillClient, FillPeer, FillPeerCheck, FillState, Unanswered,
     protocol::{PROTOCOL, Reply, Request},
 };
 use nw_core::{Core, ErrorCode, FillTarget, Paths, VaultState};
@@ -133,6 +133,55 @@ fn the_socket_for_filling_in_answers_what_filling_in_takes_and_nothing_else() {
         client.call(Request::Status).unwrap(),
         Reply::Status(_)
     ));
+}
+
+#[test]
+fn the_client_for_filling_in_says_how_things_stand_and_why_it_got_nothing() {
+    // Nothing listens yet: that is said, and nothing is waited for that was not asked.
+    let nowhere = tempfile::tempdir().unwrap();
+    let mut alone = FillClient::new(nowhere.path().join("fills.sock"), None);
+    assert_eq!(alone.state(), FillState::Unreachable);
+    assert_eq!(alone.unlock("anything"), Err(Unanswered::Unreachable));
+    assert_eq!(alone.account(), None);
+
+    // An app that is there is not waited for, and says that nobody is logged in.
+    let served = serve();
+    drop(connect(&served.socket));
+    let mut client = FillClient::new(&served.socket, None);
+    client.add_target(FillTarget::Domain("example.com".into()));
+    assert_eq!(client.wait_for_app(), FillState::LoggedOut);
+    assert_eq!(client.account(), None);
+    assert!(!client.offers_device_unlock());
+    // What the core refuses comes back as its reason, with what it said about it.
+    assert_eq!(
+        client.candidates("", false).map(|logins| logins.len()),
+        Err(Unanswered::Failed(ErrorCode::NotLoggedIn))
+    );
+    assert!(client.message().is_some());
+    assert_eq!(
+        client.credential("an id", None, true).map(|_| ()),
+        Err(Unanswered::Failed(ErrorCode::NotLoggedIn))
+    );
+    assert_eq!(
+        client.ask_device_unlock(),
+        Err(Unanswered::Failed(ErrorCode::NotLoggedIn))
+    );
+    // A question that is answered leaves nothing said about the one before.
+    assert_eq!(client.state(), FillState::LoggedOut);
+    assert_eq!(client.message(), None);
+
+    // What is not the app is told nothing, and that is what is said about it.
+    let nobody: FillPeerCheck = Arc::new(|_: &FillPeer| false);
+    let mut wary = FillClient::new(&served.socket, Some(nobody));
+    assert_eq!(wary.state(), FillState::Untrusted);
+    assert_eq!(
+        wary.unlock("the master password"),
+        Err(Unanswered::Untrusted)
+    );
+
+    // An app that has gone is unreachable, and one that comes back is found again.
+    drop(served);
+    assert_eq!(client.state(), FillState::Unreachable);
 }
 
 #[test]

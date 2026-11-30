@@ -11,17 +11,13 @@
 
 use std::{
     ffi::{CString, c_char, c_void},
-    io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     ptr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use nw_agent::{
-    Client, FillPeer, FillPeerCheck,
-    protocol::{Reply, Request},
-};
-use nw_core::{ErrorCode, FillCandidate, FillIdentity, FillTarget, Status, VaultState};
+use nw_agent::{FillClient, FillPeer, FillPeerCheck, FillState, Unanswered};
+use nw_core::{FillCandidate, FillIdentity, FillTarget};
 
 use super::{NwApp, NwProblem, SecretText, guard, problem_code, str_from, text};
 
@@ -339,100 +335,37 @@ pub enum NwFillerState {
 
 /// A client of the app that holds the vault, for what fills logins in. See the top of this
 /// file, and the functions named `nw_filler_*`.
+//
+// The client itself is the agent crate's. Here is only what puts its answers into C.
 pub struct NwFiller {
-    socket: PathBuf,
-    /// Says whether what answers at the socket is the app, where a shell can tell.
-    peers: Option<FillPeerCheck>,
-    inner: Mutex<Inner>,
-}
-
-#[derive(Default)]
-struct Inner {
-    client: Option<Client>,
-    targets: Vec<FillTarget>,
-    /// What the last failure said, for the user.
-    message: Option<String>,
-    /// The account the app has open, as it last said.
-    account: Option<String>,
-    /// Whether the vault can be unlocked with the device, as the app last said.
-    device_unlock: bool,
+    client: Mutex<FillClient>,
 }
 
 impl NwFiller {
-    fn inner(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    fn client(&self) -> MutexGuard<'_, FillClient> {
+        self.client.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// Why a request to the app came to nothing.
-enum Unanswered {
-    Unreachable,
-    Incompatible,
-    /// What answers is not the app, and was told nothing.
-    Untrusted,
-    Failed(ErrorCode),
-}
-
-impl Inner {
-    /// Sends one request and reads the answer, over a connection that is made if there is
-    /// none. A connection that has gone, as it has when the app was started again, is made
-    /// anew once.
-    fn ask(
-        &mut self,
-        socket: &Path,
-        peers: Option<&FillPeerCheck>,
-        request: impl Fn() -> Request,
-    ) -> Result<Reply, Unanswered> {
-        self.message = None;
-        for attempt in 0..2 {
-            if self.client.is_none() {
-                match Client::connect_for_fills(socket, peers.map(|check| check.as_ref())) {
-                    Ok(client) if client.is_compatible() => self.client = Some(client),
-                    Ok(_) => return Err(Unanswered::Incompatible),
-                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                        return Err(Unanswered::Untrusted);
-                    }
-                    Err(_) => return Err(Unanswered::Unreachable),
-                }
-            }
-            let Some(client) = &mut self.client else {
-                return Err(Unanswered::Unreachable);
-            };
-            match client.call(request()) {
-                Ok(Reply::Failure(failure)) => {
-                    self.message = Some(failure.message);
-                    return Err(Unanswered::Failed(failure.code));
-                }
-                Ok(reply) => return Ok(reply),
-                Err(_) if attempt == 0 => self.client = None,
-                Err(_) => {
-                    self.client = None;
-                    return Err(Unanswered::Unreachable);
-                }
-            }
-        }
-        Err(Unanswered::Unreachable)
-    }
-
-    fn note(&mut self, status: &Status) -> NwFillerState {
-        self.account = status.email.clone();
-        self.device_unlock = status.device_unlock;
-        match status.state {
-            VaultState::LoggedOut => NwFillerState::LoggedOut,
-            VaultState::Locked => NwFillerState::Locked,
-            VaultState::Unlocked => NwFillerState::Unlocked,
-        }
+fn filler_state(state: FillState) -> NwFillerState {
+    match state {
+        FillState::Unreachable => NwFillerState::Unreachable,
+        FillState::Incompatible => NwFillerState::Incompatible,
+        FillState::Untrusted => NwFillerState::Untrusted,
+        FillState::LoggedOut => NwFillerState::LoggedOut,
+        FillState::Locked => NwFillerState::Locked,
+        FillState::Unlocked => NwFillerState::Unlocked,
     }
 }
 
-impl Unanswered {
-    fn problem(&self) -> NwProblem {
-        match self {
-            Unanswered::Unreachable | Unanswered::Incompatible | Unanswered::Untrusted => {
-                NwProblem::Network
-            }
-            Unanswered::Failed(code) => problem_code(*code),
+/// Why a request to the app came to nothing, as a shell is told.
+fn unanswered(why: Unanswered) -> NwProblem {
+    match why {
+        Unanswered::Unreachable | Unanswered::Incompatible | Unanswered::Untrusted => {
+            NwProblem::Network
         }
+        Unanswered::Failed(code) => problem_code(code),
+        Unanswered::Unexpected => NwProblem::Internal,
     }
 }
 
@@ -464,9 +397,10 @@ pub unsafe extern "C" fn nw_filler_new(
         // SAFETY: the caller promises `socket` is null or a NUL-terminated string.
         match unsafe { str_from(socket) } {
             Some(socket) => Box::into_raw(Box::new(NwFiller {
-                socket: PathBuf::from(socket),
-                peers: ShellPeerCheck::from(peers, context),
-                inner: Mutex::default(),
+                client: Mutex::new(FillClient::new(
+                    PathBuf::from(socket),
+                    ShellPeerCheck::from(peers, context),
+                )),
             })),
             None => ptr::null_mut(),
         }
@@ -510,7 +444,7 @@ pub unsafe extern "C" fn nw_filler_add_target(
         } else {
             FillTarget::Domain(value.to_owned())
         };
-        filler.inner().targets.push(target);
+        filler.client().add_target(target);
     });
 }
 
@@ -523,23 +457,12 @@ pub unsafe extern "C" fn nw_filler_add_target(
 pub unsafe extern "C" fn nw_filler_state(filler: *const NwFiller) -> NwFillerState {
     guard(NwFillerState::Unreachable, || {
         // SAFETY: the caller promises `filler` is null or valid.
-        let Some(filler) = (unsafe { filler.as_ref() }) else {
-            return NwFillerState::Unreachable;
-        };
-        let mut inner = filler.inner();
-        match inner.ask(&filler.socket, filler.peers.as_ref(), || Request::Status) {
-            Ok(Reply::Status(status)) => inner.note(&status),
-            Err(Unanswered::Incompatible) => NwFillerState::Incompatible,
-            Err(Unanswered::Untrusted) => NwFillerState::Untrusted,
-            Ok(_) | Err(_) => NwFillerState::Unreachable,
+        match unsafe { filler.as_ref() } {
+            Some(filler) => filler_state(filler.client().state()),
+            None => NwFillerState::Unreachable,
         }
     })
 }
-
-/// How long an app that was asked to start is waited for, and how often it is looked for
-/// meanwhile.
-const APP_AWAITED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
-const APP_LOOKED_FOR_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Waits for the app to be there after it was asked to start, and says how things stand
 /// once it is, or `NW_FILLER_STATE_UNREACHABLE` if it does not come. What answers in the
@@ -553,16 +476,13 @@ const APP_LOOKED_FOR_EVERY: std::time::Duration = std::time::Duration::from_mill
 /// `filler` must be null or valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nw_filler_wait_for_app(filler: *const NwFiller) -> NwFillerState {
-    let started = std::time::Instant::now();
-    loop {
+    guard(NwFillerState::Unreachable, || {
         // SAFETY: the caller promises `filler` is null or valid.
-        let state = unsafe { nw_filler_state(filler) };
-        let waiting = matches!(state, NwFillerState::Unreachable | NwFillerState::Untrusted);
-        if !waiting || filler.is_null() || started.elapsed() >= APP_AWAITED_FOR {
-            return state;
+        match unsafe { filler.as_ref() } {
+            Some(filler) => filler_state(filler.client().wait_for_app()),
+            None => NwFillerState::Unreachable,
         }
-        std::thread::sleep(APP_LOOKED_FOR_EVERY);
-    }
+    })
 }
 
 /// The email address of the account the app has open, as it said the last time it was
@@ -579,7 +499,7 @@ pub unsafe extern "C" fn nw_filler_account(filler: *const NwFiller) -> *mut c_ch
         let Some(filler) = (unsafe { filler.as_ref() }) else {
             return ptr::null_mut();
         };
-        match &filler.inner().account {
+        match filler.client().account() {
             Some(account) => text(account).into_raw(),
             None => ptr::null_mut(),
         }
@@ -597,7 +517,7 @@ pub unsafe extern "C" fn nw_filler_account(filler: *const NwFiller) -> *mut c_ch
 pub unsafe extern "C" fn nw_filler_device_unlock(filler: *const NwFiller) -> bool {
     guard(false, || {
         // SAFETY: the caller promises `filler` is null or valid.
-        unsafe { filler.as_ref() }.is_some_and(|filler| filler.inner().device_unlock)
+        unsafe { filler.as_ref() }.is_some_and(|filler| filler.client().offers_device_unlock())
     })
 }
 
@@ -621,16 +541,9 @@ pub unsafe extern "C" fn nw_filler_ask_device_unlock(filler: *const NwFiller) ->
         let Some(filler) = (unsafe { filler.as_ref() }) else {
             return NwProblem::InvalidInput;
         };
-        let mut inner = filler.inner();
-        match inner.ask(&filler.socket, filler.peers.as_ref(), || {
-            Request::AskDeviceUnlock
-        }) {
-            Ok(Reply::Status(status)) => {
-                inner.note(&status);
-                NwProblem::None
-            }
-            Ok(_) => NwProblem::Internal,
-            Err(unanswered) => unanswered.problem(),
+        match filler.client().ask_device_unlock() {
+            Ok(()) => NwProblem::None,
+            Err(why) => unanswered(why),
         }
     })
 }
@@ -649,7 +562,7 @@ pub unsafe extern "C" fn nw_filler_message(filler: *const NwFiller) -> *mut c_ch
         let Some(filler) = (unsafe { filler.as_ref() }) else {
             return ptr::null_mut();
         };
-        match &filler.inner().message {
+        match filler.client().message() {
             Some(message) => text(message).into_raw(),
             None => ptr::null_mut(),
         }
@@ -677,17 +590,9 @@ pub unsafe extern "C" fn nw_filler_unlock(
         else {
             return NwProblem::InvalidInput;
         };
-        let mut inner = filler.inner();
-        let asked = inner.ask(&filler.socket, filler.peers.as_ref(), || Request::Unlock {
-            password: password.to_owned().into(),
-        });
-        match asked {
-            Ok(Reply::Status(status)) => {
-                inner.note(&status);
-                NwProblem::None
-            }
-            Ok(_) => NwProblem::Internal,
-            Err(unanswered) => unanswered.problem(),
+        match filler.client().unlock(password) {
+            Ok(()) => NwProblem::None,
+            Err(why) => unanswered(why),
         }
     })
 }
@@ -745,24 +650,11 @@ pub unsafe extern "C" fn nw_filler_candidates(
         };
         // SAFETY: the caller promises `search` is null or a NUL-terminated string.
         let search = unsafe { str_from(search) }.unwrap_or_default();
-        let mut inner = filler.inner();
-        let targets = inner.targets.clone();
-        let asked = inner.ask(&filler.socket, filler.peers.as_ref(), || {
-            Request::FillCandidates {
-                targets: targets.clone(),
-                search: search.to_owned(),
-            }
-        });
-        match asked {
-            Ok(Reply::Candidates(candidates)) => Box::into_raw(Box::new(NwFillCandidates {
-                rows: candidates
-                    .into_iter()
-                    // Where a code is what is wanted, a login without one is no candidate.
-                    .filter(|candidate| candidate.has_code || !with_code)
-                    .map(CandidateRow::from)
-                    .collect(),
+        match filler.client().candidates(search, with_code) {
+            Ok(candidates) => Box::into_raw(Box::new(NwFillCandidates {
+                rows: candidates.into_iter().map(CandidateRow::from).collect(),
             })),
-            _ => ptr::null_mut(),
+            Err(_) => ptr::null_mut(),
         }
     })
 }
@@ -940,16 +832,8 @@ pub unsafe extern "C" fn nw_filler_credential(
         };
         // SAFETY: the caller promises `password` is null or a NUL-terminated string.
         let password = unsafe { str_from(password) };
-        let mut inner = filler.inner();
-        let asked = inner.ask(&filler.socket, filler.peers.as_ref(), || {
-            Request::FillCredential {
-                id: id.to_owned(),
-                password: password.map(|password| password.to_owned().into()),
-                copy_code,
-            }
-        });
-        match asked {
-            Ok(Reply::Credential(mut credential)) => {
+        match filler.client().credential(id, password, copy_code) {
+            Ok(mut credential) => {
                 // Each is taken over, and wiped where it was: what is left of the answer
                 // wipes itself when it goes.
                 let credential = NwFillCredential {
@@ -959,8 +843,7 @@ pub unsafe extern "C" fn nw_filler_credential(
                 };
                 (Box::into_raw(Box::new(credential)), NwProblem::None)
             }
-            Ok(_) => (ptr::null_mut(), NwProblem::Internal),
-            Err(unanswered) => (ptr::null_mut(), unanswered.problem()),
+            Err(why) => (ptr::null_mut(), unanswered(why)),
         }
     });
     if !problem.is_null() {

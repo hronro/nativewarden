@@ -11,7 +11,7 @@
 //! - [`Client`] is the client's side. It is synchronous and needs none.
 //! - [`stop_serving`] has whoever serves a profile make way.
 //! - [`listen_for_fills`] and [`serve_fills`] are a second, narrower socket, for whatever
-//!   fills logins in.
+//!   fills logins in, and [`FillClient`] is the client's side of that.
 //!
 //! Whoever serves the agent is also the SSH agent, for as long as the settings say so: a
 //! second socket or pipe, on which `ssh` and `git` ask for the vault's SSH keys to be used.
@@ -21,6 +21,7 @@
 #![warn(missing_docs)]
 
 mod client;
+mod fill_client;
 mod process;
 pub mod protocol;
 mod server;
@@ -35,6 +36,7 @@ mod platform;
 mod platform;
 
 pub use client::Client;
+pub use fill_client::{FillClient, FillState, Unanswered};
 pub use process::keep_memory_out_of_core_files;
 pub use server::{
     FillListener, FillPeer, FillPeerCheck, ServeError, listen_for_fills, serve, serve_fills,
