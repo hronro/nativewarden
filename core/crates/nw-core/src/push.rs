@@ -39,9 +39,9 @@ const SILENCE: Duration = Duration::from_secs(75);
 /// After an announcement, how long to wait for more before fetching, so that a change that
 /// is announced in several parts is fetched once.
 const SETTLE: Duration = Duration::from_millis(400);
-/// The shortest and the longest wait before connecting again.
 /// The most the server may send in one message, and so the most that is unpacked.
 const MOST_OF_A_MESSAGE: usize = 256 * 1024;
+/// The shortest and the longest wait before connecting again.
 const RETRY_FIRST: Duration = Duration::from_secs(5);
 const RETRY_LAST: Duration = Duration::from_secs(5 * 60);
 
@@ -369,42 +369,59 @@ enum Ended {
 /// Listens on one connection until it ends, fetching the vault whenever another device has
 /// changed it.
 async fn listen(core: &Core, target: &Target) -> Ended {
-    let Ok(Ok(mut socket)) = tokio::time::timeout(CONNECT_TIMEOUT, connect(&target.url)).await
-    else {
-        return Ended::Unreachable;
-    };
+    match tokio::time::timeout(CONNECT_TIMEOUT, connect(&target.url)).await {
+        Ok(Ok(socket)) => hear(socket, core, target).await,
+        _ => Ended::Unreachable,
+    }
+}
+
+/// Listens on a connection that has been made, until it ends.
+async fn hear(mut socket: Socket, core: &Core, target: &Target) -> Ended {
+    use tokio::time::Instant;
+
     let mut changes = core.subscribe();
     let mut keep_alive = tokio::time::interval(KEEP_ALIVE);
     keep_alive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Whether the vault here is known to be behind.
     let mut behind = false;
+    // When the server last said anything. How long it has been quiet is counted from here,
+    // and not from when this last began to wait: this end says that it is still here every
+    // few seconds, and a wait that began again each time it did would never be over.
+    let mut heard = Instant::now();
     loop {
         // With something to fetch, wait only until the announcements stop coming.
         let patience = if behind { SETTLE } else { SILENCE };
         tokio::select! {
-            arrived = tokio::time::timeout(patience, socket.next()) => match arrived {
-                Err(_) if behind => {
-                    behind = false;
-                    // A failure is the next fetch's to report. If the session has ended,
-                    // this fetch is what finds that out.
-                    let _ = core.sync().await;
+            () = tokio::time::sleep_until(heard + patience) => {
+                if !behind {
+                    // Not a word for so long: nobody is there.
+                    return Ended::Dropped;
                 }
-                // Not a word for so long: nobody is there.
-                Err(_) => return Ended::Dropped,
-                Ok(Some(Ok(Message::Binary(bytes)))) => {
-                    for said in read(&bytes) {
-                        match said {
-                            // What this device changed, it has fetched already.
-                            Said::Changed { by } if by.as_deref() == Some(&target.device) => {}
-                            Said::Changed { .. } | Said::LoggedOut => behind = true,
-                            Said::Closing => return Ended::Dropped,
-                            Said::Other => {}
+                behind = false;
+                // A failure is the next fetch's to report. If the session has ended, this
+                // fetch is what finds that out.
+                let _ = core.sync().await;
+                // Nothing was listened for meanwhile, so nothing is missing either.
+                heard = Instant::now();
+            }
+            arrived = socket.next() => {
+                heard = Instant::now();
+                match arrived {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        for said in read(&bytes) {
+                            match said {
+                                // What this device changed, it has fetched already.
+                                Said::Changed { by } if by.as_deref() == Some(&target.device) => {}
+                                Said::Changed { .. } | Said::LoggedOut => behind = true,
+                                Said::Closing => return Ended::Dropped,
+                                Said::Other => {}
+                            }
                         }
                     }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return Ended::Dropped,
+                    Some(Ok(_)) => {}
                 }
-                Ok(Some(Ok(Message::Close(_))) | None | Some(Err(_))) => return Ended::Dropped,
-                Ok(Some(Ok(_))) => {}
-            },
+            }
             _ = keep_alive.tick() => {
                 if socket.send(Message::binary(PING.to_vec())).await.is_err() {
                     return Ended::Dropped;
@@ -485,6 +502,75 @@ mod tests {
         let mut framed = vec![body.len() as u8];
         framed.extend(body);
         framed
+    }
+
+    /// A connection as it is once it has been made, and the server's end of it.
+    async fn connected() -> (
+        Socket,
+        tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>,
+    ) {
+        use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
+        let (near, far) = tokio::io::duplex(64 * 1024);
+        let near: Box<dyn Wire> = Box::new(near);
+        (
+            WebSocketStream::from_raw_socket(near, Role::Client, None).await,
+            WebSocketStream::from_raw_socket(far, Role::Server, None).await,
+        )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_goes_quiet_is_taken_to_be_gone_though_this_end_goes_on_speaking() {
+        use tokio::time::Instant;
+
+        let directory = tempfile::tempdir().unwrap();
+        let core = Core::open(crate::Paths::in_dir(directory.path())).unwrap();
+        let target = Target {
+            url: String::new(),
+            device: "this-device".into(),
+            account: "somebody".into(),
+        };
+        let (socket, mut server) = connected().await;
+
+        // A server that answers each "still here" with its own for five minutes, and then
+        // says nothing more without hanging up: the far end of a connection that was cut
+        // somewhere along the way.
+        let began = Instant::now();
+        let answers_for = Duration::from_secs(5 * 60);
+        let serving = tokio::spawn(async move {
+            let (mut heard, mut last_answer) = (0, Duration::ZERO);
+            while let Some(Ok(message)) = server.next().await {
+                if message == Message::binary(PING.to_vec()) {
+                    heard += 1;
+                    if began.elapsed() < answers_for {
+                        last_answer = began.elapsed();
+                        server.send(message).await.unwrap();
+                    }
+                }
+            }
+            (heard, last_answer)
+        });
+
+        // The clock is the test's, so this takes no time. Left to wait for ever, it fails
+        // here and does not hang.
+        let ended =
+            tokio::time::timeout(Duration::from_secs(60 * 60), hear(socket, &core, &target))
+                .await
+                .expect("a connection nobody answers on was held for an hour");
+        assert!(matches!(ended, Ended::Dropped));
+        let lasted = began.elapsed();
+        let (heard, last_answer) = serving.await.unwrap();
+
+        // It was held for as long as the server answered, and given up once the server had
+        // been quiet for as long as it may be, counted from its last word.
+        assert!(last_answer + KEEP_ALIVE >= answers_for, "{last_answer:?}");
+        assert!(lasted >= last_answer + SILENCE, "{lasted:?}");
+        assert!(
+            lasted < last_answer + SILENCE + Duration::from_secs(1),
+            "{lasted:?}"
+        );
+        // All the while, this end went on saying that it was there.
+        let said = (lasted.as_secs() / KEEP_ALIVE.as_secs()) as usize;
+        assert!(heard >= said, "{heard} of {said}");
     }
 
     #[test]
