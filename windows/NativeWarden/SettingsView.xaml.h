@@ -31,6 +31,39 @@ namespace winrt::NativeWarden::implementation
         // A password as the settings make one just now, to see what they come to.
         void AddExample(Microsoft::UI::Xaml::Controls::StackPanel const& rows);
 
+        // Windows Hello as a way into the vault. Whether the vault can be opened with the
+        // device is the core's to say and to change; what this adds is the device, which
+        // only this side can ask: Hello makes the secret the core keeps the vault's key
+        // under. Turning it on takes the master password, which the core checks.
+        void AddDeviceUnlock(Microsoft::UI::Xaml::Controls::StackPanel const& rows);
+        void ShowDeviceUnlock();
+        // Asks Windows whether it has a Hello set up, and draws the row again when it
+        // has said. Asked whenever the settings are come to: it may have been set up, or
+        // taken away, in Windows Settings meanwhile.
+        void AskWhetherHelloIsSetUp();
+        uint32_t m_comeBackTo{ 0 };
+        int64_t m_shown{ 0 };
+        void FollowDeviceUnlock(nw::Snapshot const& snapshot);
+        winrt::fire_and_forget TurnDeviceUnlockOn();
+        void TurnDeviceUnlockOff();
+        void SayDeviceUnlockProblem(hstring const& why);
+        Microsoft::UI::Xaml::Controls::ToggleSwitch m_helloSwitch{ nullptr };
+        Microsoft::UI::Xaml::Controls::TextBlock m_helloNote{ nullptr };
+        Microsoft::UI::Xaml::Controls::HyperlinkButton m_helloLink{ nullptr };
+        Microsoft::UI::Xaml::Controls::InfoBar m_helloProblem{ nullptr };
+        // Whether Windows has Hello set up, once it has said.
+        std::optional<bool> m_helloIsSetUp;
+        // Set while the switch is put where the core says it is, so that this is not
+        // taken for the user's doing; while Hello is being asked; and while the core
+        // checks the master password that came with a new key.
+        bool m_isShowingHello{ false };
+        bool m_isAskingHello{ false };
+        bool m_isEnabling{ false };
+        // What went wrong the last time, which stays said until it is tried again.
+        hstring m_helloWhyNot;
+        // The key that was made for what the core is checking: forgotten if it comes to nothing.
+        std::vector<uint8_t> m_pendingKey;
+
         std::shared_ptr<nw::Core> m_core;
         uint32_t m_following{ 0 };
         bool m_isBuilding{ false };

@@ -310,9 +310,37 @@ namespace nw
         nw_app_answer_ssh_request(m_app, request, allows);
     }
 
-    void Core::DeviceAnswered(uint64_t request, NwDeviceAnswer answer)
+    void Core::DeviceAnswered(uint64_t request, NwDeviceAnswer answer, std::vector<uint8_t> const& secret)
     {
-        nw_app_device_answered(m_app, request, answer, nullptr, 0);
+        nw_app_device_answered(m_app, request, answer, secret.empty() ? nullptr : secret.data(), secret.size());
+    }
+
+    void Core::NotePresent()
+    {
+        nw_app_note_present(m_app);
+    }
+
+    void Core::EnableDeviceUnlock(std::vector<uint8_t> const& secret, std::vector<uint8_t> const& handle, std::wstring_view password)
+    {
+        nw_app_enable_device_unlock(m_app, secret.data(), secret.size(), handle.data(), handle.size(), Narrow{ password }.get());
+    }
+
+    void Core::DisableDeviceUnlock()
+    {
+        nw_app_disable_device_unlock(m_app);
+    }
+
+    std::optional<std::vector<uint8_t>> Core::DeviceUnlockHandle() const
+    {
+        size_t length = 0;
+        auto bytes = nw_app_device_unlock_handle(m_app, &length);
+        if (!bytes)
+        {
+            return std::nullopt;
+        }
+        std::vector<uint8_t> handle{ bytes, bytes + length };
+        nw_bytes_free(bytes, length);
+        return handle;
     }
 
     std::wstring Core::SshSetup(NwSshSetup part)

@@ -59,4 +59,13 @@ $env:NW_TEST_PASSWORD = $account.password
 $env:NW_TEST_CODE = $account.code
 
 & (Join-Path $PSScriptRoot 'tests\Live.ps1') -Platform $Platform -Configuration $Configuration
-exit $LASTEXITCODE
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# Windows Hello, where there is a build of the app in which it is stood in for: the tests
+# cannot give Hello the PIN of whoever is signed in. See tests\Hello.ps1 for how it is built.
+if (Test-Path (Join-Path $PSScriptRoot "$Platform\$Configuration-standins\NativeWarden\NativeWarden.exe")) {
+    & (Join-Path $PSScriptRoot 'tests\Hello.ps1') -Platform $Platform -Configuration $Configuration
+    exit $LASTEXITCODE
+}
+Write-Host 'Windows Hello was not tested: there is no build of the app with stand-ins.'
+exit 0

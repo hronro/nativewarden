@@ -143,6 +143,18 @@ jobs:
         working-directory: windows
         shell: pwsh
         run: ./tests/Offline.ps1 -Platform x64
+      # The app once more with Windows Hello stood in for: the build its tests run against,
+      # on a machine that has a server to run them with. Here it is only built, so that it
+      # goes on building. It lands beside the app and is not kept: what is handed out has
+      # no stand-in in it.
+      - name: Build with stand-ins
+        working-directory: windows
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          & $msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=x64 -p:NwStandIns=true -m -nologo -v:minimal
+          exit $LASTEXITCODE
       # The app as it was built, kept with the run: a folder that runs where it is put, with
       # nothing to install. It is not signed, so Windows asks before it starts a copy that
       # was downloaded. What only a developer wants of a build is left out.

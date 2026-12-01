@@ -6,7 +6,11 @@
 
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 
+#include <winrt/Windows.System.h>
+
 #include "Clipboard.h"
+#include "Desktop.h"
+#include "Hello.h"
 #include "Words.h"
 
 using namespace winrt;
@@ -22,6 +26,7 @@ namespace winrt::NativeWarden::implementation
         {
             m_core->Unfollow(m_following);
         }
+        nw::NoLongerWhenComeBackTo(m_comeBackTo);
     }
 
     void SettingsView::OnLoaded(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
@@ -32,6 +37,14 @@ namespace winrt::NativeWarden::implementation
             return;
         }
         m_following = m_core->Follow([this] { Update(); });
+        // What Windows has set up may change while the settings are not looked at: when
+        // they are put on the screen in place of the vault, and when the app is come back
+        // to from somewhere else, Windows is asked again.
+        m_comeBackTo = nw::WhenComeBackTo([this] { AskWhetherHelloIsSetUp(); });
+        m_shown = RegisterPropertyChangedCallback(UIElement::VisibilityProperty(), [this](auto&&, auto&&)
+        {
+            AskWhetherHelloIsSetUp();
+        });
         Update();
     }
 
@@ -42,18 +55,23 @@ namespace winrt::NativeWarden::implementation
             m_core->Unfollow(m_following);
             m_core = nullptr;
         }
+        nw::NoLongerWhenComeBackTo(std::exchange(m_comeBackTo, 0));
+        UnregisterPropertyChangedCallback(UIElement::VisibilityProperty(), std::exchange(m_shown, 0));
         m_hasBuilt = false;
+        m_helloSwitch = nullptr;
     }
 
     void SettingsView::Update()
     {
         // Drawn again when the core says a setting has changed, whoever changed it.
-        auto revision = nw_snapshot_settings_revision(m_core->Take().get());
+        auto snapshot = m_core->Take();
+        auto revision = nw_snapshot_settings_revision(snapshot.get());
         if (!m_hasBuilt || revision != m_revision)
         {
             m_revision = revision;
             Rebuild();
         }
+        FollowDeviceUnlock(snapshot);
     }
 
     void SettingsView::Rebuild()
@@ -72,6 +90,7 @@ namespace winrt::NativeWarden::implementation
         AddSetting(security, NW_SETTING_LOCK_TIMEOUT);
         AddSetting(security, NW_SETTING_LOCK_WHEN_AWAY);
         AddSetting(security, NW_SETTING_CLEAR_CLIPBOARD);
+        AddDeviceUnlock(security);
 
         auto vault = AddGroup(L"SettingsVault");
         AddSetting(vault, NW_SETTING_SYNC_INTERVAL);
@@ -234,6 +253,247 @@ namespace winrt::NativeWarden::implementation
             line.Children().Append(box);
         }
         rows.Children().Append(line);
+    }
+
+    void SettingsView::AddDeviceUnlock(StackPanel const& rows)
+    {
+        Border divider;
+        divider.Style(nw::Styled(L"FieldDivider"));
+        rows.Children().Append(divider);
+
+        Grid line;
+        line.Padding(Thickness{ 16, 12, 16, 12 });
+        line.ColumnSpacing(16);
+        line.MinHeight(56);
+        line.ColumnDefinitions().Append(ColumnDefinition{});
+        ColumnDefinition narrow;
+        narrow.Width(GridLengthHelper::Auto());
+        line.ColumnDefinitions().Append(narrow);
+
+        auto called = nw::Word(L"HelloSetting");
+        StackPanel texts;
+        texts.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock name;
+        name.Text(called);
+        name.TextWrapping(TextWrapping::Wrap);
+        texts.Children().Append(name);
+        m_helloNote = TextBlock{};
+        m_helloNote.Style(nw::Styled(L"FieldLabel"));
+        m_helloNote.TextWrapping(TextWrapping::Wrap);
+        AutomationProperties::SetAutomationId(m_helloNote, L"SettingHelloNote");
+        texts.Children().Append(m_helloNote);
+        // Where Windows has no Hello to ask, the way to where it is set up.
+        m_helloLink = HyperlinkButton{};
+        m_helloLink.Content(box_value(nw::Word(L"HelloSettingOpen")));
+        m_helloLink.Padding(Thickness{ 0, 4, 0, 0 });
+        m_helloLink.Visibility(Visibility::Collapsed);
+        AutomationProperties::SetAutomationId(m_helloLink, L"SettingHelloOpen");
+        m_helloLink.Click([](auto&&, auto&&)
+        {
+            Windows::System::Launcher::LaunchUriAsync(Windows::Foundation::Uri{ L"ms-settings:signinoptions" });
+        });
+        texts.Children().Append(m_helloLink);
+        line.Children().Append(texts);
+
+        m_helloSwitch = ToggleSwitch{};
+        m_helloSwitch.MinWidth(0);
+        m_helloSwitch.VerticalAlignment(VerticalAlignment::Center);
+        AutomationProperties::SetAutomationId(m_helloSwitch, L"SettingHello");
+        AutomationProperties::SetName(m_helloSwitch, called);
+        m_helloSwitch.Toggled([this](Windows::Foundation::IInspectable const& sender, auto&&)
+        {
+            if (m_isShowingHello || !m_core)
+            {
+                return;
+            }
+            auto wantsOn = sender.as<ToggleSwitch>().IsOn();
+            // Until it is so, the switch says what is so and not what was pressed.
+            ShowDeviceUnlock();
+            if (wantsOn)
+            {
+                TurnDeviceUnlockOn();
+            }
+            else
+            {
+                TurnDeviceUnlockOff();
+            }
+        });
+        Grid::SetColumn(m_helloSwitch, 1);
+        line.Children().Append(m_helloSwitch);
+        rows.Children().Append(line);
+
+        // What went wrong, said where it happened. It is not there at all until then.
+        m_helloProblem = InfoBar{};
+        m_helloProblem.Severity(InfoBarSeverity::Error);
+        m_helloProblem.IsClosable(false);
+        m_helloProblem.Margin(Thickness{ 16, 0, 16, 12 });
+        m_helloProblem.Visibility(Visibility::Collapsed);
+        AutomationProperties::SetAutomationId(m_helloProblem, L"SettingHelloProblem");
+        rows.Children().Append(m_helloProblem);
+
+        ShowDeviceUnlock();
+        AskWhetherHelloIsSetUp();
+    }
+
+    void SettingsView::AskWhetherHelloIsSetUp()
+    {
+        // Nobody is asked for a row that is not on the screen.
+        if (!m_core || !m_helloSwitch || Visibility() != Visibility::Visible)
+        {
+            return;
+        }
+        // Whether Windows has Hello set up is for Windows to say, and it says it later.
+        nw::HelloIsSetUp([weak = get_weak()](bool isSetUp)
+        {
+            if (auto self = weak.get())
+            {
+                self->m_helloIsSetUp = isSetUp;
+                self->ShowDeviceUnlock();
+            }
+        });
+    }
+
+    void SettingsView::ShowDeviceUnlock()
+    {
+        if (!m_core || !m_helloSwitch)
+        {
+            return;
+        }
+        auto isOn = m_core->Take().DeviceUnlock();
+        auto isBusy = m_isAskingHello || m_isEnabling;
+        // It can always be turned off. It can be turned on where there is a Hello to ask.
+        auto canBeSetUp = m_helloIsSetUp.value_or(false);
+        m_isShowingHello = true;
+        m_helloSwitch.IsOn(isOn);
+        m_isShowingHello = false;
+        m_helloSwitch.IsEnabled(!isBusy && (isOn || canBeSetUp));
+        auto isMissing = !isOn && m_helloIsSetUp.has_value() && !canBeSetUp;
+        m_helloNote.Text(nw::Word(isMissing ? L"HelloSettingNotSetUp" : L"HelloSettingNote"));
+        m_helloLink.Visibility(isMissing ? Visibility::Visible : Visibility::Collapsed);
+        if (m_helloProblem)
+        {
+            auto hasProblem = !m_helloWhyNot.empty();
+            m_helloProblem.Title(nw::Word(L"HelloSettingProblem"));
+            m_helloProblem.Message(m_helloWhyNot);
+            m_helloProblem.Visibility(hasProblem ? Visibility::Visible : Visibility::Collapsed);
+            m_helloProblem.IsOpen(hasProblem);
+        }
+    }
+
+    void SettingsView::SayDeviceUnlockProblem(hstring const& why)
+    {
+        m_helloWhyNot = why;
+        ShowDeviceUnlock();
+    }
+
+    // The core has been given a new key and the master password, and checks the password
+    // in the background. When it has, the vault can be opened with Hello, or it cannot
+    // and the core says why: the key that was made for it is then of no use to anyone.
+    void SettingsView::FollowDeviceUnlock(nw::Snapshot const& snapshot)
+    {
+        if (m_isEnabling && snapshot.Activity() != NW_ACTIVITY_VERIFYING)
+        {
+            m_isEnabling = false;
+            auto key = std::exchange(m_pendingKey, {});
+            if (!snapshot.DeviceUnlock())
+            {
+                nw::HelloForgetKey(std::move(key));
+                auto problem = snapshot.Problem();
+                m_helloWhyNot = problem == NW_PROBLEM_WRONG_PASSWORD ? nw::Word(L"AskPasswordWrong") : nw::Summary(problem);
+            }
+        }
+        ShowDeviceUnlock();
+    }
+
+    winrt::fire_and_forget SettingsView::TurnDeviceUnlockOn()
+    {
+        auto alive = get_strong();
+        SayDeviceUnlockProblem(L"");
+
+        // Who can open the vault from now on is not changed on the strength of its being
+        // open: the master password is asked for, there and then, and the core checks it.
+        StackPanel content;
+        content.Spacing(12);
+        TextBlock says;
+        says.Text(nw::Word(L"HelloPasswordBody"));
+        says.TextWrapping(TextWrapping::Wrap);
+        content.Children().Append(says);
+        PasswordBox password;
+        AutomationProperties::SetAutomationId(password, L"HelloPassword");
+        AutomationProperties::SetName(password, nw::Word(L"AskPasswordTitle"));
+        content.Children().Append(password);
+
+        ContentDialog question;
+        question.XamlRoot(XamlRoot());
+        question.Title(box_value(nw::Word(L"AskPasswordTitle")));
+        question.Content(content);
+        question.PrimaryButtonText(nw::Word(L"AskPasswordConfirm"));
+        question.CloseButtonText(nw::Word(L"Cancel"));
+        question.DefaultButton(ContentDialogButton::Primary);
+        auto answer = ContentDialogResult::None;
+        try
+        {
+            answer = co_await question.ShowAsync();
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // The screen is not free for a dialog just now. Nothing was changed.
+            co_return;
+        }
+        if (answer != ContentDialogResult::Primary || !m_core)
+        {
+            co_return;
+        }
+
+        m_isAskingHello = true;
+        ShowDeviceUnlock();
+        nw::HelloMakeKey([weak = get_weak(), typed = std::wstring{ password.Password() }](nw::HelloAnswer const& made) mutable
+        {
+            auto self = weak.get();
+            if (self && self->m_core)
+            {
+                self->m_isAskingHello = false;
+                switch (made.answer)
+                {
+                case NW_DEVICE_ANSWER_PROVED:
+                    // The core has the rest: it checks the password, and keeps the
+                    // vault's key under the secret if it is the right one.
+                    self->m_pendingKey = made.handle;
+                    self->m_isEnabling = true;
+                    self->m_core->EnableDeviceUnlock(made.secret, made.handle, typed);
+                    break;
+                case NW_DEVICE_ANSWER_DECLINED:
+                    // Called off, which is nothing to remark on.
+                    break;
+                case NW_DEVICE_ANSWER_UNAVAILABLE:
+                    self->m_helloIsSetUp = false;
+                    break;
+                default:
+                    self->m_helloWhyNot = hstring{ made.problem };
+                    break;
+                }
+                self->ShowDeviceUnlock();
+            }
+            else if (made.answer == NW_DEVICE_ANSWER_PROVED)
+            {
+                // Nobody is left to use the key that was made.
+                nw::HelloForgetKey(made.handle);
+            }
+            SecureZeroMemory(typed.data(), typed.size() * sizeof(wchar_t));
+        });
+    }
+
+    void SettingsView::TurnDeviceUnlockOff()
+    {
+        // Off is off, with nothing asked. The key Hello kept for it goes with it.
+        m_helloWhyNot.clear();
+        auto key = m_core->DeviceUnlockHandle();
+        m_core->DisableDeviceUnlock();
+        if (key)
+        {
+            nw::HelloForgetKey(std::move(*key));
+        }
+        ShowDeviceUnlock();
     }
 
     void SettingsView::AddExample(StackPanel const& rows)

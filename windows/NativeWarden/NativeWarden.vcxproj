@@ -97,6 +97,22 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <!--
+    A build for the tests that drive the app from outside: -p:NwStandIns=true. In it, and
+    in no other, something the tests cannot do for themselves can be stood in for, where the
+    environment of the app says so. That is Windows Hello, which wants the PIN of whoever is
+    signed in: see Hello.cpp. It is built beside the app as it is handed out, never in place
+    of it, and nothing that is handed out is built this way.
+  -->
+  <PropertyGroup Condition="'$(NwStandIns)'=='true'">
+    <OutDir>$(SolutionDir)$(Platform)\$(Configuration)-standins\$(MSBuildProjectName)\</OutDir>
+    <IntDir>$(Platform)\$(Configuration)-standins\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(NwStandIns)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>NW_STAND_INS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -135,6 +151,7 @@
     <ClInclude Include="Clipboard.h" />
     <ClInclude Include="Core.h" />
     <ClInclude Include="Desktop.h" />
+    <ClInclude Include="Hello.h" />
     <ClInclude Include="Tray.h" />
     <ClInclude Include="ItemRow.h" />
     <ClInclude Include="Words.h" />
@@ -176,6 +193,7 @@
     <ClCompile Include="Clipboard.cpp" />
     <ClCompile Include="Core.cpp" />
     <ClCompile Include="Desktop.cpp" />
+    <ClCompile Include="Hello.cpp" />
     <ClCompile Include="Tray.cpp" />
     <ClCompile Include="ItemRow.cpp" />
     <ClCompile Include="Words.cpp" />

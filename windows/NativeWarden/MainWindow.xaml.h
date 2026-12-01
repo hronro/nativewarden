@@ -40,9 +40,11 @@ namespace winrt::NativeWarden::implementation
         // from the answer are the core's to say.
         void FollowSshRequest(nw::Snapshot const& snapshot);
         winrt::fire_and_forget AskAboutKey(uint64_t request, hstring title, hstring body);
-        // The request the window last came forward for, and the one a question is up for.
+        // The request the window last came forward for, the one a question is up for, and
+        // the one Windows Hello is being asked about.
         uint64_t m_noticedRequest{ 0 };
         uint64_t m_askedRequest{ 0 };
+        uint64_t m_helloRequest{ 0 };
         Microsoft::UI::Xaml::Controls::ContentDialog m_keyQuestion{ nullptr };
 
         // The question that is on the screen, while one is, and what it asks.

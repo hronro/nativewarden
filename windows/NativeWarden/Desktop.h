@@ -28,7 +28,20 @@ namespace nw
     // Nothing for no bytes.
     winrt::Microsoft::UI::Xaml::Media::ImageSource Picture(std::vector<uint8_t> const& bytes);
 
-    // Tells the core whenever the machine is left: it goes to sleep, its screen is locked,
-    // or the session is switched away from. What follows from that is the core's to say.
-    void TellWhenLeft(std::shared_ptr<Core> const& core);
+    // Tells the core what the system says of whoever uses the machine: that it has been
+    // left, which is that it goes to sleep, its screen is locked, or the session is
+    // switched away from; and that the app has been come to from another program. What
+    // follows from either is the core's to say.
+    //
+    // Coming to the app is coming from another program. The app's own menus and lists are
+    // windows too, and take the window's place in front and give it back, which is not
+    // that: whoever locks the vault from the account's menu has not come back to it.
+    void TellOfLeavingAndComing(std::shared_ptr<Core> const& core);
+
+    // Has `then` called whenever the app is come to from another program, until what is
+    // returned is handed to `NoLongerWhenComeBackTo`: for what shows something of the
+    // system's that may have been changed while its user was away, in Windows Settings
+    // for one.
+    uint32_t WhenComeBackTo(std::function<void()> then);
+    void NoLongerWhenComeBackTo(uint32_t told);
 }

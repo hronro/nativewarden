@@ -10,6 +10,7 @@
 #include "UnlockPage.xaml.h"
 #include "VaultPage.xaml.h"
 #include "Desktop.h"
+#include "Hello.h"
 #include "Words.h"
 
 using namespace winrt;
@@ -140,12 +141,21 @@ namespace winrt::NativeWarden::implementation
         // going away: by then the core may be asking something else, and the answer would
         // be taken for an answer to that. A dialog that `FollowConfirm` took off the screen
         // is no longer the question, and what it closes with is no answer.
-        question.Closing([this](ContentDialog const& sender, ContentDialogClosingEventArgs const& args)
+        question.Closing([this, what](ContentDialog const& sender, ContentDialogClosingEventArgs const& args)
         {
             if (m_question == sender && m_core)
             {
                 m_question = nullptr;
-                m_core->AnswerConfirm(args.Result() == ContentDialogResult::Primary);
+                auto isYes = args.Result() == ContentDialogResult::Primary;
+                // Logging out removes what the core kept for Windows Hello along with the
+                // rest of the account. The key Hello keeps for it is then of no use to
+                // anyone, and goes too, once the core has let go of what named it.
+                auto key = isYes && what == NW_CONFIRM_LOG_OUT ? m_core->DeviceUnlockHandle() : std::nullopt;
+                m_core->AnswerConfirm(isYes);
+                if (key && !m_core->DeviceUnlockHandle())
+                {
+                    nw::HelloForgetKey(std::move(*key));
+                }
             }
         });
 
@@ -221,9 +231,19 @@ namespace winrt::NativeWarden::implementation
         case NW_SSH_QUESTION_NONE:
             break;
         case NW_SSH_QUESTION_DEVICE:
-            // This app has nothing yet by which the device vouches for its user. Saying
-            // so has the core put the question in words.
-            m_core->DeviceAnswered(request, NW_DEVICE_ANSWER_UNAVAILABLE);
+            // Windows Hello asks, with what is being asked said in its own prompt, and
+            // the core is told how it went: a proof is the yes, calling it off the no,
+            // and where nothing came of it the core has the question put in words.
+            if (m_helloRequest != request)
+            {
+                m_helloRequest = request;
+                auto says = std::wstring{ nw::Word(L"SshAskTitle", nw::Wide(nw_snapshot_ssh_request_key_name(raw))) }
+                    + L"\n" + std::wstring{ nw::SshPurpose(raw) };
+                nw::HelloAgree(says, [core = m_core, request](nw::HelloAnswer const& answer)
+                {
+                    core->DeviceAnswered(request, answer.answer);
+                });
+            }
             break;
         case NW_SSH_QUESTION_WORDS:
             if (!m_keyQuestion)

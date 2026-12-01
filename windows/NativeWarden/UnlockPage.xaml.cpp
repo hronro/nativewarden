@@ -4,6 +4,7 @@
 #include "UnlockPage.g.cpp"
 #endif
 
+#include "Hello.h"
 #include "Words.h"
 
 using namespace winrt;
@@ -72,6 +73,69 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
+    void UnlockPage::OnUseDevice(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        AskDevice(true);
+    }
+
+    void UnlockPage::AskDevice(bool wasPressed)
+    {
+        if (!m_core || m_isAskingDevice)
+        {
+            return;
+        }
+        // What it takes to have the secret made again, which the core kept.
+        auto handle = m_core->DeviceUnlockHandle();
+        if (!handle)
+        {
+            return;
+        }
+        m_isAskingDevice = true;
+        DeviceProblem().IsOpen(false);
+        DeviceProblem().Visibility(Visibility::Collapsed);
+        UseDevice().IsEnabled(false);
+        // What is waiting for the vault to be unlocked, if anything is: the core is told
+        // what the asking was about, and says what a proof then comes to.
+        auto request = nw_snapshot_ssh_request(m_core->Take().get());
+        nw::HelloUseKey(std::move(*handle), [weak = get_weak(), core = m_core, request, wasPressed](nw::HelloAnswer const& answer)
+        {
+            // The core is told how it went, whether or not this screen is still there to
+            // hear of it: the vault may have been opened some other way meanwhile.
+            core->DeviceAnswered(request, answer.answer, answer.secret);
+            auto self = weak.get();
+            if (!self || !self->m_core)
+            {
+                return;
+            }
+            self->m_isAskingDevice = false;
+            auto snapshot = self->m_core->Take();
+            if (snapshot.Screen() != NW_SCREEN_LOCKED)
+            {
+                return;
+            }
+            // Calling it off says nothing. What else went wrong is said to whoever
+            // pressed the button.
+            auto failed = answer.answer == NW_DEVICE_ANSWER_FAILED || answer.answer == NW_DEVICE_ANSWER_UNAVAILABLE;
+            if (wasPressed && failed)
+            {
+                self->DeviceProblem().Title(nw::Word(L"HelloNotUsed"));
+                self->DeviceProblem().Message(
+                    answer.answer == NW_DEVICE_ANSWER_UNAVAILABLE ? nw::Word(L"HelloNotSetUp") : hstring{ answer.problem });
+                self->DeviceProblem().Visibility(Visibility::Visible);
+                self->DeviceProblem().IsOpen(true);
+            }
+            // Only the button is drawn again here. Whether to ask again is for the core
+            // to say with a change, and not for this to work out from the same state.
+            self->ShowDeviceButton(snapshot.DeviceUnlock(), snapshot.Activity() == NW_ACTIVITY_UNLOCKING);
+        });
+    }
+
+    void UnlockPage::ShowDeviceButton(bool isOffered, bool isBusy)
+    {
+        UseDevice().Visibility(isOffered ? Visibility::Visible : Visibility::Collapsed);
+        UseDevice().IsEnabled(!isBusy && !m_isAskingDevice);
+    }
+
     void UnlockPage::Update()
     {
         auto snapshot = m_core->Take();
@@ -119,5 +183,17 @@ namespace winrt::NativeWarden::implementation
             Password().SelectAll();
         }
         m_wasBusy = isBusy;
+
+        // Windows Hello, where the vault has been set up to be opened with it. The button
+        // is the user asking for it. When it is asked without that, the core says: for a
+        // program that waits to use an SSH key, and for whoever has come to the app and
+        // found it locked. How often, and what comes of an answer, are the core's too.
+        ShowDeviceButton(snapshot.DeviceUnlock(), isBusy);
+        auto forRequest = nw_snapshot_ssh_request(snapshot.get()) != 0
+            && nw_snapshot_ssh_question(snapshot.get()) == NW_SSH_QUESTION_DEVICE;
+        if ((forRequest || snapshot.AsksDevice()) && !m_isAskingDevice && !isBusy)
+        {
+            AskDevice(false);
+        }
     }
 }

@@ -666,8 +666,10 @@ as when the watch is not on your wrist, and pressing it says why.
 
 The split is the usual one. The core does not know what Touch ID or a watch is: it is given a
 secret and something to keep, and decides what is stored, what it is bound to and when it
-stops being good. The app knows nothing of vaults: it comes by the secret. A Windows or Linux
-app would bring Windows Hello or a hardware key to the same few functions.
+stops being good. The app knows nothing of vaults: it comes by the secret. The Windows app
+brings Windows Hello to the same few functions, and a Linux app would bring a hardware key.
+When the device is asked without the button being pressed is the core's to say as well: an
+app tells it that someone has come to the app, and asks if the core then says to.
 
 **Not tried with a finger or a watch yet.** The Mac this was written on had no usable sensor
 and no watch in reach, so the moment of the proof itself is the one part that has not been
@@ -711,7 +713,8 @@ says.
 It is one app however often it is started: a second start brings the first one's window
 forward. Unless the settings say otherwise it keeps an icon in the notification area, and
 then closing its window does not end it. It goes on holding the vault for `nw` and for
-`ssh`, and is found again by the icon, whose menu opens it, locks the vault and quits.
+`ssh`, and is found again by the icon, whose menu opens it, locks the vault and quits. Its
+window comes back by itself when a program wants to use a key and has to be answered.
 Started with `--quit`, it tells the copy that is running to end.
 
 The settings are a page of the navigation pane, where Windows apps have them: when the vault
@@ -732,6 +735,24 @@ is switched away from, if the settings say so.
 An item that asks for the master password again asks before it gives up anything it
 conceals, and before it is thrown away. What cannot be taken back is asked about first:
 when to ask either is the core's to say, and the app only puts the question.
+
+The vault is unlocked with Windows Hello, by a face, a fingerprint or a PIN, if that is
+turned on in the settings, which takes the master password. The lock screen then has a
+button for it, and whoever opens the app or comes back to it and finds it locked is asked
+without pressing the button, once: when that is, the core says. A program that wants to use
+an SSH key is answered with Hello too, where the core says Hello's word will do. With the
+vault open, Hello's own prompt says which key and what for; locked, the lock screen says
+it, and opening the vault with Hello is the yes. Turning it off asks for nothing, and
+removes the key Hello kept.
+
+Hello is asked in the two ways it has. A key that Hello keeps, and lets be used only once
+it has seen its owner, signs the same bytes to the same signature every time: that
+signature is the secret the core keeps the vault's key under, made again each time and
+kept nowhere. And for a yes to a program, with the vault already open, Hello is simply
+asked whether its owner agrees to what its prompt says. Whatever runs as you on the PC can
+ask Hello for the same signature, and Hello will ask you: say yes to a prompt of Hello's
+only when you were the one who asked for it. The prompt is another program's window, and
+Windows leaves it behind the app's window unless it is fetched, so the app fetches it.
 
 What it does not do yet is under [what is missing](#what-is-missing).
 
@@ -783,9 +804,24 @@ $env:NW_TEST_SERVER = 'http://192.168.64.1:8181'
 .\live-tests.ps1 -Platform ARM64
 ```
 
-With `NW_RENDER_DIR` set to a directory, either saves a picture of every screen it visits.
-Like `nw`, the app keeps its files in `%LOCALAPPDATA%\nativewarden` unless `NW_DATA_DIR`
-names another directory.
+Windows Hello wants the face, the finger or the PIN of whoever is signed in, which a test
+cannot give. So its tests, `tests\Hello.ps1`, run against a second build of the app, in
+which Hello can be stood in for by a folder that says what Hello is to answer and is told
+what Hello was asked. `live-tests.ps1` runs them where there is such a build, and says so
+where there is none:
+
+```
+msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=ARM64 -p:NwStandIns=true
+```
+
+It is built beside the app, in `Release-standins`, and is not the app that is handed out:
+that one has no stand-in in it. Everything but Hello itself is the same in both, so what
+these tests show is when Hello is asked and what its answer comes to. That Windows' own
+Hello is asked rightly is tried by hand.
+
+With `NW_RENDER_DIR` set to a directory, each of them saves a picture of every screen it
+visits. Like `nw`, the app keeps its files in `%LOCALAPPDATA%\nativewarden` unless
+`NW_DATA_DIR` names another directory.
 
 ## Layout
 
@@ -934,6 +970,11 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   went with `nw_app_device_answered`, and the core does what that means: a proof opens a
   locked vault and is the yes where a proof will do, calling it off is the no, and where no
   proof came the question is put in words.
+- **When the device is asked to open the vault unprompted is the core's to say.** A shell
+  says that the user has come to the app, with `nw_app_note_present`, and asks the device
+  when `nw_snapshot_asks_device` says to: for a locked vault that the device can open, once
+  each time it is locked, and not for locking it. The answer goes to
+  `nw_app_device_answered` like any other.
 - **What is to go on the clipboard from elsewhere is handed to the shell.** When what fills
   logins in wants a code copied, the core says so in the snapshot and the shell takes it with
   `nw_app_take_for_clipboard`, to copy as it copies its own secrets.
@@ -1180,17 +1221,21 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
   which it has. The Windows app shows a vault, makes, edits and deletes items of every
   kind, folders and Sends, has its settings, is an SSH agent and keeps an icon in the
-  notification area. It lacks Windows Hello: a request to use an SSH key is put in words
-  only, and the vault is unlocked with the master password only. It fills nothing in in
+  notification area, and is unlocked with Windows Hello. It fills nothing in in
   other programs, and does not start with Windows by itself. Its settings are reached only
   while the vault is open. It has no icon of
   its own, and draws the one in the notification area from the system's icon font. It is
   not packaged or signed: a build is a folder that runs where it is put. The icon in the
   notification area was looked at by hand, and its menu was not tried; locking when the PC
   is left was tried by telling the app what the system tells it, not by locking the screen
-  of the machine it was tested on. It has been run against Vaultwarden only, not against
-  Bitwarden's own server. The Linux app has not been started. The core's side of unlocking
-  with the device is there for Windows Hello and the like to use.
+  of the machine it was tested on. Windows Hello has not been gone through with a real PIN,
+  face or finger yet: its tests answer for Hello with a stand-in, and with Windows' own
+  Hello it was tried as far as the prompt, which comes up in front of the app when Hello is
+  turned on and is taken for a no when it is called off. So the moment of the proof, the
+  second prompt that follows it, the prompt on the lock screen and the one for an SSH key
+  are still to be tried by hand, and so is a Windows older than Windows 11 24H2, where the
+  prompt is asked for in another way. It has been run against Vaultwarden only, not against
+  Bitwarden's own server. The Linux app has not been started.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the

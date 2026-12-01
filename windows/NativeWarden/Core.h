@@ -79,6 +79,11 @@ namespace nw
         bool Offers(NwCommand command) const noexcept { return nw_snapshot_offers(m_snapshot, command); }
         // Which of the things there are to say about the vault goes in the one line for it.
         NwStatusLine Status() const noexcept { return nw_snapshot_status(m_snapshot); }
+        // Whether the vault can be unlocked with the device, which here is Windows Hello,
+        // and whether the device is to be asked for that now without the user having
+        // said so. Both are the core's to say.
+        bool DeviceUnlock() const noexcept { return nw_snapshot_device_unlock(m_snapshot); }
+        bool AsksDevice() const noexcept { return nw_snapshot_asks_device(m_snapshot); }
         // The item that is selected, if one is: what the detail shows.
         bool HasDetail() const noexcept { return nw_snapshot_has_detail(m_snapshot); }
         std::wstring DetailId() const { return Wide(nw_snapshot_detail_id(m_snapshot)); }
@@ -189,18 +194,33 @@ namespace nw
         // Says that the machine has been left. Whether the vault is then locked is the
         // core's to say.
         void NoteAway();
+        // Says that the user has come to the app. Whether the device is then asked to
+        // open the vault is the core's to say, and the snapshot says it.
+        void NotePresent();
+
+        // Unlocking with the device. Setting it up takes a secret that only the device
+        // can make again, what it takes to have it made again, which the core keeps and
+        // hands back, and the master password: the core checks it in the background, and
+        // the snapshot then says that the vault can be unlocked this way, or what went
+        // wrong. The secret is written over here once the core has it.
+        void EnableDeviceUnlock(std::vector<uint8_t> const& secret, std::vector<uint8_t> const& handle, std::wstring_view password);
+        void DisableDeviceUnlock();
+        std::optional<std::vector<uint8_t>> DeviceUnlockHandle() const;
 
         // The icon of a website, by the host a snapshot named for an item, as the bytes of
         // an image file. Empty if there is none, or none yet: the core finds out in the
         // background, and says with the snapshot's count of icons when to ask again.
         std::vector<uint8_t> Icon(std::wstring_view host);
 
+        // How it went when the device was asked to vouch for the user: with the secret
+        // it gave, if it gave one, and the request to use an SSH key that the asking was
+        // for, or zero if it was for none. What the answer comes to is the core's to say.
+        void DeviceAnswered(uint64_t request, NwDeviceAnswer answer, std::vector<uint8_t> const& secret = {});
+
         // The SSH agent. A request to use a key that is waiting for the user is answered,
-        // by the number the snapshot gives it; where the core says the device is to vouch
-        // for the user, it is told how that went. What points `ssh` at the agent, and at
+        // by the number the snapshot gives it. What points `ssh` at the agent, and at
         // the key of one item for one server, comes in parts, each to show or to copy.
         void AnswerSshRequest(uint64_t request, bool allows);
-        void DeviceAnswered(uint64_t request, NwDeviceAnswer answer);
         std::wstring SshSetup(NwSshSetup part);
         std::optional<std::wstring> SshHostSetup(std::wstring_view itemId, NwSshHostSetup part);
 

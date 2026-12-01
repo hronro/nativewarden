@@ -54,7 +54,7 @@ namespace winrt::NativeWarden::implementation
         nw::MainWindowIs(m_window);
         if (m_core)
         {
-            nw::TellWhenLeft(m_core);
+            nw::TellOfLeavingAndComing(m_core);
         }
 
         // What the icon in the notification area and another start of the app ask for.

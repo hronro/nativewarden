@@ -18,6 +18,8 @@ public static class NwWindow {
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int how);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hwnd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int size);
   [DllImport("user32.dll", EntryPoint = "SendMessageW")] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
@@ -328,6 +330,19 @@ function Send-SessionLocked {
     $changed = 0x02B1
     $locked = 7
     [NwWindow]::PostMessage($script:App.MainWindowHandle, $changed, [IntPtr]$locked, [IntPtr]::Zero) | Out-Null
+}
+
+# Takes the app's window off the screen and puts it back in front, as its user does who
+# goes to another program and comes back to this one.
+function Send-CameBack {
+    $handle = [IntPtr]$script:App.MainWindowHandle
+    $minimized = 6
+    $restored = 9
+    [NwWindow]::ShowWindow($handle, $minimized) | Out-Null
+    Start-Sleep -Milliseconds 500
+    [NwWindow]::ShowWindow($handle, $restored) | Out-Null
+    [NwWindow]::SetForegroundWindow($handle) | Out-Null
+    Start-Sleep -Milliseconds 500
 }
 
 # Types into the box that searches, which is a box inside the control of that name.

@@ -23,10 +23,32 @@ namespace nw
     {
         HWND s_window{ nullptr };
         std::weak_ptr<Core> s_told;
+        // Who is told when the window is come back to.
+        std::map<uint32_t, std::function<void()>> s_comeBackTo;
+        uint32_t s_lastComeBackTo{ 0 };
 
-        // Sees what the system tells the window about the session and the machine's power.
+        void WasComeBackTo()
+        {
+            // Told from a copy: what is told may stop wanting to be while it is.
+            auto told = s_comeBackTo;
+            for (auto const& [_, then] : told)
+            {
+                then();
+            }
+        }
+
+        // Sees what the system tells the window about the session, the machine's power,
+        // and the app's being come to from another program.
         LRESULT CALLBACK Watch(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR)
         {
+            if (message == WM_ACTIVATEAPP && wparam)
+            {
+                if (auto core = s_told.lock())
+                {
+                    core->NotePresent();
+                }
+                WasComeBackTo();
+            }
             auto isLeft = false;
             if (message == WM_WTSSESSION_CHANGE)
             {
@@ -79,11 +101,28 @@ namespace nw
         return s_window;
     }
 
+    uint32_t WhenComeBackTo(std::function<void()> then)
+    {
+        s_comeBackTo.emplace(++s_lastComeBackTo, std::move(then));
+        return s_lastComeBackTo;
+    }
+
+    void NoLongerWhenComeBackTo(uint32_t told)
+    {
+        s_comeBackTo.erase(told);
+    }
+
     void ComeForward()
     {
         if (!s_window)
         {
             return;
+        }
+        // A window that was put away, with only its icon in the notification area left
+        // of the app, is put back first: there is nothing to bring forward otherwise.
+        if (!IsWindowVisible(s_window))
+        {
+            ShowWindow(s_window, SW_SHOW);
         }
         if (IsIconic(s_window))
         {
@@ -181,7 +220,7 @@ namespace nw
         }
     }
 
-    void TellWhenLeft(std::shared_ptr<Core> const& core)
+    void TellOfLeavingAndComing(std::shared_ptr<Core> const& core)
     {
         s_told = core;
         if (s_window && SetWindowSubclass(s_window, Watch, 1, 0))

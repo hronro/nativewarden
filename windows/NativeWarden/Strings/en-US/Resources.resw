@@ -80,6 +80,51 @@
   <data name="UnlockLogOut.Content" xml:space="preserve">
     <value>Log out…</value>
   </data>
+  <data name="UnlockUseDevice.Content" xml:space="preserve">
+    <value>Windows Hello</value>
+  </data>
+  <data name="UnlockUseDevice.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Unlock with Windows Hello</value>
+  </data>
+  <data name="UnlockUseDevice.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>Unlock with Windows Hello</value>
+  </data>
+  <data name="HelloNotUsed" xml:space="preserve">
+    <value>Windows Hello did not unlock the vault</value>
+  </data>
+  <data name="HelloNotSetUp" xml:space="preserve">
+    <value>Windows Hello is not set up on this PC any more. Unlock with your master password.</value>
+  </data>
+  <data name="HelloKeyGone" xml:space="preserve">
+    <value>The key Windows Hello kept for this vault is gone. Unlock with your master password, then turn Windows Hello off and on again in Settings.</value>
+  </data>
+  <data name="HelloLockedOut" xml:space="preserve">
+    <value>Windows Hello is locked for now, after too many tries. Unlock with your master password.</value>
+  </data>
+  <data name="HelloFailed" xml:space="preserve">
+    <value>Windows Hello could not be used just now.</value>
+  </data>
+  <data name="HelloKeyUnfit" xml:space="preserve">
+    <value>Windows Hello made a key of a kind that a vault cannot be unlocked with.</value>
+  </data>
+  <data name="HelloSetting" xml:space="preserve">
+    <value>Unlock with Windows Hello</value>
+  </data>
+  <data name="HelloSettingNote" xml:space="preserve">
+    <value>Your face, fingerprint or PIN in place of the master password, on this PC.</value>
+  </data>
+  <data name="HelloSettingNotSetUp" xml:space="preserve">
+    <value>Windows Hello is not set up on this PC. Set up a PIN, a fingerprint or face recognition in Windows Settings to use it here.</value>
+  </data>
+  <data name="HelloSettingOpen" xml:space="preserve">
+    <value>Open sign-in options</value>
+  </data>
+  <data name="HelloSettingProblem" xml:space="preserve">
+    <value>Windows Hello was not turned on</value>
+  </data>
+  <data name="HelloPasswordBody" xml:space="preserve">
+    <value>This changes how your vault can be unlocked on this PC, which takes more than the vault being open. Windows Hello then asks for you twice: once to make a key for this vault, and once to use it.</value>
+  </data>
   <data name="LogOutTitle" xml:space="preserve">
     <value>Log out?</value>
   </data>
