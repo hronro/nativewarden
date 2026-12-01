@@ -174,7 +174,8 @@ pub unsafe extern "C" fn nw_app_typing_search(app: *const NwApp, text: *const c_
 /// that says so is then added to the login, as any change to an item is made, once the
 /// login is there to be typed, and `nw_snapshot_typing_remembered` or
 /// `nw_snapshot_typing_remember_problem` says how that went. Words that are not in the
-/// window's title are a problem, and nothing is chosen.
+/// window's title are refused, and nothing is chosen: the request stays where it was, and
+/// `nw_snapshot_typing_remember_problem` says why, not `nw_snapshot_problem`.
 ///
 /// # Safety
 ///
@@ -674,8 +675,10 @@ pub unsafe extern "C" fn nw_snapshot_typing_remembered(
     }
 }
 
-/// Why the login could not be remembered for the window, or `NW_PROBLEM_NONE`. The login
-/// is there to be typed all the same, and a shell says this beside it.
+/// Why the login is not remembered for the window, or `NW_PROBLEM_NONE`. Where a login is
+/// still being chosen, the words it was to be remembered by were refused, and a shell
+/// says so where they were entered. Where the login is there to be typed, the address
+/// could not be added to it: it is typed all the same, and a shell says this beside it.
 ///
 /// # Safety
 ///
@@ -697,8 +700,8 @@ pub unsafe extern "C" fn nw_snapshot_typing_remember_problem(
     }
 }
 
-/// A sentence that says why the login could not be remembered. Null where there is no
-/// such problem.
+/// A sentence that says why the login is not remembered. Null where there is no such
+/// problem.
 ///
 /// # Safety
 ///

@@ -202,7 +202,7 @@ namespace nw
         Grid::SetRow(m_remembering, 2);
         m_choosing.Children().Append(m_remembering);
 
-        // What the core would not have of what was chosen, or of the words.
+        // What the core would not have of the words the window was to be remembered by.
         m_problem = InfoBar{};
         m_problem.Severity(InfoBarSeverity::Error);
         m_problem.IsClosable(false);
@@ -457,13 +457,15 @@ namespace nw
             {
                 isAnotherStage = true;
             }
-            // And what it would not have, the last time something was chosen.
-            auto problem = snapshot.Problem();
+            // And why the core would not have the words, the last time something was
+            // chosen with them. It is the request's own to say: the problem the app has
+            // may be of something else, and older than the request.
+            auto problem = nw_snapshot_typing_remember_problem(raw);
             auto hasProblem = problem != NW_PROBLEM_NONE;
             if (hasProblem)
             {
                 m_problem.Title(Summary(problem));
-                m_problem.Message(snapshot.ProblemDetail());
+                m_problem.Message(Wide(nw_snapshot_typing_remember_problem_message(raw)));
             }
             m_problem.Visibility(Shown(hasProblem));
             m_problem.IsOpen(hasProblem);

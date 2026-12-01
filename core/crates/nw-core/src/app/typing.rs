@@ -129,7 +129,10 @@ pub struct Typing {
     pub remember: Option<String>,
     /// The words the login has been remembered for the window by, once it has been.
     pub remembered: Option<String>,
-    /// Why it could not be remembered, if it could not. The login is typed all the same.
+    /// Why it is not remembered, if it is not. At [`TypingStage::Choose`], that the words
+    /// it was to be remembered by were refused, and nothing was chosen. Once the login is
+    /// there to be typed, that the address could not be added to it: it is typed all the
+    /// same.
     pub remember_problem: Option<Problem>,
 }
 
@@ -356,7 +359,9 @@ impl App {
     /// With `remember`, the login is remembered for the window by those words, which are
     /// what [`Typing::remember`] offered or what the person made of it: an address that
     /// says so is added to the login, once the login is there to be typed. Words that
-    /// would not be for this window are a problem, and nothing is chosen.
+    /// would not be for this window are refused, and nothing is chosen: why is the
+    /// request's own to say, in [`Typing::remember_problem`], and not the problem of
+    /// the app, which may be of something else and older.
     pub fn typing_choose(self: &Arc<Self>, item: &str, remember: Option<&str>) {
         let chosen = {
             let mut ui = self.ui();
@@ -376,10 +381,15 @@ impl App {
                     match (to_remember, login) {
                         (Ok(to_remember), Some(login)) => {
                             request.to_remember = to_remember;
+                            // What was wrong with an earlier try is no longer so.
+                            request.remembered = None;
                             request.choose(&login);
-                            Ok(())
+                            Ok(true)
                         }
-                        (Err(error), _) => Err(error),
+                        (Err(error), _) => {
+                            request.remembered = Some(Err(Problem::from(&error)));
+                            Ok(false)
+                        }
                         (_, None) => Err(Error::InvalidInput(
                             "that login is not one of those offered for typing".into(),
                         )),
@@ -391,11 +401,14 @@ impl App {
             }
         };
         match chosen {
-            Ok(()) => {
-                // What was wrong with an earlier try is no longer so.
-                self.ui().problem = None;
+            Ok(is_chosen) => {
+                if is_chosen {
+                    // As after any command that was done: what was wrong before is
+                    // no longer what there is to say.
+                    self.ui().problem = None;
+                    self.remember_typing();
+                }
                 self.forget_typing_in_time();
-                self.remember_typing();
                 self.refresh();
             }
             Err(error) => self.fail(&error),
@@ -804,11 +817,28 @@ mod tests {
         assert_eq!(offered(&app).as_deref(), Some("Example VPN"));
         // Words that are not in the title are not what the window is remembered by,
         // and nothing is chosen with them.
+        let refused = |app: &App| {
+            app.view()
+                .typing
+                .as_ref()
+                .and_then(|it| it.remember_problem.clone())
+        };
+        assert_eq!(refused(&app), None);
         app.typing_choose(&ids[1], Some("Another program"));
-        assert!(app.view().problem.is_some());
+        assert!(refused(&app).is_some(), "the request says why not");
+        assert!(
+            app.view().problem.is_none(),
+            "which is not a problem of the app's"
+        );
         assert_eq!(stage(&app), Some(TypingStage::Choose));
         app.typing_choose(&ids[1], Some("   "));
+        assert!(refused(&app).is_some());
         assert_eq!(stage(&app), Some(TypingStage::Choose));
+        assert_eq!(
+            offered(&app).as_deref(),
+            Some("Example VPN"),
+            "the words are still offered"
+        );
         // With words of the title's, the login is there to be typed at once. Changing
         // the login takes the server, which this vault has none of: that it could not
         // be remembered is said, and takes nothing from what there is to type.
@@ -853,10 +883,15 @@ mod tests {
         assert_eq!(stage(&app), Some(TypingStage::Choose));
         assert_eq!(offered(&app), None);
         app.typing_choose(&ids[1], Some("Example VPN"));
-        assert!(app.view().problem.is_some());
+        assert!(refused(&app).is_some());
         assert_eq!(stage(&app), Some(TypingStage::Choose));
         app.typing_choose(&ids[1], None);
         assert_eq!(stage(&app), Some(TypingStage::Fields));
+        assert_eq!(
+            refused(&app),
+            None,
+            "what was refused before is not said of this"
+        );
     }
 
     /// The list is used from the keyboard, which it never has: each thing by a shortcut

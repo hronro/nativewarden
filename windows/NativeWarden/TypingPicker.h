@@ -53,7 +53,7 @@ namespace nw
         winrt::Microsoft::UI::Xaml::Controls::StackPanel m_remembering{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::CheckBox m_remember{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBox m_rememberWords{ nullptr };
-        // What the core would not have, said where it was asked.
+        // Why the core would not have those words, said where they were entered.
         winrt::Microsoft::UI::Xaml::Controls::InfoBar m_problem{ nullptr };
         // The words that were offered, to put them in the box once and leave it alone.
         std::wstring m_offered;

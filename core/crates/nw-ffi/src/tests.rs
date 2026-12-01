@@ -4681,9 +4681,30 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
     let not_there = c("Another program");
     unsafe { nw_app_typing_choose(app, chosen.as_ptr(), not_there.as_ptr()) };
     assert_eq!(stage(), NwTypingStage::Choose);
+    // Words the window's title does not have are refused, which the request says
+    // for itself: the app's own problem may be of something else and older.
+    shell.read(|snapshot| unsafe {
+        assert_eq!(
+            nw_snapshot_typing_remember_problem(snapshot),
+            NwProblem::InvalidInput
+        );
+        assert!(!nw_snapshot_typing_remember_problem_message(snapshot).is_null());
+        assert_eq!(
+            str_from(nw_snapshot_typing_remember(snapshot)),
+            Some("Example VPN")
+        );
+    });
     let words = c("Example VPN");
     unsafe { nw_app_typing_choose(app, chosen.as_ptr(), words.as_ptr()) };
     assert_eq!(stage(), NwTypingStage::Fields);
+    // What was refused before is not said of this one. That it could not be saved is,
+    // once that is known.
+    shell.read(|snapshot| unsafe {
+        assert_ne!(
+            nw_snapshot_typing_remember_problem(snapshot),
+            NwProblem::InvalidInput
+        );
+    });
     shell.until("word that it could not be remembered", |snapshot| unsafe {
         nw_snapshot_typing_remember_problem(snapshot) != NwProblem::None
     });
