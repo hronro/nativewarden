@@ -64,6 +64,19 @@ namespace winrt::NativeWarden::implementation
         // The key that was made for what the core is checking: forgotten if it comes to nothing.
         std::vector<uint8_t> m_pendingKey;
 
+        // Starting with Windows, which Windows keeps and shows in its own settings: this
+        // asks it to, shows how it stands there, and leads to those settings where the
+        // user turned it off in them. Whether the app then starts without a window is
+        // the core's to say.
+        void AddStartup(Microsoft::UI::Xaml::Controls::StackPanel const& rows);
+        void ShowStartup();
+        Microsoft::UI::Xaml::Controls::ToggleSwitch m_startupSwitch{ nullptr };
+        Microsoft::UI::Xaml::Controls::TextBlock m_startupNote{ nullptr };
+        Microsoft::UI::Xaml::Controls::HyperlinkButton m_startupLink{ nullptr };
+        Microsoft::UI::Xaml::Controls::InfoBar m_startupProblem{ nullptr };
+        bool m_isShowingStartup{ false };
+        hstring m_startupWhyNot;
+
         std::shared_ptr<nw::Core> m_core;
         uint32_t m_following{ 0 };
         bool m_isBuilding{ false };

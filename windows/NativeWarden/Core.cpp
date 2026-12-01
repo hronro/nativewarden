@@ -320,6 +320,11 @@ namespace nw
         nw_app_dismiss_notice(m_app);
     }
 
+    bool Core::StartsQuietly(bool byTheUser) const
+    {
+        return nw_app_starts_quietly(m_app, byTheUser);
+    }
+
     void Core::NotePresent()
     {
         nw_app_note_present(m_app);

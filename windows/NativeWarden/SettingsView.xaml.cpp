@@ -11,6 +11,7 @@
 #include "Clipboard.h"
 #include "Desktop.h"
 #include "Hello.h"
+#include "Startup.h"
 #include "Words.h"
 
 using namespace winrt;
@@ -40,10 +41,15 @@ namespace winrt::NativeWarden::implementation
         // What Windows has set up may change while the settings are not looked at: when
         // they are put on the screen in place of the vault, and when the app is come back
         // to from somewhere else, Windows is asked again.
-        m_comeBackTo = nw::WhenComeBackTo([this] { AskWhetherHelloIsSetUp(); });
+        m_comeBackTo = nw::WhenComeBackTo([this]
+        {
+            AskWhetherHelloIsSetUp();
+            ShowStartup();
+        });
         m_shown = RegisterPropertyChangedCallback(UIElement::VisibilityProperty(), [this](auto&&, auto&&)
         {
             AskWhetherHelloIsSetUp();
+            ShowStartup();
         });
         Update();
     }
@@ -59,6 +65,7 @@ namespace winrt::NativeWarden::implementation
         UnregisterPropertyChangedCallback(UIElement::VisibilityProperty(), std::exchange(m_shown, 0));
         m_hasBuilt = false;
         m_helloSwitch = nullptr;
+        m_startupSwitch = nullptr;
     }
 
     void SettingsView::Update()
@@ -117,6 +124,7 @@ namespace winrt::NativeWarden::implementation
 
         auto app = AddGroup(L"SettingsApp");
         AddSetting(app, NW_SETTING_STATUS_ICON);
+        AddStartup(app);
 
         m_isBuilding = false;
         m_hasBuilt = true;
@@ -494,6 +502,120 @@ namespace winrt::NativeWarden::implementation
             nw::HelloForgetKey(std::move(*key));
         }
         ShowDeviceUnlock();
+    }
+
+    void SettingsView::AddStartup(StackPanel const& rows)
+    {
+        Border divider;
+        divider.Style(nw::Styled(L"FieldDivider"));
+        rows.Children().Append(divider);
+
+        Grid line;
+        line.Padding(Thickness{ 16, 12, 16, 12 });
+        line.ColumnSpacing(16);
+        line.MinHeight(56);
+        line.ColumnDefinitions().Append(ColumnDefinition{});
+        ColumnDefinition narrow;
+        narrow.Width(GridLengthHelper::Auto());
+        line.ColumnDefinitions().Append(narrow);
+
+        auto called = nw::Word(L"StartupSetting");
+        StackPanel texts;
+        texts.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock name;
+        name.Text(called);
+        name.TextWrapping(TextWrapping::Wrap);
+        texts.Children().Append(name);
+        m_startupNote = TextBlock{};
+        m_startupNote.Style(nw::Styled(L"FieldLabel"));
+        m_startupNote.TextWrapping(TextWrapping::Wrap);
+        AutomationProperties::SetAutomationId(m_startupNote, L"SettingStartupNote");
+        texts.Children().Append(m_startupNote);
+        // Where the user turned it off in Windows' settings, the way to them.
+        m_startupLink = HyperlinkButton{};
+        m_startupLink.Content(box_value(nw::Word(L"StartupSettingOpen")));
+        m_startupLink.Padding(Thickness{ 0, 4, 0, 0 });
+        m_startupLink.Visibility(Visibility::Collapsed);
+        AutomationProperties::SetAutomationId(m_startupLink, L"SettingStartupOpen");
+        m_startupLink.Click([](auto&&, auto&&) { nw::ShowWindowsStartupSettings(); });
+        texts.Children().Append(m_startupLink);
+        line.Children().Append(texts);
+
+        m_startupSwitch = ToggleSwitch{};
+        m_startupSwitch.MinWidth(0);
+        m_startupSwitch.VerticalAlignment(VerticalAlignment::Center);
+        AutomationProperties::SetAutomationId(m_startupSwitch, L"SettingStartup");
+        AutomationProperties::SetName(m_startupSwitch, called);
+        m_startupSwitch.Toggled([this](Windows::Foundation::IInspectable const& sender, auto&&)
+        {
+            if (m_isShowingStartup || !m_core)
+            {
+                return;
+            }
+            // It is a setting of the app's like the others, though Windows keeps it: not
+            // changed unless the core says a setting can be.
+            m_startupWhyNot.clear();
+            if (m_core->Take().Can(NW_COMMAND_CHANGE_SETTINGS))
+            {
+                if (auto why = nw::StartWithWindows(sender.as<ToggleSwitch>().IsOn()))
+                {
+                    m_startupWhyNot = hstring{ *why };
+                }
+            }
+            // The switch says what is so, and not what was pressed.
+            ShowStartup();
+        });
+        Grid::SetColumn(m_startupSwitch, 1);
+        line.Children().Append(m_startupSwitch);
+        rows.Children().Append(line);
+
+        // What went wrong, said where it happened. It is not there at all until then.
+        m_startupProblem = InfoBar{};
+        m_startupProblem.Severity(InfoBarSeverity::Error);
+        m_startupProblem.IsClosable(false);
+        m_startupProblem.Margin(Thickness{ 16, 0, 16, 12 });
+        m_startupProblem.Visibility(Visibility::Collapsed);
+        AutomationProperties::SetAutomationId(m_startupProblem, L"SettingStartupProblem");
+        rows.Children().Append(m_startupProblem);
+
+        ShowStartup();
+    }
+
+    void SettingsView::ShowStartup()
+    {
+        if (!m_core || !m_startupSwitch)
+        {
+            return;
+        }
+        // Asked of Windows each time: it can be changed in Windows' settings as well.
+        auto stands = nw::HowStartingWithWindowsStands();
+        auto isOffInWindows = stands == nw::StartingWithWindows::OffInWindows;
+        m_isShowingStartup = true;
+        // An entry the user turned off in Windows' settings is still the app's asking to
+        // be started: the switch is on, and what is beside it says why nothing starts.
+        m_startupSwitch.IsOn(stands != nw::StartingWithWindows::Off);
+        m_isShowingStartup = false;
+        m_startupSwitch.IsEnabled(m_core->Take().Can(NW_COMMAND_CHANGE_SETTINGS));
+        hstring note;
+        if (isOffInWindows)
+        {
+            note = nw::Word(L"StartupSettingOffInWindows");
+        }
+        else if (m_core->StartsQuietly(false))
+        {
+            note = nw::Word(L"StartupSettingQuiet");
+        }
+        m_startupNote.Text(note);
+        m_startupNote.Visibility(note.empty() ? Visibility::Collapsed : Visibility::Visible);
+        m_startupLink.Visibility(isOffInWindows ? Visibility::Visible : Visibility::Collapsed);
+        if (m_startupProblem)
+        {
+            auto hasProblem = !m_startupWhyNot.empty();
+            m_startupProblem.Title(nw::Word(L"StartupSettingProblem"));
+            m_startupProblem.Message(m_startupWhyNot);
+            m_startupProblem.Visibility(hasProblem ? Visibility::Visible : Visibility::Collapsed);
+            m_startupProblem.IsOpen(hasProblem);
+        }
     }
 
     void SettingsView::AddExample(StackPanel const& rows)

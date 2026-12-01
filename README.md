@@ -758,6 +758,19 @@ then closing its window does not end it. It goes on holding the vault for `nw` a
 window comes back by itself when a program wants to use a key and has to be answered.
 Started with `--quit`, it tells the copy that is running to end.
 
+It starts with Windows, if you turn that on in the settings: Windows then starts it when
+you sign in. The app asks for that the way a program that is not installed as a package
+does, by entering itself among the programs Windows runs for you at sign-in. So it is in
+Windows' own list, in Settings under Apps and Startup and in Task Manager, and can be
+turned off there as well. What you turn off there is yours to turn on again there: the
+app's settings then say that Windows has it turned off, with a button that opens the place,
+and the app does not undo it. Started by Windows, the app starts in the notification area
+and shows no window, if it keeps its icon there. Without the icon its window is there,
+since there would be no other way to it. Whether it starts without a window is the core's
+to say, of an app that something other than its user started, as it says it to the macOS
+app. The entry names the app by where it is, so a copy that has been moved is no longer
+started, and its settings show the switch turned off.
+
 The settings are a page of the navigation pane, where Windows apps have them: when the vault
 locks, how long a copied secret stays on the clipboard, how often the vault is fetched
 again, whether the icons of websites are shown, what a generated password is made of, with an
@@ -875,6 +888,13 @@ It is built beside the app, in `Release-standins`, and is not the app that is ha
 that one has no stand-in in it. Everything but Hello itself is the same in both, so what
 these tests show is when Hello is asked and what its answer comes to. That Windows' own
 Hello is asked rightly is tried by hand.
+
+Starting with Windows is tested in that second build too, by `tests\Startup.ps1`: a test
+that entered the app where Windows looks would have it started on the machine it ran on,
+the next time someone signed in. In that build the app keeps its entry, and what Windows'
+settings say of it, under a key of the registry that the test names. That the app starts
+without a window when it is started as Windows starts it is in the tests that need no
+server.
 
 With `NW_RENDER_DIR` set to a directory, each of them saves a picture of every screen it
 visits. Like `nw`, the app keeps its files in `%LOCALAPPDATA%\nativewarden` unless
@@ -1297,8 +1317,8 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
   which it has. The Windows app shows a vault, makes, edits and deletes items of every
   kind, folders and Sends, has its settings, is an SSH agent and keeps an icon in the
-  notification area, and is unlocked with Windows Hello. It fills nothing in in
-  other programs, and does not start with Windows by itself. It has no icon of
+  notification area, is unlocked with Windows Hello, and starts with Windows if it is set
+  to. It fills nothing in in other programs. It has no icon of
   its own, and draws the one in the notification area from the system's icon font. It is
   not packaged or signed: a build is a folder that runs where it is put. The icon in the
   notification area was looked at by hand, and its menu was not tried; locking when the PC
@@ -1307,9 +1327,14 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   With Windows' own Hello and a real PIN, turning it on, the button on the lock screen,
   being asked on coming back to the app, and saying yes to `ssh` in a terminal were gone
   through by hand, and work. Not tried at all: a face or a finger, and a Windows older than
-  Windows 11 24H2, where the prompt is asked for in another way. It has been run against
-  Vaultwarden only, not against
-  Bitwarden's own server. The Linux app has not been started.
+  Windows 11 24H2, where the prompt is asked for in another way. Starting with Windows was
+  tested as far as the entry the app makes, what it says when the entry is turned off in
+  Windows' settings, and the start without a window. Signing out of Windows and in again,
+  to see Windows start it, has not been tried. How Windows writes down that an entry was
+  turned off is not documented by Microsoft, and was read off Windows 11 as its settings
+  wrote it. Its tests run against Vaultwarden only. Against Bitwarden's own server it was
+  tried by hand, by the maintainer: it connects and logs in, and which of the other flows
+  were gone through is not written down. The Linux app has not been started.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the

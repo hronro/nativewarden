@@ -992,6 +992,21 @@
   <data name="SettingsApp" xml:space="preserve">
     <value>This app</value>
   </data>
+  <data name="StartupSetting" xml:space="preserve">
+    <value>Start NativeWarden when I sign in to Windows</value>
+  </data>
+  <data name="StartupSettingQuiet" xml:space="preserve">
+    <value>It then starts in the notification area, without a window.</value>
+  </data>
+  <data name="StartupSettingOffInWindows" xml:space="preserve">
+    <value>Windows has this turned off, so NativeWarden is not started. Turn it on in Windows Settings, under Apps and Startup.</value>
+  </data>
+  <data name="StartupSettingOpen" xml:space="preserve">
+    <value>Open startup settings</value>
+  </data>
+  <data name="StartupSettingProblem" xml:space="preserve">
+    <value>Windows could not be told</value>
+  </data>
   <data name="ActionCopy" xml:space="preserve">
     <value>Copy</value>
   </data>

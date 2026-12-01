@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "Tray.h"
 
+#include "Startup.h"
+
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -264,9 +266,17 @@ namespace nw
         {
             DWORD process = 0;
             GetWindowThreadProcessId(running, &process);
-            // It may bring its own window to the front for this.
-            AllowSetForegroundWindow(process);
-            PostMessageW(running, WasStartedToQuit() ? EndPlease : ComeForwardPlease, 0, 0);
+            if (WasStartedToQuit())
+            {
+                PostMessageW(running, EndPlease, 0, 0);
+            }
+            else if (!WasStartedAtSignIn())
+            {
+                // It may bring its own window to the front for this. Not for Windows,
+                // which starts the app as its user signs in and wants nothing shown.
+                AllowSetForegroundWindow(process);
+                PostMessageW(running, ComeForwardPlease, 0, 0);
+            }
         }
         if (s_only)
         {

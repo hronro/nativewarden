@@ -3,6 +3,7 @@
 #include "MainWindow.xaml.h"
 #include "Clipboard.h"
 #include "Desktop.h"
+#include "Startup.h"
 #include "Tray.h"
 #include "Words.h"
 
@@ -92,6 +93,14 @@ namespace winrt::NativeWarden::implementation
             nw::TakeSecretOff();
             nw::StopListening();
         });
+        // Started by Windows as its user signed in, with an icon to be found by, the app
+        // starts there and keeps its window to itself until it is asked for. Whether it
+        // does is the core's to say, of an app its user did not start. What could not be
+        // opened has something to say, and says it in its window whoever started it.
+        if (m_core && m_core->StartsQuietly(!nw::WasStartedAtSignIn()))
+        {
+            return;
+        }
         m_window.Activate();
     }
 

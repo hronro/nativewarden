@@ -139,6 +139,9 @@ namespace nw
         void AnswerConfirm(bool yes);
         // Says that the user has been told what the snapshot had for them to be told.
         void DismissNotice();
+        // Whether the app keeps its window to itself as it starts, to be found by its
+        // icon: the core's to say, of an app that something other than its user started.
+        bool StartsQuietly(bool byTheUser) const;
 
         // Looking at the vault: fetch it again; look in one of the places the snapshot
         // lists, by its position; filter the list; select an item, or none with nothing.

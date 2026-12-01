@@ -152,6 +152,7 @@
     <ClInclude Include="Core.h" />
     <ClInclude Include="Desktop.h" />
     <ClInclude Include="Hello.h" />
+    <ClInclude Include="Startup.h" />
     <ClInclude Include="Tray.h" />
     <ClInclude Include="ItemRow.h" />
     <ClInclude Include="Words.h" />
@@ -194,6 +195,7 @@
     <ClCompile Include="Core.cpp" />
     <ClCompile Include="Desktop.cpp" />
     <ClCompile Include="Hello.cpp" />
+    <ClCompile Include="Startup.cpp" />
     <ClCompile Include="Tray.cpp" />
     <ClCompile Include="ItemRow.cpp" />
     <ClCompile Include="Words.cpp" />

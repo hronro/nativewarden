@@ -55,7 +55,11 @@ function Move-PointerAway {
 # that was not written with the vault open is found out at the login, the settings are
 # reset, and the app says so, which is a test of its own. What such a test wants set, it
 # sets in the app with the vault open, as its user does.
-function Start-App([string]$Platform, [string]$Configuration = 'Release', [hashtable]$Settings = @{ status_icon = $false }) {
+#
+# `Arguments` is what the app is started with, as Windows starts it with a word of its own
+# when its user signs in. `WithoutWindow` is for a start that is to show none: nothing is
+# waited for, and `Wait-Window` finds the window when something has brought it.
+function Start-App([string]$Platform, [string]$Configuration = 'Release', [hashtable]$Settings = @{ status_icon = $false }, [string[]]$Arguments = @(), [switch]$WithoutWindow) {
     $app = Join-Path $PSScriptRoot "..\$Platform\$Configuration\NativeWarden\NativeWarden.exe"
     if (-not (Test-Path $app)) { throw "The app is not at $app. Build it first." }
     $script:AppPath = $app
@@ -66,7 +70,16 @@ function Start-App([string]$Platform, [string]$Configuration = 'Release', [hasht
     }
     $env:NW_DATA_DIR = $script:Profile
     Move-PointerAway
-    $script:App = Start-Process -FilePath $app -PassThru
+    if ($Arguments.Count -gt 0) {
+        $script:App = Start-Process -FilePath $app -ArgumentList $Arguments -PassThru
+    } else {
+        $script:App = Start-Process -FilePath $app -PassThru
+    }
+    if (-not $WithoutWindow) { Wait-Window }
+}
+
+# Waits for the app's window to be on the screen, and has the helpers look in it.
+function Wait-Window {
     $deadline = (Get-Date).AddSeconds(60)
     while ($script:App.MainWindowHandle -eq 0) {
         if ($script:App.HasExited) { throw "The app ended as it started, with exit code $($script:App.ExitCode)." }
@@ -246,6 +259,27 @@ function Get-WrittenSettings {
 }
 
 # Whether a control can be used just now.
+# Has a control that is further down a page than the window shows come into view, by
+# scrolling what it is in: to the middle of where the control can be seen from.
+function Show-Control([string]$Id) {
+    if (Test-Shown $Id) { return }
+    $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+    $around = $walker.GetParent((Need $Id))
+    $scroll = $null
+    while ($around -and -not $around.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll)) {
+        $around = $walker.GetParent($around)
+    }
+    if (-not $scroll) { throw "'$Id' is out of view, and nothing around it scrolls." }
+    $seenFrom = @()
+    foreach ($percent in 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100) {
+        $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $percent)
+        Start-Sleep -Milliseconds 150
+        if (Test-Shown $Id) { $seenFrom += $percent }
+    }
+    if ($seenFrom.Count -eq 0) { throw "'$Id' does not come into view however far what it is in is scrolled." }
+    $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $seenFrom[[int][Math]::Floor($seenFrom.Count / 2)])
+    Wait-Until "'$Id' in view" { Test-Shown $Id } 10
+}
 function Test-Enabled([string]$Id) {
     $control = Find $Id
     [bool]($control -and $control.Current.IsEnabled)

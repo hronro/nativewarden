@@ -90,4 +90,53 @@ if ($failure) {
     Write-Host "::error::$failure"
     exit 1
 }
-Write-Host 'The app starts, shows the login form, says what the core says, and is one app that stays while it keeps its icon.'
+
+# The app as Windows starts it when its user signs in, which it is told by a word it is
+# started with. With an icon to be found by, it starts there and shows no window until it
+# is asked for one. Without the icon its window is there, as there is no other way to it.
+$failure = $null
+$script:Step = 'starting the app as Windows does at sign-in'
+try {
+    Start-App $Platform $Configuration @{ status_icon = $true } -Arguments '--at-sign-in' -WithoutWindow
+    Start-Sleep -Seconds 6
+    $script:App.Refresh()
+    Assert-True (-not $script:App.HasExited) 'the app is running'
+    Assert-True ($script:App.MainWindowHandle -eq 0) 'an app that Windows started, and that has an icon to be found by, shows no window'
+
+    Step 'Windows starting it once more, which shows nothing either'
+    $again = Start-Process -FilePath $script:AppPath -ArgumentList '--at-sign-in' -PassThru
+    Assert-True ($again.WaitForExit(20000)) 'the second copy ends by itself'
+    Start-Sleep -Seconds 3
+    $script:App.Refresh()
+    Assert-True (-not $script:App.HasExited) 'the app is still running'
+    Assert-True ($script:App.MainWindowHandle -eq 0) 'and still shows no window'
+
+    Step 'its user starting it, which brings the window it has not shown yet'
+    $again = Start-Process -FilePath $script:AppPath -PassThru
+    Assert-True ($again.WaitForExit(20000)) 'the copy the user started ends by itself'
+    Wait-Window
+    Wait-Until 'the login form, in a window that is shown for the first time' { Find 'Submit' }
+    Assert-Equal (Get-Said 'Submit') 'Log in' 'The button that sends the form'
+
+    Step 'telling the app to end'
+    $told = Start-Process -FilePath $script:AppPath -ArgumentList '--quit' -PassThru
+    Assert-True ($told.WaitForExit(20000)) 'the copy that told it ends by itself'
+    Assert-True ($script:App.WaitForExit(20000)) 'the app ends when it is told to'
+    Stop-App | Out-Null
+
+    Step 'starting the app as Windows does, where it keeps no icon'
+    Start-App $Platform $Configuration @{ status_icon = $false } -Arguments '--at-sign-in'
+    Wait-Until 'the login form' { Find 'Submit' }
+    $ended = Stop-App
+    Assert-Equal $ended 0 'The exit code of the app when it is closed'
+} catch {
+    $failure = "While $($script:Step): $($_.Exception.Message)"
+    try { Save-Picture 'failed' } catch {}
+} finally {
+    Stop-App | Out-Null
+}
+if ($failure) {
+    Write-Host "::error::$failure"
+    exit 1
+}
+Write-Host 'The app starts, shows the login form, says what the core says, is one app that stays while it keeps its icon, and starts there without a window when Windows starts it.'
