@@ -171,16 +171,20 @@ impl App {
     /// [`Command::ChangeSettings`](super::Command). A shell that lets one be chosen all
     /// the same has it put back by the revision going up.
     pub fn set_setting(&self, setting: Setting, value: u64) {
-        let mut settings = self.core.settings();
-        setting.write(&mut settings, value);
-        // What a password is made of has to be something a password can be made of. A
-        // change that would leave nothing to make one from is not made.
-        let result = settings
-            .generator
-            .check()
-            .and_then(|()| self.core.set_settings(settings));
         {
+            // Held from before the change until it has been counted. The core says
+            // that something changed, and what hears that works the view out again on
+            // a thread of its own: were it to get in between, it would find settings it
+            // has not shown and count the one change a second time.
             let mut ui = self.ui();
+            let mut settings = self.core.settings();
+            setting.write(&mut settings, value);
+            // What a password is made of has to be something a password can be made of.
+            // A change that would leave nothing to make one from is not made.
+            let result = settings
+                .generator
+                .check()
+                .and_then(|()| self.core.set_settings(settings));
             // Up whether or not it was taken: a shell that showed the choice puts back
             // what is so.
             ui.settings_revision += 1;
