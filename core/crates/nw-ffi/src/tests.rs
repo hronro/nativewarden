@@ -4433,10 +4433,10 @@ fn filling_in_is_answered_with_nulls_where_there_is_nothing_to_ask() {
 
 /// Typing a login into another program's window, as a shell goes through it: it says
 /// which window its shortcut was pressed in, shows what the snapshot says of the request,
-/// passes on what the user chooses, and takes what there is to type.
+/// passes on what the user chooses, and takes what there is to type, one thing at a time.
 #[test]
 fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
-    use nw_core::{ItemKind, NewItem, testing};
+    use nw_core::{FieldInput, ItemKind, NewItem, testing};
 
     let dir = tempfile::tempdir().unwrap();
     let paths = nw_core::Paths::in_dir(dir.path());
@@ -4448,6 +4448,29 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
         new.uris = vec![address.into()];
         new
     };
+    let mut remote = login(
+        "Remote Desktop",
+        "admin",
+        "rdp-password",
+        "apptitle://Remote Desktop",
+    );
+    remote.totp = Some("JBSWY3DPEHPK3PXP".into());
+    remote.fields = vec![
+        FieldInput {
+            name: "Domain".into(),
+            value: "CORP".into(),
+            hidden: Some(false),
+            kind: None,
+            linked_id: None,
+        },
+        FieldInput {
+            name: "PIN".into(),
+            value: "4321".into(),
+            hidden: Some(true),
+            kind: None,
+            linked_id: None,
+        },
+    ];
     let mut guarded = login(
         "Guarded",
         "root",
@@ -4459,12 +4482,7 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
         testing::CLASSIC,
         &paths,
         &[
-            login(
-                "Remote Desktop",
-                "admin",
-                "rdp-password",
-                "apptitle://Remote Desktop",
-            ),
+            remote,
             login("VPN one", "one", "vpn-one", "apptitle://Example VPN"),
             login("VPN two", "two", "vpn-two", "apptitle://example vpn"),
             guarded,
@@ -4475,7 +4493,7 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
     shell.unlock(&password);
     let app = shell.app;
 
-    let ask = |title: &str, program: Option<&str>, focus: NwTypingFocus, reachable: bool| {
+    let ask = |title: &str, program: Option<&str>, reachable: bool| {
         let title = c(title);
         let program = program.map(c);
         // SAFETY: the app is valid, and the texts are NUL-terminated or null.
@@ -4484,7 +4502,6 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
                 app,
                 title.as_ptr(),
                 program.as_ref().map_or(ptr::null(), |it| it.as_ptr()),
-                focus as u32,
                 reachable,
             )
         }
@@ -4506,23 +4523,13 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
                 .collect::<Vec<_>>()
         })
     };
-    // What there is to type for a request, one thing to an entry, and nothing where
-    // there is nothing to take.
-    let take = |request: u64| unsafe {
-        let keys = nw_app_take_typing(app, request);
-        let typed: Vec<String> = (0..nw_typed_keys_count(keys))
-            .map(|index| match nw_typed_keys_kind(keys, index) {
-                NwKeystroke::Tab => {
-                    assert!(nw_typed_keys_text(keys, index).is_null());
-                    "<tab>".to_owned()
-                }
-                NwKeystroke::Text => str_from(nw_typed_keys_text(keys, index))
-                    .unwrap()
-                    .to_owned(),
-            })
-            .collect();
-        nw_typed_keys_free(keys);
-        typed
+    // What is typed for one of the things a login has, and nothing where there is
+    // nothing to take.
+    let take = |request: u64, field: usize| unsafe {
+        let text = nw_app_take_typing(app, request, field);
+        let taken = string(text);
+        nw_string_free(text);
+        taken
     };
     let mstsc = Some(r"C:\Windows\System32\mstsc.exe");
 
@@ -4532,53 +4539,72 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
         assert_eq!(nw_setting_kind(setting), NwSettingKind::YesOrNo);
         assert_eq!(nw_app_setting(app, setting), 0);
     }
-    assert_eq!(
-        ask(
-            "Remote Desktop Connection",
-            mstsc,
-            NwTypingFocus::Text,
-            true
-        ),
-        0
-    );
+    assert_eq!(ask("Remote Desktop Connection", mstsc, true), 0);
     assert_eq!(stage(), NwTypingStage::None);
     unsafe { nw_app_set_setting(app, setting, 1) };
 
-    // The one login for the window, with the keyboard in a field for text: there is
-    // something to type at once, and it is handed over once.
-    let request = ask(
-        "Remote Desktop Connection",
-        mstsc,
-        NwTypingFocus::Text,
-        true,
-    );
+    // The one login for the window is the one that is meant, and what it has to type is
+    // listed, with nothing secret in the list.
+    let request = ask("Remote Desktop Connection", mstsc, true);
     assert_eq!(request, 1);
     shell.read(|snapshot| unsafe {
-        assert_eq!(nw_snapshot_typing_stage(snapshot), NwTypingStage::Ready);
+        assert_eq!(nw_snapshot_typing_stage(snapshot), NwTypingStage::Fields);
         assert_eq!(nw_snapshot_typing_request(snapshot), 1);
         assert_eq!(
             str_from(nw_snapshot_typing_window(snapshot)),
             Some("Remote Desktop Connection")
         );
+        assert_eq!(
+            str_from(nw_snapshot_typing_login(snapshot)),
+            Some("Remote Desktop")
+        );
         assert_eq!(nw_snapshot_typing_caution(snapshot), NwTypingCaution::None);
         assert_eq!(nw_snapshot_typing_login_count(snapshot), 0);
-        assert!(nw_snapshot_typing_asked_for(snapshot).is_null());
+        let listed: Vec<_> = (0..nw_snapshot_typing_field_count(snapshot))
+            .map(|index| {
+                (
+                    nw_snapshot_typing_field_kind(snapshot, index),
+                    str_from(nw_snapshot_typing_field_label(snapshot, index)).unwrap(),
+                    str_from(nw_snapshot_typing_field_shown(snapshot, index)),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (NwTypedField::Username, "", Some("admin")),
+                (NwTypedField::Password, "", None),
+                (NwTypedField::Code, "", None),
+                (NwTypedField::Custom, "Domain", Some("CORP")),
+                (NwTypedField::Custom, "PIN", None),
+            ]
+        );
+        // Past the last there is nothing.
+        assert_eq!(
+            nw_snapshot_typing_field_kind(snapshot, 5),
+            NwTypedField::Custom
+        );
+        assert!(nw_snapshot_typing_field_label(snapshot, 5).is_null());
+        assert!(nw_snapshot_typing_field_shown(snapshot, 5).is_null());
     });
-    assert!(take(request + 1).is_empty(), "not for another request");
-    assert_eq!(take(request), ["admin", "<tab>", "rdp-password"]);
+    // Each is handed over when it is asked for, as often as it is, and the request goes on.
+    assert_eq!(take(request, 1).as_deref(), Some("rdp-password"));
+    assert_eq!(take(request, 0).as_deref(), Some("admin"));
+    assert_eq!(take(request, 0).as_deref(), Some("admin"));
+    let code = take(request, 2).unwrap();
+    assert!(code.len() == 6 && code.chars().all(|digit| digit.is_ascii_digit()));
+    assert_eq!(take(request, 3).as_deref(), Some("CORP"));
+    assert_eq!(take(request, 4).as_deref(), Some("4321"));
+    assert_eq!(take(request, 5), None, "not a place there is nothing at");
+    assert_eq!(take(request + 1, 0), None, "not for another request");
+    assert_eq!(stage(), NwTypingStage::Fields);
+    // Saying that it is done ends it.
+    unsafe { nw_app_typing_cancel(app) };
     assert_eq!(stage(), NwTypingStage::None);
-    assert!(take(request).is_empty(), "and not a second time");
-    // In a field for a password, the password alone.
-    let request = ask(
-        "Remote Desktop Connection",
-        mstsc,
-        NwTypingFocus::Password,
-        true,
-    );
-    assert_eq!(take(request), ["rdp-password"]);
+    assert_eq!(take(request, 0), None);
 
-    // Two logins for the window: the user chooses, and may look for another.
-    let request = ask("Example VPN", None, NwTypingFocus::Text, true);
+    // Two logins for the window: the user says which, and may look for another.
+    let request = ask("Example VPN", None, true);
     assert_eq!(stage(), NwTypingStage::Choose);
     assert_eq!(
         offered(),
@@ -4605,24 +4631,26 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
         assert!(nw_snapshot_typing_login_id(snapshot, 1).is_null());
         assert!(nw_snapshot_typing_login_name(snapshot, 1).is_null());
         assert!(nw_snapshot_typing_login_username(snapshot, 1).is_null());
+        assert!(nw_snapshot_typing_login(snapshot).is_null());
+        assert_eq!(nw_snapshot_typing_field_count(snapshot), 0);
     });
     unsafe { nw_app_typing_search(app, ptr::null()) };
     assert_eq!(offered().len(), 2);
     // What is not offered is not chosen.
     let other = c(&ids[0]);
-    unsafe { nw_app_typing_choose(app, other.as_ptr(), NwTypedPart::Login as u32) };
+    unsafe { nw_app_typing_choose(app, other.as_ptr()) };
     assert_eq!(stage(), NwTypingStage::Choose);
     let chosen = c(&ids[2]);
-    unsafe { nw_app_typing_choose(app, chosen.as_ptr(), NwTypedPart::Username as u32) };
-    assert_eq!(stage(), NwTypingStage::Ready);
-    assert_eq!(take(request), ["two"]);
+    unsafe { nw_app_typing_choose(app, chosen.as_ptr()) };
+    assert_eq!(stage(), NwTypingStage::Fields);
+    assert_eq!(take(request, 0).as_deref(), Some("two"));
+    assert_eq!(take(request, 1).as_deref(), Some("vpn-two"));
 
-    // A browser's window, and one where the keyboard is not known to be in a field for
-    // text: the user is asked though there is one login, and the snapshot says why.
+    // A browser's window: the user is asked though there is one login, and the snapshot
+    // says why.
     ask(
         "Remote Desktop Connection",
         Some(r"C:\Program Files\Mozilla Firefox\firefox.exe"),
-        NwTypingFocus::Text,
         true,
     );
     shell.read(|snapshot| unsafe {
@@ -4633,44 +4661,25 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
         );
         assert_eq!(nw_snapshot_typing_login_count(snapshot), 1);
     });
-    // A focus of a number there is none of is one nothing is known of.
-    let title = c("Remote Desktop Connection");
-    let request = unsafe { nw_app_type_into(app, title.as_ptr(), ptr::null(), 99, true) };
-    shell.read(|snapshot| unsafe {
-        assert_eq!(nw_snapshot_typing_stage(snapshot), NwTypingStage::Choose);
-        assert_eq!(
-            nw_snapshot_typing_caution(snapshot),
-            NwTypingCaution::NoTextField
-        );
-    });
-    // A part of a number there is none of is the whole login.
-    let chosen = c(&ids[0]);
-    unsafe { nw_app_typing_choose(app, chosen.as_ptr(), 99) };
-    assert_eq!(take(request), ["admin", "<tab>", "rdp-password"]);
 
     // A window that nothing typed would reach.
-    let request = ask(
-        "Remote Desktop Connection",
-        mstsc,
-        NwTypingFocus::Text,
-        false,
-    );
+    let request = ask("Remote Desktop Connection", mstsc, false);
     assert_eq!(stage(), NwTypingStage::Unreachable);
-    assert!(take(request).is_empty());
+    assert_eq!(take(request, 0), None);
     unsafe { nw_app_typing_cancel(app) };
     assert_eq!(stage(), NwTypingStage::None);
 
     // A login that asks for the master password is typed once that has been given.
-    let request = ask("Guarded Tool", mstsc, NwTypingFocus::Text, true);
+    let request = ask("Guarded Tool", mstsc, true);
     shell.read(|snapshot| unsafe {
         assert_eq!(nw_snapshot_typing_stage(snapshot), NwTypingStage::Password);
         assert_eq!(
-            str_from(nw_snapshot_typing_asked_for(snapshot)),
+            str_from(nw_snapshot_typing_login(snapshot)),
             Some("Guarded")
         );
         assert!(!nw_snapshot_typing_wrong(snapshot));
     });
-    assert!(take(request).is_empty());
+    assert_eq!(take(request, 0), None);
     let wrong = c("not the master password");
     unsafe { nw_app_typing_password(app, wrong.as_ptr()) };
     shell.until("word that it was not the one", |snapshot| unsafe {
@@ -4678,43 +4687,69 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
     });
     assert_eq!(stage(), NwTypingStage::Password);
     unsafe { nw_app_typing_password(app, password.as_ptr()) };
-    shell.until("something to type", |snapshot| unsafe {
-        nw_snapshot_typing_stage(snapshot) == NwTypingStage::Ready
+    shell.until("the login to type", |snapshot| unsafe {
+        nw_snapshot_typing_stage(snapshot) == NwTypingStage::Fields
     });
-    assert_eq!(take(request), ["root", "<tab>", "guarded-password"]);
+    assert_eq!(take(request, 1).as_deref(), Some("guarded-password"));
 
     // Asked of a locked vault, it waits for the vault to be opened.
     unsafe { nw_app_lock(app) };
     shell.until("the locked vault", |snapshot| unsafe {
         nw_snapshot_screen(snapshot) == NwScreen::Locked
     });
-    let request = ask(
-        "Remote Desktop Connection",
-        mstsc,
-        NwTypingFocus::Text,
-        true,
-    );
+    let request = ask("Remote Desktop Connection", mstsc, true);
     assert_eq!(stage(), NwTypingStage::Unlock);
-    assert!(take(request).is_empty());
+    assert_eq!(take(request, 0), None);
     shell.unlock(&password);
-    assert_eq!(stage(), NwTypingStage::Ready);
-    assert_eq!(take(request), ["admin", "<tab>", "rdp-password"]);
+    assert_eq!(stage(), NwTypingStage::Fields);
+    assert_eq!(take(request, 0).as_deref(), Some("admin"));
+    unsafe { nw_app_typing_cancel(app) };
+
+    // The shortcut is a setting: the one Bitwarden has, until another is chosen, and
+    // only keys that make a shortcut.
+    let usual = NW_SHORTCUT_CONTROL | NW_SHORTCUT_ALT | u32::from(b'B');
+    let revision = || shell.read(|snapshot| unsafe { nw_snapshot_settings_revision(snapshot) });
+    unsafe {
+        assert_eq!(nw_app_typing_shortcut(app), usual);
+        let before = revision();
+        let chosen = NW_SHORTCUT_META | NW_SHORTCUT_SHIFT | u32::from(b'7');
+        nw_app_set_typing_shortcut(app, chosen);
+        assert_eq!(nw_app_typing_shortcut(app), chosen);
+        assert_eq!(revision(), before + 1);
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(shell.dir.path().join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(written["autotype_shortcut"], "shift+meta+7");
+        // A key by itself, a key with Shift alone, and a key that is no letter or digit.
+        for not_one in [
+            u32::from(b'K'),
+            NW_SHORTCUT_SHIFT | u32::from(b'K'),
+            NW_SHORTCUT_CONTROL | u32::from(b'-'),
+            NW_SHORTCUT_CONTROL,
+        ] {
+            nw_app_set_typing_shortcut(app, not_one);
+            assert_eq!(nw_app_typing_shortcut(app), chosen, "{not_one:#x}");
+            shell.read(|snapshot| {
+                assert_eq!(nw_snapshot_problem(snapshot), NwProblem::InvalidInput);
+            });
+        }
+        assert_eq!(revision(), before + 5);
+    }
 
     // Nothing of this is there for no app and no snapshot.
+    let title = c("Remote Desktop Connection");
     unsafe {
         assert_eq!(
-            nw_app_type_into(ptr::null(), title.as_ptr(), ptr::null(), 0, true),
+            nw_app_type_into(ptr::null(), title.as_ptr(), ptr::null(), true),
             0
         );
         nw_app_typing_search(ptr::null(), ptr::null());
-        nw_app_typing_choose(ptr::null(), ptr::null(), 0);
+        nw_app_typing_choose(ptr::null(), ptr::null());
         nw_app_typing_password(ptr::null(), ptr::null());
         nw_app_typing_cancel(ptr::null());
-        assert!(nw_app_take_typing(ptr::null(), 1).is_null());
-        assert_eq!(nw_typed_keys_count(ptr::null()), 0);
-        assert_eq!(nw_typed_keys_kind(ptr::null(), 0), NwKeystroke::Text);
-        assert!(nw_typed_keys_text(ptr::null(), 0).is_null());
-        nw_typed_keys_free(ptr::null_mut());
+        assert!(nw_app_take_typing(ptr::null(), 1, 0).is_null());
+        assert_eq!(nw_app_typing_shortcut(ptr::null()), 0);
+        nw_app_set_typing_shortcut(ptr::null(), usual);
         assert_eq!(nw_snapshot_typing_stage(ptr::null()), NwTypingStage::None);
         assert_eq!(nw_snapshot_typing_request(ptr::null()), 0);
         assert!(nw_snapshot_typing_window(ptr::null()).is_null());
@@ -4725,7 +4760,14 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
         );
         assert_eq!(nw_snapshot_typing_login_count(ptr::null()), 0);
         assert!(nw_snapshot_typing_login_id(ptr::null(), 0).is_null());
-        assert!(nw_snapshot_typing_asked_for(ptr::null()).is_null());
+        assert!(nw_snapshot_typing_login(ptr::null()).is_null());
+        assert_eq!(nw_snapshot_typing_field_count(ptr::null()), 0);
+        assert_eq!(
+            nw_snapshot_typing_field_kind(ptr::null(), 0),
+            NwTypedField::Custom
+        );
+        assert!(nw_snapshot_typing_field_label(ptr::null(), 0).is_null());
+        assert!(nw_snapshot_typing_field_shown(ptr::null(), 0).is_null());
         assert!(!nw_snapshot_typing_wrong(ptr::null()));
     }
     shell.read(|snapshot| unsafe {

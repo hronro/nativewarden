@@ -342,8 +342,12 @@ impl Core {
     /// is found out the next time the vault is unlocked. See [`Core::settings_were_reset`].
     pub fn set_settings(&self, settings: Settings) -> Result<()> {
         let key = self.state().unlocked()?.keys.local_key(SETTINGS_KEY)?;
-        // What a password is made of has to be something a password can be made of.
+        // What a password is made of has to be something a password can be made of, and
+        // the shortcut that types a login has to be a shortcut. It is written down the
+        // one way there is to write it.
         settings.generator.check()?;
+        let mut settings = settings;
+        settings.autotype_shortcut = crate::Shortcut::parse(&settings.autotype_shortcut)?.to_text();
         {
             let mut kept = self
                 .settings_kept

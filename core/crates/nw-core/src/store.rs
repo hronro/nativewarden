@@ -94,13 +94,15 @@ pub struct Settings {
     /// Whether an app types a login into the window of another program when its shortcut
     /// is pressed there: see [`crate::autotype`].
     pub autotype: bool,
+    /// That shortcut, as it is written: `ctrl+alt+b`. See [`crate::Shortcut`].
+    pub autotype_shortcut: String,
 }
 
 impl Settings {
     /// The settings as far as the file at `paths` is taken on trust, which is whether the
     /// SSH agent is on, whether an app keeps its icon, and whether it listens for the
-    /// shortcut that types a login: nothing here says that the file is as it was
-    /// written. Everything else is as it starts out. For a program that only
+    /// shortcut that types a login, and for which: nothing here says that the file is as
+    /// it was written. Everything else is as it starts out. For a program that only
     /// wants to know whether something is listening. Whatever holds the vault has its own
     /// copy, which it has held against the file's signature, and is where they are had in
     /// full and changed.
@@ -128,6 +130,7 @@ impl Default for Settings {
             generator: crate::generator::PasswordOptions::default(),
             status_icon: true,
             autotype: false,
+            autotype_shortcut: crate::Shortcut::USUAL_TEXT.to_owned(),
         }
     }
 }
@@ -304,11 +307,12 @@ const SIGNATURE_KIND: &str = "v1.";
 /// The settings for as long as there is no key to hold the file against: before the vault
 /// has been unlocked, and with nobody logged in.
 ///
-/// Three of them are taken from the file on trust, because something has to go by them
+/// A few of them are taken from the file on trust, because something has to go by them
 /// that soon and nothing comes of it: whether an app keeps its icon; whether the SSH agent
 /// listens, which has no keys to list before the vault has been open; and whether an app
-/// listens for the shortcut that types a login, which types nothing until the vault has
-/// been opened, and that is when the file is held against its signature. Everything else is
+/// listens for the shortcut that types a login, and which shortcut that is, which types
+/// nothing until the vault has been opened, and that is when the file is held against its
+/// signature. Everything else is
 /// as it starts out until the file has been held against its signature: how the vault
 /// locks, when the SSH agent asks and what a password is made of are not taken from a
 /// file that anything could have written. A file that cannot be read is as good as none
@@ -323,6 +327,11 @@ pub(crate) fn load_settings(paths: &Paths) -> Settings {
         status_icon: written.status_icon,
         ssh_agent: written.ssh_agent,
         autotype: written.autotype,
+        // A shortcut that is none is the usual one: what listens for it has to have one.
+        autotype_shortcut: crate::Shortcut::parse(&written.autotype_shortcut).map_or_else(
+            |_| crate::Shortcut::USUAL_TEXT.to_owned(),
+            |it| it.to_text(),
+        ),
         ..Settings::default()
     }
 }

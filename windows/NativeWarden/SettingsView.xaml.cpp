@@ -6,7 +6,9 @@
 
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 
+#include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Core.h>
 
 #include "AutoType.h"
 #include "Clipboard.h"
@@ -67,6 +69,8 @@ namespace winrt::NativeWarden::implementation
         m_hasBuilt = false;
         m_helloSwitch = nullptr;
         m_startupSwitch = nullptr;
+        m_shortcutButton = nullptr;
+        m_isTakingShortcut = false;
     }
 
     void SettingsView::Update()
@@ -127,6 +131,7 @@ namespace winrt::NativeWarden::implementation
         // done is the core's setting. The shortcut is this app's.
         auto typing = AddGroup(L"SettingsTyping");
         AddSetting(typing, NW_SETTING_AUTOTYPE);
+        AddTypingShortcut(typing);
         AddTypingNotes(typing);
 
         auto app = AddGroup(L"SettingsApp");
@@ -511,10 +516,113 @@ namespace winrt::NativeWarden::implementation
         ShowDeviceUnlock();
     }
 
+    void SettingsView::AddTypingShortcut(StackPanel const& rows)
+    {
+        Border divider;
+        divider.Style(nw::Styled(L"FieldDivider"));
+        rows.Children().Append(divider);
+
+        Grid line;
+        line.Padding(Thickness{ 16, 12, 16, 12 });
+        line.ColumnSpacing(16);
+        line.MinHeight(56);
+        line.ColumnDefinitions().Append(ColumnDefinition{});
+        ColumnDefinition narrow;
+        narrow.Width(GridLengthHelper::Auto());
+        line.ColumnDefinitions().Append(narrow);
+
+        auto called = nw::Word(L"SettingAutotypeShortcut");
+        TextBlock name;
+        name.Text(called);
+        name.TextWrapping(TextWrapping::Wrap);
+        name.VerticalAlignment(VerticalAlignment::Center);
+        line.Children().Append(name);
+
+        // The shortcut is shown on a button. Pressed, the button takes the next keys
+        // that are pressed on it for the new one, which the core takes or refuses.
+        m_shortcutButton = Button{};
+        m_shortcutButton.MinWidth(200);
+        m_shortcutButton.VerticalAlignment(VerticalAlignment::Center);
+        AutomationProperties::SetAutomationId(m_shortcutButton, L"SettingAutotypeShortcut");
+        m_isTakingShortcut = false;
+        ShowShortcutButton();
+        m_shortcutButton.Click([this](auto&&, auto&&)
+        {
+            m_isTakingShortcut = !m_isTakingShortcut;
+            ShowShortcutButton();
+        });
+        m_shortcutButton.LostFocus([this](auto&&, auto&&)
+        {
+            if (m_isTakingShortcut)
+            {
+                m_isTakingShortcut = false;
+                ShowShortcutButton();
+            }
+        });
+        m_shortcutButton.PreviewKeyDown([this](auto&&, Input::KeyRoutedEventArgs const& args)
+        {
+            using Windows::System::VirtualKey;
+            if (!m_isTakingShortcut || !m_core)
+            {
+                return;
+            }
+            auto key = args.Key();
+            auto isHeld = [](VirtualKey which)
+            {
+                using Windows::UI::Core::CoreVirtualKeyStates;
+                return (Microsoft::UI::Input::InputKeyboardSource::GetKeyStateForCurrentThread(which) & CoreVirtualKeyStates::Down)
+                    == CoreVirtualKeyStates::Down;
+            };
+            args.Handled(true);
+            if (key == VirtualKey::Escape)
+            {
+                m_isTakingShortcut = false;
+                ShowShortcutButton();
+                return;
+            }
+            // The keys that are held with the one that counts are waited through.
+            auto number = static_cast<uint32_t>(key);
+            auto isLetterOrDigit = (number >= 'A' && number <= 'Z') || (number >= '0' && number <= '9');
+            if (!isLetterOrDigit)
+            {
+                return;
+            }
+            uint32_t shortcut = number;
+            shortcut |= isHeld(VirtualKey::Control) ? NW_SHORTCUT_CONTROL : 0;
+            shortcut |= isHeld(VirtualKey::Menu) ? NW_SHORTCUT_ALT : 0;
+            shortcut |= isHeld(VirtualKey::Shift) ? NW_SHORTCUT_SHIFT : 0;
+            shortcut |= (isHeld(VirtualKey::LeftWindows) || isHeld(VirtualKey::RightWindows)) ? NW_SHORTCUT_META : 0;
+            m_isTakingShortcut = false;
+            // Whether these keys make a shortcut is the core's to say. Taken or not, it
+            // has the settings drawn again, with what is so.
+            m_core->SetTypingShortcut(shortcut);
+            ShowShortcutButton();
+        });
+        Grid::SetColumn(m_shortcutButton, 1);
+        line.Children().Append(m_shortcutButton);
+        rows.Children().Append(line);
+    }
+
+    void SettingsView::ShowShortcutButton()
+    {
+        if (!m_core || !m_shortcutButton)
+        {
+            return;
+        }
+        auto words = nw::ShortcutWords(m_core->TypingShortcut());
+        m_shortcutButton.Content(box_value(m_isTakingShortcut ? nw::Word(L"SettingAutotypeShortcutPress") : hstring{ words }));
+        // Said to a screen reader as it is shown: what the shortcut is, or that it waits.
+        AutomationProperties::SetName(
+            m_shortcutButton,
+            m_isTakingShortcut ? nw::Word(L"SettingAutotypeShortcutPress") : nw::Word(L"SettingAutotypeShortcutNamed", words));
+        m_shortcutButton.IsEnabled(m_core->Take().Can(NW_COMMAND_CHANGE_SETTINGS));
+    }
+
     void SettingsView::AddTypingNotes(StackPanel const& rows)
     {
+        auto shortcut = m_core->TypingShortcut();
         TextBlock how;
-        how.Text(nw::Word(L"SettingAutotypeNote", nw::TypingShortcut()));
+        how.Text(nw::Word(L"SettingAutotypeNote"));
         how.Style(nw::Styled(L"FieldLabel"));
         how.TextWrapping(TextWrapping::Wrap);
         how.Margin(Thickness{ 16, 0, 16, 12 });
@@ -524,12 +632,12 @@ namespace winrt::NativeWarden::implementation
         // Windows gives a shortcut to one program at a time. Asked for here as the app
         // asks for it, which changes nothing where it is listened for already.
         auto isOn = m_core->Setting(NW_SETTING_AUTOTYPE) != 0;
-        if (isOn && !nw::ListenForTypingShortcut(true))
+        if (isOn && !nw::ListenForTypingShortcut(true, shortcut))
         {
             InfoBar taken;
             taken.Severity(InfoBarSeverity::Warning);
             taken.IsClosable(false);
-            taken.Title(nw::Word(L"SettingAutotypeTaken", nw::TypingShortcut()));
+            taken.Title(nw::Word(L"SettingAutotypeTaken", nw::ShortcutWords(shortcut)));
             taken.Message(nw::Word(L"SettingAutotypeTakenNote"));
             taken.Margin(Thickness{ 16, 0, 16, 12 });
             taken.IsOpen(true);

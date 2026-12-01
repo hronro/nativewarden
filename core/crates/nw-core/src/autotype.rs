@@ -1,36 +1,35 @@
 //! Typing a login into another program, where nothing fills it in: the person presses a
-//! shortcut with that program's window in front, and the app types as they would have.
+//! shortcut with that program's window in front, an app shows what the login for that
+//! window has to type, and types the one thing the person points at, where their cursor
+//! is, as they would have typed it.
 //!
 //! What types knows nothing of forms. It sees a window, by its title and the program it
-//! belongs to, and where the keyboard is in it, if the system says. So the rules here are
-//! about two things: which logins are for a window, and when a login is typed without the
-//! person being asked first.
+//! belongs to, and types where the keyboard is. So nothing is typed that the person did
+//! not ask for by name: the username, the password, a one-time code, a field of the
+//! item's own. Going from one field to the next is theirs to do. An earlier way typed the
+//! username, the key that goes to the next field and the password in one go, and what
+//! that key does is every program's own business.
 //!
 //! **Which logins are for a window** is Bitwarden's rule, so that a login set up in its
-//! desktop app is typed into the same windows by this one. A login is for a window if one
+//! desktop app is offered for the same windows by this one. A login is for a window if one
 //! of its addresses begins with `apptitle://` and the rest of that address is somewhere in
 //! the window's title, whatever the case of either. In one place this is stricter:
 //! `apptitle://` with nothing after it is in every title there is, and is for no window
 //! here.
 //!
-//! **A login is typed without asking** only when it is the one login for the window, the
-//! window is not a web browser's, and the keyboard is in a field that text is typed into.
-//! Otherwise the person is asked which login to type:
-//!
-//! - A browser's window is titled by the page it shows, and a page calls itself what it
-//!   likes. Which site a page is from is what a browser's own extension knows, and nothing
-//!   here does. So nothing is taken to be for a browser's window by its title alone.
-//! - Keys that are typed where no text goes are commands to whatever has the keyboard.
-//!
-//! **What is typed** is the username, the key that goes to the next field, and the
-//! password, and nothing after it: sending the form is the person's to do. With the
-//! keyboard in a field for a password, it is the password alone.
+//! **A login is offered without the person choosing it** only when it is the one login
+//! for the window and the window is not a web browser's. A browser's window is titled by
+//! the page it shows, and a page calls itself what it likes. Which site a page is from is
+//! what a browser's own extension knows, and nothing here does. So nothing is taken to be
+//! for a browser's window by its title alone: the person says which login they mean.
 
 use zeroize::Zeroizing;
 
 use crate::{
     autofill,
-    model::{FillFacts, ItemSummary},
+    error::{Error, Result},
+    model::{FieldKind, FillFacts, Item, ItemSummary},
+    totp,
 };
 
 /// What an address begins with that says which windows its login is typed into.
@@ -39,58 +38,47 @@ const TITLE_SCHEME: &str = "apptitle://";
 /// The window that is in front when a login is asked to be typed, as a shell found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeTarget {
-    /// The window's title.
+    /// The window's title. Where a system's windows are not titled after their program,
+    /// a shell puts the program's name after the title, as windows elsewhere have it.
     pub title: String,
     /// The file of the program the window belongs to, where the system says.
     pub program: Option<String>,
-    /// What has the keyboard in that window.
-    pub focus: TypeFocus,
     /// Whether what this program types reaches the window at all. A system keeps one
-    /// program's keys from another that runs with more rights than it.
+    /// program's keys from another that runs with more rights than it, and from every
+    /// other program until its user has allowed it.
     pub reachable: bool,
 }
 
-/// What has the keyboard in the window a login is to be typed into.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TypeFocus {
-    /// Something that is not known to take text, or nothing the system could tell of.
-    #[default]
-    Unknown,
-    /// A field that text is typed into.
-    Text,
-    /// A field that a password is typed into.
-    Password,
-}
-
-/// Why the person is asked before anything is typed, beyond which login it is to be.
+/// Why the person is asked which login they mean, though there is one for the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypeCaution {
     /// The window is a web browser's, and what it shows is not known.
     Browser,
-    /// The keyboard is not known to be in a field that text is typed into.
-    NoTextField,
 }
 
-/// How much of a login is typed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TypedPart {
-    /// The username and the password, each in its field: see [`keystrokes`].
-    #[default]
-    Login,
-    /// The username alone.
+/// What one of the things a login has to type is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypedFieldKind {
+    /// The username.
     Username,
-    /// The password alone.
+    /// The password.
     Password,
+    /// The authenticator's code for the moment it is typed at.
+    Code,
+    /// A field of the item's own, which goes by the name its owner gave it.
+    Custom,
 }
 
-/// One thing to type. It holds secrets, so it deliberately has no `Debug` implementation,
-/// and its text writes itself over when it is let go of.
-#[derive(Clone, PartialEq, Eq)]
-pub enum Keystroke {
-    /// These characters, as they are.
-    Text(Zeroizing<String>),
-    /// The key that goes to the next field.
-    Tab,
+/// One of the things a login has to type, as a shell lists it. Nothing in it is secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypedField {
+    /// What it is.
+    pub kind: TypedFieldKind,
+    /// The name of a field of the item's own. Empty for the others, which a shell names.
+    pub label: String,
+    /// What it holds, where that is shown in the open: a username, and a field of the
+    /// item's own that is not a hidden one. Nothing for what is concealed.
+    pub shown: Option<String>,
 }
 
 /// Whether an address says that its login is typed into a window with this title, which
@@ -111,10 +99,12 @@ pub(crate) fn offers(summary: &ItemSummary, facts: &FillFacts, title: &str) -> b
             .any(|address| is_for_title(address, title))
 }
 
-/// The web browsers, by the name of the program's file without what it ends in.
-const BROWSERS: [&str; 22] = [
+/// The web browsers, by the name of the program's file without what it ends in: as it is
+/// on Windows and Linux, and as it is inside an app on a Mac.
+const BROWSERS: &[&str] = &[
     "arc",
     "brave",
+    "brave browser",
     "browser",
     "chrome",
     "chromium",
@@ -123,18 +113,24 @@ const BROWSERS: [&str; 22] = [
     "epiphany",
     "firefox",
     "floorp",
+    "google chrome",
     "iexplore",
     "librewolf",
+    "microsoft edge",
     "msedge",
     "opera",
     "opera_gx",
+    "orion",
     "palemoon",
     "safari",
     "seamonkey",
     "thorium",
+    "tor browser",
     "vivaldi",
     "waterfox",
+    "yandex",
     "zen",
+    "zen browser",
 ];
 
 /// Whether a program is a web browser, going by the name of its file.
@@ -145,57 +141,195 @@ pub fn is_browser(program: &str) -> bool {
     BROWSERS.contains(&name)
 }
 
-/// Why the person is asked before anything is typed into this window, if for a reason
-/// of the window's own.
+/// Why the person is asked which login they mean for this window, if for a reason of the
+/// window's own.
 pub(crate) fn caution(target: &TypeTarget) -> Option<TypeCaution> {
-    if target.program.as_deref().is_some_and(is_browser) {
-        Some(TypeCaution::Browser)
-    } else if target.focus == TypeFocus::Unknown {
-        Some(TypeCaution::NoTextField)
-    } else {
-        None
-    }
+    target
+        .program
+        .as_deref()
+        .is_some_and(is_browser)
+        .then_some(TypeCaution::Browser)
 }
 
-/// Whether a login is typed into this window without the person being asked: it is the
-/// one login there is for the window, and nothing about the window says to ask.
-pub(crate) fn types_at_once(target: &TypeTarget, logins_for_it: usize) -> bool {
+/// Whether the login for this window is offered without the person choosing it: it is
+/// the one login there is for the window, and nothing about the window says to ask.
+pub(crate) fn opens_at_once(target: &TypeTarget, logins_for_it: usize) -> bool {
     logins_for_it == 1 && caution(target).is_none()
 }
 
-/// What is typed for a login.
-///
-/// The whole login is its username, the key that goes to the next field, and its password.
-/// With the keyboard in a field for a password, that is where the person is, and the
-/// password is all that is typed. A login that lacks one of the two is the other. Nothing
-/// is typed after the password: sending what was typed is the person's to do.
-pub(crate) fn keystrokes(
-    username: &str,
-    password: &str,
-    part: TypedPart,
-    focus: TypeFocus,
-) -> Vec<Keystroke> {
-    let text = |text: &str| Keystroke::Text(Zeroizing::new(text.to_owned()));
-    let typed = match part {
-        TypedPart::Username => vec![username],
-        TypedPart::Password => vec![password],
-        TypedPart::Login if focus == TypeFocus::Password => vec![password],
-        TypedPart::Login => vec![username, password],
-    };
-    let mut keys = Vec::new();
-    for part in typed.into_iter().filter(|part| !part.is_empty()) {
-        if !keys.is_empty() {
-            keys.push(Keystroke::Tab);
+/// What a login has to type, with what each of those is typed as: its username, its
+/// password, its authenticator's code for `now`, and the fields of its own that hold
+/// text, hidden or not. What is empty is left out, and so is a field that only says yes
+/// or no, or that stands for one of the others.
+fn typed(item: &Item, now: u64) -> Vec<(TypedField, Zeroizing<String>)> {
+    let mut fields = Vec::new();
+    let mut add = |kind, label: &str, value: Option<&str>, is_shown: bool| {
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            fields.push((
+                TypedField {
+                    kind,
+                    label: label.to_owned(),
+                    shown: is_shown.then(|| value.to_owned()),
+                },
+                Zeroizing::new(value.to_owned()),
+            ));
         }
-        keys.push(text(part));
+    };
+    let Some(login) = item.login.as_ref().filter(|_| !item.trashed) else {
+        return fields;
+    };
+    add(
+        TypedFieldKind::Username,
+        "",
+        login.username.as_deref(),
+        true,
+    );
+    add(
+        TypedFieldKind::Password,
+        "",
+        login.password.as_deref(),
+        false,
+    );
+    // A key that cannot be read makes no code, and the rest is still worth having.
+    let code = login
+        .totp
+        .as_deref()
+        .filter(|key| !key.is_empty())
+        .and_then(|key| totp::code(key, now).ok());
+    add(TypedFieldKind::Code, "", code.as_deref(), false);
+    for field in &item.fields {
+        let is_shown = match field.kind {
+            FieldKind::Text => true,
+            FieldKind::Hidden => false,
+            FieldKind::Boolean | FieldKind::Linked => continue,
+        };
+        add(
+            TypedFieldKind::Custom,
+            &field.name,
+            field.value.as_deref(),
+            is_shown,
+        );
     }
-    keys
+    fields
+}
+
+/// What a login has to type, as a shell lists it.
+pub(crate) fn fields(item: &Item, now: u64) -> Vec<TypedField> {
+    typed(item, now)
+        .into_iter()
+        .map(|(field, _)| field)
+        .collect()
+}
+
+/// What is typed for one of the things a login has to type, by its place in the list.
+pub(crate) fn text(item: &Item, index: usize, now: u64) -> Option<Zeroizing<String>> {
+    typed(item, now)
+        .into_iter()
+        .nth(index)
+        .map(|(_, text)| text)
+}
+
+/// The keys that ask for a login to be typed, wherever on the desktop they are pressed.
+///
+/// One key that is a letter or a digit, with at least one of the keys that make a
+/// shortcut of it: without one of those it would be a key that is typed. It is written as
+/// its keys with a plus between them, `ctrl+alt+b`. `alt` is the Option key on a Mac, and
+/// `meta` the Command key there and the Windows key elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    /// With the Control key.
+    pub control: bool,
+    /// With the Alt key, or Option.
+    pub alt: bool,
+    /// With the Shift key.
+    pub shift: bool,
+    /// With the Windows key, or Command.
+    pub meta: bool,
+    /// The key: a capital letter of the Latin alphabet, or a digit.
+    pub key: char,
+}
+
+impl Shortcut {
+    /// The shortcut there is unless another is chosen, which is the one Bitwarden's
+    /// desktop app has for this.
+    pub const USUAL: Shortcut = Shortcut {
+        control: true,
+        alt: true,
+        shift: false,
+        meta: false,
+        key: 'B',
+    };
+
+    /// That shortcut as it is written.
+    pub const USUAL_TEXT: &'static str = "ctrl+alt+b";
+
+    /// Whether these keys make a shortcut: see [`Shortcut`].
+    pub fn is_one(&self) -> bool {
+        (self.control || self.alt || self.meta)
+            && (self.key.is_ascii_uppercase() || self.key.is_ascii_digit())
+    }
+
+    /// Reads a shortcut as it is written: its keys in any order and either case, with a
+    /// plus between them.
+    pub fn parse(text: &str) -> Result<Shortcut> {
+        let no = || {
+            Error::InvalidInput(format!(
+                "`{text}` is not a shortcut: write a letter or a digit with at least one \
+                 of ctrl, alt and meta, such as {}",
+                Shortcut::USUAL_TEXT
+            ))
+        };
+        let mut shortcut = Shortcut {
+            control: false,
+            alt: false,
+            shift: false,
+            meta: false,
+            key: '\0',
+        };
+        for part in text.split('+').map(|part| part.trim().to_lowercase()) {
+            match part.as_str() {
+                "ctrl" | "control" => shortcut.control = true,
+                "alt" | "option" | "opt" => shortcut.alt = true,
+                "shift" => shortcut.shift = true,
+                "meta" | "win" | "super" | "cmd" | "command" => shortcut.meta = true,
+                key => {
+                    let mut letters = key.chars();
+                    match (letters.next(), letters.next(), shortcut.key) {
+                        (Some(letter), None, '\0') => shortcut.key = letter.to_ascii_uppercase(),
+                        _ => return Err(no()),
+                    }
+                }
+            }
+        }
+        if shortcut.is_one() {
+            Ok(shortcut)
+        } else {
+            Err(no())
+        }
+    }
+
+    /// The shortcut as it is written down.
+    pub fn to_text(&self) -> String {
+        let mut keys = Vec::new();
+        for (held, name) in [
+            (self.control, "ctrl"),
+            (self.alt, "alt"),
+            (self.shift, "shift"),
+            (self.meta, "meta"),
+        ] {
+            if held {
+                keys.push(name.to_owned());
+            }
+        }
+        keys.push(self.key.to_ascii_lowercase().to_string());
+        keys.join("+")
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::ItemKind;
+    use crate::model::{FieldView, ItemKind, LoginView};
 
     fn login(uris: &[&str]) -> (ItemSummary, FillFacts) {
         let summary = ItemSummary {
@@ -218,22 +352,12 @@ mod tests {
         (summary, facts)
     }
 
-    fn target(program: Option<&str>, focus: TypeFocus) -> TypeTarget {
+    fn target(program: Option<&str>) -> TypeTarget {
         TypeTarget {
             title: "Remote Desktop Connection".into(),
             program: program.map(str::to_owned),
-            focus,
             reachable: true,
         }
-    }
-
-    fn typed(keys: &[Keystroke]) -> Vec<&str> {
-        keys.iter()
-            .map(|key| match key {
-                Keystroke::Text(text) => text.as_str(),
-                Keystroke::Tab => "<tab>",
-            })
-            .collect()
     }
 
     /// Bitwarden's rule: the address begins with `apptitle://`, and what follows is in the
@@ -287,6 +411,9 @@ mod tests {
             r"C:\Program Files\Mozilla Firefox\FIREFOX.EXE",
             "/usr/bin/firefox",
             "brave.exe",
+            "/Applications/Safari.app/Contents/MacOS/Safari",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
         ] {
             assert!(is_browser(browser), "{browser}");
         }
@@ -294,80 +421,176 @@ mod tests {
             r"C:\Windows\System32\mstsc.exe",
             r"C:\Program Files\Chrome Remote Desktop\remoting_desktop.exe",
             r"C:\Tools\firefox-updater.exe",
+            "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
             "",
         ] {
             assert!(!is_browser(other), "{other}");
         }
     }
 
-    /// A login is typed without asking only where there is one for the window, the
-    /// window is no browser's, and the keyboard is in a field for text.
+    /// The login for a window is offered without being chosen only where it is the one
+    /// there is, and the window is no browser's.
     #[test]
-    fn nothing_is_typed_unasked_into_a_browser_or_where_no_text_goes() {
+    fn nothing_is_offered_unchosen_for_a_browser_or_where_there_is_a_choice() {
         let mstsc = Some(r"C:\Windows\System32\mstsc.exe");
-        assert!(types_at_once(&target(mstsc, TypeFocus::Text), 1));
-        assert!(types_at_once(&target(mstsc, TypeFocus::Password), 1));
+        assert!(opens_at_once(&target(mstsc), 1));
         // A program the system would not name is still a program.
-        assert!(types_at_once(&target(None, TypeFocus::Text), 1));
+        assert!(opens_at_once(&target(None), 1));
         // None, or several, are for the person to choose from.
-        assert!(!types_at_once(&target(mstsc, TypeFocus::Text), 0));
-        assert!(!types_at_once(&target(mstsc, TypeFocus::Text), 2));
+        assert!(!opens_at_once(&target(mstsc), 0));
+        assert!(!opens_at_once(&target(mstsc), 2));
 
-        let unknown = target(mstsc, TypeFocus::Unknown);
-        assert_eq!(caution(&unknown), Some(TypeCaution::NoTextField));
-        assert!(!types_at_once(&unknown, 1));
-        let chrome = target(Some("chrome.exe"), TypeFocus::Text);
+        let chrome = target(Some("chrome.exe"));
         assert_eq!(caution(&chrome), Some(TypeCaution::Browser));
-        assert!(!types_at_once(&chrome, 1));
-        // A browser is the stronger reason of the two.
-        let chrome = target(Some("chrome.exe"), TypeFocus::Unknown);
-        assert_eq!(caution(&chrome), Some(TypeCaution::Browser));
+        assert!(!opens_at_once(&chrome, 1));
+        assert_eq!(caution(&target(mstsc)), None);
+    }
+
+    fn item() -> Item {
+        let field = |name: &str, value: Option<&str>, kind, linked_id| FieldView {
+            name: name.into(),
+            value: value.map(str::to_owned),
+            kind,
+            linked_id,
+        };
+        Item {
+            id: "id".into(),
+            name: "GitHub".into(),
+            kind: ItemKind::Login,
+            folder: None,
+            organization: None,
+            favorite: false,
+            trashed: false,
+            notes: None,
+            login: Some(LoginView {
+                username: Some("octocat".into()),
+                password: Some("hunter2".into()),
+                totp: Some("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into()),
+                uris: vec!["apptitle://GitHub Desktop".into()],
+                uri_matches: vec![Default::default()],
+            }),
+            card: None,
+            identity: None,
+            ssh_key: None,
+            fields: vec![
+                field("Domain", Some("CORP"), FieldKind::Text, None),
+                field("PIN", Some("1234"), FieldKind::Hidden, None),
+                field("Remember", Some("true"), FieldKind::Boolean, None),
+                field("Same as the username", None, FieldKind::Linked, Some(100)),
+                field("Empty", Some(""), FieldKind::Text, None),
+            ],
+            attachments: Vec::new(),
+            created: None,
+            revised: None,
+            reprompt: false,
+            password_history: Vec::new(),
+            collections: Vec::new(),
+        }
+    }
+
+    /// Each thing a login has is typed by itself: the username, the password, the code
+    /// of the moment, and the fields of its own that hold text.
+    #[test]
+    fn a_login_has_its_username_its_password_its_code_and_its_own_fields_to_type() {
+        let item = item();
+        let now = 59;
+        let listed = fields(&item, now);
+        let kinds: Vec<_> = listed.iter().map(|field| field.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                TypedFieldKind::Username,
+                TypedFieldKind::Password,
+                TypedFieldKind::Code,
+                TypedFieldKind::Custom,
+                TypedFieldKind::Custom,
+            ]
+        );
+        // What is shown in the open is the username and a field that is not hidden.
+        // Nothing of the password, the code or a hidden field is in the list at all.
+        assert_eq!(listed[0].shown.as_deref(), Some("octocat"));
+        assert_eq!(listed[1].shown, None);
+        assert_eq!(listed[2].shown, None);
+        assert_eq!(
+            (listed[3].label.as_str(), listed[3].shown.as_deref()),
+            ("Domain", Some("CORP"))
+        );
+        assert_eq!(
+            (listed[4].label.as_str(), listed[4].shown.as_deref()),
+            ("PIN", None)
+        );
+        assert!(listed[0].label.is_empty() && listed[1].label.is_empty());
+
+        let typed = |index| text(&item, index, now).map(|text| text.as_str().to_owned());
+        assert_eq!(typed(0).as_deref(), Some("octocat"));
+        assert_eq!(typed(1).as_deref(), Some("hunter2"));
+        let code = typed(2).unwrap();
+        assert!(
+            code.len() == 6 && code.chars().all(|digit| digit.is_ascii_digit()),
+            "{code}"
+        );
+        // The code is the one for the moment it is asked at.
+        assert_ne!(text(&item, 2, now + 30).unwrap().as_str(), code);
+        assert_eq!(typed(3).as_deref(), Some("CORP"));
+        assert_eq!(typed(4).as_deref(), Some("1234"));
+        assert_eq!(typed(5), None);
+
+        // What a login lacks is not there to type, and the rest keeps its order.
+        let mut bare = item.clone();
+        bare.login = Some(LoginView {
+            username: None,
+            password: Some("only".into()),
+            totp: Some(String::new()),
+            uris: Vec::new(),
+            uri_matches: Vec::new(),
+        });
+        bare.fields.clear();
+        let listed = fields(&bare, now);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].kind, TypedFieldKind::Password);
+        // Nothing of an item in the trash, or of one that is no login.
+        let mut binned = item.clone();
+        binned.trashed = true;
+        assert!(fields(&binned, now).is_empty());
+        let mut note = item.clone();
+        note.login = None;
+        assert!(fields(&note, now).is_empty());
     }
 
     #[test]
-    fn a_login_is_typed_as_its_username_the_next_field_and_its_password() {
-        let keys = |username, password, part, focus| keystrokes(username, password, part, focus);
+    fn a_shortcut_is_a_letter_or_a_digit_with_a_key_that_makes_a_shortcut_of_it() {
         assert_eq!(
-            typed(&keys("me", "secret", TypedPart::Login, TypeFocus::Text)),
-            ["me", "<tab>", "secret"]
+            Shortcut::parse(Shortcut::USUAL_TEXT).unwrap(),
+            Shortcut::USUAL
         );
+        assert_eq!(Shortcut::USUAL.to_text(), Shortcut::USUAL_TEXT);
+        // In any order and either case, by the names the keys go by.
+        assert_eq!(Shortcut::parse(" B + Alt+CTRL ").unwrap(), Shortcut::USUAL);
+        let read = Shortcut::parse("cmd+shift+7").unwrap();
         assert_eq!(
-            typed(&keys("me", "secret", TypedPart::Login, TypeFocus::Unknown)),
-            ["me", "<tab>", "secret"]
+            read,
+            Shortcut {
+                control: false,
+                alt: false,
+                shift: true,
+                meta: true,
+                key: '7'
+            }
         );
-        // In the field for the password, that is where the person is.
-        assert_eq!(
-            typed(&keys("me", "secret", TypedPart::Login, TypeFocus::Password)),
-            ["secret"]
-        );
-        // One of the two, when that is what was asked for, wherever the keyboard is.
-        assert_eq!(
-            typed(&keys(
-                "me",
-                "secret",
-                TypedPart::Username,
-                TypeFocus::Password
-            )),
-            ["me"]
-        );
-        assert_eq!(
-            typed(&keys("me", "secret", TypedPart::Password, TypeFocus::Text)),
-            ["secret"]
-        );
-        // A login that lacks one is the other, with no going to a next field.
-        assert_eq!(
-            typed(&keys("", "secret", TypedPart::Login, TypeFocus::Text)),
-            ["secret"]
-        );
-        assert_eq!(
-            typed(&keys("me", "", TypedPart::Login, TypeFocus::Text)),
-            ["me"]
-        );
-        assert!(keys("", "secret", TypedPart::Username, TypeFocus::Text).is_empty());
-        // What is typed is typed as it is: a tab in a password is a character of it.
-        assert_eq!(
-            typed(&keys("me", "a\tb", TypedPart::Login, TypeFocus::Text)),
-            ["me", "<tab>", "a\tb"]
-        );
+        assert_eq!(read.to_text(), "shift+meta+7");
+        assert_eq!(Shortcut::parse("option+k").unwrap().to_text(), "alt+k");
+        // A key that is typed is no shortcut, with the Shift key or without.
+        for not_one in [
+            "b",
+            "shift+b",
+            "ctrl+alt",
+            "ctrl+f5",
+            "ctrl+b+c",
+            "ctrl+",
+            "",
+            "ctrl+\u{e9}",
+        ] {
+            assert!(Shortcut::parse(not_one).is_err(), "{not_one}");
+        }
     }
 }

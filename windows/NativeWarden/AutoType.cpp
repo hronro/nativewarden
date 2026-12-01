@@ -1,7 +1,7 @@
 #include "pch.h"
 #include "AutoType.h"
 
-#include <UIAutomation.h>
+#include <commctrl.h>
 
 #include <thread>
 
@@ -9,7 +9,7 @@
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "advapi32.lib")
-#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "comctl32.lib")
 
 using winrt::Microsoft::UI::Dispatching::DispatcherQueue;
 
@@ -19,14 +19,22 @@ namespace nw
     {
         constexpr wchar_t ListenerClass[] = L"NativeWarden.TypingShortcut";
         constexpr int ShortcutId = 1;
-        // The shortcut is Bitwarden's own for this, so that it is the same to the hand
-        // whichever of the two is running.
-        constexpr UINT ShortcutModifiers = MOD_CONTROL | MOD_ALT;
-        constexpr UINT ShortcutKey = 'B';
 
         HWND s_listener{ nullptr };
         bool s_listens{ false };
+        // The shortcut that is listened for, as the core has it.
+        uint32_t s_shortcut{ 0 };
         std::function<void()> s_pressed;
+
+        UINT ModifiersOf(uint32_t shortcut)
+        {
+            UINT modifiers = 0;
+            modifiers |= (shortcut & NW_SHORTCUT_CONTROL) ? MOD_CONTROL : 0;
+            modifiers |= (shortcut & NW_SHORTCUT_ALT) ? MOD_ALT : 0;
+            modifiers |= (shortcut & NW_SHORTCUT_SHIFT) ? MOD_SHIFT : 0;
+            modifiers |= (shortcut & NW_SHORTCUT_META) ? MOD_WIN : 0;
+            return modifiers;
+        }
 
         LRESULT CALLBACK Hear(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
         {
@@ -104,52 +112,6 @@ namespace nw
             CloseHandle(process);
         }
 
-        // What has the keyboard, as the program that has it says through UI Automation,
-        // the way it says it to a screen reader. Only what is sure is taken: a field for
-        // a password, or a field for text. Anything else, a program that does not say,
-        // and one that takes too long to, is not known.
-        //
-        // Asked on a thread of its own, as UI Automation wants of a program that has
-        // windows itself, and with a limit to how long the other program is waited for.
-        NwTypingFocus FocusOf(DWORD program)
-        {
-            auto focus = NW_TYPING_FOCUS_UNKNOWN;
-            if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
-            {
-                return focus;
-            }
-            {
-                winrt::com_ptr<IUIAutomation2> automation;
-                winrt::com_ptr<IUIAutomationElement> element;
-                if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation8, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(automation.put()))))
-                {
-                    automation->put_ConnectionTimeout(700);
-                    automation->put_TransactionTimeout(700);
-                    int owner = 0;
-                    if (SUCCEEDED(automation->GetFocusedElement(element.put())) && element
-                        && SUCCEEDED(element->get_CurrentProcessId(&owner)) && static_cast<DWORD>(owner) == program)
-                    {
-                        BOOL isPassword = FALSE;
-                        BOOL isEnabled = FALSE;
-                        CONTROLTYPEID kind = 0;
-                        element->get_CurrentIsPassword(&isPassword);
-                        element->get_CurrentIsEnabled(&isEnabled);
-                        element->get_CurrentControlType(&kind);
-                        if (isEnabled && isPassword)
-                        {
-                            focus = NW_TYPING_FOCUS_PASSWORD;
-                        }
-                        else if (isEnabled && kind == UIA_EditControlTypeId)
-                        {
-                            focus = NW_TYPING_FOCUS_TEXT;
-                        }
-                    }
-                }
-            }
-            CoUninitialize();
-            return focus;
-        }
-
         bool IsDown(int key)
         {
             return (GetAsyncKeyState(key) & 0x8000) != 0;
@@ -193,31 +155,20 @@ namespace nw
             }
         }
 
-        // One thing typed: a key pressed and let go of, or each character as itself, which
-        // arrives as that character whatever the keyboard's layout is.
-        bool Send(TypedKey const& key)
+        // Each character typed as itself, which arrives as that character whatever the
+        // keyboard's layout is.
+        bool Send(TypedText const& typed)
         {
             std::vector<INPUT> inputs;
-            auto add = [&inputs](WORD virtualKey, WORD character, DWORD flags)
+            for (auto character : typed.text)
             {
-                INPUT input{};
-                input.type = INPUT_KEYBOARD;
-                input.ki.wVk = virtualKey;
-                input.ki.wScan = character;
-                input.ki.dwFlags = flags;
-                inputs.push_back(input);
-            };
-            if (key.isTab)
-            {
-                add(VK_TAB, 0, 0);
-                add(VK_TAB, 0, KEYEVENTF_KEYUP);
-            }
-            else
-            {
-                for (auto character : key.text)
+                for (auto flags : { static_cast<DWORD>(KEYEVENTF_UNICODE), static_cast<DWORD>(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP) })
                 {
-                    add(0, static_cast<WORD>(character), KEYEVENTF_UNICODE);
-                    add(0, static_cast<WORD>(character), KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
+                    INPUT input{};
+                    input.type = INPUT_KEYBOARD;
+                    input.ki.wScan = static_cast<WORD>(character);
+                    input.ki.dwFlags = flags;
+                    inputs.push_back(input);
                 }
             }
             if (inputs.empty())
@@ -231,25 +182,35 @@ namespace nw
         }
     }
 
-    std::wstring TypingShortcut()
+    std::wstring ShortcutWords(uint32_t shortcut)
     {
-        return L"Ctrl+Alt+B";
+        std::wstring words;
+        for (auto const& [bit, word] : { std::pair{ NW_SHORTCUT_CONTROL, L"Ctrl+" }, std::pair{ NW_SHORTCUT_ALT, L"Alt+" },
+                                         std::pair{ NW_SHORTCUT_SHIFT, L"Shift+" }, std::pair{ NW_SHORTCUT_META, L"Win+" } })
+        {
+            if (shortcut & static_cast<uint32_t>(bit))
+            {
+                words += word;
+            }
+        }
+        words += static_cast<wchar_t>(shortcut & 0xFF);
+        return words;
     }
 
-    TypedKey TypedText(char const* text)
+    TypedText Typed(char const* text)
     {
-        TypedKey key;
+        TypedText typed;
         auto bytes = text ? static_cast<int>(strlen(text)) : 0;
         if (bytes > 0)
         {
             auto units = MultiByteToWideChar(CP_UTF8, 0, text, bytes, nullptr, 0);
-            key.text.resize(static_cast<size_t>(units > 0 ? units : 0));
+            typed.text.resize(static_cast<size_t>(units > 0 ? units : 0));
             if (units > 0)
             {
-                MultiByteToWideChar(CP_UTF8, 0, text, bytes, key.text.data(), units);
+                MultiByteToWideChar(CP_UTF8, 0, text, bytes, typed.text.data(), units);
             }
         }
-        return key;
+        return typed;
     }
 
     void WhenTypingShortcutPressed(std::function<void()> pressed)
@@ -257,16 +218,19 @@ namespace nw
         s_pressed = std::move(pressed);
     }
 
-    bool ListenForTypingShortcut(bool listens)
+    bool ListenForTypingShortcut(bool listens, uint32_t shortcut)
     {
-        if (listens == s_listens)
+        if (listens == s_listens && (!listens || shortcut == s_shortcut))
         {
             return s_listens;
         }
-        if (!listens)
+        if (s_listens)
         {
             UnregisterHotKey(s_listener, ShortcutId);
             s_listens = false;
+        }
+        if (!listens)
+        {
             return false;
         }
         if (!s_listener)
@@ -279,14 +243,15 @@ namespace nw
             RegisterClassExW(&described);
             s_listener = CreateWindowExW(0, ListenerClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, described.hInstance, nullptr);
         }
-        // Held down, the shortcut is pressed once.
-        s_listens = s_listener && RegisterHotKey(s_listener, ShortcutId, ShortcutModifiers | MOD_NOREPEAT, ShortcutKey);
+        s_shortcut = shortcut;
+        // Held down, the shortcut is pressed once. The key is a letter or a digit, which
+        // Windows knows by the same number as the core does.
+        s_listens = s_listener && RegisterHotKey(s_listener, ShortcutId, ModifiersOf(shortcut) | MOD_NOREPEAT, shortcut & 0xFF);
         return s_listens;
     }
 
-    void FindTypingTarget(std::function<void(std::optional<TypingTarget>)> then)
+    std::optional<TypingTarget> FindTypingTarget()
     {
-        auto queue = DispatcherQueue::GetForCurrentThread();
         auto front = GetForegroundWindow();
         DWORD program = 0;
         if (front)
@@ -295,8 +260,7 @@ namespace nw
         }
         if (!front || program == 0 || program == GetCurrentProcessId())
         {
-            queue.TryEnqueue([then = std::move(then)] { then(std::nullopt); });
-            return;
+            return std::nullopt;
         }
         TypingTarget target;
         target.window = front;
@@ -304,50 +268,7 @@ namespace nw
         title.resize(static_cast<size_t>(GetWindowTextW(front, title.data(), static_cast<int>(title.size()))));
         target.title = std::move(title);
         LookAtProgram(program, target);
-
-        // Whichever comes first is what is gone by: the program's word of where the
-        // keyboard is, or the end of waiting for it. Both arrive on this thread.
-        struct Asked
-        {
-            bool isAnswered{ false };
-            TypingTarget target;
-            std::function<void(std::optional<TypingTarget>)> then;
-            winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer giveUp{ nullptr };
-        };
-        auto asked = std::make_shared<Asked>();
-        asked->target = std::move(target);
-        asked->then = std::move(then);
-        auto answer = [asked](NwTypingFocus focus)
-        {
-            if (asked->isAnswered)
-            {
-                return;
-            }
-            asked->isAnswered = true;
-            if (auto giveUp = std::exchange(asked->giveUp, nullptr))
-            {
-                giveUp.Stop();
-            }
-            asked->target.focus = focus;
-            auto then = std::exchange(asked->then, nullptr);
-            then(std::move(asked->target));
-        };
-        if (!asked->target.reachable)
-        {
-            // Nothing is asked of a program this one cannot type into anyway.
-            queue.TryEnqueue([answer] { answer(NW_TYPING_FOCUS_UNKNOWN); });
-            return;
-        }
-        std::thread([queue, answer, program]
-        {
-            auto focus = FocusOf(program);
-            queue.TryEnqueue([answer, focus] { answer(focus); });
-        }).detach();
-        asked->giveUp = queue.CreateTimer();
-        asked->giveUp.Interval(std::chrono::milliseconds{ 1500 });
-        asked->giveUp.IsRepeating(false);
-        asked->giveUp.Tick([answer](auto&&, auto&&) { answer(NW_TYPING_FOCUS_UNKNOWN); });
-        asked->giveUp.Start();
+        return target;
     }
 
     void PutBackInFront(HWND window, std::function<void(bool)> then)
@@ -377,27 +298,56 @@ namespace nw
         }).detach();
     }
 
-    void TypeInto(HWND window, std::vector<TypedKey> keys, std::function<void(bool)> then)
+    void TypeInto(HWND window, TypedText text, std::function<void(bool)> then)
     {
         auto queue = DispatcherQueue::GetForCurrentThread();
-        std::thread([queue, window, keys = std::move(keys), then = std::move(then)]() mutable
+        std::thread([queue, window, text = std::move(text), then = std::move(then)]() mutable
         {
-            auto typedAll = true;
-            for (auto const& key : keys)
-            {
-                // Looked at before each thing that is typed: a window that comes in
-                // front meanwhile is not typed into.
-                if (GetForegroundWindow() != window || !Send(key))
-                {
-                    typedAll = false;
-                    break;
-                }
-                // What was typed is taken in before the next thing arrives, a move to
-                // the next field above all.
-                Sleep(key.isTab ? 120 : 40);
-            }
-            keys.clear();
+            // Whoever clicked to have this typed may still hold a key that would make a
+            // command of it.
+            WaitForModifiersUp();
+            // Looked at as it is typed: a window that has come in front is not typed
+            // into.
+            auto typedAll = GetForegroundWindow() == window && Send(text);
             queue.TryEnqueue([then = std::move(then), typedAll] { then(typedAll); });
         }).detach();
     }
+
+    namespace
+    {
+        std::function<void()> s_inFrontAnyway;
+
+        LRESULT CALLBACK StayOut(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR)
+        {
+            if (message == WM_MOUSEACTIVATE)
+            {
+                // A click is taken, and does not make this the window in front.
+                return MA_NOACTIVATE;
+            }
+            if (message == WM_ACTIVATE && LOWORD(wparam) != WA_INACTIVE && s_inFrontAnyway)
+            {
+                auto putRight = s_inFrontAnyway;
+                putRight();
+            }
+            if (message == WM_NCDESTROY)
+            {
+                s_inFrontAnyway = nullptr;
+            }
+            return DefSubclassProc(window, message, wparam, lparam);
+        }
+    }
+
+    void KeepOutOfFront(HWND window, std::function<void()> inFrontAnyway)
+    {
+        if (!window)
+        {
+            return;
+        }
+        s_inFrontAnyway = std::move(inFrontAnyway);
+        SetWindowSubclass(window, StayOut, 1, 0);
+        auto style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+        SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
+        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+
 }

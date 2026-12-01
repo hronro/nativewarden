@@ -10,7 +10,7 @@
 // side.
 namespace nw
 {
-    struct TypedKey;
+    struct TypedText;
 
     // Text from the core, which is UTF-8, as Windows has it. Nothing for a null.
     std::wstring Wide(char const* text);
@@ -152,17 +152,22 @@ namespace nw
 
         // Typing a login into another program's window. That the shortcut was pressed
         // with this window in front, which gives the number of the request it makes, or
-        // zero for none; what is looked for among the logins; which login was chosen,
-        // and how much of it; the master password for a login that asks for it; and that
-        // nothing is to be typed after all. What comes of each is in the snapshot.
-        uint64_t TypeInto(std::wstring_view title, std::wstring_view program, NwTypingFocus focus, bool reachable);
+        // zero for none; what is looked for among the logins; which login is meant; the
+        // master password for a login that asks for it; and that the request is over.
+        // What comes of each is in the snapshot.
+        uint64_t TypeInto(std::wstring_view title, std::wstring_view program, bool reachable);
         void TypingSearch(std::wstring_view text);
-        void TypingChoose(std::wstring_view item, NwTypedPart part);
+        void TypingChoose(std::wstring_view item);
         void TypingPassword(std::wstring_view password);
         void TypingCancel();
-        // What there is to type for a request that is ready, handed over once: nothing
-        // for any other. It holds secrets, which are written over when it is let go of.
-        std::vector<TypedKey> TakeTyping(uint64_t request);
+        // What is typed for one of the things the login of a request has, by its place
+        // in the snapshot's list: nothing where there is nothing to take. It is a
+        // secret, which is written over when it is let go of.
+        std::optional<TypedText> TakeTyping(uint64_t request, size_t field);
+        // The shortcut that asks for a login to be typed, as a number the core makes,
+        // and choosing another.
+        uint32_t TypingShortcut() const;
+        void SetTypingShortcut(uint32_t shortcut);
 
         // Looking at the vault: fetch it again; look in one of the places the snapshot
         // lists, by its position; filter the list; select an item, or none with nothing.

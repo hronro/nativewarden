@@ -1,18 +1,21 @@
-# The tests of typing a login into another program's window: the setting for it, the
-# shortcut, a login that is typed without asking, the window that asks which login where
-# there is a choice or a reason to ask, a login that asks for the master password, and a
-# vault that is locked when the shortcut is pressed.
+# The tests of typing a login into another program's window: the setting for it and its
+# shortcut, the panel that lists what the login for a window has and types one of them at a
+# click, without taking the keyboard from the window that is typed into; the window that
+# asks which login is meant where there is a choice; a login that asks for the master
+# password; a vault that is locked when the shortcut is pressed; and another shortcut.
 #
 # The other program is a window these tests make, in a process of its own, with a field for
 # a username, one for a password and a button, of the kind that says what each of them is
-# to whatever asks, as a screen reader does and as the app does to know where the keyboard
-# is. It writes what is in its fields to a file, which is how the tests read what was typed. The shortcut is pressed for real, and what
-# the app types is typed for real, into whatever is in front: so, unlike the rest of the
-# tests, these take the keyboard and the mouse of the machine they run on while they run.
+# to whatever asks. It writes what is in its fields to a file, which is how the tests read
+# what was typed. The shortcut is pressed for real, the fields are clicked into for real,
+# and what the app types is typed for real, into whatever is in front: so, unlike the rest
+# of the tests, these take the keyboard and the mouse of the machine they run on while
+# they run.
 #
-# Which logins are for a window, when the user is asked and what is typed are the core's
-# to say, and are tested there without a desktop. What is tested here is that the app does
-# what the core says: with the right window, at the right moment, and nowhere else.
+# Which logins are for a window, what a login has to type and when the user is asked which
+# login they mean are the core's to say, and are tested there without a desktop. What is
+# tested here is that the app does what the core says: with the right window, where the
+# cursor is, and nowhere else.
 #
 # They take an account without two-step login, as
 # `cargo run --package nw-testkit --example seed` makes one and prints it: NW_TEST_SERVER,
@@ -94,39 +97,42 @@ function Stop-Target {
     $script:Target = $null
     Move-PointerAway
 }
+# Clicks something for real, in the middle of it, and takes the pointer away again.
+function Invoke-Clicked($Control) {
+    $place = $Control.Current.BoundingRectangle
+    [NwWindow]::SetCursorPos([int]($place.Left + $place.Width / 2), [int]($place.Top + $place.Height / 2)) | Out-Null
+    Start-Sleep -Milliseconds 100
+    [NwWindow]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    [NwWindow]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 300
+    Move-PointerAway
+}
+function Find-InTarget([string]$Control) {
+    $window = $script:Element::FromHandle([IntPtr]$script:Target.MainWindowHandle)
+    $window.FindFirst($script:Tree::Descendants, (New-Object Windows.Automation.PropertyCondition ($script:Element::AutomationIdProperty), $Control))
+}
 # Puts the other program in front and the keyboard in one of its controls, by clicking it
-# for real, with its fields empty.
-function Set-TargetFocus([string]$Control) {
+# for real. Its fields are emptied first, unless they are to be kept as they are.
+function Set-TargetFocus([string]$Control, [switch]$Keep) {
     $handle = [IntPtr]$script:Target.MainWindowHandle
-    $window = $script:Element::FromHandle($handle)
-    foreach ($name in 'user', 'pass') {
-        $box = $window.FindFirst($script:Tree::Descendants, (New-Object Windows.Automation.PropertyCondition ($script:Element::AutomationIdProperty), $name))
-        $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('')
+    if (-not $Keep) {
+        foreach ($name in 'user', 'pass') {
+            (Find-InTarget $name).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('')
+        }
+        Start-Sleep -Milliseconds 200
+        Clear-Typed
     }
-    Start-Sleep -Milliseconds 200
-    Clear-Typed
-    $leftDown = 0x0002
-    $leftUp = 0x0004
     $deadline = (Get-Date).AddSeconds(10)
     do {
         [NwWindow]::mouse_event(0, 0, 0, 0, [UIntPtr]::Zero)
         [NwWindow]::SetForegroundWindow($handle) | Out-Null
         Start-Sleep -Milliseconds 300
-        $wanted = $window.FindFirst($script:Tree::Descendants, (New-Object Windows.Automation.PropertyCondition ($script:Element::AutomationIdProperty), $Control))
-        $place = $wanted.Current.BoundingRectangle
-        [NwWindow]::SetCursorPos([int]($place.Left + $place.Width / 2), [int]($place.Top + $place.Height / 2)) | Out-Null
-        if ($Control -ne 'button') {
-            [NwWindow]::mouse_event($leftDown, 0, 0, 0, [UIntPtr]::Zero)
-            [NwWindow]::mouse_event($leftUp, 0, 0, 0, [UIntPtr]::Zero)
-        } else {
-            # A button that is clicked does what it does. This one is given the keyboard.
-            $wanted.SetFocus()
-        }
-        Start-Sleep -Milliseconds 300
+        $wanted = Find-InTarget $Control
+        Invoke-Clicked $wanted
         if ((Get-Date) -gt $deadline) { throw 'The other program could not be put in front.' }
     } while ([NwWindow]::GetForegroundWindow() -ne $handle -or -not $wanted.Current.HasKeyboardFocus)
-    Move-PointerAway
 }
+function Test-TargetInFront { [NwWindow]::GetForegroundWindow() -eq [IntPtr]$script:Target.MainWindowHandle }
 # What is in the other program's fields: the username, a bar, and the password. The other
 # program writes the file as its fields change, which may be at this very moment: it is
 # read without keeping the other from it, and read again where the two did meet.
@@ -146,27 +152,53 @@ function Clear-Typed {
     }
     throw 'What the other program holds could not be written.'
 }
-# Presses the shortcut, as a hand does: Ctrl, Alt and B, and lets go of them.
-function Send-Shortcut {
-    $up = 2
-    foreach ($key in 0x11, 0x12, 0x42) { [NwKeys]::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
-    Start-Sleep -Milliseconds 60
-    foreach ($key in 0x42, 0x12, 0x11) { [NwKeys]::keybd_event($key, 0, $up, [UIntPtr]::Zero) }
+# Clicks the button that types one of the things the login has, by its place in the list,
+# for real: with the pointer, as its user does. The list is a window that is not to take
+# the keyboard, which is what a real click finds out and a press through UI Automation
+# does not.
+function Invoke-Type([int]$At) {
+    $button = Need "TypingType$At"
+    if (-not $button.Current.IsEnabled) { throw "The button that types what is at $At cannot be used just now." }
+    Invoke-Clicked $button
 }
-# Whether the window that asks which login to type is on the screen.
+# Waits for the other program's fields to hold something, and says what they hold if they
+# never do.
+function Wait-Typed([string]$What, [scriptblock]$Is, [int]$Seconds = 20) {
+    try { Wait-Until $What $Is $Seconds } catch { throw "$($_.Exception.Message) What is there: [$(Get-Typed)]." }
+}
+# Presses a shortcut, as a hand does: its keys one after the other, and lets go of them.
+# Ctrl, Alt and B unless others are given, by the numbers Windows knows the keys by.
+function Send-Shortcut([byte[]]$Keys = @(0x11, 0x12, 0x42)) {
+    $up = 2
+    foreach ($key in $Keys) { [NwKeys]::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
+    Start-Sleep -Milliseconds 60
+    [array]::Reverse($Keys)
+    foreach ($key in $Keys) { [NwKeys]::keybd_event($key, 0, $up, [UIntPtr]::Zero) }
+}
+# Whether the window that asks which login is meant is on the screen, and whether the one
+# that lists what a login has is.
 function Test-Asking { [bool](Find 'TypingInto') -and (Test-Shown 'TypingInto') }
-# A picture of that window, which is not the app's main one.
-function Save-Asking([string]$Name) {
+function Test-Listing { [bool](Find 'TypingPanelLogin') -and (Test-Shown 'TypingPanelLogin') }
+# A picture of the window something is in, which is not the app's main one.
+function Save-WindowOf([string]$Id, [string]$Name) {
     if (-not $env:NW_RENDER_DIR) { return }
-    $shown = Find 'TypingInto'
+    $shown = Find $Id
     $walker = [Windows.Automation.TreeWalker]::RawViewWalker
     while ($shown -and $shown.Current.NativeWindowHandle -eq 0) { $shown = $walker.GetParent($shown) }
     while ($shown -and [NwWindow]::GetParent([IntPtr]$shown.Current.NativeWindowHandle) -ne [IntPtr]::Zero) { $shown = $walker.GetParent($shown) }
     if ($shown) { Save-Picture $Name ([IntPtr]$shown.Current.NativeWindowHandle) }
 }
+# What the panel lists: each thing by its name and what is shown of it.
+function Get-ListedFields {
+    $rows = @()
+    for ($at = 0; Find "TypingFieldLabel$at"; $at++) {
+        $rows += (Get-Said "TypingFieldLabel$at") + '=' + (Get-Said "TypingFieldValue$at")
+    }
+    $rows -join '; '
+}
 # Makes a login in the app, as its user does, with the address that says which windows
-# it is typed into.
-function New-Login([string]$Name, [string]$Username, [string]$Secret, [string]$Address, [switch]$Guarded) {
+# it is for, and where they are given an authenticator key and a field of its own.
+function New-Login([string]$Name, [string]$Username, [string]$Secret, [string]$Address, [string]$Key, [string]$FieldName, [string]$FieldValue, [switch]$Guarded) {
     Invoke-Pressed 'NewButton'
     Wait-Until 'the kinds there are to make' { Find 'NewLogin' } 10
     Invoke-Pressed 'NewLogin'
@@ -174,7 +206,14 @@ function New-Login([string]$Name, [string]$Username, [string]$Secret, [string]$A
     Set-Typed 'Field0' $Username
     Set-Typed 'EditorName' $Name
     Set-Typed 'Field1' $Secret
+    if ($Key) { Set-Typed 'Field2' $Key }
     Set-Typed 'Field3' $Address
+    if ($FieldName) {
+        Invoke-Pressed 'AddField'
+        Wait-Until 'a field of its own' { Find 'Field4.Name' } 10
+        Set-Typed 'Field4.Name' $FieldName
+        Set-Typed 'Field4' $FieldValue
+    }
     if ($Guarded) { Invoke-Pressed 'EditorReprompt' }
     Wait-Until 'something to save' { Test-Enabled 'Save' } 10
     Invoke-Pressed 'Save'
@@ -190,6 +229,11 @@ function Show-Vault {
     Wait-Until 'the vault again' { Test-Shown 'Items' } 10
 }
 
+# A password with what a keyboard's layout would get wrong were it typed key by key: signs,
+# a space, a letter with an accent and one of another script. Each is typed as itself.
+$odd = 'S3cret! p@ss #%&*()[]{}<>=+~;:,./?^' + [char]0x00E9 + [char]0x6F22
+$dots = ([string][char]0x2022) * 8
+
 try {
     Invoke-Test $Platform $Configuration {
         Step 'logging in'
@@ -204,8 +248,8 @@ try {
         Invoke-Pressed 'Submit'
         Wait-Until 'the open vault' { Find 'Items' } 60
 
-        Step 'making logins that say which windows they are typed into'
-        New-Login 'Typing one' 'one' 'first-secret' 'apptitle://NW Typing Test'
+        Step 'making logins that say which windows they are for'
+        New-Login 'Typing one' 'one' $odd 'apptitle://NW Typing Test' -Key 'JBSWY3DPEHPK3PXP' -FieldName 'Domain' -FieldValue 'CORP'
         New-Login 'Typing two' 'two' 'second-secret' 'apptitle://Typing Pair'
         New-Login 'Typing three' 'three' 'third-secret' 'apptitle://typing pair'
         New-Login 'Typing guarded' 'guard' 'guarded-secret' 'apptitle://Guarded Window' -Guarded
@@ -215,70 +259,96 @@ try {
         Set-TargetFocus 'user'
         Send-Shortcut
         Start-Sleep -Seconds 3
+        Assert-True (-not (Test-Asking) -and -not (Test-Listing)) 'nothing is shown'
         Assert-Equal (Get-Typed) '|' 'What was typed while the setting is off'
-        Assert-True (-not (Test-Asking)) 'and nothing is asked'
 
         Step 'turning it on in the settings'
         Show-Setting
         Assert-True (-not (Test-Ticked $setting)) 'logins are not typed into other programs unless that is turned on'
         Invoke-Pressed $setting
         Wait-Until 'the switch, turned on' { Test-Ticked $setting } 10
-        Assert-True ((Get-Said 'SettingAutotypeNote') -like '*Ctrl+Alt+B*apptitle://*') "the settings say how it is used: $(Get-Said 'SettingAutotypeNote')"
+        Assert-True ((Get-Said 'SettingAutotypeShortcut') -like '*Ctrl+Alt+B*') "the shortcut is Bitwarden's until another is chosen: $(Get-Said 'SettingAutotypeShortcut')"
+        Assert-True ((Get-Said 'SettingAutotypeNote') -like '*panel*apptitle://*') "the settings say how it is used: $(Get-Said 'SettingAutotypeNote')"
         Assert-True (-not (Find 'SettingAutotypeTaken')) 'Windows gave the app the shortcut'
-        Show-Control $setting
+        Show-Control 'SettingAutotypeShortcut'
         Save-Picture 'settings-typing'
 
-        Step 'the one login for a window, typed without asking where the cursor is in a text field'
+        Step 'the one login for a window, listed beside it without the window losing the keyboard'
         Set-TargetFocus 'user'
         Send-Shortcut
-        Wait-Until 'the login typed' { (Get-Typed) -eq 'one|first-secret' } 20
+        Wait-Until 'what the login has, listed' { Test-Listing } 20
+        Assert-Equal (Get-Said 'TypingPanelLogin') 'Typing one' 'The login that is listed'
+        Assert-Equal (Get-ListedFields) "User name=one; Password=$dots; One-time code=$dots; Domain=CORP" 'What it has, with nothing secret shown'
         Assert-True (-not (Test-Asking)) 'nothing was asked'
-        Assert-Equal ([NwWindow]::GetForegroundWindow()) ([IntPtr]$script:Target.MainWindowHandle) 'The window in front afterwards, which is the one that was typed into'
+        Start-Sleep -Milliseconds 600
+        Assert-True (Test-TargetInFront) 'the other program is still the one in front'
+        Assert-True ((Find-InTarget 'user').Current.HasKeyboardFocus) 'and the cursor is where it was'
+        Assert-Equal (Get-Typed) '|' 'What was typed by the shortcut alone, which is nothing'
+        Save-WindowOf 'TypingPanelLogin' 'typing-panel'
 
-        Step 'the cursor in the field for the password, where the password alone is typed'
-        Set-TargetFocus 'pass'
-        Send-Shortcut
-        Wait-Until 'the password typed' { (Get-Typed) -eq '|first-secret' } 20
+        Step 'typing one thing at a time, each where the cursor is'
+        Invoke-Type 0
+        Wait-Typed 'the user name typed' { (Get-Typed) -eq 'one|' } 20
+        Set-TargetFocus 'pass' -Keep
+        Invoke-Type 1
+        Wait-Typed 'the password typed, every character as itself' { (Get-Typed) -eq "one|$odd" } 20
+        Assert-True (Test-Listing) 'the list stays for the next thing'
 
-        Step 'the cursor in no text field, where the app asks first'
-        Set-TargetFocus 'button'
+        Step 'the keyboard staying where it is while the list is clicked in'
+        Set-TargetFocus 'user'
+        Invoke-Type 0
+        Wait-Typed 'the user name typed' { (Get-Typed) -eq 'one|' } 20
+        Assert-True (Test-TargetInFront) 'the other program is still the one in front'
+        Assert-True ((Find-InTarget 'user').Current.HasKeyboardFocus) 'and the cursor is still in its field'
+        # Twice over, it is typed twice, where the cursor went on to.
+        Invoke-Type 0
+        Wait-Typed 'the user name typed a second time, after the first' { (Get-Typed) -eq 'oneone|' } 20
+
+        Step 'a one-time code and a field of the login''s own'
+        Set-TargetFocus 'user'
+        Invoke-Type 2
+        Wait-Typed 'the code of the moment typed' { (Get-Typed) -match '^\d{6}\|$' } 20
+        Set-TargetFocus 'user'
+        Invoke-Type 3
+        Wait-Typed 'the field typed' { (Get-Typed) -eq 'CORP|' } 20
+
+        Step 'another window in front, where nothing is typed'
+        Set-TargetFocus 'user'
+        Send-CameBack
+        Wait-Until 'the app in front' { Test-InFront } 10
+        Wait-Until 'the buttons not to be used' { -not (Test-Enabled 'TypingType0') } 10
+        Assert-True ((Get-Said 'TypingPanelHint') -like '*Click into*NW Typing Test - Sign in*') "the list says what to do: $(Get-Said 'TypingPanelHint')"
+        Set-TargetFocus 'user'
+        Wait-Until 'the buttons to be used again' { Test-Enabled 'TypingType0' } 10
+
+        Step 'being done with it, and the other window going'
+        Invoke-Pressed 'TypingPanelClose'
+        Wait-Until 'the list to go' { -not (Test-Listing) } 10
+        Set-TargetFocus 'user'
         Send-Shortcut
-        Wait-Until 'the window that asks which login' { Test-Asking } 20
-        Assert-True ((Get-Said 'TypingInto') -like '*NW Typing Test - Sign in*') "it says which window it is for: $(Get-Said 'TypingInto')"
-        Assert-True ((Get-Reported 'TypingCaution') -like '*text field*') "and why it asks: $(Get-Reported 'TypingCaution')"
-        Assert-Equal ((Get-Listed 'TypingLogins') -join ', ') 'Typing one' 'The logins offered, which is the one for the window'
-        Save-Asking 'typing-caution'
-        Invoke-Pressed 'TypingCancel'
-        Wait-Until 'the window to go' { -not (Test-Asking) } 10
-        Start-Sleep -Seconds 1
-        Assert-Equal (Get-Typed) '|' 'What was typed after saying no'
+        Wait-Until 'the list again' { Test-Listing } 20
+        Stop-Target
+        Wait-Until 'the list to go with the window it was for' { -not (Test-Listing) } 10
 
         Step 'two logins for a window, of which one is chosen'
         Start-Target 'Typing Pair'
         Set-TargetFocus 'user'
         Send-Shortcut
         Wait-Until 'the window that asks which login' { Test-Asking } 20
+        Assert-True ((Get-Said 'TypingInto') -like '*Typing Pair*') "it says which window it is for: $(Get-Said 'TypingInto')"
         Assert-Equal ((Get-Listed 'TypingLogins') -join ', ') 'Typing three, Typing two' 'The logins offered, which are the two for the window'
         Assert-True (-not (Find 'TypingCaution')) 'nothing about the window is cautioned against'
-        Save-Asking 'typing-choose'
+        Save-WindowOf 'TypingInto' 'typing-choose'
         Select-Listed 'TypingLogins' 'Typing two'
-        Invoke-Pressed 'TypingLogin'
-        Wait-Until 'the chosen login typed' { (Get-Typed) -eq 'two|second-secret' } 20
+        Invoke-Pressed 'TypingChoose'
+        Wait-Until 'what the chosen login has, listed' { (Test-Listing) -and (Get-Said 'TypingPanelLogin') -eq 'Typing two' } 20
         Assert-True (-not (Test-Asking)) 'the window that asked is gone'
-
-        Step 'looking for another login, and typing its password only'
-        Set-TargetFocus 'user'
-        Send-Shortcut
-        Wait-Until 'the window that asks which login' { Test-Asking } 20
-        Set-Typed 'TypingSearch' 'typing one'
-        Wait-Until 'the login that was looked for' { ((Get-Listed 'TypingLogins') -join ', ') -eq 'Typing one' } 10
-        Set-Typed 'TypingSearch' 'no such login anywhere'
-        Wait-Until 'word that nothing was found' { (Get-Said 'TypingEmpty') -like 'No login found*' } 10
-        Assert-True (-not (Test-Enabled 'TypingLogin')) 'there is nothing to type'
-        Set-Typed 'TypingSearch' 'typing one'
-        Wait-Until 'the login that was looked for' { ((Get-Listed 'TypingLogins') -join ', ') -eq 'Typing one' } 10
-        Invoke-Pressed 'TypingPassword'
-        Wait-Until 'the password typed where the cursor was' { (Get-Typed) -eq 'first-secret|' } 20
+        Wait-Until 'the other program in front again, to be typed into' { Test-TargetInFront } 10
+        Wait-Until 'the buttons to be used' { Test-Enabled 'TypingType0' } 10
+        Invoke-Type 0
+        Wait-Typed 'the user name of the chosen login typed' { (Get-Typed) -eq 'two|' } 20
+        Invoke-Pressed 'TypingPanelClose'
+        Wait-Until 'the list to go' { -not (Test-Listing) } 10
 
         Step 'a window there is no login for, where one is looked for'
         Start-Target 'Some other program'
@@ -286,28 +356,50 @@ try {
         Send-Shortcut
         Wait-Until 'the window that asks which login' { Test-Asking } 20
         Assert-True ((Get-Said 'TypingEmpty') -like 'No login is set up for this window*') "it says that there is none: $(Get-Said 'TypingEmpty')"
+        Assert-True (-not (Test-Enabled 'TypingChoose')) 'there is nothing to choose'
+        Set-Typed 'TypingSearch' 'no such login anywhere'
+        Wait-Until 'word that nothing was found' { (Get-Said 'TypingEmpty') -like 'No login found*' } 10
         Set-Typed 'TypingSearch' 'typing three'
         Wait-Until 'the login that was looked for' { ((Get-Listed 'TypingLogins') -join ', ') -eq 'Typing three' } 10
-        Invoke-Pressed 'TypingUsername'
-        Wait-Until 'the username typed' { (Get-Typed) -eq 'three|' } 20
+        Invoke-Pressed 'TypingChoose'
+        Wait-Until 'what it has, listed' { (Test-Listing) -and (Get-Said 'TypingPanelLogin') -eq 'Typing three' } 20
+        Wait-Until 'the buttons to be used' { Test-Enabled 'TypingType1' } 10
+        Invoke-Type 1
+        Wait-Typed 'its password typed where the cursor was' { (Get-Typed) -eq 'third-secret|' } 20
+        # Saying no in the window that asks, with Cancel, types nothing and lists nothing.
+        Invoke-Pressed 'TypingPanelClose'
+        Wait-Until 'the list to go' { -not (Test-Listing) } 10
+        Set-TargetFocus 'user'
+        Send-Shortcut
+        Wait-Until 'the window that asks which login' { Test-Asking } 20
+        Invoke-Pressed 'TypingCancel'
+        Wait-Until 'the window to go' { -not (Test-Asking) } 10
+        Start-Sleep -Seconds 1
+        Assert-True (-not (Test-Listing)) 'nothing is listed after saying no'
+        Assert-Equal (Get-Typed) '|' 'What was typed after saying no'
 
-        Step 'a login that asks for the master password before it is typed'
+        Step 'a login that asks for the master password before anything of it is typed'
         Start-Target 'Guarded Window'
         Set-TargetFocus 'user'
         Send-Shortcut
         Wait-Until 'the master password asked for' { Find 'TypingMasterPassword' } 20
         Assert-True ((Get-Said 'TypingAskedFor') -like '*Typing guarded*master password*') "it says which login asks: $(Get-Said 'TypingAskedFor')"
-        Save-Asking 'typing-password'
+        Assert-True (-not (Test-Listing)) 'nothing is listed before it is given'
+        Save-WindowOf 'TypingInto' 'typing-password'
         Set-Typed 'TypingMasterPassword' 'not the master password'
         Invoke-Pressed 'TypingSubmit'
         Wait-Until 'word that it was not the one' { (Get-Reported 'TypingWrong') -like '*not the master password*' } 60
-        Assert-Equal (Get-Typed) '|' 'What was typed for a wrong master password'
+        Assert-True (-not (Test-Listing)) 'nothing is listed for a wrong one'
         Set-Typed 'TypingMasterPassword' $password
         Invoke-Pressed 'TypingSubmit'
-        Wait-Until 'the guarded login typed' { (Get-Typed) -eq 'guard|guarded-secret' } 60
-        Assert-True (-not (Test-Asking)) 'the window that asked is gone'
+        Wait-Until 'what the guarded login has, listed' { (Test-Listing) -and (Get-Said 'TypingPanelLogin') -eq 'Typing guarded' } 60
+        Wait-Until 'the buttons to be used' { Test-Enabled 'TypingType0' } 10
+        Invoke-Type 0
+        Wait-Typed 'its user name typed' { (Get-Typed) -eq 'guard|' } 20
+        Invoke-Pressed 'TypingPanelClose'
+        Wait-Until 'the list to go' { -not (Test-Listing) } 10
 
-        Step 'a locked vault, which is unlocked first and then types'
+        Step 'a locked vault, which is unlocked first'
         Show-Vault
         Invoke-Pressed 'AccountButton'
         Wait-Until 'the account''s menu' { Find 'AccountLock' } 10
@@ -319,28 +411,65 @@ try {
         Wait-Until 'the app in front, at its lock screen' { Test-InFront } 20
         Wait-Until 'word of what waits for the vault' { (Get-Reported 'WaitingBar') -like '*type a login*NW Typing Test*' } 10
         Save-Picture 'typing-waiting'
-        Assert-Equal (Get-Typed) '|' 'What was typed while the vault is locked'
+        Assert-True (-not (Test-Listing)) 'nothing is listed while the vault is locked'
         Set-Typed 'Password' $password
         Invoke-Pressed 'Submit'
-        Wait-Until 'the login typed once the vault is open' { (Get-Typed) -eq 'one|first-secret' } 60
-        Assert-Equal ([NwWindow]::GetForegroundWindow()) ([IntPtr]$script:Target.MainWindowHandle) 'The window in front afterwards'
+        Wait-Until 'what the login has, listed once the vault is open' { (Test-Listing) -and (Get-Said 'TypingPanelLogin') -eq 'Typing one' } 60
+        Wait-Until 'the other program in front again' { Test-TargetInFront } 10
+        Wait-Until 'the buttons to be used' { Test-Enabled 'TypingType0' } 10
+        Invoke-Type 0
+        Wait-Typed 'the user name typed' { (Get-Typed) -eq 'one|' } 20
+        # Locking the vault takes the list with it.
+        Invoke-Pressed 'AccountButton'
+        Wait-Until 'the account''s menu' { Find 'AccountLock' } 10
+        Invoke-Pressed 'AccountLock'
+        Wait-Until 'the list to go with the vault' { -not (Test-Listing) } 20
+        Set-Typed 'Password' $password
+        Invoke-Pressed 'Submit'
+        Wait-Until 'the open vault' { Find 'Items' } 60
 
-        Step 'turning it off again, after which the shortcut does nothing'
-        Stop-Target
-        Wait-Until 'the open vault' { Find 'Items' } 30
+        Step 'choosing another shortcut, by pressing it'
         Show-Setting
-        Invoke-Pressed $setting
-        Wait-Until 'the switch, turned off' { -not (Test-Ticked $setting) } 10
-        Start-Target 'NW Typing Test'
+        Send-CameBack
+        Wait-Until 'the app in front' { Test-InFront } 10
+        Show-Control 'SettingAutotypeShortcut'
+        (Need 'SettingAutotypeShortcut').SetFocus()
+        Invoke-Pressed 'SettingAutotypeShortcut'
+        Wait-Until 'the button waiting for keys' { (Get-Said 'SettingAutotypeShortcut') -eq 'Press the new shortcut' } 10
+        # Ctrl, Shift and K.
+        Send-Shortcut @(0x11, 0x10, 0x4B)
+        Wait-Until 'the new shortcut on the button' { (Get-Said 'SettingAutotypeShortcut') -like '*Ctrl+Shift+K*' } 10
+        Wait-Until 'the change written down' { (Get-WrittenSettings).autotype_shortcut -eq 'ctrl+shift+k' } 10
+        Assert-True (-not (Find 'SettingAutotypeTaken')) 'Windows gave the app the new shortcut'
+        # A key by itself is no shortcut, and changes nothing.
+        (Need 'SettingAutotypeShortcut').SetFocus()
+        Invoke-Pressed 'SettingAutotypeShortcut'
+        Wait-Until 'the button waiting for keys' { (Get-Said 'SettingAutotypeShortcut') -eq 'Press the new shortcut' } 10
+        Send-Shortcut @(0x51)
+        Wait-Until 'the shortcut as it was' { (Get-Said 'SettingAutotypeShortcut') -like '*Ctrl+Shift+K*' } 10
+        Assert-Equal (Get-WrittenSettings).autotype_shortcut 'ctrl+shift+k' 'The shortcut that is written down'
         Set-TargetFocus 'user'
         Send-Shortcut
         Start-Sleep -Seconds 3
+        Assert-True (-not (Test-Listing)) 'the shortcut that was is no longer listened for'
+        Send-Shortcut @(0x11, 0x10, 0x4B)
+        Wait-Until 'the list, at the new shortcut' { Test-Listing } 20
+        Invoke-Pressed 'TypingPanelClose'
+        Wait-Until 'the list to go' { -not (Test-Listing) } 10
+
+        Step 'turning it off again, after which the shortcut does nothing'
+        Show-Setting
+        Invoke-Pressed $setting
+        Wait-Until 'the switch, turned off' { -not (Test-Ticked $setting) } 10
+        Set-TargetFocus 'user'
+        Send-Shortcut @(0x11, 0x10, 0x4B)
+        Start-Sleep -Seconds 3
+        Assert-True (-not (Test-Asking) -and -not (Test-Listing)) 'nothing is shown'
         Assert-Equal (Get-Typed) '|' 'What was typed once the setting is off again'
-        Assert-True (-not (Test-Asking)) 'and nothing is asked'
         Stop-Target
     } $null
 } finally {
     Stop-Target
     Remove-Item -LiteralPath $typedFile, $targetFile -Force -ErrorAction SilentlyContinue
 }
-Write-Host 'A login is typed into another program''s window: at once where it is the one for the window, after asking where there is a choice or a reason to, with the master password where the login asks for it, and after unlocking where the vault was locked.'
+Write-Host 'A login is typed into another program''s window one thing at a time: listed beside the window without taking its keyboard, typed where the cursor is, after asking which login where there is a choice, with the master password where the login asks for it, after unlocking where the vault was locked, and at the shortcut that is chosen.'

@@ -60,7 +60,7 @@ pub use app::{
     StatusLine, TotpCode, Typing, TypingStage, ValueKind, View, Wanted, item_kinds, linked_role,
 };
 pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget};
-pub use autotype::{Keystroke, TypeCaution, TypeFocus, TypeTarget, TypedPart, is_browser};
+pub use autotype::{Shortcut, TypeCaution, TypeTarget, TypedField, TypedFieldKind, is_browser};
 pub use crypto::{generate_ssh_key, read_ssh_key};
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{

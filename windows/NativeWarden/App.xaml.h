@@ -2,6 +2,7 @@
 
 #include "App.xaml.g.h"
 #include "Core.h"
+#include "TypingPanel.h"
 #include "TypingPicker.h"
 
 namespace winrt::NativeWarden::implementation
@@ -21,23 +22,26 @@ namespace winrt::NativeWarden::implementation
         void Quit();
 
         // Typing a login into another program's window. Whether the shortcut for it is
-        // listened for is a setting the core keeps. Pressed, the core is told which
-        // window was in front, and what it then says of the request is done here: the
-        // lock screen is shown, or the window that asks which login, or the login is
-        // typed. Which of them, and what is typed, is the core's to say.
+        // listened for, and which it is, are settings the core keeps. Pressed, the core
+        // is told which window was in front, and what it then says of the request is
+        // shown here: the lock screen, the window that asks which login is meant, or the
+        // one that lists what the login has to type. Which of them, and what is typed,
+        // is the core's to say.
         void ApplyTypingShortcut();
         void TypingShortcutPressed();
         void FollowTyping();
-        void Type(uint64_t request);
+        void GoBackToTypingWindow();
         std::unique_ptr<nw::TypingPicker> m_picker;
+        std::unique_ptr<nw::TypingPanel> m_panel;
         // The request that is being seen through: the window it was made in, which is
         // where its login is typed, and whether the app's own window was put away then.
         uint64_t m_typingRequest{ 0 };
         HWND m_typingWindow{ nullptr };
         bool m_wasPutAway{ false };
-        // The requests the lock screen was shown for, and that typing was begun for.
+        // The requests the lock screen was shown for, and that the window they were
+        // made in was gone back to for.
         uint64_t m_unlockShownFor{ 0 };
-        uint64_t m_typedFor{ 0 };
+        uint64_t m_wentBackFor{ 0 };
 
         std::shared_ptr<nw::Core> m_core;
         uint32_t m_following{ 0 };

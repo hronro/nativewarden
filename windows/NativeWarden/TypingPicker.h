@@ -5,8 +5,9 @@
 namespace nw
 {
     // The small window that a request to type a login is seen through in, where there is
-    // something to ask or to say: which login, the master password for one that asks for
-    // it, or that nothing typed would reach the window.
+    // something to ask or to say: which login is meant, the master password for one that
+    // asks for it, or that nothing typed would reach the window. What the login then has
+    // to type is listed in another, which does not take the keyboard: see TypingPanel.
     //
     // It comes up over whatever is in front, on the screen that is on, takes the keyboard,
     // and goes when the request does. It draws what the core says of the request and
@@ -32,7 +33,7 @@ namespace nw
         void ShowLogins(Snapshot const& snapshot);
         void GiveKeyboard();
         void MoveSelection(int by);
-        void Choose(NwTypedPart part);
+        void Choose();
         void GivePassword();
         void Cancel();
         HWND Handle() const;
@@ -46,9 +47,7 @@ namespace nw
         winrt::Microsoft::UI::Xaml::Controls::TextBox m_search{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ListView m_logins{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock m_empty{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::Button m_typeLogin{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::Button m_typeUsername{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::Button m_typePassword{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button m_choose{ nullptr };
         // The master password, for a login that asks for it.
         winrt::Microsoft::UI::Xaml::Controls::StackPanel m_asking{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock m_askedFor{ nullptr };

@@ -75,6 +75,7 @@ namespace winrt::NativeWarden::implementation
         if (m_core)
         {
             m_picker = std::make_unique<nw::TypingPicker>(m_core);
+            m_panel = std::make_unique<nw::TypingPanel>(m_core);
             nw::WhenTypingShortcutPressed([this] { TypingShortcutPressed(); });
             m_following = m_core->Follow([this]
             {
@@ -101,10 +102,11 @@ namespace winrt::NativeWarden::implementation
         {
             nw::TakeSecretOff();
             nw::StopListening();
-            nw::ListenForTypingShortcut(false);
-            // The window that asks which login to type goes with this one: the app ends
+            nw::ListenForTypingShortcut(false, 0);
+            // The windows that a login is typed from go with this one: the app ends
             // when its last window has gone.
             m_picker.reset();
+            m_panel.reset();
         });
         // Started by Windows as its user signed in, with an icon to be found by, the app
         // starts there and keeps its window to itself until it is asked for. Whether it
@@ -129,35 +131,34 @@ namespace winrt::NativeWarden::implementation
 
     void App::ApplyTypingShortcut()
     {
-        // Whether logins are typed into other programs is a setting the core keeps.
-        // Listening for the shortcut is this app's.
-        nw::ListenForTypingShortcut(m_core && m_core->Setting(NW_SETTING_AUTOTYPE) != 0);
+        // Whether logins are typed into other programs, and at which shortcut, are
+        // settings the core keeps. Listening for the shortcut is this app's.
+        auto listens = m_core && m_core->Setting(NW_SETTING_AUTOTYPE) != 0;
+        nw::ListenForTypingShortcut(listens, m_core ? m_core->TypingShortcut() : 0);
     }
 
     void App::TypingShortcutPressed()
     {
-        nw::FindTypingTarget([this](std::optional<nw::TypingTarget> target)
+        auto target = nw::FindTypingTarget();
+        if (!target || !m_core || m_isQuitting)
         {
-            if (!target || !m_core || m_isQuitting)
-            {
-                return;
-            }
-            auto wasPutAway = !IsWindowVisible(nw::MainWindowHandle());
-            auto request = m_core->TypeInto(target->title, target->program, target->focus, target->reachable);
-            if (request == 0)
-            {
-                return;
-            }
-            m_typingRequest = request;
-            m_typingWindow = target->window;
-            m_wasPutAway = wasPutAway;
-            FollowTyping();
-        });
+            return;
+        }
+        auto wasPutAway = !IsWindowVisible(nw::MainWindowHandle());
+        auto request = m_core->TypeInto(target->title, target->program, target->reachable);
+        if (request == 0)
+        {
+            return;
+        }
+        m_typingRequest = request;
+        m_typingWindow = target->window;
+        m_wasPutAway = wasPutAway;
+        FollowTyping();
     }
 
     void App::FollowTyping()
     {
-        if (!m_core || !m_picker)
+        if (!m_core || !m_picker || !m_panel)
         {
             return;
         }
@@ -170,6 +171,7 @@ namespace winrt::NativeWarden::implementation
         case NW_TYPING_STAGE_UNLOCK:
             // The vault is locked, and the lock screen says what waits for it.
             m_picker->Hide();
+            m_panel->Hide();
             if (m_unlockShownFor != request)
             {
                 m_unlockShownFor = request;
@@ -179,50 +181,41 @@ namespace winrt::NativeWarden::implementation
         case NW_TYPING_STAGE_CHOOSE:
         case NW_TYPING_STAGE_PASSWORD:
         case NW_TYPING_STAGE_UNREACHABLE:
+            m_panel->Hide();
             m_picker->Show(snapshot, m_typingWindow);
             break;
-        case NW_TYPING_STAGE_READY:
+        case NW_TYPING_STAGE_FIELDS:
             m_picker->Hide();
-            if (m_typedFor != request)
+            // Whoever was asked something here, at the lock screen or in the window
+            // that asks which login, is taken back to the window they were typing
+            // into: that is where what the login has is typed.
+            if (m_wentBackFor != request)
             {
-                m_typedFor = request;
-                Type(request);
+                m_wentBackFor = request;
+                GoBackToTypingWindow();
             }
+            m_panel->Show(snapshot, m_typingWindow);
             break;
         default:
             m_picker->Hide();
+            m_panel->Hide();
             break;
         }
     }
 
-    void App::Type(uint64_t request)
+    void App::GoBackToTypingWindow()
     {
-        auto into = m_typingWindow;
+        if (GetForegroundWindow() == m_typingWindow)
+        {
+            return;
+        }
         // A window of the app's that was put away, and came back for the vault to be
-        // unlocked, goes again: whoever asked is on their way back to where they were.
+        // unlocked, goes again.
         if (m_wasPutAway && m_staysWithoutWindow && m_window && IsWindowVisible(nw::MainWindowHandle()))
         {
             m_window.AppWindow().Hide();
         }
-        nw::PutBackInFront(into, [this, request, into](bool isInFront)
-        {
-            if (!m_core)
-            {
-                return;
-            }
-            if (!isInFront)
-            {
-                // The window has gone, or would not come back: nothing is typed anywhere.
-                m_core->TypingCancel();
-                return;
-            }
-            // Taken now, with the window in front, and typed at once.
-            auto keys = m_core->TakeTyping(request);
-            if (!keys.empty())
-            {
-                nw::TypeInto(into, std::move(keys), [](bool) {});
-            }
-        });
+        nw::PutBackInFront(m_typingWindow, [](bool) {});
     }
 
     void App::ShowWindow()

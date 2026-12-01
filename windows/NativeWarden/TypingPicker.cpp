@@ -3,12 +3,10 @@
 
 #include <microsoft.ui.xaml.window.h>
 #include <shellscalingapi.h>
-#include <winrt/Microsoft.UI.Input.h>
 #include <winrt/Microsoft.UI.Windowing.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.h>
 #include <winrt/Windows.Graphics.h>
 #include <winrt/Windows.System.h>
-#include <winrt/Windows.UI.Core.h>
 
 #include "Desktop.h"
 #include "Words.h"
@@ -159,7 +157,7 @@ namespace nw
         m_logins.SelectionMode(ListViewSelectionMode::Single);
         AutomationProperties::SetAutomationId(m_logins, L"TypingLogins");
         AutomationProperties::SetName(m_logins, Word(L"TypingLogins"));
-        m_logins.DoubleTapped([this](auto&&, auto&&) { Choose(NW_TYPED_PART_LOGIN); });
+        m_logins.DoubleTapped([this](auto&&, auto&&) { Choose(); });
         Grid::SetRow(m_logins, 1);
         m_choosing.Children().Append(m_logins);
         m_empty = TextBlock{};
@@ -203,8 +201,8 @@ namespace nw
         Grid::SetRow(m_unreachable, 2);
         root.Children().Append(m_unreachable);
 
-        // What there is to do: how much of the login to type, or the password to give,
-        // and not doing it.
+        // What there is to do: say that the login is the one, or give the password, and
+        // not doing it.
         Grid buttons;
         buttons.ColumnSpacing(8);
         buttons.ColumnDefinitions().Append(ColumnDefinition{});
@@ -226,14 +224,8 @@ namespace nw
             does.Children().Append(made);
             return made;
         };
-        m_typeLogin = button(L"TypingLogin", L"TypingLogin", true);
-        m_typeLogin.Click([this](auto&&, auto&&) { Choose(NW_TYPED_PART_LOGIN); });
-        m_typeUsername = button(L"TypingUsername", L"TypingUsername", false);
-        m_typeUsername.Click([this](auto&&, auto&&) { Choose(NW_TYPED_PART_USERNAME); });
-        ToolTipService::SetToolTip(m_typeUsername, box_value(L"Ctrl+1"));
-        m_typePassword = button(L"TypingPassword", L"TypingPassword", false);
-        m_typePassword.Click([this](auto&&, auto&&) { Choose(NW_TYPED_PART_PASSWORD); });
-        ToolTipService::SetToolTip(m_typePassword, box_value(L"Ctrl+2"));
+        m_choose = button(L"TypingChoose", L"TypingChoose", true);
+        m_choose.Click([this](auto&&, auto&&) { Choose(); });
         m_submit = button(L"TypingSubmit", L"TypingSubmit", true);
         m_submit.Click([this](auto&&, auto&&) { GivePassword(); });
         buttons.Children().Append(does);
@@ -246,15 +238,11 @@ namespace nw
         root.Children().Append(buttons);
 
         // The keyboard, wherever in the window it is: Escape says no, Return does what
-        // is usual, the arrows go through the logins from the box that looks for them,
-        // and the two other ways to type a login have keys of their own.
+        // is usual, and the arrows go through the logins from the box that looks for them.
         root.PreviewKeyDown([this](auto&&, Input::KeyRoutedEventArgs const& args)
         {
             using Windows::System::VirtualKey;
             auto key = args.Key();
-            auto isControlDown = (Microsoft::UI::Input::InputKeyboardSource::GetKeyStateForCurrentThread(VirtualKey::Control)
-                                  & Windows::UI::Core::CoreVirtualKeyStates::Down)
-                == Windows::UI::Core::CoreVirtualKeyStates::Down;
             if (key == VirtualKey::Escape)
             {
                 args.Handled(true);
@@ -268,7 +256,7 @@ namespace nw
                 args.Handled(true);
                 switch (m_stage)
                 {
-                case NW_TYPING_STAGE_CHOOSE: Choose(NW_TYPED_PART_LOGIN); break;
+                case NW_TYPING_STAGE_CHOOSE: Choose(); break;
                 case NW_TYPING_STAGE_PASSWORD: GivePassword(); break;
                 case NW_TYPING_STAGE_UNREACHABLE: Cancel(); break;
                 default: break;
@@ -283,16 +271,6 @@ namespace nw
             {
                 args.Handled(true);
                 MoveSelection(key == VirtualKey::Down ? 1 : -1);
-            }
-            else if (isControlDown && key == VirtualKey::Number1)
-            {
-                args.Handled(true);
-                Choose(NW_TYPED_PART_USERNAME);
-            }
-            else if (isControlDown && key == VirtualKey::Number2)
-            {
-                args.Handled(true);
-                Choose(NW_TYPED_PART_PASSWORD);
             }
         });
 
@@ -371,10 +349,7 @@ namespace nw
         m_empty.Text(Word(isLookedFor ? L"TypingNoneFound" : L"TypingNoneForWindow"));
         m_empty.Visibility(Shown(count == 0));
         m_logins.Visibility(Shown(count > 0));
-        for (auto const& does : { m_typeLogin, m_typeUsername, m_typePassword })
-        {
-            does.IsEnabled(count > 0);
-        }
+        m_choose.IsEnabled(count > 0);
     }
 
     void TypingPicker::Show(Snapshot const& snapshot, HWND beside)
@@ -411,7 +386,7 @@ namespace nw
         auto hasCaution = isChoosing && caution != NW_TYPING_CAUTION_NONE;
         if (hasCaution)
         {
-            m_caution.Message(Word(caution == NW_TYPING_CAUTION_BROWSER ? L"TypingCautionBrowser" : L"TypingCautionNoTextField"));
+            m_caution.Message(Word(L"TypingCautionBrowser"));
         }
         m_caution.Visibility(Shown(hasCaution));
         m_caution.IsOpen(hasCaution);
@@ -419,9 +394,7 @@ namespace nw
         m_choosing.Visibility(Shown(isChoosing));
         m_asking.Visibility(Shown(isAsking));
         m_unreachable.Visibility(Shown(isUnreachable));
-        m_typeLogin.Visibility(Shown(isChoosing));
-        m_typeUsername.Visibility(Shown(isChoosing));
-        m_typePassword.Visibility(Shown(isChoosing));
+        m_choose.Visibility(Shown(isChoosing));
         m_submit.Visibility(Shown(isAsking));
         m_cancel.Content(box_value(Word(isUnreachable ? L"TypingClose" : L"TypingCancel")));
         if (isChoosing)
@@ -430,7 +403,7 @@ namespace nw
         }
         if (isAsking)
         {
-            m_askedFor.Text(Word(L"TypingAsksPassword", Wide(nw_snapshot_typing_asked_for(raw))));
+            m_askedFor.Text(Word(L"TypingAsksPassword", Wide(nw_snapshot_typing_login(raw))));
             auto isChecking = snapshot.Activity() == NW_ACTIVITY_VERIFYING;
             auto isWrong = nw_snapshot_typing_wrong(raw) && !isChecking;
             m_masterPassword.IsEnabled(!isChecking);
@@ -507,14 +480,14 @@ namespace nw
         m_logins.ScrollIntoView(m_logins.Items().GetAt(static_cast<uint32_t>(at)));
     }
 
-    void TypingPicker::Choose(NwTypedPart part)
+    void TypingPicker::Choose()
     {
         auto at = m_logins.SelectedIndex();
         if (m_stage != NW_TYPING_STAGE_CHOOSE || at < 0 || static_cast<size_t>(at) >= m_ids.size() || !m_core)
         {
             return;
         }
-        m_core->TypingChoose(m_ids[static_cast<size_t>(at)], part);
+        m_core->TypingChoose(m_ids[static_cast<size_t>(at)]);
     }
 
     void TypingPicker::GivePassword()

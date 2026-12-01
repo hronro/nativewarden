@@ -64,9 +64,15 @@ namespace winrt::NativeWarden::implementation
         // The key that was made for what the core is checking: forgotten if it comes to nothing.
         std::vector<uint8_t> m_pendingKey;
 
-        // What goes with typing logins into other programs: how it is used, and word of
-        // it where Windows would not give the app the shortcut.
+        // What goes with typing logins into other programs: the shortcut, which is
+        // chosen by pressing it; how it is used; and word of it where Windows would not
+        // give the app the shortcut. Which keys make a shortcut is the core's to say.
+        void AddTypingShortcut(Microsoft::UI::Xaml::Controls::StackPanel const& rows);
         void AddTypingNotes(Microsoft::UI::Xaml::Controls::StackPanel const& rows);
+        void ShowShortcutButton();
+        Microsoft::UI::Xaml::Controls::Button m_shortcutButton{ nullptr };
+        // Set while the next keys that are pressed on the button are the new shortcut.
+        bool m_isTakingShortcut{ false };
 
         // Starting with Windows, which Windows keeps and shows in its own settings: this
         // asks it to, shows how it stands there, and leads to those settings where the

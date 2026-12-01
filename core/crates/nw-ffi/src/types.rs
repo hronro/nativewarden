@@ -235,8 +235,8 @@ pub enum NwSetting {
     /// with `nw_app_note_away`.
     LockWhenAway = 13,
     /// Whether the app types a login into the window of another program when its shortcut
-    /// is pressed there: one or zero. The shortcut and the typing are the shell's: see
-    /// `nw_app_type_into`.
+    /// is pressed there: one or zero. Listening for the shortcut and the typing are the
+    /// shell's: see `nw_app_type_into`. Which shortcut it is, is `nw_app_typing_shortcut`.
     Autotype = 14,
 }
 
@@ -249,31 +249,19 @@ pub enum NwTypingStage {
     None = 0,
     /// The vault is locked, and the request waits for it to be opened.
     Unlock = 1,
-    /// The user chooses which login to type.
+    /// The user says which login they mean.
     Choose = 2,
     /// The master password is asked for, for the login that was chosen.
     Password = 3,
-    /// There is something to type, for the shell to take with `nw_app_take_typing`.
-    Ready = 4,
+    /// The login is there to be typed, one thing at a time: see
+    /// `nw_snapshot_typing_field_count` and `nw_app_take_typing`.
+    Fields = 4,
     /// Nothing typed would reach the window.
     Unreachable = 5,
 }
 
-/// What has the keyboard in the window a login is to be typed into, as a shell tells
-/// `nw_app_type_into`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NwTypingFocus {
-    /// Something that is not known to take text, or nothing the system could tell of.
-    Unknown = 0,
-    /// A field that text is typed into.
-    Text = 1,
-    /// A field that a password is typed into.
-    Password = 2,
-}
-
-/// Why the user is asked before anything is typed, if for a reason of the window's own:
-/// see `nw_snapshot_typing_caution`.
+/// Why the user is asked which login they mean, if for a reason of the window's own: see
+/// `nw_snapshot_typing_caution`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NwTypingCaution {
@@ -281,31 +269,21 @@ pub enum NwTypingCaution {
     None = 0,
     /// The window is a web browser's, and what it shows is not known.
     Browser = 1,
-    /// The keyboard is not known to be in a field that text is typed into.
-    NoTextField = 2,
 }
 
-/// How much of a login is typed, as a shell tells `nw_app_typing_choose`.
+/// What one of the things a login has to type is: see `nw_snapshot_typing_field_kind`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NwTypedPart {
-    /// The username, the key that goes to the next field, and the password. With the
-    /// keyboard in a field for a password, the password alone.
-    Login = 0,
-    /// The username alone.
-    Username = 1,
-    /// The password alone.
-    Password = 2,
-}
-
-/// One of the things there are to type: see `nw_typed_keys_kind`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NwKeystroke {
-    /// Characters, which `nw_typed_keys_text` has.
-    Text = 0,
-    /// The key that goes to the next field.
-    Tab = 1,
+pub enum NwTypedField {
+    /// The username.
+    Username = 0,
+    /// The password.
+    Password = 1,
+    /// The authenticator's code for the moment it is typed at.
+    Code = 2,
+    /// A field of the item's own, which goes by the name its owner gave it:
+    /// `nw_snapshot_typing_field_label`.
+    Custom = 3,
 }
 
 /// What a signature the SSH agent was asked for is wanted for, as far as the request says.

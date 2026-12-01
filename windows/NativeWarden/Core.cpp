@@ -327,9 +327,9 @@ namespace nw
         return nw_app_starts_quietly(m_app, byTheUser);
     }
 
-    uint64_t Core::TypeInto(std::wstring_view title, std::wstring_view program, NwTypingFocus focus, bool reachable)
+    uint64_t Core::TypeInto(std::wstring_view title, std::wstring_view program, bool reachable)
     {
-        return nw_app_type_into(m_app, Narrow{ title }.get(), program.empty() ? nullptr : Narrow{ program }.get(), focus, reachable);
+        return nw_app_type_into(m_app, Narrow{ title }.get(), program.empty() ? nullptr : Narrow{ program }.get(), reachable);
     }
 
     void Core::TypingSearch(std::wstring_view text)
@@ -337,9 +337,9 @@ namespace nw
         nw_app_typing_search(m_app, Narrow{ text }.get());
     }
 
-    void Core::TypingChoose(std::wstring_view item, NwTypedPart part)
+    void Core::TypingChoose(std::wstring_view item)
     {
-        nw_app_typing_choose(m_app, Narrow{ item }.get(), part);
+        nw_app_typing_choose(m_app, Narrow{ item }.get());
     }
 
     void Core::TypingPassword(std::wstring_view password)
@@ -352,26 +352,27 @@ namespace nw
         nw_app_typing_cancel(m_app);
     }
 
-    std::vector<TypedKey> Core::TakeTyping(uint64_t request)
+    std::optional<TypedText> Core::TakeTyping(uint64_t request, size_t field)
     {
-        std::vector<TypedKey> keys;
-        auto taken = nw_app_take_typing(m_app, request);
-        auto count = nw_typed_keys_count(taken);
-        for (size_t at = 0; at < count; ++at)
+        auto taken = nw_app_take_typing(m_app, request, field);
+        if (!taken)
         {
-            if (nw_typed_keys_kind(taken, at) == NW_KEYSTROKE_TAB)
-            {
-                TypedKey tab;
-                tab.isTab = true;
-                keys.push_back(std::move(tab));
-            }
-            else
-            {
-                keys.push_back(TypedText(nw_typed_keys_text(taken, at)));
-            }
+            return std::nullopt;
         }
-        nw_typed_keys_free(taken);
-        return keys;
+        auto typed = Typed(taken);
+        // Written over as it is given back: the copy that is typed from is the one left.
+        nw_string_free(taken);
+        return typed;
+    }
+
+    uint32_t Core::TypingShortcut() const
+    {
+        return nw_app_typing_shortcut(m_app);
+    }
+
+    void Core::SetTypingShortcut(uint32_t shortcut)
+    {
+        nw_app_set_typing_shortcut(m_app, shortcut);
     }
 
     void Core::NotePresent()

@@ -97,7 +97,12 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
             typing: view.typing.as_ref().map(|typing| TypingText {
                 window: text(&typing.window),
                 search: text(&typing.search),
-                asked_for: typing.asked_for.as_deref().map(text),
+                login: typing.login.as_deref().map(text),
+                fields: typing
+                    .fields
+                    .iter()
+                    .map(|field| (text(&field.label), field.shown.as_deref().map(text)))
+                    .collect(),
                 logins: typing
                     .logins
                     .iter()

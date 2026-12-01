@@ -1,56 +1,62 @@
 //! The presentation layer's part in typing a login into another program: what a shell
-//! shows from the moment its shortcut is pressed until something is typed or nothing is.
+//! shows from the moment its shortcut is pressed until the person is done.
 //!
-//! A shell has the mechanism: the shortcut, which window was in front and where the
-//! keyboard was in it, and the typing. It says what it found with [`App::type_into`], and
-//! from then on draws [`View::typing`](super::View::typing) and does what it says:
+//! A shell has the mechanism: the shortcut, which window was in front, and the typing. It
+//! says what it found with [`App::type_into`], and from then on draws
+//! [`View::typing`](super::View::typing) and does what it says:
 //!
 //! - [`TypingStage::Unlock`]: the vault is locked. The shell shows where the vault is
 //!   unlocked, and the request waits there.
-//! - [`TypingStage::Choose`]: the person is asked which login to type. The shell lists the
-//!   logins of the view, passes on what is looked for with [`App::typing_search`], and
-//!   says which was chosen with [`App::typing_choose`].
+//! - [`TypingStage::Choose`]: the person is asked which login they mean. The shell lists
+//!   the logins of the view, passes on what is looked for with [`App::typing_search`],
+//!   and says which was chosen with [`App::typing_choose`].
 //! - [`TypingStage::Password`]: the login that was chosen asks for the master password
 //!   first, which the shell asks for and passes to [`App::typing_password`].
-//! - [`TypingStage::Ready`]: there is something to type. The shell puts the window it
-//!   was asked in back in front, takes what to type with [`App::take_typing`], and types
-//!   it. Taking it ends the request.
+//! - [`TypingStage::Fields`]: the login is there to be typed, one thing at a time. The
+//!   shell lists what the view says it has, in something that does not take the keyboard
+//!   from the window the person is typing into. For the one they point at it takes what
+//!   to type with [`App::take_typing`], and types it where their cursor is. This goes on
+//!   until the request ends.
 //! - [`TypingStage::Unreachable`]: nothing typed here would reach that window. The shell
 //!   says so.
 //!
 //! [`App::typing_cancel`] ends a request at any stage. One also ends by itself: when
-//! another is made, when the vault is locked under it, and when it has waited too long.
+//! another is made, when the vault is locked under it, when its login is gone, and when
+//! nothing has been done with it for a while.
 //!
 //! The rules are in [`crate::autotype`]. That nothing is typed unless the person asked
 //! for it, the vault is open, and a login that asks for the master password has been
 //! given it, is kept here and not left to a shell: what to type is handed over only by
-//! [`App::take_typing`], and only at the last stage.
+//! [`App::take_typing`], one thing at a time, and only at the stage that has them.
 
 use std::{sync::Arc, time::Duration};
 
 // The clock that what forgets a request goes by, so that the two agree.
 use tokio::time::Instant;
+use zeroize::Zeroizing;
 
 use super::{Activity, App, Screen, Ui};
 use crate::{
     Core, FillCandidate,
-    autotype::{self, Keystroke, TypeCaution, TypeTarget, TypedPart},
+    autotype::{self, TypeCaution, TypeTarget, TypedField},
     error::Error,
     session::VaultState,
+    store::unix_now,
 };
 
-/// How long a request to type a login waits for the person: to unlock the vault, to
-/// choose a login, to give the master password. Whoever pressed the shortcut is at the
-/// window they pressed it in for about that long, and a login typed later than that would
-/// be typed at somebody who has forgotten they asked.
-const AWAITED_FOR: Duration = Duration::from_secs(120);
+/// How long a request to type a login is kept with nothing done about it: the vault not
+/// unlocked, no login chosen, nothing of the login typed. Whoever pressed the shortcut is
+/// at the window they pressed it in for about that long, and a login that could still be
+/// typed later than that would be one click away from whoever comes by.
+const KEPT_FOR: Duration = Duration::from_secs(120);
 
 /// A request to type a login, as it is kept between what a shell says of it.
 pub(super) struct TypingRequest {
     /// Which request this is, counted from one.
     id: u64,
     target: TypeTarget,
-    asked: Instant,
+    /// When something was last done about it.
+    touched: Instant,
     /// What the person is looking for among the logins.
     search: String,
     stage: Stage,
@@ -66,14 +72,12 @@ enum Stage {
     Asking {
         item: String,
         name: String,
-        part: TypedPart,
         wrong: bool,
         checking: bool,
     },
-    /// This login is to be typed.
-    Ready {
+    /// This login is there to be typed.
+    Fields {
         item: String,
-        part: TypedPart,
     },
     Unreachable,
 }
@@ -89,19 +93,23 @@ pub struct Typing {
     pub window: String,
     /// What the shell shows and does now.
     pub stage: TypingStage,
-    /// Why the person is asked, if for a reason of the window's own: a shell says so
-    /// where it asks.
+    /// Why the person is asked which login they mean, if for a reason of the window's
+    /// own: a shell says so where it asks.
     pub caution: Option<TypeCaution>,
     /// What is being looked for among the logins.
     pub search: String,
     /// The logins to choose from, at [`TypingStage::Choose`]: the ones for the window
     /// while nothing is looked for, and otherwise the ones that were found.
     pub logins: Vec<FillCandidate>,
-    /// The name of the login the master password is asked for, at
-    /// [`TypingStage::Password`].
-    pub asked_for: Option<String>,
+    /// The name of the login: the one the master password is asked for, at
+    /// [`TypingStage::Password`], and the one that is there to be typed, at
+    /// [`TypingStage::Fields`].
+    pub login: Option<String>,
     /// Whether the master password that was given was not the one, and is asked for again.
     pub wrong: bool,
+    /// What the login has to type, at [`TypingStage::Fields`], in the order a shell
+    /// lists it. A shell asks for one of them by its place here.
+    pub fields: Vec<TypedField>,
 }
 
 /// Where a request to type a login has got to: see the [module](self).
@@ -109,36 +117,35 @@ pub struct Typing {
 pub enum TypingStage {
     /// The vault is locked, and the request waits for it to be opened.
     Unlock,
-    /// The person chooses which login to type.
+    /// The person chooses which login they mean.
     Choose,
     /// The master password is asked for, for the login that was chosen.
     Password,
-    /// There is something to type, for the shell to take.
-    Ready,
+    /// The login is there to be typed, one thing at a time.
+    Fields,
     /// Nothing typed here would reach the window.
     Unreachable,
 }
 
 impl TypingRequest {
-    fn has_waited_too_long(&self) -> bool {
-        self.asked.elapsed() >= AWAITED_FOR
+    fn was_left_too_long(&self) -> bool {
+        self.touched.elapsed() >= KEPT_FOR
     }
 
     /// Takes the login for typing, or asks for the master password first if the login
     /// asks for it.
-    fn choose(&mut self, login: &FillCandidate, part: TypedPart) {
+    fn choose(&mut self, login: &FillCandidate) {
+        self.touched = Instant::now();
         self.stage = if login.reprompt {
             Stage::Asking {
                 item: login.id.clone(),
                 name: login.name.clone(),
-                part,
                 wrong: false,
                 checking: false,
             }
         } else {
-            Stage::Ready {
+            Stage::Fields {
                 item: login.id.clone(),
-                part,
             }
         };
     }
@@ -149,13 +156,13 @@ impl TypingRequest {
 pub(super) fn settle(ui: &mut Ui, core: &Core, screen: Screen) -> Option<Typing> {
     let is_over = {
         let request = ui.typing.as_ref()?;
-        request.has_waited_too_long()
+        request.was_left_too_long()
             || !core.settings().autotype
             || match (&request.stage, screen) {
                 (_, Screen::LoggedOut) => true,
                 // Nothing waits on a locked vault but what was asked while it was
-                // locked: a login that was being chosen is not typed after the vault
-                // has been closed on it.
+                // locked: a login that was being chosen, or was there to be typed, is
+                // not typed after the vault has been closed on it.
                 (Stage::Locked | Stage::Unreachable, _) => false,
                 (_, Screen::Locked) => true,
                 (_, Screen::Unlocked) => false,
@@ -168,6 +175,7 @@ pub(super) fn settle(ui: &mut Ui, core: &Core, screen: Screen) -> Option<Typing>
     let request = ui.typing.as_mut()?;
     if matches!(request.stage, Stage::Locked) && screen == Screen::Unlocked {
         request.stage = Stage::Choosing;
+        request.touched = Instant::now();
     }
     let mut logins = Vec::new();
     if matches!(request.stage, Stage::Choosing) {
@@ -176,21 +184,39 @@ pub(super) fn settle(ui: &mut Ui, core: &Core, screen: Screen) -> Option<Typing>
             .unwrap_or_default();
         if !request.settled {
             // Looked at once with the vault open: the one login there is for the window
-            // is the one to type, if nothing about the window says to ask.
+            // is the one that is meant, if nothing about the window says to ask.
             request.settled = true;
-            if autotype::types_at_once(&request.target, logins.len()) {
+            if autotype::opens_at_once(&request.target, logins.len()) {
                 let login = logins.remove(0);
-                request.choose(&login, TypedPart::Login);
+                request.choose(&login);
                 logins.clear();
             }
         }
     }
-    let (stage, asked_for, wrong) = match &request.stage {
-        Stage::Locked => (TypingStage::Unlock, None, false),
-        Stage::Choosing => (TypingStage::Choose, None, false),
-        Stage::Asking { name, wrong, .. } => (TypingStage::Password, Some(name.clone()), *wrong),
-        Stage::Ready { .. } => (TypingStage::Ready, None, false),
-        Stage::Unreachable => (TypingStage::Unreachable, None, false),
+    let (stage, login, wrong, fields) = match &request.stage {
+        Stage::Locked => (TypingStage::Unlock, None, false, Vec::new()),
+        Stage::Choosing => (TypingStage::Choose, None, false, Vec::new()),
+        Stage::Asking { name, wrong, .. } => (
+            TypingStage::Password,
+            Some(name.clone()),
+            *wrong,
+            Vec::new(),
+        ),
+        Stage::Fields { item } => {
+            let found = core
+                .peek_item(item)
+                .ok()
+                .map(|item| (autotype::fields(&item, unix_now()), item.name))
+                .filter(|(fields, _)| !fields.is_empty());
+            // A login that has gone, into the trash or altogether, or has nothing left
+            // to type, takes the request with it.
+            let Some((fields, name)) = found else {
+                ui.typing = None;
+                return None;
+            };
+            (TypingStage::Fields, Some(name), false, fields)
+        }
+        Stage::Unreachable => (TypingStage::Unreachable, None, false, Vec::new()),
     };
     Some(Typing {
         request: request.id,
@@ -199,18 +225,31 @@ pub(super) fn settle(ui: &mut Ui, core: &Core, screen: Screen) -> Option<Typing>
         caution: autotype::caution(&request.target),
         search: request.search.clone(),
         logins,
-        asked_for,
+        login,
         wrong,
+        fields,
     })
 }
 
 impl App {
+    /// Sees to it that a request which nothing is done about is forgotten: the view is
+    /// worked out again when it would have been left for too long, which is what ends it.
+    fn forget_typing_in_time(self: &Arc<Self>) {
+        let app = Arc::downgrade(self);
+        self.runtime.spawn(async move {
+            tokio::time::sleep(KEPT_FOR).await;
+            if let Some(app) = app.upgrade() {
+                app.refresh();
+            }
+        });
+    }
+
     /// Says that the shortcut for typing a login was pressed with this window in front,
     /// and returns the number of the request that makes, or zero if it makes none: where
     /// logins are not typed, which is a setting, and where nobody is logged in.
     ///
-    /// A request that was waiting is over, and this one takes its place. What happens to
-    /// it is in the view from then on. It is forgotten if it is not seen through in time.
+    /// A request that was being seen through is over, and this one takes its place. What
+    /// happens to it is in the view from then on.
     pub fn type_into(self: &Arc<Self>, target: TypeTarget) -> u64 {
         if !self.core.settings().autotype {
             return 0;
@@ -234,21 +273,14 @@ impl App {
             ui.typing = Some(TypingRequest {
                 id,
                 target,
-                asked: Instant::now(),
+                touched: Instant::now(),
                 search: String::new(),
                 stage,
                 settled: false,
             });
             id
         };
-        let app = Arc::downgrade(self);
-        self.runtime.spawn(async move {
-            tokio::time::sleep(AWAITED_FOR).await;
-            // Working the view out again is what ends a request that has waited too long.
-            if let Some(app) = app.upgrade() {
-                app.refresh();
-            }
-        });
+        self.forget_typing_in_time();
         self.refresh();
         id
     }
@@ -256,19 +288,25 @@ impl App {
     /// Looks for logins to type among all there are, by what is in their name, their
     /// username or their addresses. With nothing to look for, the logins are again the
     /// ones for the window.
-    pub fn typing_search(&self, text: &str) {
-        if let Some(request) = self.ui().typing.as_mut()
-            && matches!(request.stage, Stage::Choosing)
-        {
-            request.search = text.to_owned();
+    pub fn typing_search(self: &Arc<Self>, text: &str) {
+        let is_looking = match self.ui().typing.as_mut() {
+            Some(request) if matches!(request.stage, Stage::Choosing) => {
+                request.search = text.to_owned();
+                request.touched = Instant::now();
+                true
+            }
+            _ => false,
+        };
+        if is_looking {
+            self.forget_typing_in_time();
         }
         self.refresh();
     }
 
-    /// Chooses the login to type, by its id, and how much of it. It has to be one of the
-    /// logins the view offers just now. A login that asks for the master password is not
+    /// Chooses the login that is meant, by its id. It has to be one of the logins the
+    /// view offers just now. A login that asks for the master password is not there to be
     /// typed before that has been given: see [`App::typing_password`].
-    pub fn typing_choose(&self, item: &str, part: TypedPart) {
+    pub fn typing_choose(self: &Arc<Self>, item: &str) {
         let chosen = {
             let mut ui = self.ui();
             match ui.typing.as_mut() {
@@ -278,12 +316,13 @@ impl App {
                     .unwrap_or_default()
                     .into_iter()
                     .find(|login| login.id == item)
-                    .map(|login| request.choose(&login, part))
+                    .map(|login| request.choose(&login))
                     .is_some(),
                 _ => false,
             }
         };
         if chosen {
+            self.forget_typing_in_time();
             self.refresh();
         } else {
             self.fail(&Error::InvalidInput(
@@ -293,8 +332,8 @@ impl App {
     }
 
     /// Checks the master password that was given for the login that asks for it. While it
-    /// is checked the activity is [`Activity::Verifying`]. If it is right there is
-    /// something to type. If it is wrong it is asked for again, and the view says so.
+    /// is checked the activity is [`Activity::Verifying`]. If it is right the login is
+    /// there to be typed. If it is wrong it is asked for again, and the view says so.
     pub fn typing_password(self: &Arc<Self>, password: &str) {
         let request = {
             let mut ui = self.ui();
@@ -302,6 +341,7 @@ impl App {
                 Some(request) => match &mut request.stage {
                     Stage::Asking { checking, .. } if !*checking => {
                         *checking = true;
+                        request.touched = Instant::now();
                         Some(request.id)
                     }
                     _ => None,
@@ -314,92 +354,89 @@ impl App {
                 "the master password is not being asked for".into(),
             ));
         };
-        let password = zeroize::Zeroizing::new(password.to_owned());
+        let password = Zeroizing::new(password.to_owned());
         self.run(Activity::Verifying, move |app: Arc<App>| async move {
             let checked = app.core.verify_password(&password).await;
-            let mut ui = app.ui();
-            // Only if it is still the request it was given for, and still asking.
-            let Some(request) = ui.typing.as_mut().filter(|request| request.id == id) else {
-                return Ok(());
+            let is_given = {
+                let mut ui = app.ui();
+                // Only if it is still the request it was given for, and still asking.
+                let Some(request) = ui.typing.as_mut().filter(|request| request.id == id) else {
+                    return Ok(());
+                };
+                let Stage::Asking {
+                    item,
+                    wrong,
+                    checking,
+                    ..
+                } = &mut request.stage
+                else {
+                    return Ok(());
+                };
+                match checked {
+                    Ok(()) => {
+                        let item = item.clone();
+                        request.stage = Stage::Fields { item };
+                        request.touched = Instant::now();
+                        true
+                    }
+                    Err(Error::WrongPassword) => {
+                        *wrong = true;
+                        *checking = false;
+                        request.touched = Instant::now();
+                        false
+                    }
+                    Err(error) => {
+                        ui.typing = None;
+                        return Err(error);
+                    }
+                }
             };
-            let Stage::Asking {
-                item,
-                part,
-                wrong,
-                checking,
-                ..
-            } = &mut request.stage
-            else {
-                return Ok(());
-            };
-            match checked {
-                Ok(()) => {
-                    let (item, part) = (item.clone(), *part);
-                    request.stage = Stage::Ready { item, part };
-                    Ok(())
-                }
-                Err(Error::WrongPassword) => {
-                    *wrong = true;
-                    *checking = false;
-                    Ok(())
-                }
-                Err(error) => {
-                    ui.typing = None;
-                    Err(error)
-                }
+            if is_given {
+                app.forget_typing_in_time();
             }
+            Ok(())
         });
     }
 
-    /// Ends the request to type a login, at whatever stage it is. Nothing is typed.
+    /// Ends the request to type a login, at whatever stage it is. Nothing more is typed.
     pub fn typing_cancel(&self) {
         self.ui().typing = None;
         self.refresh();
     }
 
-    /// Hands over what to type for a request that has got to [`TypingStage::Ready`], and
-    /// ends the request: it is handed over once. Nothing for any other request, at any
-    /// other stage, with the vault locked, or for a login that has gone meanwhile.
+    /// Hands over what to type for one of the things the login has, by its place in
+    /// [`Typing::fields`], for a request that has got to [`TypingStage::Fields`]. Nothing
+    /// for any other request, at any other stage, with the vault locked, or for a place
+    /// there is nothing at. A code is the one for this moment.
     ///
-    /// The shell types it into the window the request was made in, and nowhere else: it
-    /// has made sure that window is the one in front.
-    pub fn take_typing(&self, request: u64) -> Option<Vec<Keystroke>> {
-        let taken = {
+    /// The shell types it into the window the request was made in, where the cursor is,
+    /// and nowhere else: it has made sure that window is the one in front. The request
+    /// goes on, for the next thing to be typed.
+    pub fn take_typing(self: &Arc<Self>, request: u64, field: usize) -> Option<Zeroizing<String>> {
+        let item = {
             let mut ui = self.ui();
-            let waiting = ui.typing.as_ref()?;
-            if waiting.id != request || waiting.has_waited_too_long() {
+            let waiting = ui.typing.as_mut()?;
+            if waiting.id != request || waiting.was_left_too_long() {
                 return None;
             }
-            let Stage::Ready { item, part } = &waiting.stage else {
+            let Stage::Fields { item } = &waiting.stage else {
                 return None;
             };
-            let (item, part, focus) = (item.clone(), *part, waiting.target.focus);
-            ui.typing = None;
-            (item, part, focus)
+            let item = item.clone();
+            waiting.touched = Instant::now();
+            item
         };
-        let (item, part, focus) = taken;
-        let keys = self
-            .core
-            .settings()
-            .autotype
-            .then(|| self.core.peek_item(&item).ok())
-            .flatten()
-            .filter(|item| !item.trashed)
-            .and_then(|item| item.login)
-            .map(|login| {
-                autotype::keystrokes(
-                    login.username.as_deref().unwrap_or_default(),
-                    login.password.as_deref().unwrap_or_default(),
-                    part,
-                    focus,
-                )
-            })
-            .filter(|keys| !keys.is_empty());
-        if keys.is_some() {
-            self.core.note_use();
+        if !self.core.settings().autotype {
+            return None;
         }
-        self.refresh();
-        keys
+        let text = self
+            .core
+            .peek_item(&item)
+            .ok()
+            .and_then(|item| autotype::text(&item, field, unix_now()))?;
+        self.core.note_use();
+        self.forget_typing_in_time();
+        Some(text)
     }
 }
 
@@ -409,13 +446,14 @@ mod tests {
 
     use super::*;
     use crate::{
-        ItemKind, NewItem, Paths, Setting, TypeFocus,
+        FieldInput, ItemKind, NewItem, Paths, Setting, TypedFieldKind,
         testing::{CLASSIC, account_on_disk, items_on_disk},
     };
 
     /// An app over a vault with logins for windows in it, unlocked, and set to type them:
-    /// one for a remote desktop, two for a VPN's window, and one that asks for the master
-    /// password. With it, the ids of those four and the master password.
+    /// one for a remote desktop, with a code and fields of its own; two for a VPN's
+    /// window; and one that asks for the master password. With it, the ids of those four
+    /// and the master password.
     async fn app() -> (tempfile::TempDir, Arc<App>, Vec<String>, String) {
         let directory = tempfile::tempdir().unwrap();
         let paths = Paths::in_dir(directory.path());
@@ -427,6 +465,21 @@ mod tests {
             new.uris = vec![address.into()];
             new
         };
+        let mut remote = login(
+            "Remote Desktop",
+            "admin",
+            "rdp-password",
+            "apptitle://Remote Desktop",
+        );
+        remote.totp = Some("JBSWY3DPEHPK3PXP".into());
+        let field = |name: &str, value: &str, is_hidden| FieldInput {
+            name: name.into(),
+            value: value.into(),
+            hidden: Some(is_hidden),
+            kind: None,
+            linked_id: None,
+        };
+        remote.fields = vec![field("Domain", "CORP", false), field("PIN", "4321", true)];
         let mut guarded = login(
             "Guarded",
             "root",
@@ -438,12 +491,7 @@ mod tests {
             CLASSIC,
             &paths,
             &[
-                login(
-                    "Remote Desktop",
-                    "admin",
-                    "rdp-password",
-                    "apptitle://Remote Desktop",
-                ),
+                remote,
                 login("VPN one", "one", "vpn-one", "apptitle://Example VPN"),
                 login("VPN two", "two", "vpn-two", "apptitle://example vpn"),
                 guarded,
@@ -456,23 +504,17 @@ mod tests {
         (directory, app, ids, password)
     }
 
-    fn window(title: &str, focus: TypeFocus) -> TypeTarget {
+    fn window(title: &str) -> TypeTarget {
         TypeTarget {
             title: title.to_owned(),
             program: Some(r"C:\Windows\System32\mstsc.exe".into()),
-            focus,
             reachable: true,
         }
     }
 
-    fn typed(keys: Option<Vec<Keystroke>>) -> Vec<String> {
-        keys.unwrap_or_default()
-            .into_iter()
-            .map(|key| match key {
-                Keystroke::Text(text) => text.as_str().to_owned(),
-                Keystroke::Tab => "<tab>".to_owned(),
-            })
-            .collect()
+    fn typed(app: &Arc<App>, request: u64, field: usize) -> Option<String> {
+        app.take_typing(request, field)
+            .map(|text| text.as_str().to_owned())
     }
 
     fn stage(app: &App) -> Option<TypingStage> {
@@ -497,61 +539,80 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_one_login_for_a_window_is_typed_without_asking() {
+    async fn the_one_login_for_a_window_is_there_to_be_typed_one_thing_at_a_time() {
         let (_directory, app, _, _) = app().await;
+        let title = "Remote Desktop Connection";
 
         // Not where logins are not typed, which is how it starts out.
         app.set_setting(Setting::Autotype, 0);
-        let title = "Remote Desktop Connection";
-        assert_eq!(app.type_into(window(title, TypeFocus::Text)), 0);
+        assert_eq!(app.type_into(window(title)), 0);
         assert_eq!(app.view().typing, None);
         app.set_setting(Setting::Autotype, 1);
 
-        // The one login for the window, with the keyboard in a field for text: there is
-        // something to type at once, and it is handed over once.
-        let request = app.type_into(window(title, TypeFocus::Text));
+        // The one login for the window is the one that is meant, and what it has to type
+        // is listed: nothing secret is in the list.
+        let request = app.type_into(window(title));
         assert_eq!(request, 1);
         let view = app.view();
         let typing = view.typing.as_ref().unwrap();
-        assert_eq!(typing.stage, TypingStage::Ready);
+        assert_eq!(typing.stage, TypingStage::Fields);
         assert_eq!((typing.request, typing.window.as_str()), (1, title));
+        assert_eq!(typing.login.as_deref(), Some("Remote Desktop"));
         assert!(typing.logins.is_empty() && typing.caution.is_none());
-        // Not for another request than the one it is.
-        assert!(app.take_typing(request + 1).is_none());
+        let listed: Vec<_> = typing
+            .fields
+            .iter()
+            .map(|field| (field.kind, field.label.as_str(), field.shown.as_deref()))
+            .collect();
         assert_eq!(
-            typed(app.take_typing(request)),
-            ["admin", "<tab>", "rdp-password"]
+            listed,
+            [
+                (TypedFieldKind::Username, "", Some("admin")),
+                (TypedFieldKind::Password, "", None),
+                (TypedFieldKind::Code, "", None),
+                (TypedFieldKind::Custom, "Domain", Some("CORP")),
+                (TypedFieldKind::Custom, "PIN", None),
+            ]
         );
-        assert_eq!(app.view().typing, None);
-        assert!(app.take_typing(request).is_none());
 
-        // In the field for the password, the password is all there is to type.
-        let request = app.type_into(window(title, TypeFocus::Password));
-        assert_eq!(request, 2);
-        assert_eq!(typed(app.take_typing(request)), ["rdp-password"]);
+        // Each is handed over when it is asked for, as often as it is asked for, in any
+        // order, and the request goes on.
+        assert_eq!(typed(&app, request, 1).as_deref(), Some("rdp-password"));
+        assert_eq!(typed(&app, request, 0).as_deref(), Some("admin"));
+        assert_eq!(typed(&app, request, 0).as_deref(), Some("admin"));
+        let code = typed(&app, request, 2).unwrap();
+        assert!(code.len() == 6 && code.chars().all(|digit| digit.is_ascii_digit()));
+        assert_eq!(typed(&app, request, 3).as_deref(), Some("CORP"));
+        assert_eq!(typed(&app, request, 4).as_deref(), Some("4321"));
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
+        // Not a place there is nothing at, and not for another request than the one it is.
+        assert_eq!(typed(&app, request, 5), None);
+        assert_eq!(typed(&app, request + 1, 0), None);
+
+        // Saying that it is done ends it, and nothing is handed over after.
+        app.typing_cancel();
+        assert_eq!(app.view().typing, None);
+        assert_eq!(typed(&app, request, 0), None);
 
         // A window nothing would reach is said to be that, and gives nothing to type.
-        let mut elevated = window(title, TypeFocus::Text);
+        let mut elevated = window(title);
         elevated.reachable = false;
         let request = app.type_into(elevated);
         assert_eq!(stage(&app), Some(TypingStage::Unreachable));
-        assert!(app.take_typing(request).is_none());
+        assert_eq!(typed(&app, request, 0), None);
         app.typing_cancel();
         assert_eq!(app.view().typing, None);
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_person_is_asked_where_there_is_a_choice_or_a_reason_to() {
+    async fn the_person_says_which_login_where_there_is_a_choice_or_a_browser() {
         let (_directory, app, ids, _) = app().await;
 
         // Two logins for the window: neither is taken, and both are offered.
-        let request = app.type_into(window("Example VPN - Sign in", TypeFocus::Text));
+        let request = app.type_into(window("Example VPN - Sign in"));
         assert_eq!(stage(&app), Some(TypingStage::Choose));
         assert_eq!(names(&app), ["VPN one", "VPN two"]);
-        assert!(
-            app.take_typing(request).is_none(),
-            "nothing has been chosen"
-        );
+        assert_eq!(typed(&app, request, 0), None, "nothing has been chosen");
         // Looked for, a login is found anywhere in the vault, and with nothing looked
         // for the logins are again the ones for the window.
         app.typing_search("remote");
@@ -560,50 +621,47 @@ mod tests {
         app.typing_search("");
         assert_eq!(names(&app), ["VPN one", "VPN two"]);
         // Only what is offered can be chosen.
-        app.typing_choose(&ids[0], TypedPart::Login);
+        app.typing_choose(&ids[0]);
         assert!(app.view().problem.is_some());
         assert_eq!(stage(&app), Some(TypingStage::Choose));
-        app.typing_choose("no such login", TypedPart::Login);
+        app.typing_choose("no such login");
         assert_eq!(stage(&app), Some(TypingStage::Choose));
-        // One of the two, and its password alone.
-        app.typing_choose(&ids[2], TypedPart::Password);
-        assert_eq!(stage(&app), Some(TypingStage::Ready));
-        assert_eq!(typed(app.take_typing(request)), ["vpn-two"]);
-
-        // The one login for a window is not typed unasked where the keyboard is not
-        // known to be in a field for text, or the window is a browser's.
-        let request = app.type_into(window("Remote Desktop Connection", TypeFocus::Unknown));
+        // One of the two.
+        app.typing_choose(&ids[2]);
         let view = app.view();
         let typing = view.typing.as_ref().unwrap();
-        assert_eq!(typing.stage, TypingStage::Choose);
-        assert_eq!(typing.caution, Some(TypeCaution::NoTextField));
-        assert_eq!(names(&app), ["Remote Desktop"]);
-        app.typing_choose(&ids[0], TypedPart::Login);
-        assert_eq!(
-            typed(app.take_typing(request)),
-            ["admin", "<tab>", "rdp-password"]
-        );
+        assert_eq!(typing.stage, TypingStage::Fields);
+        assert_eq!(typing.login.as_deref(), Some("VPN two"));
+        assert_eq!(typing.fields.len(), 2);
+        assert!(typing.logins.is_empty());
+        assert_eq!(typed(&app, request, 0).as_deref(), Some("two"));
+        assert_eq!(typed(&app, request, 1).as_deref(), Some("vpn-two"));
 
-        let mut browser = window("Remote Desktop Connection - Example", TypeFocus::Text);
+        // The one login for a window is not taken where the window is a browser's: the
+        // person says which they mean, and is told why they are asked.
+        let mut browser = window("Remote Desktop Connection - Example");
         browser.program = Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe".into());
-        app.type_into(browser);
+        let request = app.type_into(browser);
         let view = app.view();
         let typing = view.typing.as_ref().unwrap();
         assert_eq!(typing.stage, TypingStage::Choose);
         assert_eq!(typing.caution, Some(TypeCaution::Browser));
+        assert_eq!(names(&app), ["Remote Desktop"]);
+        app.typing_choose(&ids[0]);
+        assert_eq!(typed(&app, request, 0).as_deref(), Some("admin"));
 
         // A window there is no login for: nothing is offered, and one can be looked for.
         // Asking again takes the place of what was being asked.
-        let request = app.type_into(window("Some other program", TypeFocus::Text));
+        let request = app.type_into(window("Some other program"));
         assert_eq!(stage(&app), Some(TypingStage::Choose));
         assert!(names(&app).is_empty());
         app.typing_search("vpn one");
         assert_eq!(names(&app), ["VPN one"]);
-        app.typing_choose(&ids[1], TypedPart::Username);
-        assert_eq!(typed(app.take_typing(request)), ["one"]);
+        app.typing_choose(&ids[1]);
+        assert_eq!(typed(&app, request, 0).as_deref(), Some("one"));
 
         // Saying no ends it.
-        app.type_into(window("Example VPN", TypeFocus::Text));
+        app.type_into(window("Example VPN"));
         app.typing_cancel();
         assert_eq!(app.view().typing, None);
     }
@@ -613,13 +671,13 @@ mod tests {
         let (_directory, app, _, password) = app().await;
 
         // The one login for the window is taken, and asks for the master password.
-        let request = app.type_into(window("Guarded Tool", TypeFocus::Text));
+        let request = app.type_into(window("Guarded Tool"));
         let view = app.view();
         let typing = view.typing.as_ref().unwrap();
         assert_eq!(typing.stage, TypingStage::Password);
-        assert_eq!(typing.asked_for.as_deref(), Some("Guarded"));
-        assert!(!typing.wrong);
-        assert!(app.take_typing(request).is_none(), "not before it is given");
+        assert_eq!(typing.login.as_deref(), Some("Guarded"));
+        assert!(!typing.wrong && typing.fields.is_empty());
+        assert_eq!(typed(&app, request, 0), None, "not before it is given");
 
         app.typing_password("not the master password");
         idle(&app).await;
@@ -628,15 +686,13 @@ mod tests {
         assert_eq!(typing.stage, TypingStage::Password);
         assert!(typing.wrong, "a wrong one is asked for again");
         assert!(view.problem.is_none(), "and is no problem of the app's");
-        assert!(app.take_typing(request).is_none());
+        assert_eq!(typed(&app, request, 1), None);
 
         app.typing_password(&password);
         idle(&app).await;
-        assert_eq!(stage(&app), Some(TypingStage::Ready));
-        assert_eq!(
-            typed(app.take_typing(request)),
-            ["root", "<tab>", "guarded-password"]
-        );
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
+        assert_eq!(typed(&app, request, 0).as_deref(), Some("root"));
+        assert_eq!(typed(&app, request, 1).as_deref(), Some("guarded-password"));
 
         // Nothing asks for it where it is not being asked for.
         app.typing_password(&password);
@@ -645,54 +701,64 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_request_waits_for_a_locked_vault_and_not_for_one_locked_under_it() {
-        let (_directory, app, _, password) = app().await;
+        let (_directory, app, ids, password) = app().await;
         let title = "Remote Desktop Connection";
 
         // Asked of a locked vault, it waits for the vault to be opened, and then goes
         // on as it would have: here, with the one login for the window.
         app.core.lock();
         app.refresh();
-        let request = app.type_into(window(title, TypeFocus::Text));
+        let request = app.type_into(window(title));
         assert_eq!(stage(&app), Some(TypingStage::Unlock));
-        assert!(app.take_typing(request).is_none());
+        assert_eq!(typed(&app, request, 0), None);
         app.core.unlock(&password).await.unwrap();
         app.refresh();
-        assert_eq!(stage(&app), Some(TypingStage::Ready));
-        assert_eq!(
-            typed(app.take_typing(request)),
-            ["admin", "<tab>", "rdp-password"]
-        );
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
+        assert_eq!(typed(&app, request, 1).as_deref(), Some("rdp-password"));
 
-        // A vault that is locked while a login is being chosen takes the request with
-        // it: opened again, nothing is typed that was asked for before.
-        let request = app.type_into(window("Example VPN", TypeFocus::Text));
+        // A vault that is locked while the login is there to be typed takes the request
+        // with it: opened again, nothing is typed that was asked for before.
+        app.core.lock();
+        assert_eq!(typed(&app, request, 1), None);
+        app.refresh();
+        assert_eq!(app.view().typing, None);
+        app.core.unlock(&password).await.unwrap();
+        app.refresh();
+        assert_eq!(app.view().typing, None);
+        assert_eq!(typed(&app, request, 1), None);
+
+        // So with one whose login was still being chosen.
+        app.type_into(window("Example VPN"));
         assert_eq!(stage(&app), Some(TypingStage::Choose));
         app.core.lock();
         app.refresh();
         assert_eq!(app.view().typing, None);
         app.core.unlock(&password).await.unwrap();
         app.refresh();
-        assert_eq!(app.view().typing, None);
-        assert!(app.take_typing(request).is_none());
 
-        // So with one that was ready and not taken.
-        let request = app.type_into(window(title, TypeFocus::Text));
-        assert_eq!(stage(&app), Some(TypingStage::Ready));
-        app.core.lock();
-        assert!(app.take_typing(request).is_none());
-        assert_eq!(app.view().typing, None);
-
-        // And turning the setting off ends what was waiting.
-        app.core.unlock(&password).await.unwrap();
-        app.refresh();
-        app.type_into(window("Example VPN", TypeFocus::Text));
-        assert_eq!(stage(&app), Some(TypingStage::Choose));
+        // Turning the setting off ends what was there, and so does the login going.
+        let request = app.type_into(window(title));
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
         app.set_setting(Setting::Autotype, 0);
         assert_eq!(app.view().typing, None);
+        assert_eq!(typed(&app, request, 0), None);
+        app.set_setting(Setting::Autotype, 1);
+        let request = app.type_into(window(title));
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
+        let mut cache = crate::store::load_vault(app.core.paths()).unwrap().unwrap();
+        cache.data["ciphers"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|cipher| cipher["id"] != ids[0].as_str());
+        crate::store::save_vault(app.core.paths(), &cache).unwrap();
+        app.core.lock();
+        app.core.unlock(&password).await.unwrap();
+        app.refresh();
+        assert_eq!(typed(&app, request, 0), None);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_request_that_is_not_seen_through_is_forgotten_after_a_while() {
+    async fn a_request_that_nothing_is_done_about_is_forgotten_after_a_while() {
         let directory = tempfile::tempdir().unwrap();
         let paths = Paths::in_dir(directory.path());
         account_on_disk(CLASSIC, &paths);
@@ -706,15 +772,41 @@ mod tests {
             }
         };
 
-        let request = app.type_into(window("Remote Desktop Connection", TypeFocus::Text));
+        let request = app.type_into(window("Remote Desktop Connection"));
         assert_eq!(request, 1);
         assert_eq!(stage(&app), Some(TypingStage::Unlock));
         settle().await;
-        tokio::time::advance(AWAITED_FOR - Duration::from_secs(1)).await;
+        tokio::time::advance(KEPT_FOR - Duration::from_secs(1)).await;
         settle().await;
         assert_eq!(stage(&app), Some(TypingStage::Unlock));
         tokio::time::advance(Duration::from_secs(2)).await;
         settle().await;
+        assert_eq!(app.view().typing, None);
+    }
+
+    /// A login that is there to be typed stays for as long as something is typed from it
+    /// now and then, and goes when it has been left alone.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_login_that_is_being_typed_from_is_kept_and_one_left_alone_is_not() {
+        let (_directory, app, _, _) = app().await;
+        let request = app.type_into(window("Remote Desktop Connection"));
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
+        // Left alone for longer than it is kept: here by putting back the moment it was
+        // last touched.
+        let leave = |app: &App, ago: Duration| {
+            let mut ui = app.ui();
+            let request = ui.typing.as_mut().unwrap();
+            request.touched = Instant::now().checked_sub(ago).unwrap();
+        };
+        leave(&app, KEPT_FOR - Duration::from_secs(5));
+        assert_eq!(typed(&app, request, 0).as_deref(), Some("admin"));
+        // Typing from it is touching it: it is not over five seconds later.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        app.refresh();
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
+        leave(&app, KEPT_FOR + Duration::from_secs(1));
+        assert_eq!(typed(&app, request, 0), None);
+        app.refresh();
         assert_eq!(app.view().typing, None);
     }
 }

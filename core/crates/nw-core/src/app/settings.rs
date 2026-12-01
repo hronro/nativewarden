@@ -1,6 +1,7 @@
 //! The settings: what the user decides about how the app behaves.
 
 use super::{App, Problem};
+use crate::Shortcut;
 use crate::store::{Settings, SshAsk};
 
 /// Something about how the app behaves that the user decides. Each is a number: of seconds,
@@ -187,6 +188,36 @@ impl App {
                 .and_then(|()| self.core.set_settings(settings));
             // Up whether or not it was taken: a shell that showed the choice puts back
             // what is so.
+            ui.settings_revision += 1;
+            ui.settings_shown = self.core.settings();
+            ui.problem = result.as_ref().err().map(Problem::from);
+        }
+        self.refresh();
+    }
+
+    /// The shortcut that asks for a login to be typed into the window in front, which a
+    /// shell listens for while [`Setting::Autotype`] is on.
+    pub fn typing_shortcut(&self) -> Shortcut {
+        Shortcut::parse(&self.core.settings().autotype_shortcut).unwrap_or(Shortcut::USUAL)
+    }
+
+    /// Changes that shortcut, at once and for good, like any setting: only while the
+    /// vault is open, and only to keys that make a shortcut. Anything else is the
+    /// [`Problem`], and the revision goes up all the same, for a shell to put back what
+    /// is so.
+    pub fn set_typing_shortcut(&self, shortcut: Shortcut) {
+        {
+            // Held from before the change until it has been counted: see `set_setting`.
+            let mut ui = self.ui();
+            let mut settings = self.core.settings();
+            let result = if shortcut.is_one() {
+                settings.autotype_shortcut = shortcut.to_text();
+                self.core.set_settings(settings)
+            } else {
+                Err(crate::Error::InvalidInput(
+                    "those keys do not make a shortcut".into(),
+                ))
+            };
             ui.settings_revision += 1;
             ui.settings_shown = self.core.settings();
             ui.problem = result.as_ref().err().map(Problem::from);
