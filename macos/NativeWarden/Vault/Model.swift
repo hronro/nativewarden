@@ -470,6 +470,9 @@ enum Command: CaseIterable, Sendable {
     case edit, save, toggleFavorite, attachFile, moveToTrash, restore, delete
     case copySendLink, removeSendPassword, copyUsername, copyPassword, copyCode
     case saveAttachment, removeAttachment, setUpSsh
+    /// Change a setting. Not while the vault is locked: the settings are then shown, and
+    /// none of them can be changed.
+    case changeSettings
 }
 
 /// What a field's value is, as the core says it, so that it can be put in words here. The

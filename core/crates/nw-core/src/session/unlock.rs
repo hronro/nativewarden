@@ -98,8 +98,17 @@ impl Core {
     }
 
     /// Stops the vault from being unlocked with this device, and removes what was kept
-    /// for it.
+    /// for it. Not while the vault is locked, which is [`Error::Locked`]: how the vault is
+    /// opened is changed by whoever has opened it, like every other setting.
     pub fn disable_device_unlock(&self) -> Result<()> {
+        if self.is_locked() {
+            return Err(Error::Locked);
+        }
+        self.remove_device_unlock()
+    }
+
+    /// Removes what was kept for unlocking with this device, whatever state the vault is in.
+    fn remove_device_unlock(&self) -> Result<()> {
         self.state().device_unlock = None;
         self.announce_change();
         store::remove_device_unlock(&self.paths)
@@ -197,7 +206,8 @@ impl Core {
             !still_fits
         };
         if stale {
-            self.disable_device_unlock()?;
+            // What was kept opens nothing any more, and is removed by the core itself.
+            self.remove_device_unlock()?;
             return Err(Error::InvalidInput(
                 "the account's keys have changed since this device was set up to unlock it; \
                  unlock with the master password and set it up again"
@@ -313,6 +323,14 @@ mod tests {
         assert_eq!(core.device_unlock_handle().as_deref(), Some(handle));
         core.unlock_with_device(&secret).unwrap();
         assert_eq!(core.list().unwrap().len(), items);
+
+        // Whoever finds the vault locked does not switch it off: how the vault is opened
+        // is changed by whoever has opened it.
+        core.lock();
+        assert!(matches!(core.disable_device_unlock(), Err(Error::Locked)));
+        assert!(core.status().device_unlock);
+        assert!(paths.device_unlock_file().exists());
+        core.unlock_with_device(&secret).unwrap();
 
         // Switched off, what was kept is gone, and the secret opens nothing.
         core.disable_device_unlock().unwrap();

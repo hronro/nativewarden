@@ -536,6 +536,46 @@ final class KindsTests: XCTestCase {
         XCTAssertEqual(Setting.lockTimeout.valueLabel(42), "42 seconds")
         // The command is there whether or not a vault is open.
         XCTAssertTrue(stage.offers(#selector(AppDelegate.showSettings(_:))))
+
+        // A locked vault lets nobody change a setting: how it locks, and what it gives out
+        // without asking, are for whoever has opened it to say. The window shows them all
+        // the same, greyed, and says why. When that is, the core says.
+        let note = try XCTUnwrap(find("settings.locked", as: NSTextField.self))
+        XCTAssertTrue(note.isHidden)
+        XCTAssertTrue(core.snapshot.can.contains(.changeSettings))
+        core.lock()
+        settle()
+        XCTAssertEqual(core.snapshot.screen, .locked)
+        XCTAssertFalse(core.snapshot.can.contains(.changeSettings))
+        XCTAssertFalse(note.isHidden)
+        XCTAssertTrue(note.stringValue.contains("locked"))
+        if let window = settings.window {
+            render(window, as: "settings-locked")
+        }
+        XCTAssertEqual(lock.titleOfSelectedItem, "Never", "what is set is still shown")
+        for name in ["settings.lockTimeout", "settings.clearClipboard", "settings.syncInterval"] {
+            XCTAssertEqual(find(name, as: NSPopUpButton.self)?.isEnabled, false, name)
+        }
+        for name in [
+            "settings.websiteIcons", "settings.lockWhenAway", "settings.statusIcon",
+            "settings.sshAgent", "settings.openAtLogin",
+        ] {
+            XCTAssertEqual(find(name, as: NSButton.self)?.isEnabled, false, name)
+        }
+        // What a password is made of is a setting too, wherever it is chosen.
+        let options = GeneratorOptionsView(core: core)
+        func inside(_ view: NSView, _ name: String) -> NSView? {
+            if view.identifier?.rawValue == name { return view }
+            return view.subviews.lazy.compactMap { inside($0, name) }.first
+        }
+        let length = try XCTUnwrap(inside(options, "generator.length") as? NSPopUpButton)
+        XCTAssertFalse(length.isEnabled)
+        XCTAssertEqual((inside(options, "generator.locked") as? NSTextField)?.isHidden, false)
+        // A shell that changed one all the same is refused by the core, and told so.
+        core.set(.lockTimeout, to: 300)
+        XCTAssertEqual(core.setting(.lockTimeout).value, 0)
+        XCTAssertEqual(core.snapshot.problem?.kind, .locked)
+        XCTAssertEqual(lock.titleOfSelectedItem, "Never")
     }
 
     func testTheVaultIsLockedWhenTheMacIsLeftUnlessThatIsTurnedOff() throws {

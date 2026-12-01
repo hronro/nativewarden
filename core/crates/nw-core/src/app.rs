@@ -253,6 +253,14 @@ impl App {
         app.core.set_asks_device(true);
         // And one with a clipboard.
         app.core.set_copies(true);
+        // What can be done with nobody logged in is part of the view the app starts with,
+        // so that a shell is told of a change only where there is one.
+        {
+            let mut ui = app.ui();
+            let mut first = View::clone(&ui.view);
+            (first.can, first.offers) = commands_of(&first);
+            ui.view = Arc::new(first);
+        }
         app.refresh();
 
         // Follow the core, whoever changes it. The task holds the app weakly so that it ends

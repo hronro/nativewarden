@@ -44,6 +44,7 @@ pub(crate) fn command_of(command: u32) -> Option<Command> {
         (NwCommand::SaveAttachment, Command::SaveAttachment),
         (NwCommand::RemoveAttachment, Command::RemoveAttachment),
         (NwCommand::SetUpSsh, Command::SetUpSsh),
+        (NwCommand::ChangeSettings, Command::ChangeSettings),
     ]
     .into_iter()
     .find_map(|(number, named)| (number as u32 == command).then_some(named))

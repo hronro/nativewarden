@@ -3202,6 +3202,43 @@ fn a_vault_is_unlocked_with_the_devices_secret_through_the_c_abi() {
         nw_snapshot_screen(snapshot) == NwScreen::Unlocked
     });
 
+    // MARK: settings, which a locked vault lets nobody change
+
+    let can_change = |shell: &Shell| {
+        shell
+            .read(|snapshot| unsafe { nw_snapshot_can(snapshot, NwCommand::ChangeSettings as u32) })
+    };
+    let timeout = || unsafe { nw_app_setting(app, NwSetting::LockTimeout as u32) };
+    let problem = |shell: &Shell| shell.read(|snapshot| unsafe { nw_snapshot_problem(snapshot) });
+    assert!(can_change(&shell));
+    let (usual, other) = (timeout(), 900);
+    assert_ne!(usual, other);
+    unsafe { nw_app_lock(app) };
+    assert!(!can_change(&shell));
+    // A shell that lets one be chosen all the same is refused, and told so: how the vault
+    // locks is not changed by whoever finds it locked.
+    let revision = shell.read(|snapshot| unsafe { nw_snapshot_settings_revision(snapshot) });
+    unsafe { nw_app_set_setting(app, NwSetting::LockTimeout as u32, other) };
+    assert_eq!(problem(&shell), NwProblem::Locked);
+    assert_eq!(timeout(), usual);
+    // The number that has a shell draw its settings again goes up, so that what was
+    // chosen is put back to what is so.
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_settings_revision(snapshot) > revision);
+    });
+    // Nor is the device taken away as a way in.
+    unsafe { nw_app_disable_device_unlock(app) };
+    assert_eq!(problem(&shell), NwProblem::Locked);
+    assert!(is_set_up(&shell));
+    assert_eq!(handle(app).as_deref(), Some(given.as_slice()));
+    // Opened, it is changed as before.
+    unsafe { nw_app_unlock_with_device(app, secret.as_ptr(), secret.len()) };
+    assert!(can_change(&shell));
+    unsafe { nw_app_set_setting(app, NwSetting::LockTimeout as u32, other) };
+    assert_eq!(problem(&shell), NwProblem::None);
+    assert_eq!(timeout(), other);
+    unsafe { nw_app_set_setting(app, NwSetting::LockTimeout as u32, usual) };
+
     // MARK: asking the device without being told to
 
     let asks = |shell: &Shell| shell.read(|snapshot| unsafe { nw_snapshot_asks_device(snapshot) });
@@ -3311,6 +3348,11 @@ fn a_vault_is_unlocked_with_the_devices_secret_through_the_c_abi() {
 fn whether_the_app_keeps_an_icon_in_the_menu_bar_is_a_setting_through_the_c_abi() {
     let shell = Shell::new(false);
     let value = |setting: NwSetting| unsafe { nw_app_setting(shell.app, setting as u32) };
+    // With nobody logged in there is no vault, and the settings are changed by whoever
+    // is there. A locked vault lets nobody change them: see the test of the device's secret.
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_can(snapshot, NwCommand::ChangeSettings as u32));
+    });
     // It does, unless it is told not to.
     assert_eq!(value(NwSetting::StatusIcon), 1);
     unsafe { nw_app_set_setting(shell.app, NwSetting::StatusIcon as u32, 0) };

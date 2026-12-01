@@ -655,6 +655,10 @@ pub enum NwCommand {
     RemoveAttachment = 23,
     /// Get what sets `ssh` up to use the selected item's key: `nw_app_ssh_host_setup`.
     SetUpSsh = 24,
+    /// Change a setting with `nw_app_set_setting`, or stop the vault from being unlocked
+    /// with the device. Not while the vault is locked: a shell shows its settings then,
+    /// and lets none of them be changed. The library refuses the change either way.
+    ChangeSettings = 25,
 }
 
 /// What the value of a field of the selected item is, so that a shell knows how to put it.

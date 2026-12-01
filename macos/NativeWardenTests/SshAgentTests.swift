@@ -391,8 +391,19 @@ final class SshAgentTests: XCTestCase {
         waitForNoRequest()
         XCTAssertNil(stage.find("unlock.sshRequest"))
 
-        // Set never to ask, unlocking is all a request waits for.
+        // Set never to ask, unlocking is all a request waits for. It is set with the vault
+        // open: a locked one lets no setting be changed, and least of all this one.
         core.set(.sshAgentAsk, to: 2)
+        XCTAssertEqual(core.snapshot.problem?.kind, .locked)
+        XCTAssertEqual(core.setting(.sshAgentAsk).value, 0)
+        stage.type(password, into: "unlock.password")
+        stage.click("unlock.submit")
+        wait(for: core, toShow: "the open vault", timeout: 60) {
+            $0.screen == .unlocked && $0.activity == .idle
+        }
+        core.set(.sshAgentAsk, to: 2)
+        XCTAssertEqual(core.setting(.sshAgentAsk).value, 2)
+        lock()
         let released = try askToLogIn()
         XCTAssertFalse(try XCTUnwrap(waitForRequest()).needsApproval)
         stage.type(password, into: "unlock.password")

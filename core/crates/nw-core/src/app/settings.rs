@@ -159,7 +159,9 @@ impl App {
     }
 
     /// Changes a setting, at once and for good. If it cannot be written down, that is the
-    /// [`Problem`].
+    /// [`Problem`], and so it is if the vault is locked: no setting is changed then, which
+    /// the view says beforehand as [`Command::ChangeSettings`](super::Command). A shell
+    /// that lets one be chosen all the same has it put back by the revision going up.
     pub fn set_setting(&self, setting: Setting, value: u64) {
         let mut settings = self.core.settings();
         setting.write(&mut settings, value);

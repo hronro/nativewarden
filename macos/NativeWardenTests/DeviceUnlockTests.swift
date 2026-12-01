@@ -267,12 +267,19 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertNotEqual(second, third)
         lock()
         XCTAssertEqual(stage.find("unlock.device", as: NSButton.self)?.title, "Apple Watch")
-        // The only one that is on can be turned off without the vault.
+        // The only one that is on is not turned off without the vault either: how the
+        // vault is opened is changed by whoever has opened it.
         settings.refreshDevice()
+        XCTAssertFalse(try box(.watch).isEnabled)
+        XCTAssertEqual(try note(.watch), "Unlock the vault to change this.")
+        stage.click("unlock.device")
+        wait(for: core, toShow: "the vault opened by the watch") { $0.screen == .unlocked }
+        settle()
         XCTAssertTrue(try box(.watch).isEnabled)
         try toggle(.watch)
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertNil(core.deviceUnlockHandle)
+        lock()
         XCTAssertNil(stage.find("unlock.device"))
         XCTAssertEqual(try note(.watch), "Unlock the vault to turn this on.")
     }
@@ -414,24 +421,31 @@ final class DeviceUnlockTests: XCTestCase {
         lock()
         XCTAssertNil(stage.find("unlock.deviceProblem"), "a new screen starts with nothing said")
 
-        // It can be turned off with the vault locked and the watch away, and not on.
+        // With the vault locked it is not changed, on or off, with the watch away or to
+        // hand: how the vault is opened is changed by whoever has opened it.
         device.unavailable[.watch] = gone
         settings.refreshDevice()
-        XCTAssertTrue(try box(.watch).isEnabled, "it can be turned off")
-        try toggle(.watch)
-        XCTAssertFalse(core.snapshot.deviceUnlock)
-        XCTAssertNil(stage.find("unlock.device"))
+        XCTAssertFalse(try box(.watch).isEnabled)
         device.unavailable[.watch] = nil
         settings.refreshDevice()
         XCTAssertFalse(try box(.watch).isEnabled)
-        XCTAssertEqual(try note(.watch), "Unlock the vault to turn this on.")
+        XCTAssertEqual(try note(.watch), "Unlock the vault to change this.")
         XCTAssertEqual(try note(.fingerprint), "Unlock the vault to turn this on.")
+        // A shell that turned it off all the same is refused by the core.
+        core.disableDeviceUnlock()
+        XCTAssertTrue(core.snapshot.deviceUnlock)
+        XCTAssertEqual(core.snapshot.problem?.kind, .locked)
+        XCTAssertNotNil(stage.find("unlock.device"))
 
-        // Logging out takes what was kept along.
+        // Opened, it is turned off, and on again.
         unlockWithThePassword()
-        XCTAssertTrue(try box(.watch).isEnabled, "the open vault lets it be turned on")
+        XCTAssertTrue(try box(.watch).isEnabled, "the open vault lets it be turned off")
+        try toggle(.watch)
+        XCTAssertFalse(core.snapshot.deviceUnlock)
+        XCTAssertTrue(try box(.watch).isEnabled, "and on")
         try toggle(.watch)
         XCTAssertTrue(core.snapshot.deviceUnlock)
+        // Logging out takes what was kept along.
         core.meaning { $0.logOut() }
         XCTAssertFalse(core.snapshot.deviceUnlock)
         XCTAssertNil(core.deviceUnlockHandle)

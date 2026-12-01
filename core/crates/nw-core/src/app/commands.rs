@@ -67,6 +67,11 @@ pub enum Command {
     RemoveAttachment = 23,
     /// Get what sets `ssh` up to use the selected item's key: [`App::ssh_host_setup`].
     SetUpSsh = 24,
+    /// Change a setting, or stop the vault from being unlocked with the device. Not while
+    /// the vault is locked: whoever finds it locked has not shown to be its owner, and
+    /// how it locks and what it gives out without asking are its owner's to say. A shell
+    /// shows its settings all the same, and lets none of them be changed.
+    ChangeSettings = 25,
 }
 
 /// Some of the [`Command`]s.
@@ -170,7 +175,8 @@ pub(super) fn commands_of(view: &View) -> (Commands, Commands) {
             RemoveAttachment,
             free && can_change && offers.has(RemoveAttachment),
         )
-        .with(SetUpSsh, reads && offers.has(SetUpSsh));
+        .with(SetUpSsh, reads && offers.has(SetUpSsh))
+        .with(ChangeSettings, view.screen != Screen::Locked);
     (can, offers)
 }
 
@@ -216,6 +222,7 @@ mod tests {
             SaveAttachment,
             RemoveAttachment,
             SetUpSsh,
+            ChangeSettings,
         ];
         let listed = |commands: Commands| -> Vec<Command> {
             all.into_iter().filter(|it| commands.has(*it)).collect()
@@ -223,11 +230,12 @@ mod tests {
         let can = |view: &View| listed(commands_of(view).0);
         let offers = |view: &View| listed(commands_of(view).1);
 
-        // Nobody logged in: nothing at all.
+        // Nobody logged in: nothing but the settings, which are nobody's yet.
         let logged_out = View::clone(&app.view());
-        assert_eq!(can(&logged_out), []);
-        assert_eq!(app.view().can, Commands::default());
-        // Locked: logging out, and no more.
+        assert_eq!(can(&logged_out), [ChangeSettings]);
+        assert_eq!(listed(app.view().can), [ChangeSettings]);
+        // Locked: logging out, and no more. The settings are the owner's, and whoever
+        // finds the vault locked has not shown to be the owner.
         let locked = View {
             screen: Screen::Locked,
             ..logged_out.clone()
@@ -250,7 +258,8 @@ mod tests {
                 ChoosePlace,
                 NewItem,
                 NewFolder,
-                NewSend
+                NewSend,
+                ChangeSettings
             ]
         );
         assert_eq!(offers(&open), []);
@@ -296,7 +305,8 @@ mod tests {
                 ChoosePlace,
                 CopyUsername,
                 CopyPassword,
-                CopyCode
+                CopyCode,
+                ChangeSettings
             ]
         );
         assert_eq!(
@@ -310,7 +320,7 @@ mod tests {
             editing: Some(Editing::Item),
             ..selected.clone()
         };
-        assert_eq!(can(&editing), [Sync, Lock, LogOut, Find]);
+        assert_eq!(can(&editing), [Sync, Lock, LogOut, Find, ChangeSettings]);
         let changed = View {
             draft_can_save: true,
             ..editing.clone()
@@ -333,7 +343,8 @@ mod tests {
                 MoveToTrash,
                 CopyUsername,
                 CopyPassword,
-                CopyCode
+                CopyCode,
+                ChangeSettings
             ]
         );
 

@@ -312,7 +312,19 @@ impl Core {
     /// Changes the settings, for this core at once and for the next one by writing them to
     /// `settings.json`. Another process that has the same directory open, such as an agent
     /// the command line started, goes on with what it read until it is started again.
+    ///
+    /// Not while the vault is locked: that is [`Error::Locked`]. When the vault locks, how
+    /// long a copied secret stays, and whether `ssh` is given a signature without being
+    /// asked are its owner's to say, and whoever finds the vault locked has not shown to
+    /// be its owner. With nobody logged in there is no vault, and nothing is refused.
+    ///
+    /// This is a rule for whoever uses an app or the command line. It does not guard the
+    /// file: `settings.json` is not encrypted, and whoever can write files as the user
+    /// can write that one.
     pub fn set_settings(&self, settings: Settings) -> Result<()> {
+        if self.is_locked() {
+            return Err(Error::Locked);
+        }
         store::save_settings(&self.paths, &settings)?;
         *self
             .settings
@@ -321,6 +333,12 @@ impl Core {
         // When the vault locks and when it is next fetched may both have changed.
         self.announce_change();
         Ok(())
+    }
+
+    /// Whether there is an account whose vault is not open.
+    pub(crate) fn is_locked(&self) -> bool {
+        let state = self.state();
+        state.account.is_some() && state.unlocked.is_none()
     }
 
     /// A snapshot of the current state.

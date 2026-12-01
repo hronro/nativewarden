@@ -1073,6 +1073,12 @@ typedef enum NwCommand {
    * Get what sets `ssh` up to use the selected item's key: `nw_app_ssh_host_setup`.
    */
   NW_COMMAND_SET_UP_SSH = 24,
+  /**
+   * Change a setting with `nw_app_set_setting`, or stop the vault from being unlocked
+   * with the device. Not while the vault is locked: a shell shows its settings then,
+   * and lets none of them be changed. The library refuses the change either way.
+   */
+  NW_COMMAND_CHANGE_SETTINGS = 25,
 } NwCommand;
 
 /**

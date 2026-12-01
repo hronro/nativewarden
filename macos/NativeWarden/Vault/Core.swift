@@ -1194,6 +1194,7 @@ extension Command {
             case .saveAttachment: NW_COMMAND_SAVE_ATTACHMENT
             case .removeAttachment: NW_COMMAND_REMOVE_ATTACHMENT
             case .setUpSsh: NW_COMMAND_SET_UP_SSH
+            case .changeSettings: NW_COMMAND_CHANGE_SETTINGS
             }
         return command.rawValue
     }

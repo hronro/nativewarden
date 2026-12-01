@@ -58,7 +58,15 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     /// What the boxes were last drawn for.
     private var shownDevice: DeviceState?
     private let problemView = ProblemView(named: "settings.problem")
+    /// Says why nothing can be changed, while the vault is locked.
+    private let lockedNote = NSTextField.paragraph(
+        String(
+            localized:
+                "The vault is locked. Unlock it to change these settings."
+        ))
     private var shownRevision: UInt64?
+    /// Whether the controls were last drawn as ones that can be used.
+    private var shownCanChange: Bool?
     private var panes: [Pane: NSView] = [:]
     /// The page that is showing.
     private(set) var pane = Pane.general
@@ -254,7 +262,11 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 
         // The pages are all there, one under the other, and all but one are hidden, which
         // takes them out of the layout: the window is as tall as the page that shows.
-        let form = column(Pane.allCases.compactMap { panes[$0] } + [problemView], spacing: 14)
+        lockedNote.textColor = .secondaryLabelColor
+        lockedNote.isHidden = true
+        lockedNote.named("settings.locked")
+        let form = column(
+            [lockedNote] + Pane.allCases.compactMap { panes[$0] } + [problemView], spacing: 14)
         form.translatesAutoresizingMaskIntoConstraints = false
         for view in form.arrangedSubviews {
             view.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
@@ -356,8 +368,18 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             refreshDevice()
         }
         settleAwaited()
-        guard shownRevision != snapshot.settingsRevision else { return }
+        // Whether a setting can be changed just now is the core's to say: not while the
+        // vault is locked. The settings are shown all the same, and say why they are greyed.
+        let canChange = snapshot.can.contains(.changeSettings)
+        guard shownRevision != snapshot.settingsRevision || shownCanChange != canChange else {
+            return
+        }
         shownRevision = snapshot.settingsRevision
+        shownCanChange = canChange
+        lockedNote.isHidden = canChange
+        for box in [iconsBox, statusBox, awayBox, sshBox] {
+            box.isEnabled = canChange
+        }
 
         for (setting, popUp) in popUps {
             let (value, choices) = core.setting(setting)
@@ -367,6 +389,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
                 popUp.lastItem?.representedObject = choice
             }
             popUp.selectItem(at: choices.firstIndex(of: value) ?? 0)
+            popUp.isEnabled = canChange
         }
         iconsBox.state = core.setting(.websiteIcons).value != 0 ? .on : .off
         awayBox.state = core.setting(.lockWhenAway).value != 0 ? .on : .off
@@ -377,7 +400,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         let isAgent = core.setting(.sshAgent).value != 0
         sshBox.state = isAgent ? .on : .off
         // When it asks is a question only while it is one.
-        popUps[.sshAgentAsk]?.isEnabled = isAgent
+        popUps[.sshAgentAsk]?.isEnabled = isAgent && canChange
         sshAddress.stringValue = core.sshSetup.address
     }
 
@@ -427,9 +450,9 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             let unavailability = deviceUnlocker.unavailability(of: proof)
             box.state = isOn ? .on : .off
             if isOn {
-                // The only one that is on can always be turned off. Turning off one of two
-                // means a new key for the other, and a new key takes the open vault.
-                box.isEnabled = state.isOpen || enrolled.count == 1
+                // How the vault is opened is changed by whoever has opened it, like every
+                // other setting: turning one off takes the open vault as turning one on does.
+                box.isEnabled = state.isOpen
             } else {
                 box.isEnabled = state.isOpen && unavailability == nil
             }
@@ -558,7 +581,9 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     func refreshLoginItem() {
         let unavailability = loginItem.unavailability
         loginBox.state = loginItem.isEnabled ? .on : .off
-        loginBox.isEnabled = unavailability == nil
+        // The system keeps this one, and it is a setting of the app's like the others:
+        // not changed while the vault is locked.
+        loginBox.isEnabled = unavailability == nil && core.snapshot.can.contains(.changeSettings)
         let quiet =
             core.setting(.statusIcon).value != 0
             ? String(localized: "It then starts in the menu bar, without a window.") : ""
@@ -612,6 +637,10 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     }
 
     @objc private func loginToggled() {
+        guard core.snapshot.can.contains(.changeSettings) else {
+            refreshLoginItem()
+            return
+        }
         var failure: String?
         do {
             try loginItem.setEnabled(loginBox.state == .on)

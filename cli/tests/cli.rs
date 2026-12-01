@@ -2005,6 +2005,20 @@ async fn openssh_uses_the_keys_in_the_vault() {
     assert_eq!(listed(), (Some(0), keys.clone()));
     let refused = sign("server.pub", "file");
     assert!(!refused.status.success(), "{refused:?}");
+    // Nor is a setting changed by whoever finds the vault locked: the agent is not turned
+    // off, and is not told to stop asking. How it stands is still said.
+    let before = profile.nw(&["ssh-agent", "--json"]).ok().json();
+    let locked = profile.nw(&["ssh-agent", "off"]).failed_with(5);
+    assert!(
+        locked.stderr.contains("the vault is locked"),
+        "{}",
+        locked.stderr
+    );
+    profile
+        .nw(&["ssh-agent", "on", "--ask", "always"])
+        .failed_with(5);
+    assert_eq!(profile.nw(&["ssh-agent", "--json"]).ok().json(), before);
+    assert_eq!(listed(), (Some(0), keys.clone()));
     profile
         .nw_with_input(
             &["unlock", "--password-stdin"],

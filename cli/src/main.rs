@@ -668,7 +668,14 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 ),
             };
             let mut client = agent::connect(&Paths::from_env()?)?;
-            let agent = call(&mut client, Request::SshAgent { enabled, ask })?.ssh_agent()?;
+            // Turning it on or off, or changing when it asks, is changing a setting, which
+            // a locked vault lets nobody do: the master password is asked for first, as
+            // for anything else that needs the vault open. Saying how it stands needs none.
+            let agent = call_unlocked(&mut client, prompting, || Request::SshAgent {
+                enabled,
+                ask,
+            })?
+            .ssh_agent()?;
             let setup = nw_core::SshSetup::at(&agent.address);
             if json {
                 print_json(&serde_json::json!({

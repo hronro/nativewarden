@@ -536,16 +536,18 @@ mod tests {
         cache.synced_at = unix_now();
         store::save_vault(&paths, &cache).unwrap();
 
-        let core = Arc::new(Core::open(paths).unwrap());
-        core.set_settings(Settings {
+        // The settings are in the profile before the core is opened on it: a locked vault
+        // lets none be changed.
+        let settings = Settings {
             ssh_agent: true,
             ssh_agent_ask: ask,
             // Nothing here is to lock the vault or reach for a server by itself.
             lock_timeout_secs: 0,
             sync_interval_secs: 0,
             ..Settings::default()
-        })
-        .unwrap();
+        };
+        store::save_settings(&paths, &settings).unwrap();
+        let core = Arc::new(Core::open(paths).unwrap());
         core.unlock(&password).await.unwrap();
         (directory, core, password)
     }
@@ -634,11 +636,26 @@ mod tests {
         core.lock();
         assert_eq!(core.ssh_identities(), listed);
 
-        // Turned off, there is nothing to list, and nothing is signed.
+        // Turned off, there is nothing to list, open or locked, and nothing is signed.
+        core.unlock(&password).await.unwrap();
         let mut settings = core.settings();
         settings.ssh_agent = false;
         core.set_settings(settings.clone()).unwrap();
         assert!(core.ssh_identities().is_empty());
+        core.lock();
+        assert!(core.ssh_identities().is_empty());
+        // Whoever finds the vault locked does not turn it on again, nor change when it
+        // asks: the settings are changed by whoever has opened the vault.
+        let turned_on = Settings {
+            ssh_agent: true,
+            ..settings.clone()
+        };
+        assert!(matches!(core.set_settings(turned_on), Err(Error::Locked)));
+        let asked = core.set_ssh_agent(Some(true), Some(SshAsk::Never));
+        assert!(matches!(asked, Err(Error::Locked)), "{asked:?}");
+        assert_eq!(core.settings(), settings);
+        // Asking how it stands changes nothing, and is answered.
+        assert!(!core.set_ssh_agent(None, None).unwrap().enabled);
         core.unlock(&password).await.unwrap();
         let refused = core.ssh_sign(someone(), &listed[1].blob, b"data", 0).await;
         assert!(
@@ -1095,13 +1112,13 @@ mod tests {
         let ciphers = cache.data["ciphers"].as_array_mut().unwrap();
         ciphers.push(kept["encrypted"].clone());
         store::save_vault(&paths, &cache).unwrap();
-        let core = Core::open(paths).unwrap();
-        core.set_settings(Settings {
+        let settings = Settings {
             ssh_agent: true,
             ssh_agent_ask: SshAsk::Never,
             ..Settings::default()
-        })
-        .unwrap();
+        };
+        store::save_settings(&paths, &settings).unwrap();
+        let core = Core::open(paths).unwrap();
         core.unlock(&password).await.unwrap();
 
         let listed = core.ssh_identities();
