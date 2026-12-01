@@ -1242,11 +1242,9 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   notification area was looked at by hand, and its menu was not tried; locking when the PC
   is left was tried by telling the app what the system tells it, not by locking the screen
   of the machine it was tested on. Windows Hello's tests answer for Hello with a stand-in.
-  With Windows' own Hello and a real PIN, turning it on, the button on the lock screen and
-  being asked on coming back to the app were gone through by hand, and work. The prompt for
-  an SSH key was tried as far as it goes without the PIN: it comes up over the terminal,
-  says which key and what for, and is the no when it is called off; the yes to it is still
-  to be tried by hand. Not tried at all: a face or a finger, and a Windows older than
+  With Windows' own Hello and a real PIN, turning it on, the button on the lock screen,
+  being asked on coming back to the app, and saying yes to `ssh` in a terminal were gone
+  through by hand, and work. Not tried at all: a face or a finger, and a Windows older than
   Windows 11 24H2, where the prompt is asked for in another way. It has been run against
   Vaultwarden only, not against
   Bitwarden's own server. The Linux app has not been started.
