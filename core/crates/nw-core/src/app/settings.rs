@@ -183,6 +183,20 @@ impl App {
         self.refresh();
     }
 
+    /// Whether the app keeps its window to itself as it starts, and is found by its icon.
+    ///
+    /// It does when it was not its user who started it and it keeps an icon to be found
+    /// by. Something else starts it when the system does as its user logs in to the
+    /// machine, or when a part of the app that runs elsewhere wants something of it: then
+    /// nobody asked for a window. With no icon there would be no way to the app at all, so
+    /// its window is there. What started it only a shell knows, and says as `by_the_user`.
+    ///
+    /// This goes by a setting that is read before the vault has been opened, which is one
+    /// of the two that are taken from the settings file on trust.
+    pub fn starts_quietly(&self, by_the_user: bool) -> bool {
+        !by_the_user && self.core.settings().status_icon
+    }
+
     /// Says that the person has been told what [`View::notice`](super::View::notice) had
     /// for them, which then goes away.
     pub fn dismiss_notice(&self) {

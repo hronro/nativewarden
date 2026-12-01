@@ -578,7 +578,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         // not changed while the vault is locked.
         loginBox.isEnabled = unavailability == nil && core.snapshot.can.contains(.changeSettings)
         let quiet =
-            core.setting(.statusIcon).value != 0
+            core.startsQuietly(byTheUser: false)
             ? String(localized: "It then starts in the menu bar, without a window.") : ""
         loginNote.stringValue = unavailability ?? loginItem.note ?? quiet
         loginNote.isHidden = loginNote.stringValue.isEmpty

@@ -1670,6 +1670,20 @@ void nw_app_set_scope_collection(const struct NwApp *app, const char *collection
 void nw_app_choose_place(const struct NwApp *app, size_t place);
 
 /**
+ * Whether the app keeps its window to itself as it starts, to be found by its icon.
+ *
+ * A shell asks this once, as it starts, and says whether it was its user who started it:
+ * `false` when the system did as the user logged in to the machine, or when a part of the
+ * app that runs elsewhere did. An app that nobody asked for shows no window, if it keeps
+ * an icon to be found by (`NW_SETTING_STATUS_ICON`). `false` for no app.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+bool nw_app_starts_quietly(const struct NwApp *app, bool by_the_user);
+
+/**
  * What a setting is. `setting` is an `NwSetting` value; anything else gives zero.
  *
  * # Safety

@@ -1041,6 +1041,11 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   logged in, the change is refused, and so is `nw_app_disable_device_unlock` on a locked
   vault. `NW_COMMAND_CHANGE_SETTINGS` says beforehand whether one can be changed, which is
   what a shell has its settings there by.
+- **Whether the app starts without a window is the library's to say.** What started the
+  app only a shell knows: its user, or the system as the user logged in, or a part of the
+  app that runs elsewhere. A shell says which, once, as it starts, and
+  `nw_app_starts_quietly` answers whether it keeps its window to itself: it does when
+  nobody asked for it and it keeps an icon to be found by.
 - **What the user is to be told is in the snapshot until they have been.**
   `nw_snapshot_notice` says that the settings were reset because their file was not as the
   library wrote it, which it finds out by the file's signature when the vault is unlocked.

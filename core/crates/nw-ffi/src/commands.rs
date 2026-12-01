@@ -518,6 +518,24 @@ pub unsafe extern "C" fn nw_app_choose_place(app: *const NwApp, place: usize) {
     with_app(app, |app| app.choose_place(place));
 }
 
+/// Whether the app keeps its window to itself as it starts, to be found by its icon.
+///
+/// A shell asks this once, as it starts, and says whether it was its user who started it:
+/// `false` when the system did as the user logged in to the machine, or when a part of the
+/// app that runs elsewhere did. An app that nobody asked for shows no window, if it keeps
+/// an icon to be found by (`NW_SETTING_STATUS_ICON`). `false` for no app.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_starts_quietly(app: *const NwApp, by_the_user: bool) -> bool {
+    guard(false, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        unsafe { app_of(app) }.is_some_and(|app| app.starts_quietly(by_the_user))
+    })
+}
+
 /// What a setting is. `setting` is an `NwSetting` value; anything else gives zero.
 ///
 /// # Safety

@@ -330,6 +330,13 @@ final class Core {
 
     // MARK: Settings
 
+    /// Whether the app keeps its window to itself as it starts, to be found by its icon.
+    /// The core says so of an app that something other than its user started, which only
+    /// the app knows: it does if it keeps an icon to be found by.
+    func startsQuietly(byTheUser: Bool) -> Bool {
+        nw_app_starts_quietly(handle.app, byTheUser)
+    }
+
     /// What a setting is, and what there is to choose from for it, in the order to offer it.
     func setting(_ setting: Setting) -> (value: UInt64, choices: [UInt64]) {
         let number = setting.wireValue

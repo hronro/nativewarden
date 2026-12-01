@@ -3413,8 +3413,21 @@ fn whether_the_app_keeps_an_icon_in_the_menu_bar_is_a_setting_through_the_c_abi(
     });
     // It does, unless it is told not to.
     assert_eq!(value(NwSetting::StatusIcon), 1);
+    // With an icon to be found by, an app that something other than its user started,
+    // as the system does at login, keeps its window to itself. One its user started
+    // shows it, and so does no app at all, which has nothing to be found by.
+    unsafe {
+        assert!(nw_app_starts_quietly(shell.app, false));
+        assert!(!nw_app_starts_quietly(shell.app, true));
+        assert!(!nw_app_starts_quietly(ptr::null(), false));
+    }
     unsafe { nw_app_set_setting(shell.app, NwSetting::StatusIcon as u32, 0) };
     assert_eq!(value(NwSetting::StatusIcon), 0);
+    // Without the icon there is no way to the app but its window, whoever started it.
+    unsafe {
+        assert!(!nw_app_starts_quietly(shell.app, false));
+        assert!(!nw_app_starts_quietly(shell.app, true));
+    }
     // So with locking the vault when the machine is left, which a shell reports and the
     // core decides about.
     assert_eq!(value(NwSetting::LockWhenAway), 1);

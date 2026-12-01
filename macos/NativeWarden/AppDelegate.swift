@@ -52,8 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
             // the app starts there and keeps its window to itself until it is asked for.
             // So it does when its own extension starts it, to have a login filled in
             // somewhere else: the vault is unlocked there, where the user is looking.
+            // Whether it does is the core's to say, of an app its user did not start.
             let forAFill = FillPlace.takeQuietStart()
-            if Self.wasOpenedAtLogin || forAFill, core.setting(.statusIcon).value != 0 {
+            if core.startsQuietly(byTheUser: !(Self.wasOpenedAtLogin || forAFill)) {
                 settleInDock()
                 return
             }
