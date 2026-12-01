@@ -739,6 +739,23 @@ pub unsafe extern "C" fn nw_snapshot_device_unlock(snapshot: *const NwSnapshot) 
     unsafe { read(snapshot, false, |snapshot| snapshot.view.device_unlock) }
 }
 
+/// Whether a shell that can have the device vouch for the user is to ask it now, without
+/// the user having said so: they have come to the app, which the shell said with
+/// `nw_app_note_present`, the vault is locked and can be unlocked with the device, and the
+/// device has not been asked since the vault was locked. The shell asks as it does when
+/// its own button for that is pressed, and says how it went with `nw_app_device_answered`
+/// whichever way it went, which ends this. Where the device cannot be asked at all just
+/// now, the shell says that, and this comes again when the user next comes to the app.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_asks_device(snapshot: *const NwSnapshot) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe { read(snapshot, false, |snapshot| snapshot.view.asks_device) }
+}
+
 /// How often something that cannot do it itself has asked for the vault to be unlocked with
 /// the device: what fills logins in, which is a client of this app and holds no keys. A
 /// shell that sees this go up while the vault is locked, and that can have the device prove

@@ -67,7 +67,8 @@ pub enum SshQuestion {
 /// How it went when a shell asked the device to vouch for the person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceAnswer<'a> {
-    /// The device vouched for them, and gave the secret it keeps for that.
+    /// The device vouched for them, and gave the secret it keeps for that. Empty where
+    /// it gave none, which will do only while the vault is open.
     Proved(&'a [u8]),
     /// The person called it off.
     Declined,
@@ -119,7 +120,8 @@ impl App {
     }
 
     /// Says how it went when the device was asked to vouch for the person: because
-    /// [`View::ssh_question`](super::View::ssh_question) said to, or because the person
+    /// [`View::ssh_question`](super::View::ssh_question) or
+    /// [`View::asks_device`](super::View::asks_device) said to, or because the person
     /// asked for it on the lock screen. `about` is the request to use an SSH key that the
     /// asking was for, if it was for one: the one the person was told the proof is for.
     ///
@@ -128,8 +130,23 @@ impl App {
     /// no to a request it was asked for alone, with the vault open; on the lock screen it
     /// says nothing about what waits behind it. And where no proof came of it, the question
     /// is put in words once the vault is open: the view says so.
+    ///
+    /// The secret that comes with a proof is what opens a locked vault, and a proof that
+    /// comes with none opens nothing. With the vault open the device's word is all that
+    /// was asked for, and the secret is not looked at: a device that vouches for the
+    /// person without giving one will do there.
     pub fn device_answered(&self, about: Option<u64>, answer: DeviceAnswer<'_>) {
         let locked = self.core.status().state == VaultState::Locked;
+        // The device has been asked now, whatever came of it, and is not asked again
+        // without the person saying so. Unless it could not be asked at all: then it is
+        // asked when they next come to the app.
+        {
+            let mut ui = self.ui();
+            ui.device_wanted = false;
+            if answer != DeviceAnswer::Unavailable {
+                ui.device_asked = true;
+            }
+        }
         // Whether a proof will do as the answer to the request it was asked about.
         let answers = |app: &App| {
             about.filter(|id| {
@@ -147,6 +164,9 @@ impl App {
         match answer {
             DeviceAnswer::Proved(secret) => {
                 if locked {
+                    if secret.is_empty() {
+                        return self.refresh();
+                    }
                     let opened = self.core.unlock_with_device(secret);
                     self.ui().problem = opened.as_ref().err().map(Problem::from);
                     if opened.is_err() {

@@ -252,10 +252,14 @@ pub unsafe extern "C" fn nw_app_unlock_with_device(
 }
 
 /// Says how it went when the device was asked to vouch for the user, because
-/// `nw_snapshot_ssh_question` said to or because the user asked for it on the lock screen.
-/// `answer` is one of `NwDeviceAnswer`. `request` is the request to use an SSH key that the
-/// asking was for, the one the user was told the proof is for, or 0 if it was for none.
-/// `secret` is what the device gave with a proof, and is not looked at for the other answers.
+/// `nw_snapshot_ssh_question` or `nw_snapshot_asks_device` said to, or because the user
+/// asked for it on the lock screen. `answer` is one of `NwDeviceAnswer`. `request` is the
+/// request to use an SSH key that the asking was for, the one the user was told the proof
+/// is for, or 0 if it was for none. `secret` is what the device gave with a proof, and is
+/// not looked at for the other answers. It is what opens a locked vault, and a proof that
+/// comes with none opens nothing. With the vault open the device's word is all that was
+/// asked for, and a shell whose device vouches for the user without giving a secret may
+/// pass null there.
 ///
 /// What the answer comes to is the core's to say, and a shell does nothing more about it. A
 /// proof opens the vault if it is locked, as `nw_app_unlock_with_device` does, and is the
@@ -279,11 +283,8 @@ pub unsafe extern "C" fn nw_app_device_answered(
         let about = (request != 0).then_some(request);
         let answer = if answer == NwDeviceAnswer::Proved as u32 {
             // SAFETY: the caller promises `secret` is null or points to that many bytes.
-            match unsafe { bytes_from(secret, secret_length) } {
-                Some(secret) => DeviceAnswer::Proved(secret),
-                // A proof with nothing to show for it is none.
-                None => DeviceAnswer::Failed,
-            }
+            // A proof with nothing to show for it opens nothing, which the core sees to.
+            DeviceAnswer::Proved(unsafe { bytes_from(secret, secret_length) }.unwrap_or_default())
         } else if answer == NwDeviceAnswer::Declined as u32 {
             DeviceAnswer::Declined
         } else if answer == NwDeviceAnswer::Failed as u32 {
@@ -340,6 +341,21 @@ pub unsafe extern "C" fn nw_app_lock(app: *const NwApp) {
 pub unsafe extern "C" fn nw_app_note_away(app: *const NwApp) {
     // SAFETY: the caller promises `app` is null or valid.
     with_app(app, |app| app.note_away());
+}
+
+/// Says that the user has come to the app: its window came to the front, or was in front
+/// when it was first shown. A shell calls this whenever it sees that, and decides nothing
+/// itself. Whether it is a reason to ask the device to open the vault is the core's to
+/// say, and it says so with `nw_snapshot_asks_device`. Locking the vault is not coming to
+/// the app: whoever locked it is still there and meant to.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_note_present(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.note_present());
 }
 
 /// Asks whether to log out, which removes the account's data from this machine. Nothing is

@@ -389,12 +389,13 @@ final class DeviceUnlockTests: XCTestCase {
         XCTAssertEqual(screen.usableProofs, [])
         XCTAssertEqual(stage.find("unlock.device", as: NSButton.self)?.title, "Apple Watch")
         XCTAssertNil(stage.find("unlock.deviceProblem"))
-        // It is not asked unprompted, and that does not use up the once it is: whoever
-        // comes back with the watch on is asked then.
-        screen.askUnprompted()
+        // It is not asked unprompted: the core is told that it cannot be just now. That
+        // does not use up the once it is, which is the core's to keep: whoever comes back
+        // with the watch on is asked then.
+        core.notePresent()
         settle(0.1)
         XCTAssertTrue(device.reasons.isEmpty, "nobody is bothered with what cannot work")
-        XCTAssertTrue(screen.asksUnprompted)
+        XCTAssertFalse(core.snapshot.asksDevice)
 
         stage.click("unlock.device")
         settle(0.2)
@@ -479,18 +480,22 @@ final class DeviceUnlockTests: XCTestCase {
         try toggle(.fingerprint)
         lock()
         let screen = try lockScreen()
-        XCTAssertTrue(screen.asksUnprompted)
+        // Whoever locked the vault is still sitting there, and is asked nothing.
+        settle(0.1)
+        XCTAssertFalse(core.snapshot.asksDevice)
+        XCTAssertTrue(device.reasons.isEmpty)
 
+        // Coming to the app is what asks, when the core says so.
         device.nextFailure = .cancelled
-        screen.askUnprompted()
+        core.notePresent()
         settle(0.2)
         XCTAssertEqual(device.reasons.count, 1)
         XCTAssertEqual(core.snapshot.screen, .locked)
         XCTAssertFalse(screen.isAskingDevice)
 
         // Called off. However often the app comes to the front again, it stays called off.
-        screen.askUnprompted()
-        screen.askUnprompted()
+        core.notePresent()
+        screen.appBecameActive()
         settle(0.2)
         XCTAssertEqual(device.reasons.count, 1)
 
@@ -504,15 +509,23 @@ final class DeviceUnlockTests: XCTestCase {
         lock()
         let next = try lockScreen()
         XCTAssertFalse(next === screen)
-        XCTAssertTrue(next.asksUnprompted)
         device.nextFailure = .failed("Touch ID could not be used.")
         stage.click("unlock.device")
         settle(0.2)
         XCTAssertEqual(device.reasons.count, 3)
-        next.askUnprompted()
+        core.notePresent()
         settle(0.2)
         XCTAssertEqual(device.reasons.count, 3)
         XCTAssertEqual(core.snapshot.screen, .locked)
+
+        // And locked once more, coming back asks once more, and opens the vault.
+        stage.click("unlock.device")
+        wait(for: core, toShow: "the vault opened by the device") { $0.screen == .unlocked }
+        XCTAssertEqual(device.reasons.count, 4)
+        lock()
+        core.notePresent()
+        wait(for: core, toShow: "the vault opened for coming back") { $0.screen == .unlocked }
+        XCTAssertEqual(device.reasons.count, 5)
     }
 
     /// A prompt that was called off is not a failure, and nothing is said about it. Which

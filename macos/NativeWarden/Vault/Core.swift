@@ -146,6 +146,14 @@ final class Core {
         refresh()
     }
 
+    /// Says that the user has come to the app: it came to the front, or was in front
+    /// when its window was first shown. Whether that is a reason to ask the device to open
+    /// the vault is the core's to decide, and the snapshot then says so as `asksDevice`.
+    func notePresent() {
+        nw_app_note_present(handle.app)
+        refresh()
+    }
+
     // MARK: Unlocking with the device
 
     /// Sets the vault up to be unlocked with a secret that only this device can produce.
@@ -880,6 +888,7 @@ extension Snapshot {
             collection: string(nw_snapshot_scope_collection(raw)))
         settingsRevision = nw_snapshot_settings_revision(raw)
         deviceUnlock = nw_snapshot_device_unlock(raw)
+        asksDevice = nw_snapshot_asks_device(raw)
         deviceUnlockAsked = nw_snapshot_device_unlock_asked(raw)
         let waiting = nw_snapshot_ssh_request(raw)
         if waiting != 0, let itemID = string(nw_snapshot_ssh_request_item_id(raw)) {

@@ -55,7 +55,7 @@ final class RootViewController: NSViewController {
             case .loggedOut: LoginViewController(core: core)
             case .locked:
                 UnlockViewController(
-                    core: core, deviceUnlocker: deviceUnlocker, asksAtOnce: wasJustStarted)
+                    core: core, deviceUnlocker: deviceUnlocker, cameWithTheApp: wasJustStarted)
             case .unlocked: VaultViewController(core: core, clipboard: clipboard)
             }
         addChild(next)

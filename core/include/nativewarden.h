@@ -1458,10 +1458,14 @@ void nw_app_unlock_with_device(const struct NwApp *app,
 
 /**
  * Says how it went when the device was asked to vouch for the user, because
- * `nw_snapshot_ssh_question` said to or because the user asked for it on the lock screen.
- * `answer` is one of `NwDeviceAnswer`. `request` is the request to use an SSH key that the
- * asking was for, the one the user was told the proof is for, or 0 if it was for none.
- * `secret` is what the device gave with a proof, and is not looked at for the other answers.
+ * `nw_snapshot_ssh_question` or `nw_snapshot_asks_device` said to, or because the user
+ * asked for it on the lock screen. `answer` is one of `NwDeviceAnswer`. `request` is the
+ * request to use an SSH key that the asking was for, the one the user was told the proof
+ * is for, or 0 if it was for none. `secret` is what the device gave with a proof, and is
+ * not looked at for the other answers. It is what opens a locked vault, and a proof that
+ * comes with none opens nothing. With the vault open the device's word is all that was
+ * asked for, and a shell whose device vouches for the user without giving a secret may
+ * pass null there.
  *
  * What the answer comes to is the core's to say, and a shell does nothing more about it. A
  * proof opens the vault if it is locked, as `nw_app_unlock_with_device` does, and is the
@@ -1513,6 +1517,19 @@ void nw_app_lock(const struct NwApp *app);
  * `app` must be null or valid.
  */
 void nw_app_note_away(const struct NwApp *app);
+
+/**
+ * Says that the user has come to the app: its window came to the front, or was in front
+ * when it was first shown. A shell calls this whenever it sees that, and decides nothing
+ * itself. Whether it is a reason to ask the device to open the vault is the core's to
+ * say, and it says so with `nw_snapshot_asks_device`. Locking the vault is not coming to
+ * the app: whoever locked it is still there and meant to.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_note_present(const struct NwApp *app);
 
 /**
  * Asks whether to log out, which removes the account's data from this machine. Nothing is
@@ -2841,6 +2858,21 @@ const char *nw_snapshot_scope_collection(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 bool nw_snapshot_device_unlock(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether a shell that can have the device vouch for the user is to ask it now, without
+ * the user having said so: they have come to the app, which the shell said with
+ * `nw_app_note_present`, the vault is locked and can be unlocked with the device, and the
+ * device has not been asked since the vault was locked. The shell asks as it does when
+ * its own button for that is pressed, and says how it went with `nw_app_device_answered`
+ * whichever way it went, which ends this. Where the device cannot be asked at all just
+ * now, the shell says that, and this comes again when the user next comes to the app.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_asks_device(const struct NwSnapshot *snapshot);
 
 /**
  * How often something that cannot do it itself has asked for the vault to be unlocked with

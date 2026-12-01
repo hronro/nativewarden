@@ -5,17 +5,15 @@ import AppKit
 final class UnlockViewController: NSViewController {
     private let core: Core
     private let deviceUnlocker: any DeviceUnlocker
-    /// Whether to ask the device as soon as the screen is up: when the app has just been
-    /// started, and not when the vault was locked a moment ago on purpose.
-    private let asksAtOnce: Bool
+    /// Whether this is the screen the app started with. Whoever started the app has come
+    /// to it, which the core is told; whoever locked the vault a moment ago has not.
+    private let cameWithTheApp: Bool
     private let deviceButton = NSButton()
     private let deviceProblem = NSTextField.paragraph()
     /// Says that `ssh` is waiting to use a key, when it is.
     private let sshNote = NSTextField.paragraph()
     /// Whether the device is being asked for its secret right now.
     private(set) var isAskingDevice = false
-    /// Whether the device is still asked without the user saying so; see `askUnprompted`.
-    private(set) var asksUnprompted = true
 
     private let accountLabel = NSTextField(labelWithString: "")
     private let serverLabel = NSTextField(labelWithString: "")
@@ -25,10 +23,10 @@ final class UnlockViewController: NSViewController {
     private let logOutButton = NSButton()
     private let unlockButton = NSButton()
 
-    init(core: Core, deviceUnlocker: any DeviceUnlocker, asksAtOnce: Bool) {
+    init(core: Core, deviceUnlocker: any DeviceUnlocker, cameWithTheApp: Bool) {
         self.core = core
         self.deviceUnlocker = deviceUnlocker
-        self.asksAtOnce = asksAtOnce
+        self.cameWithTheApp = cameWithTheApp
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -128,34 +126,26 @@ final class UnlockViewController: NSViewController {
     override func viewDidAppear() {
         super.viewDidAppear()
         view.window?.makeFirstResponder(passwordField)
-        if asksAtOnce, NSApp.isActive {
-            askUnprompted()
+        if cameWithTheApp, NSApp.isActive {
+            core.notePresent()
         }
     }
 
-    /// Whoever comes back to the app and finds the vault locked is asked for a fingerprint,
-    /// or on their watch, without having to say so first.
+    /// Whoever comes back to the app has come to it, which the core is told. If it is a
+    /// reason to ask for a fingerprint, or on their watch, without their having to say so
+    /// first, the core says so: see `update`.
+    ///
+    /// That it is asked once is the core's rule, and this is why. The prompt is the
+    /// system's and takes the app's place in front while it is up. When it goes away the
+    /// app is handed its place back, which looks just like the user coming back to the
+    /// app. Asking every time that happens would bring the prompt straight back to
+    /// whoever had just called it off.
     @objc func appBecameActive() {
         // A watch comes and goes, and so can a keyboard with a sensor.
         update()
         if view.window?.isVisible == true {
-            askUnprompted()
+            core.notePresent()
         }
-    }
-
-    /// Asks the device without the user having said so, which this screen does once.
-    ///
-    /// Once, because the prompt is the system's and takes the app's place in front while it
-    /// is up. When it goes away the app is handed its place back, which looks just like the
-    /// user coming back to the app. Asking every time that happens would bring the prompt
-    /// straight back to whoever had just called it off. So whatever the first asking came to,
-    /// the next one is the user's to start, with the button.
-    ///
-    /// Nothing is asked while no proof can be given, and that does not use the once up:
-    /// whoever comes back with their watch on is asked then.
-    func askUnprompted() {
-        guard asksUnprompted, !usableProofs.isEmpty else { return }
-        useDevice()
     }
 
     /// The proofs that have been set up to unlock this account's vault, in the order they
@@ -184,7 +174,6 @@ final class UnlockViewController: NSViewController {
             let handle = core.deviceUnlockHandle
         else { return }
         isAskingDevice = true
-        asksUnprompted = false
         deviceProblem.isHidden = true
         update()
         // What is waiting for the vault to be unlocked, if anything is. Then the proof is
@@ -264,15 +253,21 @@ final class UnlockViewController: NSViewController {
         deviceButton.isEnabled = !isBusy && !isAskingDevice
 
         // `ssh` waiting to use a key is a reason to unlock that the user should be told,
-        // and one to ask the device for: it is why the app came forward. When the device
-        // is to be asked, and that it is asked once, the core says.
+        // and one to ask the device for: it is why the app came forward. Coming to the
+        // app and finding it locked is another. When the device is to be asked for either,
+        // and that it is asked once, the core says.
         let waiting = snapshot.sshRequest
         sshNote.stringValue = waiting?.waitingNote ?? ""
         sshNote.isHidden = waiting == nil
-        if let waiting, snapshot.sshQuestion == .device, !isAskingDevice, !isBusy {
+        let asked = waiting.flatMap { snapshot.sshQuestion == .device ? $0 : nil }
+        // Only the screen that is up asks: one that has been taken down may still be
+        // told of changes for a moment, and is nobody's lock screen any more.
+        let isUp = view.window != nil
+        if asked != nil || snapshot.asksDevice, isUp, !isAskingDevice, !isBusy {
             if usableProofs.isEmpty {
-                // No proof can be given just now, which the core is told.
-                core.deviceAnswered(.unavailable, about: waiting.id)
+                // No proof can be given just now, which the core is told. Nobody is
+                // bothered with what cannot work, and the core asks again another time.
+                core.deviceAnswered(.unavailable, about: asked?.id)
             } else {
                 useDevice()
             }

@@ -3202,12 +3202,70 @@ fn a_vault_is_unlocked_with_the_devices_secret_through_the_c_abi() {
         nw_snapshot_screen(snapshot) == NwScreen::Unlocked
     });
 
-    // Switched off, the secret opens nothing any more.
+    // MARK: asking the device without being told to
+
+    let asks = |shell: &Shell| shell.read(|snapshot| unsafe { nw_snapshot_asks_device(snapshot) });
+    let screen = |shell: &Shell| shell.read(|snapshot| unsafe { nw_snapshot_screen(snapshot) });
+    let answered = |answer: NwDeviceAnswer, secret: *const u8, length: usize| unsafe {
+        nw_app_device_answered(app, 0, answer as u32, secret, length);
+    };
+    // Coming to an app whose vault is open is no reason to ask the device anything.
+    unsafe { nw_app_note_present(app) };
+    assert!(!asks(&shell));
+    // Nor is locking it: whoever did that is still sitting there, and meant to.
+    unsafe { nw_app_lock(app) };
+    assert!(!asks(&shell));
+    // Coming back to it is.
+    unsafe { nw_app_note_present(app) };
+    assert!(asks(&shell));
+    // A device that cannot be asked just now ends that, and is asked the next time.
+    answered(NwDeviceAnswer::Unavailable, ptr::null(), 0);
+    assert!(!asks(&shell));
+    unsafe { nw_app_note_present(app) };
+    assert!(asks(&shell));
+    // Called off, it is not asked again for coming back: the system's prompt going away
+    // looks just like that, and would bring the prompt straight back.
+    answered(NwDeviceAnswer::Declined, ptr::null(), 0);
+    assert!(!asks(&shell));
+    unsafe { nw_app_note_present(app) };
+    assert!(!asks(&shell));
+    assert_eq!(screen(&shell), NwScreen::Locked);
+    // The proof the user then asks for themselves opens the vault all the same.
+    answered(NwDeviceAnswer::Proved, secret.as_ptr(), secret.len());
+    assert_eq!(screen(&shell), NwScreen::Unlocked);
+    // Locked again, it is asked once again. A proof that comes with no secret opens
+    // nothing and is no problem: with the vault open it would have done.
+    unsafe {
+        nw_app_lock(app);
+        nw_app_note_present(app);
+    }
+    assert!(asks(&shell));
+    answered(NwDeviceAnswer::Proved, ptr::null(), 0);
+    assert!(!asks(&shell));
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_screen(snapshot), NwScreen::Locked);
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
+    });
+    unsafe {
+        nw_app_note_present(ptr::null());
+        assert!(!nw_snapshot_asks_device(ptr::null()));
+        nw_app_unlock(app, password.as_ptr());
+    }
+    shell.until("the vault opened with the password", |snapshot| unsafe {
+        nw_snapshot_screen(snapshot) == NwScreen::Unlocked
+            && nw_snapshot_activity(snapshot) == NwActivity::Idle
+    });
+
+    // Switched off, the secret opens nothing any more, and nobody is asked for it.
     unsafe { nw_app_disable_device_unlock(app) };
     assert!(!is_set_up(&shell));
     assert_eq!(handle(app), None);
     unsafe {
         nw_app_lock(app);
+        nw_app_note_present(app);
+    }
+    assert!(!asks(&shell));
+    unsafe {
         nw_app_unlock_with_device(app, secret.as_ptr(), secret.len());
     }
     shell.read(|snapshot| unsafe {

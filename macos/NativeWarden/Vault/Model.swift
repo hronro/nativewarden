@@ -714,6 +714,10 @@ struct Snapshot: Equatable, Sendable {
     /// Whether the account's vault can be unlocked with this device, by Touch ID, instead
     /// of the master password.
     var deviceUnlock: Bool
+    /// Whether the device is to be asked to open the vault now, without the user having
+    /// said so: they have come to the app and found it locked. When that is, and that it
+    /// is once, the core says. See `Core.notePresent`.
+    var asksDevice: Bool
     /// How often the AutoFill extension has asked for the vault to be unlocked with the
     /// device, which it cannot do itself. See `FillUnlocker`.
     var deviceUnlockAsked: UInt64

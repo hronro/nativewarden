@@ -125,6 +125,13 @@ struct Ui {
     confirming: Option<Confirming>,
     /// The request to use an SSH key that the device has been asked about.
     ssh_device_asked: Option<u64>,
+    /// Whether the person has come to the app while its vault was locked, and the device
+    /// is to be asked to open it for that: see [`View::asks_device`].
+    device_wanted: bool,
+    /// Whether the device has been asked to open the vault since the vault was locked. It
+    /// is asked once without the person saying so, and after that the asking is theirs to
+    /// start.
+    device_asked: bool,
     /// See [`View::settings_revision`].
     settings_revision: u64,
     view: Arc<View>,
@@ -192,6 +199,8 @@ impl App {
                 granted: None,
                 confirming: None,
                 ssh_device_asked: None,
+                device_wanted: false,
+                device_asked: false,
                 settings_revision: 0,
                 view: Arc::new(View {
                     revision: 0,
@@ -214,6 +223,7 @@ impl App {
                     icons_revision: 0,
                     settings_revision: 0,
                     device_unlock: false,
+                    asks_device: false,
                     device_unlock_asked: 0,
                     clipboard_asked: 0,
                     items: Arc::new(Vec::new()),
@@ -422,6 +432,33 @@ impl App {
             self.ui().problem = None;
             self.refresh();
         }
+    }
+
+    /// Says that the person has come to the app: its window came to the front, or was in
+    /// front when it was first shown. A shell says so whenever it sees that, and decides
+    /// nothing itself. Whether it is a reason to ask the device to open the vault is
+    /// decided here: it is for a vault that is locked and can be opened that way, once
+    /// each time it is locked. The view then says so as [`View::asks_device`].
+    ///
+    /// Locking the vault is not coming to the app. Whoever locked it a moment ago is
+    /// still sitting there and meant to, so nothing is asked until they come back.
+    pub fn note_present(&self) {
+        // What the view was last worked out from may be older than this. A vault that
+        // has locked since then is one the device has not been asked about.
+        self.refresh();
+        let status = self.core.status();
+        {
+            let mut ui = self.ui();
+            if status.state != VaultState::Locked
+                || !status.device_unlock
+                || ui.device_asked
+                || ui.device_wanted
+            {
+                return;
+            }
+            ui.device_wanted = true;
+        }
+        self.refresh();
     }
 
     /// Asks whether to log out, which removes the account's data from this machine: the
@@ -919,6 +956,14 @@ impl App {
                 VaultState::Locked => Screen::Locked,
                 VaultState::Unlocked => Screen::Unlocked,
             };
+            // A vault that has just been locked is one the device has not been asked to
+            // open, and one that is not locked is not asked about.
+            if screen != Screen::Locked {
+                ui.device_wanted = false;
+            } else if ui.view.screen != Screen::Locked {
+                ui.device_wanted = false;
+                ui.device_asked = false;
+            }
             if screen != Screen::Unlocked {
                 // A vault that is closed takes the editor with it, and opens again on
                 // everything.
@@ -1092,6 +1137,7 @@ impl App {
                 icons_revision: ui.icons_revision,
                 settings_revision: ui.settings_revision,
                 device_unlock: status.device_unlock,
+                asks_device: screen == Screen::Locked && status.device_unlock && ui.device_wanted,
                 device_unlock_asked: self.core.device_unlock_asked(),
                 clipboard_asked: self.core.clipboard_asked(),
                 // Nothing is said of an empty list while there is no vault to list.

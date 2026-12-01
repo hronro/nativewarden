@@ -285,6 +285,14 @@ pub struct View {
     /// password: with Touch ID, for one. A shell that finds this set offers it where it
     /// asks for the master password, if the device is able to just now.
     pub device_unlock: bool,
+    /// Whether a shell that can have the device vouch for the person is to ask it now,
+    /// without the person having said so: they have come to the app, which the shell
+    /// said with [`App::note_present`], the vault is locked and can be unlocked with the
+    /// device, and the device has not been asked since the vault was locked. The shell
+    /// asks, and says how it went with [`App::device_answered`] whichever way it went,
+    /// which ends this: also when the device cannot be asked at all just now, and then
+    /// it is asked when the person next comes to the app.
+    pub asks_device: bool,
     /// How often something that cannot do it itself has asked for the vault to be unlocked
     /// with the device: what fills logins in, which is a client of this app. A shell that
     /// sees this go up while the vault is locked does what it does on its own lock screen,
