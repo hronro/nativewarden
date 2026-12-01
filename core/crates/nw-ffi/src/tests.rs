@@ -4430,3 +4430,306 @@ fn filling_in_is_answered_with_nulls_where_there_is_nothing_to_ask() {
     let shell = Shell::new(false);
     assert!(unsafe { nw_app_fill_identities(shell.app) }.is_null());
 }
+
+/// Typing a login into another program's window, as a shell goes through it: it says
+/// which window its shortcut was pressed in, shows what the snapshot says of the request,
+/// passes on what the user chooses, and takes what there is to type.
+#[test]
+fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
+    use nw_core::{ItemKind, NewItem, testing};
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = nw_core::Paths::in_dir(dir.path());
+    let password = testing::account_on_disk(testing::CLASSIC, &paths);
+    let login = |name: &str, username: &str, secret: &str, address: &str| {
+        let mut new = NewItem::named(ItemKind::Login, name);
+        new.username = Some(username.to_owned());
+        new.password = Some(secret.to_owned());
+        new.uris = vec![address.into()];
+        new
+    };
+    let mut guarded = login(
+        "Guarded",
+        "root",
+        "guarded-password",
+        "apptitle://Guarded Tool",
+    );
+    guarded.reprompt = true;
+    let ids = testing::items_on_disk(
+        testing::CLASSIC,
+        &paths,
+        &[
+            login(
+                "Remote Desktop",
+                "admin",
+                "rdp-password",
+                "apptitle://Remote Desktop",
+            ),
+            login("VPN one", "one", "vpn-one", "apptitle://Example VPN"),
+            login("VPN two", "two", "vpn-two", "apptitle://example vpn"),
+            guarded,
+        ],
+    );
+    let shell = Shell::in_dir(dir, false);
+    let password = c(&password);
+    shell.unlock(&password);
+    let app = shell.app;
+
+    let ask = |title: &str, program: Option<&str>, focus: NwTypingFocus, reachable: bool| {
+        let title = c(title);
+        let program = program.map(c);
+        // SAFETY: the app is valid, and the texts are NUL-terminated or null.
+        unsafe {
+            nw_app_type_into(
+                app,
+                title.as_ptr(),
+                program.as_ref().map_or(ptr::null(), |it| it.as_ptr()),
+                focus as u32,
+                reachable,
+            )
+        }
+    };
+    let stage = || shell.read(|snapshot| unsafe { nw_snapshot_typing_stage(snapshot) });
+    let offered = || {
+        shell.read(|snapshot| unsafe {
+            (0..nw_snapshot_typing_login_count(snapshot))
+                .map(|index| {
+                    (
+                        str_from(nw_snapshot_typing_login_name(snapshot, index))
+                            .unwrap()
+                            .to_owned(),
+                        str_from(nw_snapshot_typing_login_username(snapshot, index))
+                            .unwrap()
+                            .to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    // What there is to type for a request, one thing to an entry, and nothing where
+    // there is nothing to take.
+    let take = |request: u64| unsafe {
+        let keys = nw_app_take_typing(app, request);
+        let typed: Vec<String> = (0..nw_typed_keys_count(keys))
+            .map(|index| match nw_typed_keys_kind(keys, index) {
+                NwKeystroke::Tab => {
+                    assert!(nw_typed_keys_text(keys, index).is_null());
+                    "<tab>".to_owned()
+                }
+                NwKeystroke::Text => str_from(nw_typed_keys_text(keys, index))
+                    .unwrap()
+                    .to_owned(),
+            })
+            .collect();
+        nw_typed_keys_free(keys);
+        typed
+    };
+    let mstsc = Some(r"C:\Windows\System32\mstsc.exe");
+
+    // Logins are not typed unless the setting says so, which it does not at first.
+    let setting = NwSetting::Autotype as u32;
+    unsafe {
+        assert_eq!(nw_setting_kind(setting), NwSettingKind::YesOrNo);
+        assert_eq!(nw_app_setting(app, setting), 0);
+    }
+    assert_eq!(
+        ask(
+            "Remote Desktop Connection",
+            mstsc,
+            NwTypingFocus::Text,
+            true
+        ),
+        0
+    );
+    assert_eq!(stage(), NwTypingStage::None);
+    unsafe { nw_app_set_setting(app, setting, 1) };
+
+    // The one login for the window, with the keyboard in a field for text: there is
+    // something to type at once, and it is handed over once.
+    let request = ask(
+        "Remote Desktop Connection",
+        mstsc,
+        NwTypingFocus::Text,
+        true,
+    );
+    assert_eq!(request, 1);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_typing_stage(snapshot), NwTypingStage::Ready);
+        assert_eq!(nw_snapshot_typing_request(snapshot), 1);
+        assert_eq!(
+            str_from(nw_snapshot_typing_window(snapshot)),
+            Some("Remote Desktop Connection")
+        );
+        assert_eq!(nw_snapshot_typing_caution(snapshot), NwTypingCaution::None);
+        assert_eq!(nw_snapshot_typing_login_count(snapshot), 0);
+        assert!(nw_snapshot_typing_asked_for(snapshot).is_null());
+    });
+    assert!(take(request + 1).is_empty(), "not for another request");
+    assert_eq!(take(request), ["admin", "<tab>", "rdp-password"]);
+    assert_eq!(stage(), NwTypingStage::None);
+    assert!(take(request).is_empty(), "and not a second time");
+    // In a field for a password, the password alone.
+    let request = ask(
+        "Remote Desktop Connection",
+        mstsc,
+        NwTypingFocus::Password,
+        true,
+    );
+    assert_eq!(take(request), ["rdp-password"]);
+
+    // Two logins for the window: the user chooses, and may look for another.
+    let request = ask("Example VPN", None, NwTypingFocus::Text, true);
+    assert_eq!(stage(), NwTypingStage::Choose);
+    assert_eq!(
+        offered(),
+        [
+            ("VPN one".to_owned(), "one".to_owned()),
+            ("VPN two".to_owned(), "two".to_owned())
+        ]
+    );
+    let looked_for = c("remote");
+    unsafe { nw_app_typing_search(app, looked_for.as_ptr()) };
+    assert_eq!(
+        offered(),
+        [("Remote Desktop".to_owned(), "admin".to_owned())]
+    );
+    shell.read(|snapshot| unsafe {
+        assert_eq!(
+            str_from(nw_snapshot_typing_search(snapshot)),
+            Some("remote")
+        );
+        assert_eq!(
+            str_from(nw_snapshot_typing_login_id(snapshot, 0)),
+            Some(ids[0].as_str())
+        );
+        assert!(nw_snapshot_typing_login_id(snapshot, 1).is_null());
+        assert!(nw_snapshot_typing_login_name(snapshot, 1).is_null());
+        assert!(nw_snapshot_typing_login_username(snapshot, 1).is_null());
+    });
+    unsafe { nw_app_typing_search(app, ptr::null()) };
+    assert_eq!(offered().len(), 2);
+    // What is not offered is not chosen.
+    let other = c(&ids[0]);
+    unsafe { nw_app_typing_choose(app, other.as_ptr(), NwTypedPart::Login as u32) };
+    assert_eq!(stage(), NwTypingStage::Choose);
+    let chosen = c(&ids[2]);
+    unsafe { nw_app_typing_choose(app, chosen.as_ptr(), NwTypedPart::Username as u32) };
+    assert_eq!(stage(), NwTypingStage::Ready);
+    assert_eq!(take(request), ["two"]);
+
+    // A browser's window, and one where the keyboard is not known to be in a field for
+    // text: the user is asked though there is one login, and the snapshot says why.
+    ask(
+        "Remote Desktop Connection",
+        Some(r"C:\Program Files\Mozilla Firefox\firefox.exe"),
+        NwTypingFocus::Text,
+        true,
+    );
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_typing_stage(snapshot), NwTypingStage::Choose);
+        assert_eq!(
+            nw_snapshot_typing_caution(snapshot),
+            NwTypingCaution::Browser
+        );
+        assert_eq!(nw_snapshot_typing_login_count(snapshot), 1);
+    });
+    // A focus of a number there is none of is one nothing is known of.
+    let title = c("Remote Desktop Connection");
+    let request = unsafe { nw_app_type_into(app, title.as_ptr(), ptr::null(), 99, true) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_typing_stage(snapshot), NwTypingStage::Choose);
+        assert_eq!(
+            nw_snapshot_typing_caution(snapshot),
+            NwTypingCaution::NoTextField
+        );
+    });
+    // A part of a number there is none of is the whole login.
+    let chosen = c(&ids[0]);
+    unsafe { nw_app_typing_choose(app, chosen.as_ptr(), 99) };
+    assert_eq!(take(request), ["admin", "<tab>", "rdp-password"]);
+
+    // A window that nothing typed would reach.
+    let request = ask(
+        "Remote Desktop Connection",
+        mstsc,
+        NwTypingFocus::Text,
+        false,
+    );
+    assert_eq!(stage(), NwTypingStage::Unreachable);
+    assert!(take(request).is_empty());
+    unsafe { nw_app_typing_cancel(app) };
+    assert_eq!(stage(), NwTypingStage::None);
+
+    // A login that asks for the master password is typed once that has been given.
+    let request = ask("Guarded Tool", mstsc, NwTypingFocus::Text, true);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_typing_stage(snapshot), NwTypingStage::Password);
+        assert_eq!(
+            str_from(nw_snapshot_typing_asked_for(snapshot)),
+            Some("Guarded")
+        );
+        assert!(!nw_snapshot_typing_wrong(snapshot));
+    });
+    assert!(take(request).is_empty());
+    let wrong = c("not the master password");
+    unsafe { nw_app_typing_password(app, wrong.as_ptr()) };
+    shell.until("word that it was not the one", |snapshot| unsafe {
+        nw_snapshot_typing_wrong(snapshot) && nw_snapshot_activity(snapshot) == NwActivity::Idle
+    });
+    assert_eq!(stage(), NwTypingStage::Password);
+    unsafe { nw_app_typing_password(app, password.as_ptr()) };
+    shell.until("something to type", |snapshot| unsafe {
+        nw_snapshot_typing_stage(snapshot) == NwTypingStage::Ready
+    });
+    assert_eq!(take(request), ["root", "<tab>", "guarded-password"]);
+
+    // Asked of a locked vault, it waits for the vault to be opened.
+    unsafe { nw_app_lock(app) };
+    shell.until("the locked vault", |snapshot| unsafe {
+        nw_snapshot_screen(snapshot) == NwScreen::Locked
+    });
+    let request = ask(
+        "Remote Desktop Connection",
+        mstsc,
+        NwTypingFocus::Text,
+        true,
+    );
+    assert_eq!(stage(), NwTypingStage::Unlock);
+    assert!(take(request).is_empty());
+    shell.unlock(&password);
+    assert_eq!(stage(), NwTypingStage::Ready);
+    assert_eq!(take(request), ["admin", "<tab>", "rdp-password"]);
+
+    // Nothing of this is there for no app and no snapshot.
+    unsafe {
+        assert_eq!(
+            nw_app_type_into(ptr::null(), title.as_ptr(), ptr::null(), 0, true),
+            0
+        );
+        nw_app_typing_search(ptr::null(), ptr::null());
+        nw_app_typing_choose(ptr::null(), ptr::null(), 0);
+        nw_app_typing_password(ptr::null(), ptr::null());
+        nw_app_typing_cancel(ptr::null());
+        assert!(nw_app_take_typing(ptr::null(), 1).is_null());
+        assert_eq!(nw_typed_keys_count(ptr::null()), 0);
+        assert_eq!(nw_typed_keys_kind(ptr::null(), 0), NwKeystroke::Text);
+        assert!(nw_typed_keys_text(ptr::null(), 0).is_null());
+        nw_typed_keys_free(ptr::null_mut());
+        assert_eq!(nw_snapshot_typing_stage(ptr::null()), NwTypingStage::None);
+        assert_eq!(nw_snapshot_typing_request(ptr::null()), 0);
+        assert!(nw_snapshot_typing_window(ptr::null()).is_null());
+        assert!(nw_snapshot_typing_search(ptr::null()).is_null());
+        assert_eq!(
+            nw_snapshot_typing_caution(ptr::null()),
+            NwTypingCaution::None
+        );
+        assert_eq!(nw_snapshot_typing_login_count(ptr::null()), 0);
+        assert!(nw_snapshot_typing_login_id(ptr::null(), 0).is_null());
+        assert!(nw_snapshot_typing_asked_for(ptr::null()).is_null());
+        assert!(!nw_snapshot_typing_wrong(ptr::null()));
+    }
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_typing_window(snapshot).is_null());
+        assert!(nw_snapshot_typing_search(snapshot).is_null());
+    });
+}

@@ -4,6 +4,7 @@
 use super::Core;
 use crate::{
     autofill::{self, FillCandidate, FillCredential, FillIdentity, FillTarget},
+    autotype,
     error::{Error, Result},
     store::unix_now,
     totp,
@@ -33,6 +34,33 @@ impl Core {
             .filter(|(summary, facts)| {
                 if needle.is_empty() {
                     autofill::offers(summary, facts, targets, &unlocked.equivalents)
+                } else {
+                    autofill::finds(summary, facts, &needle)
+                }
+            })
+            .map(|(summary, facts)| autofill::candidate(summary, facts))
+            .collect())
+    }
+
+    /// The logins to offer for typing into a window, by name: see [`crate::autotype`].
+    ///
+    /// With nothing looked for, they are the logins that say they are for a window with
+    /// this title. With `search`, they are the logins anywhere in the vault that have it
+    /// in their name, their username or one of their addresses.
+    pub fn type_candidates(&self, title: &str, search: &str) -> Result<Vec<FillCandidate>> {
+        let mut state = self.state();
+        state.used();
+        let unlocked = state.unlocked()?;
+        let needle = search.trim().to_lowercase();
+        let title = title.to_lowercase();
+        Ok(unlocked
+            .summaries
+            .iter()
+            .zip(&unlocked.fills)
+            .filter_map(|(summary, facts)| Some((summary, facts.as_ref()?)))
+            .filter(|(summary, facts)| {
+                if needle.is_empty() {
+                    autotype::offers(summary, facts, &title)
                 } else {
                     autofill::finds(summary, facts, &needle)
                 }

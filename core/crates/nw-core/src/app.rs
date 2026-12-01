@@ -47,6 +47,7 @@ mod login;
 mod sends;
 mod settings;
 mod ssh;
+mod typing;
 mod view;
 
 pub use commands::{Command, Commands};
@@ -60,6 +61,7 @@ pub use draft::{Control, Draft, DraftField, DraftGroup, DraftPart, Makes};
 pub use editor::Editing;
 pub use settings::{Setting, SettingKind};
 pub use ssh::{DeviceAnswer, SshHostSetup, SshQuestion, SshSetup};
+pub use typing::{Typing, TypingStage};
 pub use view::{
     AccountView, Activity, Challenge, Emptiness, LoginForm, Notice, Place, PlaceSection, Problem,
     Row, Scope, Screen, StatusLine, View, item_kinds,
@@ -137,6 +139,11 @@ struct Ui {
     /// The settings the view was last worked out with: when they are others, whoever
     /// changed them, the revision goes up.
     settings_shown: crate::Settings,
+    /// The request to type a login into another program that is being seen through: see
+    /// [`View::typing`].
+    typing: Option<typing::TypingRequest>,
+    /// How many such requests there have been, to tell one from the next.
+    typing_count: u64,
     view: Arc<View>,
 }
 
@@ -207,6 +214,8 @@ impl App {
                 device_asked: false,
                 settings_revision: 0,
                 settings_shown,
+                typing: None,
+                typing_count: 0,
                 view: Arc::new(View {
                     revision: 0,
                     screen: Screen::LoggedOut,
@@ -248,6 +257,7 @@ impl App {
                     password_ask: None,
                     confirm: None,
                     notice: None,
+                    typing: None,
                 }),
             }),
             icons: Icons::new(),
@@ -1130,6 +1140,9 @@ impl App {
                 ui.confirming = None;
             }
 
+            // A request to type a login goes on with the vault as it now is.
+            let typing = typing::settle(&mut ui, &self.core, screen);
+
             let old = &ui.view;
             let items_changed = *old.items != rows;
             let places_changed = *old.places != places;
@@ -1202,6 +1215,11 @@ impl App {
                 password_ask,
                 confirm,
                 notice: status.settings_reset.then_some(Notice::SettingsReset),
+                typing: match typing {
+                    // The same as before is the same value, and no change.
+                    Some(typing) if old.typing.as_deref() == Some(&typing) => old.typing.clone(),
+                    typing => typing.map(Arc::new),
+                },
             };
             show_editor(&mut view, &ui);
             let changed = view != **old;

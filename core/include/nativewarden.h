@@ -866,6 +866,70 @@ typedef enum NwFillerState {
 } NwFillerState;
 
 /**
+ * One of the things there are to type: see `nw_typed_keys_kind`.
+ */
+typedef enum NwKeystroke {
+  /**
+   * Characters, which `nw_typed_keys_text` has.
+   */
+  NW_KEYSTROKE_TEXT = 0,
+  /**
+   * The key that goes to the next field.
+   */
+  NW_KEYSTROKE_TAB = 1,
+} NwKeystroke;
+
+/**
+ * Where a request to type a login into another program's window has got to: see
+ * `nw_snapshot_typing_stage`.
+ */
+typedef enum NwTypingStage {
+  /**
+   * There is no request.
+   */
+  NW_TYPING_STAGE_NONE = 0,
+  /**
+   * The vault is locked, and the request waits for it to be opened.
+   */
+  NW_TYPING_STAGE_UNLOCK = 1,
+  /**
+   * The user chooses which login to type.
+   */
+  NW_TYPING_STAGE_CHOOSE = 2,
+  /**
+   * The master password is asked for, for the login that was chosen.
+   */
+  NW_TYPING_STAGE_PASSWORD = 3,
+  /**
+   * There is something to type, for the shell to take with `nw_app_take_typing`.
+   */
+  NW_TYPING_STAGE_READY = 4,
+  /**
+   * Nothing typed would reach the window.
+   */
+  NW_TYPING_STAGE_UNREACHABLE = 5,
+} NwTypingStage;
+
+/**
+ * Why the user is asked before anything is typed, if for a reason of the window's own:
+ * see `nw_snapshot_typing_caution`.
+ */
+typedef enum NwTypingCaution {
+  /**
+   * For no reason of the window's.
+   */
+  NW_TYPING_CAUTION_NONE = 0,
+  /**
+   * The window is a web browser's, and what it shows is not known.
+   */
+  NW_TYPING_CAUTION_BROWSER = 1,
+  /**
+   * The keyboard is not known to be in a field that text is typed into.
+   */
+  NW_TYPING_CAUTION_NO_TEXT_FIELD = 2,
+} NwTypingCaution;
+
+/**
  * Something about how the app behaves that the user decides. Each is a number: of seconds,
  * where zero means never, or for a yes or a no, one or zero. `nw_setting_kind` says which.
  */
@@ -937,6 +1001,12 @@ typedef enum NwSetting {
    * with `nw_app_note_away`.
    */
   NW_SETTING_LOCK_WHEN_AWAY = 13,
+  /**
+   * Whether the app types a login into the window of another program when its shortcut
+   * is pressed there: one or zero. The shortcut and the typing are the shell's: see
+   * `nw_app_type_into`.
+   */
+  NW_SETTING_AUTOTYPE = 14,
 } NwSetting;
 
 /**
@@ -1160,6 +1230,44 @@ typedef enum NwDraftPart {
 } NwDraftPart;
 
 /**
+ * What has the keyboard in the window a login is to be typed into, as a shell tells
+ * `nw_app_type_into`.
+ */
+typedef enum NwTypingFocus {
+  /**
+   * Something that is not known to take text, or nothing the system could tell of.
+   */
+  NW_TYPING_FOCUS_UNKNOWN = 0,
+  /**
+   * A field that text is typed into.
+   */
+  NW_TYPING_FOCUS_TEXT = 1,
+  /**
+   * A field that a password is typed into.
+   */
+  NW_TYPING_FOCUS_PASSWORD = 2,
+} NwTypingFocus;
+
+/**
+ * How much of a login is typed, as a shell tells `nw_app_typing_choose`.
+ */
+typedef enum NwTypedPart {
+  /**
+   * The username, the key that goes to the next field, and the password. With the
+   * keyboard in a field for a password, the password alone.
+   */
+  NW_TYPED_PART_LOGIN = 0,
+  /**
+   * The username alone.
+   */
+  NW_TYPED_PART_USERNAME = 1,
+  /**
+   * The password alone.
+   */
+  NW_TYPED_PART_PASSWORD = 2,
+} NwTypedPart;
+
+/**
  * The app: the core, its background threads, and the state a shell draws.
  */
 typedef struct NwApp NwApp;
@@ -1194,6 +1302,11 @@ typedef struct NwFiller NwFiller;
  * An immutable picture of the state. See the accessors named `nw_snapshot_*`.
  */
 typedef struct NwSnapshot NwSnapshot;
+
+/**
+ * What there is to type: see `nw_app_take_typing`. It holds secrets.
+ */
+typedef struct NwTypedKeys NwTypedKeys;
 
 /**
  * How to create the app. Zero it and fill in what is needed.
@@ -4144,6 +4257,261 @@ const char *nw_fill_credential_code(const struct NwFillCredential *credential);
  * `credential` must be null or a pointer from `nw_filler_credential` not yet freed.
  */
 void nw_fill_credential_free(struct NwFillCredential *credential);
+
+/**
+ * Says that the shortcut for typing a login was pressed with a window of another program
+ * in front, and returns the number of the request that makes, or zero if it makes none:
+ * where logins are not typed, which is a setting (`NW_SETTING_AUTOTYPE`), and where nobody
+ * is logged in.
+ *
+ * `title` is the window's title. `program` is the file of the program the window belongs
+ * to, or null where the system does not say. `focus` is an `NwTypingFocus`: what has the
+ * keyboard in that window. `reachable` is whether what the shell types would reach the
+ * window at all. A shell does not call this for a window of its own.
+ *
+ * What happens to the request is in the snapshot from then on: see
+ * `nw_snapshot_typing_stage`. A shell keeps what it knows of the window, such as the
+ * system's handle for it, under the number that is returned. A request that was being
+ * seen through is over, and this one takes its place.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `title` and `program` must be null or NUL-terminated
+ * UTF-8 strings.
+ */
+uint64_t nw_app_type_into(const struct NwApp *app,
+                          const char *title,
+                          const char *program,
+                          uint32_t focus,
+                          bool reachable);
+
+/**
+ * Looks for logins to type among all there are, by what is in their name, their username
+ * or their addresses, while the user is choosing one. With nothing to look for, the
+ * logins are again the ones for the window.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `text` must be null or a NUL-terminated UTF-8 string.
+ */
+void nw_app_typing_search(const struct NwApp *app, const char *text);
+
+/**
+ * Chooses the login to type, by its id, and how much of it: `part` is an `NwTypedPart`.
+ * It has to be one of the logins the snapshot offers just now. Anything else is a
+ * problem, and nothing is chosen. A login that asks for the master password is not typed
+ * before that has been given: the request then goes to `NW_TYPING_STAGE_PASSWORD`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `item_id` must be null or a NUL-terminated UTF-8 string.
+ */
+void nw_app_typing_choose(const struct NwApp *app, const char *item_id, uint32_t part);
+
+/**
+ * Gives the master password for the login that asks for it before it is typed. While it
+ * is checked the activity is `NW_ACTIVITY_VERIFYING`. If it is right the request goes to
+ * `NW_TYPING_STAGE_READY`. If it is wrong it is asked for again, and
+ * `nw_snapshot_typing_wrong` says so.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `password` must be null or a NUL-terminated UTF-8 string.
+ */
+void nw_app_typing_password(const struct NwApp *app, const char *password);
+
+/**
+ * Ends the request to type a login, at whatever stage it is. Nothing is typed.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_typing_cancel(const struct NwApp *app);
+
+/**
+ * Hands over what to type for the request with this number, once it has got to
+ * `NW_TYPING_STAGE_READY`, and ends the request: it is handed over once. Null for any
+ * other request, at any other stage, and when there is nothing to type after all. The
+ * caller frees it with `nw_typed_keys_free`.
+ *
+ * A shell types it into the window the request was made in and nowhere else. Before it
+ * takes this, it has put that window back in front and made sure that it is.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+struct NwTypedKeys *nw_app_take_typing(const struct NwApp *app, uint64_t request);
+
+/**
+ * How many things there are to type, one after the other. Zero for null.
+ *
+ * # Safety
+ *
+ * `keys` must be null or valid.
+ */
+size_t nw_typed_keys_count(const struct NwTypedKeys *keys);
+
+/**
+ * What one of the things to type is. `NW_KEYSTROKE_TEXT` if out of range.
+ *
+ * # Safety
+ *
+ * `keys` must be null or valid.
+ */
+enum NwKeystroke nw_typed_keys_kind(const struct NwTypedKeys *keys, size_t index);
+
+/**
+ * The characters to type for one of the things that is text, as they are: every one of
+ * them is typed as a character, a tab or a line's end among them. Null for one that is
+ * not text, and if out of range. The text lives as long as the keys.
+ *
+ * # Safety
+ *
+ * `keys` must be null or valid.
+ */
+const char *nw_typed_keys_text(const struct NwTypedKeys *keys, size_t index);
+
+/**
+ * Frees what `nw_app_take_typing` returned, after writing over the secrets in it. Null is
+ * ignored.
+ *
+ * # Safety
+ *
+ * `keys` must be null or a pointer from `nw_app_take_typing` not yet freed.
+ */
+void nw_typed_keys_free(struct NwTypedKeys *keys);
+
+/**
+ * Where a request to type a login into another program's window has got to, or
+ * `NW_TYPING_STAGE_NONE` when there is none. A shell shows what the stage calls for:
+ *
+ * - `NW_TYPING_STAGE_UNLOCK`: the vault is locked. The shell shows where the vault is
+ *   unlocked, says what is waiting, and the request waits there.
+ * - `NW_TYPING_STAGE_CHOOSE`: the user chooses which login to type, from
+ *   `nw_snapshot_typing_login_count` and its companions, and may look for another with
+ *   `nw_app_typing_search`. The shell passes the choice on with `nw_app_typing_choose`.
+ * - `NW_TYPING_STAGE_PASSWORD`: the login that was chosen asks for the master password
+ *   first. The shell asks for it and passes it to `nw_app_typing_password`.
+ * - `NW_TYPING_STAGE_READY`: there is something to type. The shell puts the window the
+ *   request was made in back in front, takes what to type with `nw_app_take_typing`,
+ *   and types it.
+ * - `NW_TYPING_STAGE_UNREACHABLE`: nothing typed would reach that window. The shell
+ *   says so, and ends the request with `nw_app_typing_cancel` when that has been read.
+ *
+ * A request goes away by itself as well: when another is made, when the vault is locked
+ * under it, and when it has waited too long. A shell then takes what it showed for it
+ * off the screen.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwTypingStage nw_snapshot_typing_stage(const struct NwSnapshot *snapshot);
+
+/**
+ * The number of the request to type a login, as `nw_app_type_into` returned it. Zero
+ * when there is none.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_typing_request(const struct NwSnapshot *snapshot);
+
+/**
+ * The title of the window a login is to be typed into, for a shell to say what is being
+ * asked for. Null when there is no request.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_typing_window(const struct NwSnapshot *snapshot);
+
+/**
+ * Why the user is asked before anything is typed, if for a reason of the window's own:
+ * it is a web browser's, whose title says nothing sure of the page it shows, or the
+ * keyboard is not known to be in a field that text is typed into. A shell says so where
+ * it asks which login to type.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwTypingCaution nw_snapshot_typing_caution(const struct NwSnapshot *snapshot);
+
+/**
+ * What is being looked for among the logins, as `nw_app_typing_search` was last given
+ * it. Null when there is no request.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_typing_search(const struct NwSnapshot *snapshot);
+
+/**
+ * How many logins there are to choose from, at `NW_TYPING_STAGE_CHOOSE`: the ones for the
+ * window while nothing is looked for, and otherwise the ones that were found. None of
+ * either is none: a shell then says that there is no login for the window, or that
+ * nothing was found.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+size_t nw_snapshot_typing_login_count(const struct NwSnapshot *snapshot);
+
+/**
+ * The id of one of the logins to choose from, which is what `nw_app_typing_choose`
+ * takes. Null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_typing_login_id(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The name of one of the logins to choose from. Null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_typing_login_name(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The username of one of the logins to choose from, or an empty string for a login that
+ * has none. Null if out of range.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_typing_login_username(const struct NwSnapshot *snapshot, size_t index);
+
+/**
+ * The name of the login the master password is asked for, at
+ * `NW_TYPING_STAGE_PASSWORD`. Null at any other stage.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_typing_asked_for(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the master password that was given for the login was not the one, and is
+ * asked for again.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_typing_wrong(const struct NwSnapshot *snapshot);
 
 #ifdef __cplusplus
 }  // extern "C"

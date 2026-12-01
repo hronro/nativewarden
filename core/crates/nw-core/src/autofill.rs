@@ -307,7 +307,7 @@ pub(crate) fn is_for(
 
 /// Whether a login can be filled in at all: it is a login, not in the trash, and has a
 /// username or a password to give.
-fn can_fill(summary: &ItemSummary, facts: &FillFacts) -> bool {
+pub(crate) fn can_fill(summary: &ItemSummary, facts: &FillFacts) -> bool {
     summary.kind == ItemKind::Login
         && !summary.trashed
         && (facts.has_password || summary.username.as_deref().is_some_and(|it| !it.is_empty()))

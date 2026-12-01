@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{Commands, Confirmation, Detail, Editing, PasswordAsk, SshQuestion};
+use super::{Commands, Confirmation, Detail, Editing, PasswordAsk, SshQuestion, Typing};
 use crate::{
     error::{Error, ErrorCode},
     model::{CollectionView, ItemKind, ItemSummary, TwoFactorProvider},
@@ -357,6 +357,10 @@ pub struct View {
     /// Something the person is to be told. A shell tells them, in its own words, and then
     /// says that it has with [`App::dismiss_notice`], which is when this goes away.
     pub notice: Option<Notice>,
+    /// A request to type a login into another program's window that is being seen
+    /// through, from the shortcut being pressed until something is typed or nothing is:
+    /// see [`App::type_into`]. A shell shows what its stage calls for.
+    pub typing: Option<Arc<Typing>>,
 }
 
 /// Something the person is to be told: see [`View::notice`].

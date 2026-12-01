@@ -341,7 +341,9 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
   `never`) for [the SSH agent](#the-ssh-agent). `generator` says what a password an app
   generates is made of: `length`, `lowercase`, `uppercase`, `digits`, `symbols` and
   `avoid_ambiguous`. `status_icon` (default true) is whether an app keeps an icon in the menu
-  bar or the tray, to be found by while it has no window open. An app changes them in its
+  bar or the tray, to be found by while it has no window open. `autotype` (default false)
+  is whether the Windows app types a login into another program's window when its shortcut
+  is pressed there: see [the Windows app](#the-windows-app). An app changes them in its
   Settings window, at once and in this file, and `nw settings set` changes any of them the
   same way, by the names they have here, with a dot for one inside another:
   `nw settings set generator.length 24`.
@@ -362,9 +364,11 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
   what the settings are: it is removed, every setting is back to its default, and you are
   told so, by the app in a dialog and by `nw` on standard error. Nothing of a changed
   file is kept, since there is no telling the part that was changed from the rest. Until
-  the vault has been unlocked there is no key to hold the file against, and two settings
+  the vault has been unlocked there is no key to hold the file against, and three settings
   are taken from it on trust because something has to go by them that soon: whether an app
-  keeps its icon, and whether the SSH agent listens, which has no keys to list by then.
+  keeps its icon; whether the SSH agent listens, which has no keys to list by then; and
+  whether the app listens for the shortcut that types a login, which types nothing until
+  the vault has been unlocked, and that is when the file is checked.
   Everything else is as it starts out until the file has been checked. Logging out
   removes the file with the rest of the account's data.
 
@@ -1061,6 +1065,15 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   logged in, the change is refused, and so is `nw_app_disable_device_unlock` on a locked
   vault. `NW_COMMAND_CHANGE_SETTINGS` says beforehand whether one can be changed, which is
   what a shell has its settings there by.
+- **Typing a login into another program is the shell's to do and the library's to
+  decide.** A shell has the shortcut, finds which window was in front and where the
+  keyboard was in it, and says so with `nw_app_type_into`. From then on the snapshot says
+  where the request has got to (`nw_snapshot_typing_stage`): the vault is to be unlocked,
+  the user is to choose a login from those it lists, the master password is to be given,
+  there is something to type, or nothing typed would reach the window. What to type is
+  handed over once, by `nw_app_take_typing`, only at the last of those, and the shell types
+  it into the window the request was made in. Which logins are for a window, when the user
+  is asked first, and what is typed are rules of the library's.
 - **Whether the app starts without a window is the library's to say.** What started the
   app only a shell knows: its user, or the system as the user logged in, or a part of the
   app that runs elsewhere. A shell says which, once, as it starts, and

@@ -91,12 +91,16 @@ pub struct Settings {
     /// Whether an app keeps an icon in the menu bar, or the tray, by which it is found
     /// while it has no window open.
     pub status_icon: bool,
+    /// Whether an app types a login into the window of another program when its shortcut
+    /// is pressed there: see [`crate::autotype`].
+    pub autotype: bool,
 }
 
 impl Settings {
     /// The settings as far as the file at `paths` is taken on trust, which is whether the
-    /// SSH agent is on and whether an app keeps its icon: nothing here says that the file
-    /// is as it was written. Everything else is as it starts out. For a program that only
+    /// SSH agent is on, whether an app keeps its icon, and whether it listens for the
+    /// shortcut that types a login: nothing here says that the file is as it was
+    /// written. Everything else is as it starts out. For a program that only
     /// wants to know whether something is listening. Whatever holds the vault has its own
     /// copy, which it has held against the file's signature, and is where they are had in
     /// full and changed.
@@ -123,6 +127,7 @@ impl Default for Settings {
             ssh_agent_ask: SshAsk::Always,
             generator: crate::generator::PasswordOptions::default(),
             status_icon: true,
+            autotype: false,
         }
     }
 }
@@ -299,9 +304,11 @@ const SIGNATURE_KIND: &str = "v1.";
 /// The settings for as long as there is no key to hold the file against: before the vault
 /// has been unlocked, and with nobody logged in.
 ///
-/// Two of them are taken from the file on trust, because something has to go by them that
-/// soon and nothing comes of it: whether an app keeps its icon, and whether the SSH agent
-/// listens, which has no keys to list before the vault has been open. Everything else is
+/// Three of them are taken from the file on trust, because something has to go by them
+/// that soon and nothing comes of it: whether an app keeps its icon; whether the SSH agent
+/// listens, which has no keys to list before the vault has been open; and whether an app
+/// listens for the shortcut that types a login, which types nothing until the vault has
+/// been opened, and that is when the file is held against its signature. Everything else is
 /// as it starts out until the file has been held against its signature: how the vault
 /// locks, when the SSH agent asks and what a password is made of are not taken from a
 /// file that anything could have written. A file that cannot be read is as good as none
@@ -315,6 +322,7 @@ pub(crate) fn load_settings(paths: &Paths) -> Settings {
     Settings {
         status_icon: written.status_icon,
         ssh_agent: written.ssh_agent,
+        autotype: written.autotype,
         ..Settings::default()
     }
 }

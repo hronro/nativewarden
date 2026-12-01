@@ -120,6 +120,7 @@ pub(crate) fn setting_of(setting: u32) -> Option<Setting> {
         ),
         (NwSetting::StatusIcon, Setting::StatusIcon),
         (NwSetting::LockWhenAway, Setting::LockWhenAway),
+        (NwSetting::Autotype, Setting::Autotype),
     ]
     .into_iter()
     .find_map(|(number, named)| (number as u32 == setting).then_some(named))

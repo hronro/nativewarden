@@ -7,10 +7,11 @@
 use serde_json::{Value, json};
 
 use crate::{
-    Paths,
+    NewItem, Paths,
     api::ServerUrls,
-    crypto::KdfParams,
+    crypto::{KdfParams, KeyRing, MasterKey},
     store::{self, Account, VaultCache, unix_now},
+    write,
 };
 
 /// One of Bitwarden's vectors: an account on the classic encryption, with a few items.
@@ -78,4 +79,41 @@ pub fn account_on_disk(vector: &str, paths: &Paths) -> String {
     };
     store::save_vault(paths, &cache).unwrap();
     account["password"].as_str().unwrap().to_owned()
+}
+
+/// Puts items into the vault that [`account_on_disk`] wrote for this vector, encrypted
+/// for it as a client would have made them, and returns their ids in the order given.
+/// For a test that wants particular items in an open vault and has no server to make
+/// them on.
+pub fn items_on_disk(vector: &str, paths: &Paths, items: &[NewItem]) -> Vec<String> {
+    let read: Value = serde_json::from_str(vector).unwrap();
+    let account = &read["account"];
+    let wrapped_user_key = read["unlockMethods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|method| method.get("masterPasswordUnlock"))
+        .map(|method| &method["master_password_unlock"]["masterKeyWrappedUserKey"])
+        .and_then(Value::as_str)
+        .unwrap();
+    let master_key = MasterKey::derive(
+        account["password"].as_str().unwrap(),
+        account["email"].as_str().unwrap(),
+        &kdf(&account["kdf"]),
+    )
+    .unwrap();
+    let keys = KeyRing::unlock(&master_key, wrapped_user_key).unwrap();
+    let crypto = keys.for_item(None, None).unwrap();
+    let mut cache = store::load_vault(paths).unwrap().unwrap();
+    let mut ids = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let id = format!("70000000-0000-4000-8000-{:012}", index + 1);
+        let mut cipher = write::new_item(item, &crypto, None, "user").unwrap();
+        cipher["id"] = json!(id);
+        cipher["revisionDate"] = json!("2026-01-02T03:04:05.000Z");
+        cache.data["ciphers"].as_array_mut().unwrap().push(cipher);
+        ids.push(id);
+    }
+    store::save_vault(paths, &cache).unwrap();
+    ids
 }

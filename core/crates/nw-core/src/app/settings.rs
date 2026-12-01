@@ -44,6 +44,9 @@ pub enum Setting {
     /// Whether the app keeps an icon where the system has such things, the menu bar or the
     /// tray, by which it is found while it has no window open: one or zero.
     StatusIcon,
+    /// Whether the app types a login into the window of another program when its shortcut
+    /// is pressed there: one or zero.
+    Autotype,
 }
 
 /// What the number that a [`Setting`] is stands for, which says how a shell words it and
@@ -76,7 +79,8 @@ impl Setting {
             | Setting::GeneratorDigits
             | Setting::GeneratorSymbols
             | Setting::GeneratorAvoidAmbiguous
-            | Setting::StatusIcon => SettingKind::YesOrNo,
+            | Setting::StatusIcon
+            | Setting::Autotype => SettingKind::YesOrNo,
             Setting::SshAgentAsk => SettingKind::SshAsk,
             Setting::GeneratorLength => SettingKind::Count,
         }
@@ -96,7 +100,8 @@ impl Setting {
             | Setting::GeneratorDigits
             | Setting::GeneratorSymbols
             | Setting::GeneratorAvoidAmbiguous
-            | Setting::StatusIcon => &[0, 1],
+            | Setting::StatusIcon
+            | Setting::Autotype => &[0, 1],
             Setting::SshAgentAsk => &[0, 1, 2],
             Setting::GeneratorLength => &[8, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 96, 128],
         }
@@ -118,6 +123,7 @@ impl Setting {
             Setting::GeneratorSymbols => u64::from(settings.generator.symbols),
             Setting::GeneratorAvoidAmbiguous => u64::from(settings.generator.avoid_ambiguous),
             Setting::StatusIcon => u64::from(settings.status_icon),
+            Setting::Autotype => u64::from(settings.autotype),
         }
     }
 
@@ -142,6 +148,7 @@ impl Setting {
             Setting::GeneratorSymbols => settings.generator.symbols = value != 0,
             Setting::GeneratorAvoidAmbiguous => settings.generator.avoid_ambiguous = value != 0,
             Setting::StatusIcon => settings.status_icon = value != 0,
+            Setting::Autotype => settings.autotype = value != 0,
         }
     }
 }

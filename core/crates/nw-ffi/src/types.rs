@@ -234,6 +234,78 @@ pub enum NwSetting {
     /// the person's session is switched away from: one or zero. The shell reports those
     /// with `nw_app_note_away`.
     LockWhenAway = 13,
+    /// Whether the app types a login into the window of another program when its shortcut
+    /// is pressed there: one or zero. The shortcut and the typing are the shell's: see
+    /// `nw_app_type_into`.
+    Autotype = 14,
+}
+
+/// Where a request to type a login into another program's window has got to: see
+/// `nw_snapshot_typing_stage`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwTypingStage {
+    /// There is no request.
+    None = 0,
+    /// The vault is locked, and the request waits for it to be opened.
+    Unlock = 1,
+    /// The user chooses which login to type.
+    Choose = 2,
+    /// The master password is asked for, for the login that was chosen.
+    Password = 3,
+    /// There is something to type, for the shell to take with `nw_app_take_typing`.
+    Ready = 4,
+    /// Nothing typed would reach the window.
+    Unreachable = 5,
+}
+
+/// What has the keyboard in the window a login is to be typed into, as a shell tells
+/// `nw_app_type_into`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwTypingFocus {
+    /// Something that is not known to take text, or nothing the system could tell of.
+    Unknown = 0,
+    /// A field that text is typed into.
+    Text = 1,
+    /// A field that a password is typed into.
+    Password = 2,
+}
+
+/// Why the user is asked before anything is typed, if for a reason of the window's own:
+/// see `nw_snapshot_typing_caution`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwTypingCaution {
+    /// For no reason of the window's.
+    None = 0,
+    /// The window is a web browser's, and what it shows is not known.
+    Browser = 1,
+    /// The keyboard is not known to be in a field that text is typed into.
+    NoTextField = 2,
+}
+
+/// How much of a login is typed, as a shell tells `nw_app_typing_choose`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwTypedPart {
+    /// The username, the key that goes to the next field, and the password. With the
+    /// keyboard in a field for a password, the password alone.
+    Login = 0,
+    /// The username alone.
+    Username = 1,
+    /// The password alone.
+    Password = 2,
+}
+
+/// One of the things there are to type: see `nw_typed_keys_kind`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwKeystroke {
+    /// Characters, which `nw_typed_keys_text` has.
+    Text = 0,
+    /// The key that goes to the next field.
+    Tab = 1,
 }
 
 /// What a signature the SSH agent was asked for is wanted for, as far as the request says.

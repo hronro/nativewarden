@@ -14,7 +14,7 @@ use super::{
     NwNotice, NwPasswordAsk, NwPlaceSection, NwProblem, NwScope, NwScreen, NwSnapshot,
     NwStatusLine, NwTwoFactorProvider, PlaceText, RowText, SshRequestText, app_of, collection_of,
     command_of, folder_of, guard, kind_number, optional, problem_code, read, scope_kind,
-    scope_number, text,
+    scope_number, text, typing::TypingText,
 };
 
 /// Takes a snapshot of the current state. The caller frees it with `nw_snapshot_free`.
@@ -93,6 +93,22 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                 use_detail: request.purpose_detail().map(text),
                 process: request.peer.process.as_deref().map(text),
                 parent: request.peer.starter().map(text),
+            }),
+            typing: view.typing.as_ref().map(|typing| TypingText {
+                window: text(&typing.window),
+                search: text(&typing.search),
+                asked_for: typing.asked_for.as_deref().map(text),
+                logins: typing
+                    .logins
+                    .iter()
+                    .map(|login| {
+                        (
+                            text(&login.id),
+                            text(&login.name),
+                            text(login.username.as_deref().unwrap_or_default()),
+                        )
+                    })
+                    .collect(),
             }),
             password_ask_item: view.password_ask.as_ref().map(|ask| text(&ask.item_name)),
             confirm_subject: view.confirm.as_ref().map(|asked| text(&asked.subject)),

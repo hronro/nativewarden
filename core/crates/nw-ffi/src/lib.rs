@@ -79,6 +79,7 @@ mod ssh;
 mod rules;
 
 mod fill;
+mod typing;
 
 // What the functions are written with.
 mod convert;
@@ -99,6 +100,7 @@ pub use secrets::*;
 pub use snapshot::*;
 pub use ssh::*;
 pub use types::*;
+pub use typing::*;
 
 // ---------------------------------------------------------------------------------------------
 // Types
@@ -133,6 +135,7 @@ pub struct NwSnapshot {
     items: Vec<RowText>,
     detail: Option<DetailText>,
     ssh_request: Option<SshRequestText>,
+    typing: Option<typing::TypingText>,
     /// The name of the item the master password is being asked for again.
     password_ask_item: Option<CString>,
     confirm_subject: Option<CString>,

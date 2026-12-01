@@ -32,6 +32,7 @@
 mod api;
 mod app;
 mod autofill;
+mod autotype;
 mod crypto;
 mod error;
 mod generator;
@@ -56,9 +57,10 @@ pub use app::{
     Detail, DetailField, DeviceAnswer, Draft, DraftField, DraftGroup, DraftPart, Editing,
     Emptiness, FieldGroup, FieldRole, LoginForm, Makes, Notice, PasswordAsk, Place, PlaceSection,
     Problem, Row, Scope, Screen, Setting, SettingKind, SshHostSetup, SshQuestion, SshSetup,
-    StatusLine, TotpCode, ValueKind, View, Wanted, item_kinds, linked_role,
+    StatusLine, TotpCode, Typing, TypingStage, ValueKind, View, Wanted, item_kinds, linked_role,
 };
 pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget};
+pub use autotype::{Keystroke, TypeCaution, TypeFocus, TypeTarget, TypedPart, is_browser};
 pub use crypto::{generate_ssh_key, read_ssh_key};
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{
