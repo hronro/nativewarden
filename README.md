@@ -474,8 +474,8 @@ What it does:
 - **Typing a login into another app**, one field at a time, if you turn it on in Settings:
   see [typing a login into another program](#typing-a-login-into-another-program). It is
   for apps that the system's AutoFill does not reach. It takes the Accessibility
-  permission. Its tests stand in for the system: see [what is missing](#what-is-missing)
-  for how far it has been tried by hand.
+  permission. Its tests stand in for the system, and it has been tried by hand on a Mac:
+  see [what is missing](#what-is-missing).
 - **What is changed elsewhere arrives by itself.** The server says when another device has
   changed the vault, and the app fetches it again, a moment later. See
   [staying up to date](#staying-up-to-date).
@@ -1453,13 +1453,10 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   clock allows, in a field of that kind, could still take one character for another:
   none was found that does, and Notepad, which did it in its text, says when. **On a Mac
   its tests stand in for the system**, because they may not press keys on the machine they
-  run on or ask for its permissions: what listens for the shortcut, reads which window is
-  in front, types, and keeps the panel from taking the keyboard is written to Apple's
-  documentation. The maintainer has tried it by hand, with a signed build. The panel came
-  up in the corner of the screen and not by the window, which was put right since, by
-  reading where the window is. That reading has not been run on a Mac yet, and which of
-  the rest was gone through by hand is not written down. There, too, the shortcut's key is
-  taken to be where it is on a US keyboard.
+  run on or ask for its permissions. The maintainer has tried it by hand on a Mac, with a
+  signed build, and it works there: the shortcut, the panel beside the window, the typing.
+  Which apps it was tried with is not written down, and what Secure Input makes of it is
+  not known. There, too, the shortcut's key is taken to be where it is on a US keyboard.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the
