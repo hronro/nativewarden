@@ -1,8 +1,10 @@
 #include "pch.h"
 #include "AutoType.h"
 
+#include <UIAutomation.h>
 #include <commctrl.h>
 
+#include <atomic>
 #include <thread>
 
 #include "Desktop.h"
@@ -10,6 +12,7 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "ole32.lib")
 
 using winrt::Microsoft::UI::Dispatching::DispatcherQueue;
 
@@ -155,30 +158,150 @@ namespace nw
             }
         }
 
-        // Each character typed as itself, which arrives as that character whatever the
-        // keyboard's layout is.
-        bool Send(TypedText const& typed)
+        // A character is typed as itself and not as a key, so that it arrives as that
+        // character whatever the keyboard's layout is, and whatever method of typing a
+        // language the other program has turned on. Windows hands such a character over
+        // beside the key message, and a program that has not taken one in when the next
+        // arrives takes the later character for both. Notepad, as it is in Windows 11,
+        // made "test@example.cmm" of an address typed all at once, and worse of longer
+        // text, and it did so at any pace that was tried by the clock: now and then it
+        // takes long over a character, the first time it is typed into for one.
+        //
+        // So the next character waits for the one before to have been taken in, where
+        // the field that is typed into says when that is: through UI Automation, which
+        // is how it says it to a screen reader, it tells that its text has changed.
+        // Notepad typed into this way got every character right, forty times out of
+        // forty, and faster than by the clock. What is listened for is that the text
+        // changed, never what it changed to, and it is counted: a character has been
+        // taken in when the field has told as often as characters were typed. Counting
+        // is what keeps a telling that comes late from being taken for the next one's.
+        //
+        // A field that does not tell, as a field for a password often does not, is typed
+        // into by the clock. How long is waited for a field to tell, how many times in a
+        // row it may say nothing before it is given up on, and how far apart characters
+        // are then typed: at 20 ms apart Notepad got a third of what was typed wrong,
+        // and at 36 ms none, on the day it was not being slow.
+        constexpr DWORD ToldWithin = 250;
+        constexpr int SilencesBeforeTheClock = 2;
+        constexpr DWORD BetweenCharacters = 45;
+
+        // What the field that is typed into is told to call when it has changed.
+        struct Told : winrt::implements<Told, IUIAutomationEventHandler>
         {
-            std::vector<INPUT> inputs;
-            for (auto character : typed.text)
+            HANDLE heard{ CreateEventW(nullptr, FALSE, FALSE, nullptr) };
+            std::atomic<long> times{ 0 };
+
+            ~Told()
             {
-                for (auto flags : { static_cast<DWORD>(KEYEVENTF_UNICODE), static_cast<DWORD>(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP) })
+                if (heard)
                 {
-                    INPUT input{};
-                    input.type = INPUT_KEYBOARD;
-                    input.ki.wScan = static_cast<WORD>(character);
-                    input.ki.dwFlags = flags;
-                    inputs.push_back(input);
+                    CloseHandle(heard);
                 }
             }
-            if (inputs.empty())
+
+            HRESULT STDMETHODCALLTYPE HandleAutomationEvent(IUIAutomationElement*, EVENTID) noexcept override
             {
+                ++times;
+                SetEvent(heard);
+                return S_OK;
+            }
+        };
+
+        // Listens to the field that has the keyboard, in the program a window belongs
+        // to, for as long as this lives. On the thread it is made on, which is one that
+        // has no windows of its own, as UI Automation wants of whoever listens.
+        class Listening
+        {
+        public:
+            explicit Listening(HWND window)
+            {
+                m_isSetUp = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+                DWORD program = 0;
+                GetWindowThreadProcessId(window, &program);
+                winrt::com_ptr<IUIAutomation2> automation;
+                if (!m_isSetUp || FAILED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(automation.put()))))
+                {
+                    return;
+                }
+                // A program that does not answer is not waited for.
+                automation->put_ConnectionTimeout(700);
+                automation->put_TransactionTimeout(700);
+                winrt::com_ptr<IUIAutomationElement> field;
+                int owner = 0;
+                if (FAILED(automation->GetFocusedElement(field.put())) || !field
+                    || FAILED(field->get_CurrentProcessId(&owner)) || static_cast<DWORD>(owner) != program)
+                {
+                    return;
+                }
+                auto told = winrt::make_self<Told>();
+                if (!told->heard)
+                {
+                    return;
+                }
+                if (SUCCEEDED(automation->AddAutomationEventHandler(UIA_Text_TextChangedEventId, field.get(), TreeScope_Element, nullptr, told.get())))
+                {
+                    m_automation = automation;
+                    m_field = field;
+                    m_told = told;
+                }
+            }
+
+            ~Listening()
+            {
+                if (m_automation && m_field && m_told)
+                {
+                    m_automation->RemoveAutomationEventHandler(UIA_Text_TextChangedEventId, m_field.get(), m_told.get());
+                }
+                m_told = nullptr;
+                m_field = nullptr;
+                m_automation = nullptr;
+                if (m_isSetUp)
+                {
+                    CoUninitialize();
+                }
+            }
+
+            Listening(Listening const&) = delete;
+            Listening& operator=(Listening const&) = delete;
+
+            bool IsListening() const noexcept { return m_told != nullptr; }
+            // Waits for the field to have told this many times since it was listened
+            // to, and says whether it has.
+            bool WasTold(long times, DWORD within) noexcept
+            {
+                auto until = GetTickCount64() + within;
+                while (m_told->times.load() < times)
+                {
+                    auto now = GetTickCount64();
+                    if (now >= until || WaitForSingleObject(m_told->heard, static_cast<DWORD>(until - now)) != WAIT_OBJECT_0)
+                    {
+                        return m_told->times.load() >= times;
+                    }
+                }
                 return true;
             }
-            auto sent = SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
-            auto all = sent == inputs.size();
-            SecureZeroMemory(inputs.data(), inputs.size() * sizeof(INPUT));
-            return all;
+
+        private:
+            bool m_isSetUp{ false };
+            winrt::com_ptr<IUIAutomation2> m_automation;
+            winrt::com_ptr<IUIAutomationElement> m_field;
+            winrt::com_ptr<Told> m_told;
+        };
+
+        // One character, pressed and let go of.
+        bool SendOne(wchar_t character)
+        {
+            INPUT inputs[2]{};
+            for (auto& input : inputs)
+            {
+                input.type = INPUT_KEYBOARD;
+                input.ki.wScan = static_cast<WORD>(character);
+                input.ki.dwFlags = KEYEVENTF_UNICODE;
+            }
+            inputs[1].ki.dwFlags |= KEYEVENTF_KEYUP;
+            auto sent = SendInput(2, inputs, sizeof(INPUT));
+            SecureZeroMemory(inputs, sizeof(inputs));
+            return sent == 2;
         }
     }
 
@@ -306,9 +429,42 @@ namespace nw
             // Whoever clicked to have this typed may still hold a key that would make a
             // command of it.
             WaitForModifiersUp();
-            // Looked at as it is typed: a window that has come in front is not typed
-            // into.
-            auto typedAll = GetForegroundWindow() == window && Send(text);
+            auto typedAll = true;
+            {
+                Listening field{ window };
+                auto tells = field.IsListening();
+                auto silences = 0;
+                long typed = 0;
+                for (auto character : text.text)
+                {
+                    // Looked at before each character: once another window has come in
+                    // front, nothing more is typed.
+                    if (GetForegroundWindow() != window)
+                    {
+                        typedAll = false;
+                        break;
+                    }
+                    if (!SendOne(character))
+                    {
+                        typedAll = false;
+                        break;
+                    }
+                    ++typed;
+                    if (!tells)
+                    {
+                        Sleep(BetweenCharacters);
+                    }
+                    else if (field.WasTold(typed, ToldWithin))
+                    {
+                        silences = 0;
+                    }
+                    else if (++silences >= SilencesBeforeTheClock)
+                    {
+                        // It does not tell, or no longer: by the clock from here on.
+                        tells = false;
+                    }
+                }
+            }
             queue.TryEnqueue([then = std::move(then), typedAll] { then(typedAll); });
         }).detach();
     }

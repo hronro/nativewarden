@@ -830,6 +830,16 @@ told never to make the one in front: clicking in it leaves the cursor where it w
 What it cannot do: type into a window of a program that runs as administrator, which
 Windows keeps other programs' keys from, and the app says so.
 
+Each character is typed as itself and not as a key, so that it arrives as that character
+whatever the keyboard's layout is and whatever method of typing a language is turned on.
+A program that has not taken one such character in when the next arrives can take the
+later one for both: the Notepad of Windows 11 made `test@example.cmm` of an address typed
+all at once. So the next character waits for the one before to have been taken in. The
+field that is typed into says when that is, through UI Automation, as it says it to a
+screen reader: that its text has changed. Only that something changed is listened for,
+never what to. A field that does not say, as a field for a password often does not, is
+typed into by the clock, a character every 45 ms.
+
 It starts with Windows, if you turn that on in the settings: Windows then starts it when
 you sign in. The app asks for that the way a program that is not installed as a package
 does, by entering itself among the programs Windows runs for you at sign-in. So it is in
@@ -1436,7 +1446,11 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   for: the address is added in the login's editor. The panel is for the pointer: it never
   has the keyboard, which is the point of it, and so cannot be reached with the keyboard,
   and on Windows a press sent to one of its buttons by an assistive program, and not by
-  the pointer, was seen to type nothing. **On a Mac it has never been run for
+  the pointer, was seen to type nothing. On Windows, a field that does not say when it has
+  taken a character in is typed into by the clock, and a program that is slower than the
+  clock allows, in a field of that kind, could still take one character for another:
+  none was found that does, and Notepad, which did it in its text, says when. **On a Mac
+  it has never been run for
   real.** What listens for the shortcut, reads which window is in front, types, and keeps
   the panel from taking the keyboard is written to Apple's documentation and has tests
   that stand in for the system, because the tests may not press keys on the machine they

@@ -161,6 +161,74 @@ function Invoke-Type([int]$At) {
     if (-not $button.Current.IsEnabled) { throw "The button that types what is at $At cannot be used just now." }
     Invoke-Clicked $button
 }
+# Notepad, as it is in Windows 11, which is where a login typed all at once arrived with its
+# characters taken for one another: it takes in one character at a time, and no faster.
+# It is opened on a file of the tests' own, typed into, and left as it was found: what was
+# typed is taken out, the file saved, its tab closed, and the window closed only if this
+# opened it, the way its user closes it, so that whatever other tabs it has are kept.
+$script:Notepad = $null
+$script:NotepadBox = $null
+$script:NotepadWasRunning = $false
+$notepadFile = Join-Path ([IO.Path]::GetTempPath()) "nw-typing-note-$stamp.txt"
+function Start-Notepad {
+    [IO.File]::WriteAllText($notepadFile, '')
+    $script:NotepadWasRunning = [bool](Get-Process Notepad -ErrorAction SilentlyContinue)
+    Start-Process notepad.exe -ArgumentList "`"$notepadFile`""
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        Start-Sleep -Milliseconds 300
+        $script:Notepad = Get-Process Notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "nw-typing-note-$stamp*" } | Select-Object -First 1
+    } while (-not $script:Notepad -and (Get-Date) -lt $deadline)
+    if (-not $script:Notepad) { return $false }
+    $window = $script:Element::FromHandle([IntPtr]$script:Notepad.MainWindowHandle)
+    foreach ($part in $window.FindAll($script:Tree::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+        $pattern = $null
+        if ($part.Current.ClassName -like 'RichEdit*' -and $part.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+            $script:NotepadBox = $part
+            return $true
+        }
+    }
+    # A Notepad of another make: closed again, and not typed into.
+    Stop-Notepad
+    $false
+}
+function Get-NotepadText {
+    $script:NotepadBox.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1).TrimEnd("`r", "`n")
+}
+function Set-NotepadFocus {
+    $handle = [IntPtr]$script:Notepad.MainWindowHandle
+    $deadline = (Get-Date).AddSeconds(10)
+    do {
+        [NwWindow]::mouse_event(0, 0, 0, 0, [UIntPtr]::Zero)
+        [NwWindow]::SetForegroundWindow($handle) | Out-Null
+        Start-Sleep -Milliseconds 300
+        Invoke-Clicked $script:NotepadBox
+        if ((Get-Date) -gt $deadline) { throw 'Notepad could not be put in front.' }
+    } while ([NwWindow]::GetForegroundWindow() -ne $handle)
+}
+function Wait-NotepadText([string]$What, [string]$Text) {
+    try { Wait-Until $What { (Get-NotepadText) -ceq $Text } 30 } catch { throw "$($_.Exception.Message) What is there: [$(Get-NotepadText)]." }
+}
+function Stop-Notepad {
+    if ($script:Notepad -and -not $script:Notepad.HasExited) {
+        if ($script:NotepadBox) {
+            try {
+                Set-NotepadFocus
+                # Everything selected and taken out, the file saved, and its tab closed.
+                foreach ($keys in @(0x11, 0x41), @(0x2E), @(0x11, 0x53), @(0x11, 0x57)) {
+                    Send-Shortcut ([byte[]]$keys)
+                    Start-Sleep -Milliseconds 700
+                }
+            } catch {}
+        }
+        $script:Notepad.Refresh()
+        if (-not $script:NotepadWasRunning -and -not $script:Notepad.HasExited) { $script:Notepad.CloseMainWindow() | Out-Null }
+    }
+    $script:Notepad = $null
+    $script:NotepadBox = $null
+    Remove-Item -LiteralPath $notepadFile -Force -ErrorAction SilentlyContinue
+    Move-PointerAway
+}
 # Waits for the other program's fields to hold something, and says what they hold if they
 # never do.
 function Wait-Typed([string]$What, [scriptblock]$Is, [int]$Seconds = 20) {
@@ -253,6 +321,7 @@ try {
         New-Login 'Typing two' 'two' 'second-secret' 'apptitle://Typing Pair'
         New-Login 'Typing three' 'three' 'third-secret' 'apptitle://typing pair'
         New-Login 'Typing guarded' 'guard' 'guarded-secret' 'apptitle://Guarded Window' -Guarded
+        New-Login 'Typing notes' 'test@example.com' 'boom.com moon S3cret!' 'apptitle://nw-typing-note'
 
         Step 'pressing the shortcut where logins are not typed, which does nothing'
         Start-Target 'NW Typing Test - Sign in'
@@ -329,6 +398,35 @@ try {
         Wait-Until 'the list again' { Test-Listing } 20
         Stop-Target
         Wait-Until 'the list to go with the window it was for' { -not (Test-Listing) } 10
+
+        Step 'Notepad, which takes in one character at a time'
+        if (Start-Notepad) {
+            Set-NotepadFocus
+            Send-Shortcut
+            Wait-Until 'what the login for the file has, listed' { (Test-Listing) -and (Get-Said 'TypingPanelLogin') -eq 'Typing notes' } 20
+            Invoke-Type 0
+            Wait-NotepadText 'the address typed into Notepad, every character as itself' 'test@example.com'
+            Invoke-Type 1
+            Wait-NotepadText 'the password typed after it, every character as itself' 'test@example.comboom.com moon S3cret!'
+            # And again, a few times over: what Notepad got wrong, it got wrong some of
+            # the time. NW_TYPING_ROUNDS has it tried more often.
+            $rounds = if ($env:NW_TYPING_ROUNDS) { [int]$env:NW_TYPING_ROUNDS } else { 3 }
+            foreach ($round in 1..$rounds) {
+                Set-NotepadFocus
+                Send-Shortcut ([byte[]]@(0x11, 0x41))
+                Send-Shortcut ([byte[]]@(0x2E))
+                Start-Sleep -Milliseconds 300
+                Invoke-Type 1
+                Wait-NotepadText "the password typed by itself, at try $round" 'boom.com moon S3cret!'
+                Invoke-Type 0
+                Wait-NotepadText "the address typed after it, at try $round" 'boom.com moon S3cret!test@example.com'
+            }
+            Invoke-Pressed 'TypingPanelClose'
+            Wait-Until 'the list to go' { -not (Test-Listing) } 10
+            Stop-Notepad
+        } else {
+            Write-Host '  (the Notepad of this Windows is not the one that takes in a character at a time, and was not typed into)'
+        }
 
         Step 'two logins for a window, of which one is chosen'
         Start-Target 'Typing Pair'
@@ -470,6 +568,7 @@ try {
     } $null
 } finally {
     Stop-Target
+    Stop-Notepad
     Remove-Item -LiteralPath $typedFile, $targetFile -Force -ErrorAction SilentlyContinue
 }
 Write-Host 'A login is typed into another program''s window one thing at a time: listed beside the window without taking its keyboard, typed where the cursor is, after asking which login where there is a choice, with the master password where the login asks for it, after unlocking where the vault was locked, and at the shortcut that is chosen.'
