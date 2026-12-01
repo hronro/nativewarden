@@ -7,8 +7,9 @@ import AppKit
 /// What it has is the mechanism: listening for the shortcut, saying which window was in
 /// front, showing what the core says of the request, and typing what the core hands over.
 /// Which logins are for a window, when the user is asked which they mean, what a login has
-/// to type, and that nothing is handed over before the vault is open and a login that asks
-/// for the master password has been given it, are the core's.
+/// to type and which shortcut types which of it, what a window is remembered by, that the
+/// shortcut again puts the list away, and that nothing is handed over before the vault is
+/// open and a login that asks for the master password has been given it, are the core's.
 ///
 /// What the core's stages come to here:
 ///
@@ -19,7 +20,9 @@ import AppKit
 /// - the login is there to be typed: a panel that floats over everything and takes
 ///   neither the keyboard nor the front lists what the login has, with a button for each.
 ///   The app the shortcut was pressed in is put back in front, and a button types its
-///   field there, where the cursor is, while that app is the one in front.
+///   field there, where the cursor is, while that app is the one in front. So does the
+///   shortcut the core has for each, which is listened for while the panel is up, and
+///   only then: it is how the panel is used from the keyboard.
 @MainActor
 final class TypingController {
     private let core: Core
@@ -56,6 +59,11 @@ final class TypingController {
     /// Whether the system gave the app the shortcut, where the settings have it listen
     /// for one. `nil` while logins are not typed.
     private(set) var listens: Bool?
+    /// The shortcuts that are listened for while the panel is up, for the things the
+    /// login has, by their places, and the places whose shortcut the system gave. `nil`
+    /// while there is no panel, and none is listened for.
+    private var fieldShortcuts: [Int: TypingShortcut]?
+    private var fieldsGiven: Set<Int> = []
 
     init(core: Core, system: any TypingSystem, showLockScreen: @escaping () -> Void) {
         self.core = core
@@ -66,13 +74,14 @@ final class TypingController {
             float = { _ in }
         }
         chooser.onSearch = { [weak core] in core?.typingSearch($0) }
-        chooser.onChoose = { [weak core] in core?.typingChoose(itemID: $0) }
+        chooser.onChoose = { [weak core] in core?.typingChoose(itemID: $0, remember: $1) }
         chooser.onPassword = { [weak core] in core?.typingPassword($0) }
         chooser.onCancel = { [weak core] in core?.typingCancel() }
         chooser.onOpenSettings = { [weak system] in system?.showTrustSettings() }
         panel.onType = { [weak self] in self?.type(field: $0) }
         panel.onClose = { [weak core] in core?.typingCancel() }
         system.changed = { [weak self] in self?.appsChanged() }
+        system.keyboardChanged = { [weak self] in self?.keyboardChanged() }
         core.follow(self) { $0.update() }
         update()
     }
@@ -95,7 +104,13 @@ final class TypingController {
         // core is told: it then has the app say so, and nothing else.
         let request = core.typeInto(
             title: front.title, program: front.program, reachable: system.isTrusted)
-        guard request != 0 else { return }
+        guard request != 0 else {
+            // Nothing is asked for: logins are not typed just now, or this was the
+            // shortcut again in the window whose login is listed, which puts the list
+            // away. The core has said which, and what there is to show is drawn.
+            update()
+            return
+        }
         target = (request, front)
         shownLockFor = nil
         gaveBackFor = nil
@@ -123,19 +138,19 @@ final class TypingController {
                 system.bringForward(target.front.app)
             }
             chooser.hide()
-            panel.hide()
+            hidePanel()
             return
         }
         switch typing.stage {
         case .unlock:
             chooser.hide()
-            panel.hide()
+            hidePanel()
             if shownLockFor != typing.request {
                 shownLockFor = typing.request
                 showLockScreen()
             }
         case .choose, .password, .unreachable:
-            panel.hide()
+            hidePanel()
             let wasShown = chooser.isShown
             chooser.show(typing, isChecking: snapshot.activity == .verifying)
             if !wasShown {
@@ -146,6 +161,8 @@ final class TypingController {
             let wasShown = panel.isShown
             panel.show(
                 typing, app: target.front.name, canType: system.isInFront(target.front.app),
+                shortcuts: listenForFields(of: typing),
+                closes: listens == true ? core.typingShortcut : nil,
                 beside: target.front.windowFrame)
             if !wasShown {
                 float(panel.window)
@@ -174,17 +191,81 @@ final class TypingController {
         }
     }
 
+    /// Takes the panel off the screen, and listens no longer for the shortcuts that go
+    /// with it: they are other apps' to use again.
+    private func hidePanel() {
+        panel.hide()
+        guard fieldShortcuts != nil else { return }
+        fieldShortcuts = nil
+        fieldsGiven = []
+        _ = system.listen(forFields: [:]) { _ in }
+    }
+
+    /// Listens for the shortcut the core has for each of the things the login has, while
+    /// the panel lists them, and returns the ones the system gave, which are the ones the
+    /// panel draws. The system is asked again only for other shortcuts.
+    private func listenForFields(of typing: Typing) -> [Int: TypingShortcut] {
+        var wanted: [Int: TypingShortcut] = [:]
+        for field in typing.fields.indices {
+            wanted[field] = core.typingFieldShortcut(field)
+        }
+        if fieldShortcuts != wanted {
+            fieldShortcuts = wanted
+            fieldsGiven = system.listen(forFields: wanted) { [weak self] in
+                self?.type(field: $0)
+            }
+        }
+        return wanted.filter { fieldsGiven.contains($0.key) }
+    }
+
+    /// The keyboard is laid out otherwise than it was. A shortcut is listened for by
+    /// where its key is, so each is listened for anew, where its key is now.
+    private func keyboardChanged() {
+        listen()
+        if let fieldShortcuts {
+            fieldsGiven = system.listen(forFields: fieldShortcuts) { [weak self] in
+                self?.type(field: $0)
+            }
+        }
+        update()
+    }
+
     /// Types one of the things the login has, where the cursor is, in the app the request
     /// was made in: that app is the one in front, or nothing is taken and nothing typed.
+    /// A button of the panel asks for it, and so does the shortcut for its row.
+    ///
+    /// A shortcut is pressed with keys held that make a command of whatever is typed with
+    /// them. So the keys are let go of first, and nothing is taken from the core until
+    /// they have been: a secret does not wait here.
     private func type(field: Int) {
-        guard let target, let typing = core.snapshot.typing, typing.request == target.request,
+        guard let target, canType(into: target) else { return }
+        let request = target.request
+        system.whenModifiersAreUp { [weak self] areUp in
+            guard areUp else { return }
+            self?.typeNow(request: request, field: field)
+        }
+    }
+
+    /// Whether something of this request's login is typed just now: the login is listed,
+    /// and the app it is for is the one in front. Where that app is not, the panel says
+    /// what to do.
+    private func canType(into target: (request: UInt64, front: TypingFront)) -> Bool {
+        guard let typing = core.snapshot.typing, typing.request == target.request,
             typing.stage == .fields
-        else { return }
+        else { return false }
         guard system.isInFront(target.front.app) else {
             panel.setCanType(false)
-            return
+            return false
         }
-        guard var text = core.takeTyping(request: target.request, field: field) else { return }
+        return true
+    }
+
+    /// Types it, once no key is held. It is looked at again whether it is still to be
+    /// typed: another app may have come in front meanwhile, or the request be over.
+    private func typeNow(request: UInt64, field: Int) {
+        guard let target, target.request == request, canType(into: target),
+            var text = core.takeTyping(request: request, field: field)
+        else { return }
         system.type(text)
         // What was typed is not kept: this copy is written over.
         for index in text.indices {

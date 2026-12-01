@@ -372,6 +372,9 @@ final class Core {
     /// logins are not typed, and where nobody is logged in. What happens to the request is
     /// in the snapshot's `typing` from then on.
     ///
+    /// Pressed again in the window whose login is listed, it puts the list away: the core
+    /// ends that request, and this returns zero.
+    ///
     /// - Parameters:
     ///   - title: The window's title, with the app's name after it: a Mac's windows are
     ///     not titled after their app.
@@ -395,9 +398,27 @@ final class Core {
     }
 
     /// Chooses the login that is meant, by its id: one of those the snapshot offers.
-    func typingChoose(itemID: String) {
-        nw_app_typing_choose(handle.app, itemID)
+    ///
+    /// With `remember`, the login is remembered for the window by those words, which are
+    /// what `Typing.remember` offered or what the user made of it. How that went is in
+    /// the snapshot once the login is there to be typed. Words the core will not have
+    /// choose nothing, and `Typing.rememberProblem` says why.
+    func typingChoose(itemID: String, remember: String? = nil) {
+        if let remember {
+            nw_app_typing_choose(handle.app, itemID, remember)
+        } else {
+            nw_app_typing_choose(handle.app, itemID, nil)
+        }
         refresh()
+    }
+
+    /// The shortcut that types one of the things a login has, by its place in
+    /// `Typing.fields`, wherever it is pressed while they are listed: it is how the list
+    /// is used from the keyboard, which the list itself never has. `nil` for a place that
+    /// has none, which the core says.
+    func typingFieldShortcut(_ field: Int) -> TypingShortcut? {
+        let number = nw_app_typing_field_shortcut(handle.app, field)
+        return number == 0 ? nil : TypingShortcut(number: number)
     }
 
     /// Gives the master password for the login that asks for it before it is typed.
@@ -1450,6 +1471,12 @@ extension Typing {
             return Field(
                 kind: kind, label: string(nw_snapshot_typing_field_label(raw, index)) ?? "",
                 shown: string(nw_snapshot_typing_field_shown(raw, index)))
+        }
+        remember = string(nw_snapshot_typing_remember(raw))
+        remembered = string(nw_snapshot_typing_remembered(raw))
+        rememberProblem = Problem.Kind(nw_snapshot_typing_remember_problem(raw)).map { kind in
+            Problem(
+                kind: kind, detail: string(nw_snapshot_typing_remember_problem_message(raw)))
         }
     }
 }

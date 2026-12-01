@@ -14,6 +14,9 @@ final class ShortcutField: NSButton {
     }
     /// Called with the keys that were pressed while it was listening.
     var onRecorded: (TypingShortcut) -> Void = { _ in }
+    /// The keyboard as it is laid out, asked when a key is pressed: an event says where
+    /// the key is, and the shortcut is written with the letter or the digit that is there.
+    var keyboard: @MainActor () -> KeyboardLayout = { KeyboardLayout.current() }
     /// Whether the next key that is pressed is taken for the shortcut.
     private(set) var isRecording = false
 
@@ -82,8 +85,9 @@ final class ShortcutField: NSButton {
 
     /// Takes a key that was pressed while it was listening, and says whether it was taken.
     /// Escape ends the listening and changes nothing. A letter or a digit is passed on
-    /// with the keys that were held with it. Any other key is let go by, and the listening
-    /// goes on.
+    /// with the keys that were held with it: the one this keyboard has on that key, with
+    /// nothing held, and not what the keys that are held make of it. Any other key is let
+    /// go by, and the listening goes on.
     @discardableResult
     func take(_ event: NSEvent) -> Bool {
         guard isRecording, event.type == .keyDown else { return false }
@@ -92,9 +96,10 @@ final class ShortcutField: NSButton {
             return true
         }
         let held = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard let pressed = TypingShortcut(keyCode: Int(event.keyCode), flags: held) else {
-            return false
-        }
+        guard
+            let pressed = TypingShortcut(
+                keyCode: Int(event.keyCode), flags: held, on: keyboard())
+        else { return false }
         stopRecording()
         onRecorded(pressed)
         return true

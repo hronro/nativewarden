@@ -18,18 +18,20 @@ private final class KeyPanel: NSPanel {
 /// It comes up over whatever is in front and takes the keyboard, which is what sets it
 /// apart from the panel the login is then typed from. It draws what the core says of the
 /// request and passes on what is chosen. Which logins there are to choose from, why the
-/// user is asked, and what a choice comes to are the core's.
+/// user is asked, what a window can be remembered by and whether the words for that will
+/// do, and what a choice comes to are the core's.
 @MainActor
 final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     NSSearchFieldDelegate, NSWindowDelegate
 {
     let window: NSPanel
 
-    /// What is passed on: what is looked for, the login that was chosen by its id, the
-    /// master password that was given, that the user would not say, and that they want
-    /// to be shown where the system's permission is given.
+    /// What is passed on: what is looked for, the login that was chosen by its id with
+    /// the words it is to be remembered for the window by, if it is to be, the master
+    /// password that was given, that the user would not say, and that they want to be
+    /// shown where the system's permission is given.
     var onSearch: (String) -> Void = { _ in }
-    var onChoose: (String) -> Void = { _ in }
+    var onChoose: (String, String?) -> Void = { _, _ in }
     var onPassword: (String) -> Void = { _ in }
     var onCancel: () -> Void = {}
     var onOpenSettings: () -> Void = {}
@@ -45,6 +47,13 @@ final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableVie
     private let scroll = NSScrollView()
     private let emptyLabel = NSTextField.paragraph()
     private let chooseButton = NSButton()
+    // Remembering the login for the window: whether to, and by what. The core offers the
+    // words, and says whether what was made of them will do.
+    private let rememberBox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let rememberField = NSTextField()
+    private var remembering = NSView()
+    // Why the core would not have the words, said where they were entered.
+    private let problemView = ProblemView(named: "typing.problem")
     // The master password, for a login that asks for it.
     private let asksLabel = NSTextField.paragraph()
     private let passwordField = NSSecureTextField()
@@ -60,6 +69,10 @@ final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableVie
     private var asking = NSView()
     private var logins: [Typing.Login] = []
     private var shown: (request: UInt64, stage: Typing.Stage)?
+    /// The words that were offered to remember the window by: they are put in the field
+    /// when they are offered, and what is in it from then on is the user's.
+    private var offered: String?
+    private var shownProblem: Problem?
 
     override init() {
         window = KeyPanel(
@@ -74,6 +87,8 @@ final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableVie
         window.level = .floating
         window.hidesOnDeactivate = false
         window.isReleasedWhenClosed = false
+        // What is in it comes and goes with the stage, and Tab goes through what is there.
+        window.autorecalculatesKeyViewLoop = true
         window.delegate = self
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window.standardWindowButton(button)?.isHidden = true
@@ -131,7 +146,24 @@ final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableVie
             emptyLabel.leadingAnchor.constraint(equalTo: list.leadingAnchor, constant: 24),
             emptyLabel.trailingAnchor.constraint(equalTo: list.trailingAnchor, constant: -24),
         ])
-        choosing = column([searchField, list], spacing: 10)
+        // Remembering it for the window: a box to tick, and under it the words the
+        // window is remembered by, which are the user's to change once it is ticked.
+        rememberBox.title = String(
+            localized: "Remember this login for windows whose title contains:")
+        rememberBox.target = self
+        rememberBox.action = #selector(rememberToggled)
+        rememberBox.named("typing.remember")
+        rememberField.placeholderString = String(localized: "Words in the Title")
+        rememberField.setAccessibilityLabel(String(localized: "Words in the title"))
+        rememberField.lineBreakMode = .byTruncatingTail
+        rememberField.isEnabled = false
+        rememberField.delegate = self
+        rememberField.named("typing.remember.words")
+        // Set in under the box's title, as what depends on a box is.
+        let words = row([rememberField])
+        words.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)
+        remembering = column([rememberBox, words], spacing: 6)
+        choosing = column([searchField, list, remembering, problemView], spacing: 10)
 
         // The master password, for a login that asks for it before it gives anything.
         asksLabel.named("typing.asks")
@@ -239,11 +271,35 @@ final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableVie
         submitButton.keyEquivalent = isAsking ? "\r" : ""
         settingsButton.keyEquivalent = isUnreachable ? "\r" : ""
 
+        // Whether what is in the window takes another amount of room than it did.
+        var isAnotherSize = isAnother || isAnotherStage
         if isAnother {
             searchField.stringValue = ""
+            rememberBox.state = .off
+            offered = nil
         }
         if isAnother || isAnotherStage {
             passwordField.stringValue = ""
+        }
+        // Remembering the login for the window, where the core offers to: the words it
+        // offers are put in the field as they are offered, and are the user's from then.
+        let offer = isChoosing ? typing.remember : nil
+        if offer != offered || isAnother {
+            isAnotherSize = isAnotherSize || (offer == nil) != remembering.isHidden
+            offered = offer
+            rememberField.stringValue = offer ?? ""
+        }
+        remembering.isHidden = offered == nil
+        rememberField.isEnabled = rememberBox.state == .on
+        // Why the core would not have the words the window was to be remembered by,
+        // the last time a login was chosen with them. The request says it for itself:
+        // the problem the app has may be of something else, and older than the request.
+        let refused = isChoosing ? typing.rememberProblem : nil
+        if refused != shownProblem || isAnother {
+            isAnotherSize = isAnotherSize || (refused == nil) != problemView.isHidden
+                || refused?.detail != shownProblem?.detail
+            shownProblem = refused
+            problemView.show(refused)
         }
         if isChoosing {
             // Drawn again only when the logins are others: the one that is selected
@@ -287,9 +343,16 @@ final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableVie
             spinner.stopAnimation(nil)
         }
 
-        if isAnother || isAnotherStage, let content = window.contentView {
+        if isAnotherSize, let content = window.contentView {
             content.layoutSubtreeIfNeeded()
+            let top = window.frame.maxY
             window.setContentSize(content.fittingSize)
+            if !isAnother {
+                // The top stays where it is, and the bottom moves.
+                window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: top))
+            }
+        }
+        if isAnother || isAnotherStage {
             // The keyboard is where the next thing is typed.
             window.makeFirstResponder(
                 isChoosing ? searchField : isAsking ? passwordField : cancelButton)
@@ -303,6 +366,11 @@ final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableVie
         shown = nil
         logins = []
         passwordField.stringValue = ""
+        rememberBox.state = .off
+        rememberField.stringValue = ""
+        offered = nil
+        shownProblem = nil
+        problemView.show(nil)
         window.orderOut(nil)
     }
 
@@ -312,9 +380,17 @@ final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableVie
         onSearch(searchField.stringValue)
     }
 
+    @objc private func rememberToggled() {
+        rememberField.isEnabled = rememberBox.state == .on
+    }
+
+    /// Chooses the login that is selected, to be remembered for the window by the words
+    /// as they stand if that is ticked. Whether those words will do is the core's to say.
     @objc private func chooseSelected() {
         guard shown?.stage == .choose, logins.indices.contains(table.selectedRow) else { return }
-        onChoose(logins[table.selectedRow].id)
+        let remember =
+            offered != nil && rememberBox.state == .on ? rememberField.stringValue : nil
+        onChoose(logins[table.selectedRow].id, remember)
     }
 
     @objc private func submitPassword() {
@@ -333,10 +409,11 @@ final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableVie
     }
 
     /// The arrows go through the logins from the field that looks for them, and Return
-    /// there chooses the one that is selected.
+    /// there, or in the field for the words, chooses the one that is selected.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         switch command {
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
+            guard control === searchField else { return false }
             guard !logins.isEmpty else { return true }
             let step = command == #selector(NSResponder.moveDown(_:)) ? 1 : -1
             let next = min(max(table.selectedRow + step, 0), logins.count - 1)

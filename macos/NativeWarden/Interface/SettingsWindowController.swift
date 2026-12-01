@@ -177,12 +177,14 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         let typeNote = note(
             String(
                 localized:
-                    "Press the shortcut in another app, and NativeWarden lists what the login for its window has to type. Put the cursor where each one goes and click Type. A login is for a window when one of its addresses begins with apptitle:// followed by words from the window's title or the app's name, such as apptitle://Remote Desktop. Otherwise you choose the login."
+                    "Press the shortcut in another app, and NativeWarden lists what the login for its window has to type. Put the cursor where each one goes and click Type, or press the shortcut’s keys with the row’s number. The shortcut again closes the list. Where no login is set up for a window, you choose one, and can have it remembered for that window. A login is also for a window when one of its addresses begins with apptitle:// followed by words from the window's title or the app's name, such as apptitle://Remote Desktop."
             ))
         shortcutField.controlSize = .small
         shortcutField.setAccessibilityLabel(String(localized: "Shortcut"))
         shortcutField.named("settings.autotype.shortcut")
         shortcutField.onRecorded = { [weak self] in self?.shortcutRecorded($0) }
+        // Which letter a key is the one for is asked of the system when it is pressed.
+        shortcutField.keyboard = { [typing] in typing.keyboard }
         shortcutNote.font = .systemFont(ofSize: 11)
         shortcutNote.textColor = .secondaryLabelColor
         shortcutNote.named("settings.autotype.shortcut.note")

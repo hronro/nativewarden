@@ -819,19 +819,36 @@ final class FakeTyping: TypingSystem {
     var isTrusted = true
     /// Whether the system gives the app the shortcut it asks for.
     var givesShortcut = true
+    /// The places, among the things a login has to type, whose shortcut the system does
+    /// not give the app.
+    var refusedFields: Set<Int> = []
     /// What is in front, and which apps are running.
     var inFront: TypingFront?
     var running: Set<pid_t> = []
     var changed: (@MainActor () -> Void)?
+    /// The keyboard as it is laid out: an American one, until a test lays it out otherwise
+    /// with `layOut`.
+    private(set) var keyboard = KeyboardLayout.american
+    var keyboardChanged: (@MainActor () -> Void)?
+    /// Whether Control, Option, Shift or Command is held on the keyboard, as it is while a
+    /// shortcut is being pressed.
+    var modifiersAreDown = false
 
     /// What was asked of the system, in the order it was asked.
     private(set) var shortcuts: [TypingShortcut?] = []
+    /// The shortcuts that were asked for, for the things a login has, each time some were.
+    private(set) var fieldShortcuts: [[Int: TypingShortcut]] = []
     private(set) var trustAsked = 0
     private(set) var trustSettingsShown = 0
     private(set) var broughtForward: [pid_t] = []
     /// What was typed, each time something was.
     private(set) var typed: [String] = []
+    /// What is listened for just now: the shortcut, and the ones for a login's fields.
+    private(set) var listenedFor: TypingShortcut?
+    private(set) var listenedForFields: [Int: TypingShortcut] = [:]
     private var pressed: (@MainActor () -> Void)?
+    private var fieldPressed: (@MainActor (Int) -> Void)?
+    private var waiting: [@MainActor (Bool) -> Void] = []
 
     func askToBeTrusted() {
         trustAsked += 1
@@ -843,8 +860,26 @@ final class FakeTyping: TypingSystem {
 
     func listen(for shortcut: TypingShortcut?, pressed: @escaping @MainActor () -> Void) -> Bool {
         shortcuts.append(shortcut)
-        self.pressed = shortcut != nil && givesShortcut ? pressed : nil
-        return shortcut != nil && givesShortcut
+        listenedFor = givesShortcut ? shortcut : nil
+        self.pressed = listenedFor != nil ? pressed : nil
+        return listenedFor != nil
+    }
+
+    func listen(
+        forFields shortcuts: [Int: TypingShortcut], pressed: @escaping @MainActor (Int) -> Void
+    ) -> Set<Int> {
+        fieldShortcuts.append(shortcuts)
+        listenedForFields = shortcuts.filter { !refusedFields.contains($0.key) }
+        fieldPressed = listenedForFields.isEmpty ? nil : pressed
+        return Set(listenedForFields.keys)
+    }
+
+    func whenModifiersAreUp(_ then: @escaping @MainActor (Bool) -> Void) {
+        if modifiersAreDown {
+            waiting.append(then)
+        } else {
+            then(true)
+        }
     }
 
     func front() -> TypingFront? {
@@ -870,6 +905,49 @@ final class FakeTyping: TypingSystem {
     /// Presses the shortcut, as the user does, if it is listened for.
     func press() {
         pressed?()
+    }
+
+    /// Presses these keys, as the user does, wherever they are. The system tells the app
+    /// if they are a shortcut it listens for, and which: the one that asks for a login,
+    /// or the one for one of the things a login has. The keys that are held stay held
+    /// until they are let go of. Says whether the app was told.
+    @discardableResult
+    func press(_ keys: TypingShortcut) -> Bool {
+        modifiersAreDown = keys.control || keys.option || keys.shift || keys.command
+        if keys == listenedFor, let pressed {
+            pressed()
+            return true
+        }
+        if let field = listenedForFields.first(where: { $0.value == keys })?.key, let fieldPressed {
+            fieldPressed(field)
+            return true
+        }
+        return false
+    }
+
+    /// Lets go of the keys that are held, and tells whatever waited for that.
+    func letGo() {
+        modifiersAreDown = false
+        let waited = waiting
+        waiting = []
+        for then in waited {
+            then(true)
+        }
+    }
+
+    /// Has the keys that are held stay held for longer than is waited for.
+    func holdTooLong() {
+        let waited = waiting
+        waiting = []
+        for then in waited {
+            then(false)
+        }
+    }
+
+    /// Lays the keyboard out otherwise, and says so as the system does.
+    func layOut(_ keyboard: KeyboardLayout) {
+        self.keyboard = keyboard
+        keyboardChanged?()
     }
 
     /// Puts another app in front, or none, and says so as the system does.

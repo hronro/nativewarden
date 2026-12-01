@@ -143,28 +143,142 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(all.number, 0xF00 | UInt32(UInt8(ascii: "9")))
         XCTAssertEqual(TypingShortcut(number: all.number), all)
 
-        // The system's numbers: where the key is on a keyboard, and the keys held.
-        XCTAssertEqual(usual.keyCode, kVK_ANSI_B)
+        // The system's numbers: where the key is on a keyboard, and the keys held. An
+        // American keyboard has the keys where the system names them after.
+        let american = KeyboardLayout.american
+        XCTAssertEqual(usual.keyCode(on: american), kVK_ANSI_B)
         XCTAssertEqual(usual.carbonModifiers, controlKey | optionKey)
-        XCTAssertEqual(all.keyCode, kVK_ANSI_9)
+        XCTAssertEqual(all.keyCode(on: american), kVK_ANSI_9)
         XCTAssertEqual(all.carbonModifiers, controlKey | optionKey | shiftKey | cmdKey)
-        XCTAssertEqual(TypingShortcut(key: "A").keyCode, kVK_ANSI_A)
-        XCTAssertEqual(TypingShortcut(key: "Z").keyCode, kVK_ANSI_Z)
-        XCTAssertEqual(TypingShortcut(key: "0").keyCode, kVK_ANSI_0)
-        XCTAssertNil(TypingShortcut(key: "-").keyCode)
+        XCTAssertEqual(TypingShortcut(key: "A").keyCode(on: american), kVK_ANSI_A)
+        XCTAssertEqual(TypingShortcut(key: "Z").keyCode(on: american), kVK_ANSI_Z)
+        XCTAssertEqual(TypingShortcut(key: "0").keyCode(on: american), kVK_ANSI_0)
+        XCTAssertNil(TypingShortcut(key: "-").keyCode(on: american))
         // Every letter and digit has a key, and no two share one.
-        XCTAssertEqual(TypingShortcut.keyCodes.count, 36)
-        XCTAssertEqual(Set(TypingShortcut.keyCodes.values).count, 36)
+        XCTAssertEqual(american.keyCodes.count, 36)
+        XCTAssertEqual(Set(american.keyCodes.values).count, 36)
 
         // From a key that was pressed, and back.
         XCTAssertEqual(
-            TypingShortcut(keyCode: kVK_ANSI_K, flags: [.control, .shift]),
+            TypingShortcut(keyCode: kVK_ANSI_K, flags: [.control, .shift], on: american),
             TypingShortcut(control: true, shift: true, key: "K"))
-        XCTAssertNil(TypingShortcut(keyCode: kVK_Return, flags: [.command]))
+        XCTAssertNil(TypingShortcut(keyCode: kVK_Return, flags: [.command], on: american))
 
         // As a menu writes it.
         XCTAssertEqual(usual.written, "⌃⌥B")
+        XCTAssertEqual(usual.held, "⌃⌥")
         XCTAssertEqual(all.written, "⌃⌥⇧⌘9")
+    }
+
+    /// A keyboard laid out as a French one is, as far as these tests look: A and Q change
+    /// places, and so do Z and W, M is where an American keyboard has its semicolon, and
+    /// the digits are typed with Shift held, on the keys an American one has them on.
+    private static let french = KeyboardLayout.reading { key, withShift in
+        switch key {
+        case kVK_ANSI_A: return "Q"
+        case kVK_ANSI_Q: return "A"
+        case kVK_ANSI_Z: return "W"
+        case kVK_ANSI_W: return "Z"
+        case kVK_ANSI_Semicolon: return "M"
+        case kVK_ANSI_M: return withShift ? "?" : ","
+        default:
+            guard let character = KeyboardLayout.american.character(for: key) else { return nil }
+            if character.isNumber {
+                return withShift ? character : "&"
+            }
+            return character
+        }
+    }
+
+    func testTheKeyForALetterIsWhereTheKeyboardHasIt() throws {
+        // A letter's key is the one that types it, wherever an American keyboard has it.
+        let french = Self.french
+        XCTAssertEqual(french.keyCode(for: "A"), kVK_ANSI_Q)
+        XCTAssertEqual(french.keyCode(for: "Q"), kVK_ANSI_A)
+        XCTAssertEqual(french.keyCode(for: "Z"), kVK_ANSI_W)
+        XCTAssertEqual(french.keyCode(for: "W"), kVK_ANSI_Z)
+        XCTAssertEqual(french.keyCode(for: "M"), kVK_ANSI_Semicolon)
+        XCTAssertEqual(french.keyCode(for: "B"), kVK_ANSI_B)
+        // A digit that is typed only with Shift held has the key it is printed on.
+        XCTAssertEqual(french.keyCode(for: "1"), kVK_ANSI_1)
+        XCTAssertEqual(french.keyCode(for: "0"), kVK_ANSI_0)
+        // And back: the key says which letter, and a key that is no letter's says none,
+        // though an American keyboard has one there.
+        XCTAssertEqual(french.character(for: kVK_ANSI_Q), "A")
+        XCTAssertEqual(french.character(for: kVK_ANSI_Semicolon), "M")
+        XCTAssertEqual(french.character(for: kVK_ANSI_1), "1")
+        XCTAssertNil(french.character(for: kVK_ANSI_M))
+        XCTAssertNil(french.character(for: kVK_Return))
+        XCTAssertNil(french.keyCode(for: "-"))
+        XCTAssertEqual(
+            TypingShortcut(control: true, option: true, key: "A").keyCode(on: french), kVK_ANSI_Q)
+        XCTAssertEqual(
+            TypingShortcut(keyCode: kVK_ANSI_Q, flags: [.control, .option], on: french),
+            TypingShortcut(control: true, option: true, key: "A"))
+        XCTAssertNil(TypingShortcut(keyCode: kVK_ANSI_M, flags: [.control, .option], on: french))
+
+        // Where the system says nothing of the keys, they are an American keyboard's. So
+        // is a letter or a digit that no key types, if its key is nobody else's.
+        XCTAssertEqual(KeyboardLayout.reading { _, _ in nil }, .american)
+        let withoutDigits = KeyboardLayout.reading { key, _ in
+            KeyboardLayout.american.character(for: key).flatMap { $0.isNumber ? nil : $0 }
+        }
+        XCTAssertEqual(withoutDigits, .american)
+        // Two keys that type the same: the one where an American keyboard has it.
+        let twice = KeyboardLayout.reading { key, _ in
+            key == kVK_ANSI_Grave ? "B" : KeyboardLayout.american.character(for: key)
+        }
+        XCTAssertEqual(twice.keyCode(for: "B"), kVK_ANSI_B)
+
+        // The system's own French keyboard comes to the same, read as the system describes
+        // it. It is only read: nothing is chosen, and the user's keyboard stays theirs.
+        let wanted = [kTISPropertyInputSourceID as String: "com.apple.keylayout.French"]
+        if let sources = TISCreateInputSourceList(wanted as CFDictionary, true)?
+            .takeRetainedValue() as? [TISInputSource], let source = sources.first
+        {
+            XCTAssertEqual(KeyboardLayout.reading(source), french)
+        }
+
+        // However a keyboard is laid out, every letter and digit has a key of its own,
+        // and the key leads back to it. This one is the keyboard of the Mac the test runs
+        // on, as the system says it is laid out: it is only asked.
+        for keyboard in [french, .american, KeyboardLayout.current()] {
+            XCTAssertEqual(keyboard.keyCodes.count, 36)
+            XCTAssertEqual(Set(keyboard.keyCodes.values).count, 36)
+            for character in KeyboardLayout.characters {
+                let key = try XCTUnwrap(keyboard.keyCode(for: character), "\(character)")
+                XCTAssertEqual(keyboard.character(for: key), character)
+                XCTAssertTrue(KeyboardLayout.keys.contains(key), "\(character) is on key \(key)")
+            }
+        }
+    }
+
+    func testTheRecorderTakesTheLetterTheKeyboardHasOnTheKeyThatWasPressed() throws {
+        let field = ShortcutField()
+        var recorded: [TypingShortcut] = []
+        field.onRecorded = { recorded.append($0) }
+        field.keyboard = { Self.french }
+        func press(_ key: Int, _ held: NSEvent.ModifierFlags) throws -> NSEvent {
+            try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0,
+                    windowNumber: 0, context: nil, characters: "",
+                    charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(key)))
+        }
+        // The key an American keyboard has Q on is this one's A.
+        field.startRecording()
+        XCTAssertTrue(field.take(try press(kVK_ANSI_Q, [.control, .option])))
+        XCTAssertEqual(recorded, [TypingShortcut(control: true, option: true, key: "A")])
+        // A digit is the one on the key, though it takes Shift to type it here, and
+        // whatever the keys that are held make of the key.
+        field.startRecording()
+        XCTAssertTrue(field.take(try press(kVK_ANSI_7, [.option, .command])))
+        XCTAssertEqual(recorded.last, TypingShortcut(option: true, command: true, key: "7"))
+        // A key that is no letter's here is let go by, and the listening goes on.
+        field.startRecording()
+        XCTAssertFalse(field.take(try press(kVK_ANSI_M, [.control, .option])))
+        XCTAssertTrue(field.isRecording)
+        XCTAssertEqual(recorded.count, 2)
     }
 
     func testTheTitleTheCoreIsToldIsTheWindowsWithTheAppsNameAfterIt() {
@@ -327,7 +441,10 @@ final class TypingTests: XCTestCase {
         XCTAssertTrue(username.isEnabled)
         XCTAssertEqual(
             listed("typing.panel.note", as: NSTextField.self)?.stringValue,
-            "Put the cursor where each one goes, then click Type.")
+            "Put the cursor where each one goes, then click Type or press ⌃⌥ and its number. ⌃⌥B closes this panel."
+        )
+        // Nothing was asked to be remembered, and nothing is said of it.
+        XCTAssertNil(listed("typing.panel.remembered", as: NSTextField.self))
         render(controller.panel.window, as: "typing-panel")
         password.performClick(nil)
         XCTAssertEqual(system.typed, ["admin-password"])
@@ -475,6 +592,460 @@ final class TypingTests: XCTestCase {
             "This is a web browser. NativeWarden cannot tell which website it is showing, so make sure the page is the one you mean."
         )
         render(controller.chooser.window, as: "typing-browser")
+    }
+
+    // MARK: Remembering a login for a window
+
+    func testALoginThatIsChosenCanBeRememberedForTheWindowByWordsOfItsTitle() throws {
+        try open()
+        // What is passed on to the core, as well as what comes of it.
+        var chosen: [(id: String, remember: String?)] = []
+        let passOn = controller.chooser.onChoose
+        controller.chooser.onChoose = { id, remember in
+            chosen.append((id, remember))
+            passOn(id, remember)
+        }
+
+        // A problem the app has of something else, from before the question, is not
+        // this window's to show: it shows what the request says of itself.
+        core.setTypingShortcut(TypingShortcut(key: "K"))
+        XCTAssertEqual(core.snapshot.problem?.kind, .invalidInput)
+
+        // The core offers to remember the window by the last part of its title, which
+        // on a Mac is the app's name. The app offers it: a box that is not ticked, and
+        // the words, which are not the user's to change until it is.
+        system.press()
+        XCTAssertEqual(core.snapshot.problem?.kind, .invalidInput)
+        XCTAssertEqual(core.snapshot.typing?.remember, "Terminal")
+        var box = try XCTUnwrap(asked("typing.remember", as: NSButton.self))
+        var words = try XCTUnwrap(asked("typing.remember.words", as: NSTextField.self))
+        XCTAssertEqual(box.title, "Remember this login for windows whose title contains:")
+        XCTAssertEqual(box.state, .off)
+        XCTAssertEqual(words.stringValue, "Terminal")
+        XCTAssertFalse(words.isEnabled)
+        XCTAssertNil(asked("typing.problem", as: NSTextField.self))
+        render(controller.chooser.window, as: "typing-remember")
+
+        // Not ticked, nothing is remembered: no words are passed on, and the panel says
+        // nothing of it.
+        try look(for: "router")
+        try XCTUnwrap(asked("typing.choose", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(stage, .fields)
+        XCTAssertEqual(chosen.last?.id, FillLogins.router)
+        XCTAssertNil(chosen.last?.remember)
+        XCTAssertNil(core.snapshot.typing?.rememberProblem)
+        XCTAssertNil(listed("typing.panel.remembered", as: NSTextField.self))
+        try XCTUnwrap(listed("typing.panel.close", as: NSButton.self)).performClick(nil)
+
+        // Asked again, the box is not ticked again, and the words are the ones offered.
+        system.press()
+        box = try XCTUnwrap(asked("typing.remember", as: NSButton.self))
+        words = try XCTUnwrap(asked("typing.remember.words", as: NSTextField.self))
+        XCTAssertEqual(box.state, .off)
+        XCTAssertEqual(words.stringValue, "Terminal")
+        box.performClick(nil)
+        XCTAssertEqual(box.state, .on)
+        XCTAssertTrue(words.isEnabled)
+
+        // Words that are not in the window's title are not what it is remembered by,
+        // which is the core's to say: nothing is chosen, the question stands, and the
+        // window says why, with the words left as they were typed.
+        try look(for: "router")
+        words.stringValue = "Remote Desktop"
+        try XCTUnwrap(asked("typing.choose", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(chosen.last?.remember, "Remote Desktop")
+        XCTAssertEqual(stage, .choose)
+        XCTAssertTrue(controller.chooser.isShown)
+        XCTAssertFalse(controller.panel.isShown)
+        let refused = try XCTUnwrap(core.snapshot.typing?.rememberProblem)
+        XCTAssertEqual(refused.kind, .invalidInput)
+        XCTAssertNil(core.snapshot.problem, "which the request says, and not the app")
+        XCTAssertEqual(
+            asked("typing.problem", as: NSTextField.self)?.stringValue,
+            "Something that was entered is not right.")
+        XCTAssertNotNil(refused.detail)
+        XCTAssertEqual(
+            asked("typing.problemDetail", as: NSTextField.self)?.stringValue, refused.detail)
+        XCTAssertEqual(words.stringValue, "Remote Desktop")
+        XCTAssertEqual(box.state, .on)
+        XCTAssertEqual(system.typed, [])
+        render(controller.chooser.window, as: "typing-remember-refused")
+        // So are no words at all.
+        words.stringValue = "  "
+        try XCTUnwrap(asked("typing.choose", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(stage, .choose)
+        XCTAssertNotNil(asked("typing.problem", as: NSTextField.self))
+
+        // Words of the user's own that are in the title are passed on as they stand.
+        // The login is there to be typed at once, and how remembering it went is said
+        // under its name when that is known: here it could not be, since there is no
+        // server to tell, and why is said in the app's words with the core's after them.
+        words.stringValue = "ssh example"
+        try XCTUnwrap(asked("typing.choose", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(chosen.last?.id, FillLogins.router)
+        XCTAssertEqual(chosen.last?.remember, "ssh example")
+        XCTAssertEqual(stage, .fields)
+        XCTAssertFalse(controller.chooser.isShown)
+        XCTAssertTrue(controller.panel.isShown)
+        XCTAssertNotEqual(
+            core.snapshot.typing?.rememberProblem?.kind, .invalidInput,
+            "what was refused before is no longer so")
+        wait(for: core, toShow: "how remembering the login went") {
+            $0.typing?.rememberProblem != nil || $0.typing?.remembered != nil
+        }
+        XCTAssertNil(core.snapshot.typing?.remembered)
+        let problem = try XCTUnwrap(core.snapshot.typing?.rememberProblem)
+        XCTAssertEqual(problem.kind, .network)
+        XCTAssertEqual(
+            listed("typing.panel.remembered", as: NSTextField.self)?.stringValue,
+            "Not remembered for this window: The server could not be reached.")
+        XCTAssertEqual(
+            listed("typing.panel.remembered.detail", as: NSTextField.self)?.stringValue,
+            problem.detail)
+        XCTAssertNil(core.snapshot.problem, "which is no problem of the app's as a whole")
+        render(controller.panel.window, as: "typing-panel-not-remembered")
+        // The login is typed all the same.
+        XCTAssertEqual(stage, .fields)
+        try XCTUnwrap(listed("typing.field.0.type", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(system.typed, ["router-password"])
+    }
+
+    /// Against a real server, where the login can be changed: it is remembered, the panel
+    /// says so, and it is the login for that window from then on. It needs a test server
+    /// and an account on it, which `macos/live-tests.sh` provides. Run from Xcode, where
+    /// there is neither, it is skipped.
+    func testALoginIsRememberedOnAServerAndIsTheOneForItsWindowFromThenOn() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let server = environment["NW_TEST_SERVER"],
+            let email = environment["NW_TEST_TYPING_EMAIL"],
+            let password = environment["NW_TEST_TYPING_PASSWORD"]
+        else {
+            throw XCTSkip("needs a test server and an account on it; see macos/live-tests.sh")
+        }
+        core = try makeCore(in: self)
+        system = FakeTyping()
+        controller = TypingController(core: core, system: system) {}
+        core.login(server: server, email: email, password: password)
+        wait(for: core, toShow: "the open vault", timeout: 60) { snapshot in
+            snapshot.screen == .unlocked && snapshot.activity == .idle
+        }
+        core.set(.autotype, to: 1)
+        system.bring(terminal)
+
+        // No login is for the terminal's window yet, so the one that is meant is looked
+        // for, and chosen with the box ticked and the words the core offers.
+        system.press()
+        XCTAssertEqual(stage, .choose)
+        XCTAssertEqual(core.snapshot.typing?.logins.map(\.name), [])
+        try look(for: "GitHub")
+        XCTAssertEqual(core.snapshot.typing?.logins.map(\.name), ["GitHub"])
+        let box = try XCTUnwrap(asked("typing.remember", as: NSButton.self))
+        box.performClick(nil)
+        XCTAssertEqual(asked("typing.remember.words", as: NSTextField.self)?.stringValue, "Terminal")
+        try XCTUnwrap(asked("typing.choose", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(stage, .fields)
+        XCTAssertNil(asked("typing.problem", as: NSTextField.self))
+
+        // The address is added to the login on the server, and the panel says so once
+        // the server has taken it.
+        wait(for: core, toShow: "how remembering the login went", timeout: 60) {
+            $0.typing?.rememberProblem != nil || $0.typing?.remembered != nil
+        }
+        XCTAssertNil(core.snapshot.typing?.rememberProblem)
+        XCTAssertEqual(core.snapshot.typing?.remembered, "Terminal")
+        XCTAssertEqual(
+            listed("typing.panel.remembered", as: NSTextField.self)?.stringValue,
+            "Remembered for windows with “Terminal” in their title.")
+        XCTAssertNil(listed("typing.panel.remembered.detail", as: NSTextField.self))
+        XCTAssertNil(core.snapshot.problem)
+        try XCTUnwrap(listed("typing.panel.close", as: NSButton.self)).performClick(nil)
+        XCTAssertNil(stage)
+
+        // It is the login for the window now: asked for again, it is listed without a
+        // question, and nothing more is said of remembering.
+        system.press()
+        XCTAssertEqual(stage, .fields)
+        XCTAssertEqual(core.snapshot.typing?.login, "GitHub")
+        XCTAssertFalse(controller.chooser.isShown)
+        XCTAssertTrue(controller.panel.isShown)
+        XCTAssertNil(listed("typing.panel.remembered", as: NSTextField.self))
+    }
+
+    func testNothingIsOfferedToRememberABrowsersWindowBy() throws {
+        try open()
+        system.bring(
+            TypingFront(
+                app: 9, name: "Safari",
+                program: "/Applications/Safari.app/Contents/MacOS/Safari", windowTitle: "Sign In"))
+        system.press()
+        XCTAssertEqual(stage, .choose)
+        // Nothing is taken to be for a browser's window by its title, so the core
+        // offers nothing, and there is no box to tick.
+        XCTAssertNil(core.snapshot.typing?.remember)
+        XCTAssertNil(asked("typing.remember", as: NSButton.self))
+        XCTAssertNil(asked("typing.remember.words", as: NSTextField.self))
+        var remembered: [String?] = []
+        let passOn = controller.chooser.onChoose
+        controller.chooser.onChoose = { id, remember in
+            remembered.append(remember)
+            passOn(id, remember)
+        }
+        try look(for: "router")
+        try XCTUnwrap(asked("typing.choose", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(remembered, [nil])
+        XCTAssertEqual(stage, .fields)
+        XCTAssertNil(listed("typing.panel.remembered", as: NSTextField.self))
+    }
+
+    func testThePanelSaysWhatTheLoginIsRememberedByOnceItHasBeen() throws {
+        // What the core says once the address has been saved, which takes a server.
+        // The panel draws it as it is told.
+        let panel = TypingPanelController()
+        defer { panel.window.close() }
+        let field = Typing.Field(kind: .password, label: "", shown: nil)
+        func typing(remembered: String?, problem: Problem?) -> Typing {
+            Typing(
+                request: 1, window: "ssh example - Terminal", stage: .fields, isBrowser: false,
+                search: "", logins: [], login: "Router", wasWrong: false, fields: [field],
+                remember: nil, remembered: remembered, rememberProblem: problem)
+        }
+        func said(_ name: String) -> NSTextField? {
+            find(name, in: panel.window, as: NSTextField.self)
+        }
+        panel.show(typing(remembered: nil, problem: nil), app: "Terminal", canType: true)
+        XCTAssertNil(said("typing.panel.remembered"))
+        let height = panel.window.frame.height
+        panel.show(typing(remembered: "Terminal", problem: nil), app: "Terminal", canType: true)
+        XCTAssertEqual(
+            said("typing.panel.remembered")?.stringValue,
+            "Remembered for windows with “Terminal” in their title.")
+        XCTAssertNil(said("typing.panel.remembered.detail"))
+        // It is a line of the panel's own, over the rows and not in their way.
+        XCTAssertGreaterThan(panel.window.frame.height, height)
+        XCTAssertNotNil(find("typing.field.0.type", in: panel.window, as: NSButton.self))
+        render(panel.window, as: "typing-panel-remembered")
+        // Why it could not be: the app's words for the kind of problem, and the core's.
+        panel.show(
+            typing(
+                remembered: nil,
+                problem: Problem(kind: .server, detail: "the server answered 400: no")),
+            app: "Terminal", canType: true)
+        XCTAssertEqual(
+            said("typing.panel.remembered")?.stringValue,
+            "Not remembered for this window: The server refused.")
+        XCTAssertEqual(
+            said("typing.panel.remembered.detail")?.stringValue, "the server answered 400: no")
+    }
+
+    // MARK: The panel, from the keyboard
+
+    func testWhileThePanelIsUpAShortcutTypesEachOfItsRows() throws {
+        try open()
+        let held = { (key: Character) in TypingShortcut(control: true, option: true, key: key) }
+        // Nothing but the shortcut itself is listened for until there is a panel.
+        system.press()
+        XCTAssertEqual(system.listenedForFields, [:])
+        XCTAssertFalse(system.press(held("1")))
+        system.letGo()
+
+        // The login is listed, and for each of its rows the keys of the shortcut with the
+        // row's number are listened for: which they are is the core's to say.
+        try look(for: "me@example.com")
+        try XCTUnwrap(asked("typing.choose", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(stage, .fields)
+        XCTAssertEqual(core.typingFieldShortcut(0), held("1"))
+        XCTAssertEqual(core.typingFieldShortcut(2), held("3"))
+        XCTAssertNil(core.typingFieldShortcut(9), "there are nine digits to number rows with")
+        XCTAssertEqual(system.listenedForFields, [0: held("1"), 1: held("2"), 2: held("3")])
+        // Each row has its number on it, and the panel says what the numbers are for.
+        for (row, digit) in ["1", "2", "3"].enumerated() {
+            XCTAssertEqual(
+                listed("typing.field.\(row).key", as: NSTextField.self)?.stringValue, digit)
+        }
+        XCTAssertEqual(
+            listed("typing.panel.note", as: NSTextField.self)?.stringValue,
+            "Put the cursor where each one goes, then click Type or press ⌃⌥ and its number. ⌃⌥B closes this panel."
+        )
+        render(controller.panel.window, as: "typing-panel-keys")
+
+        // A shortcut is pressed with keys held, which would make a command of what is
+        // typed. Nothing is typed until they are let go of, and then it is that row.
+        XCTAssertTrue(system.press(held("2")))
+        XCTAssertEqual(system.typed, [])
+        system.letGo()
+        XCTAssertEqual(system.typed.count, 1)
+        let password = try XCTUnwrap(system.typed.last)
+        XCTAssertTrue(system.press(held("1")))
+        system.letGo()
+        XCTAssertEqual(system.typed, [password, "me@example.com"])
+        XCTAssertNotEqual(password, "me@example.com")
+        XCTAssertTrue(system.press(held("3")))
+        system.letGo()
+        XCTAssertEqual(system.typed.last, core.authenticatorCode(itemID: FillLogins.example)?.code)
+        // The button of a row types the same, and the row's shortcut what its button does.
+        try XCTUnwrap(listed("typing.field.1.type", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(system.typed.last, password)
+        XCTAssertEqual(system.typed.count, 4)
+        // Other keys are nobody's here.
+        XCTAssertFalse(system.press(held("4")))
+        XCTAssertFalse(system.press(TypingShortcut(control: true, key: "1")))
+        system.letGo()
+        XCTAssertEqual(system.typed.count, 4)
+
+        // Keys that are held and held are not waited for for ever: nothing is typed.
+        XCTAssertTrue(system.press(held("1")))
+        system.holdTooLong()
+        system.letGo()
+        XCTAssertEqual(system.typed.count, 4)
+
+        // Like a button, a shortcut types only while the app the login is for is the one
+        // in front: what is typed goes to whatever is. The panel says what to do.
+        system.bring(other)
+        XCTAssertTrue(system.press(held("1")))
+        system.letGo()
+        XCTAssertEqual(system.typed.count, 4)
+        XCTAssertEqual(
+            listed("typing.panel.note", as: NSTextField.self)?.stringValue,
+            "Click into “Terminal”, where the text is to go, to type here.")
+        // Nor where another app came in front while the keys were still held.
+        system.bring(terminal)
+        XCTAssertTrue(system.press(held("1")))
+        system.bring(other)
+        system.letGo()
+        XCTAssertEqual(system.typed.count, 4)
+        system.bring(terminal)
+
+        // Done: the shortcuts go with the panel, and are other apps' to use again.
+        try XCTUnwrap(listed("typing.panel.close", as: NSButton.self)).performClick(nil)
+        XCTAssertFalse(controller.panel.isShown)
+        XCTAssertEqual(system.listenedForFields, [:])
+        XCTAssertEqual(system.fieldShortcuts.last, [:])
+        XCTAssertFalse(system.press(held("1")))
+        system.letGo()
+        XCTAssertEqual(system.typed.count, 4)
+    }
+
+    func testARowHasNoNumberWhereItsShortcutIsNotToBeHad() throws {
+        try open()
+        // The system gives a shortcut to one app at a time: a row whose shortcut it
+        // would not give has no number, and the other rows keep theirs.
+        system.refusedFields = [1]
+        try choose(lookingFor: "me@example.com")
+        XCTAssertEqual(Set(system.listenedForFields.keys), [0, 2])
+        XCTAssertEqual(listed("typing.field.0.key", as: NSTextField.self)?.stringValue, "1")
+        XCTAssertNil(listed("typing.field.1.key", as: NSTextField.self))
+        XCTAssertEqual(listed("typing.field.2.key", as: NSTextField.self)?.stringValue, "3")
+        XCTAssertFalse(system.press(TypingShortcut(control: true, option: true, key: "2")))
+        system.letGo()
+        XCTAssertEqual(system.typed, [])
+        // Its button types it as ever.
+        try XCTUnwrap(listed("typing.field.1.type", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(system.typed.count, 1)
+        try XCTUnwrap(listed("typing.panel.close", as: NSButton.self)).performClick(nil)
+
+        // Where it would give none of them, no row has a number, and the panel does not
+        // speak of numbers.
+        system.refusedFields = [0, 1, 2]
+        try choose(lookingFor: "me@example.com")
+        XCTAssertEqual(system.listenedForFields, [:])
+        XCTAssertNil(listed("typing.field.0.key", as: NSTextField.self))
+        XCTAssertEqual(
+            listed("typing.panel.note", as: NSTextField.self)?.stringValue,
+            "Put the cursor where each one goes, then click Type. ⌃⌥B closes this panel.")
+        try XCTUnwrap(listed("typing.panel.close", as: NSButton.self)).performClick(nil)
+        system.refusedFields = []
+
+        // The row whose number is the shortcut's own key has none, which the core says:
+        // those keys are the shortcut itself.
+        let second = TypingShortcut(control: true, option: true, key: "2")
+        core.setTypingShortcut(second)
+        XCTAssertEqual(system.listenedFor, second)
+        try choose(lookingFor: "me@example.com")
+        XCTAssertNil(core.typingFieldShortcut(1))
+        XCTAssertEqual(
+            system.listenedForFields,
+            [
+                0: TypingShortcut(control: true, option: true, key: "1"),
+                2: TypingShortcut(control: true, option: true, key: "3"),
+            ])
+        XCTAssertNil(listed("typing.field.1.key", as: NSTextField.self))
+        XCTAssertEqual(
+            listed("typing.panel.note", as: NSTextField.self)?.stringValue,
+            "Put the cursor where each one goes, then click Type or press ⌃⌥ and its number. ⌃⌥2 closes this panel."
+        )
+    }
+
+    func testTheShortcutAgainInTheSameWindowPutsThePanelAway() throws {
+        try open()
+        try choose(lookingFor: "router")
+        XCTAssertTrue(controller.panel.isShown)
+        XCTAssertFalse(system.listenedForFields.isEmpty)
+        let first = try XCTUnwrap(core.snapshot.typing?.request)
+
+        // Pressed again where the login is listed, the shortcut puts the list away,
+        // which is the core's doing: no request is made, and the one there was is over.
+        system.press()
+        XCTAssertNil(core.snapshot.typing)
+        XCTAssertFalse(controller.panel.isShown)
+        XCTAssertFalse(controller.chooser.isShown)
+        XCTAssertEqual(system.listenedForFields, [:])
+        controller.panel.onType(0)
+        XCTAssertEqual(system.typed, [])
+
+        // And once more, it asks again.
+        system.press()
+        XCTAssertEqual(stage, .choose)
+        XCTAssertTrue(controller.chooser.isShown)
+        XCTAssertGreaterThan(try XCTUnwrap(core.snapshot.typing?.request), first)
+        try look(for: "router")
+        try XCTUnwrap(asked("typing.choose", as: NSButton.self)).performClick(nil)
+        XCTAssertTrue(controller.panel.isShown)
+
+        // Pressed in another window while the list is up, it is a request for that one.
+        system.bring(other)
+        system.press()
+        XCTAssertEqual(stage, .choose)
+        XCTAssertEqual(core.snapshot.typing?.window, "Notes")
+        XCTAssertFalse(controller.panel.isShown)
+        XCTAssertEqual(system.listenedForFields, [:])
+    }
+
+    func testAKeyboardThatIsLaidOutOtherwiseHasTheShortcutsListenedForAnew() throws {
+        try open()
+        let usual = TypingShortcut(control: true, option: true, key: "B")
+        XCTAssertEqual(system.shortcuts.last, .some(usual))
+        // A shortcut is listened for by where its key is, which is another place on
+        // another keyboard: the system is asked again, for the same shortcut.
+        let asked = system.shortcuts.count
+        system.layOut(Self.french)
+        XCTAssertEqual(system.shortcuts.count, asked + 1)
+        XCTAssertEqual(system.shortcuts.last, .some(usual))
+        XCTAssertEqual(controller.listens, true)
+        XCTAssertEqual(system.fieldShortcuts.count, 0, "there is no panel, and no row's shortcut")
+
+        // So are the shortcuts of the rows, while the panel is up.
+        try choose(lookingFor: "me@example.com")
+        let rows = system.listenedForFields
+        XCTAssertEqual(rows.count, 3)
+        let askedForRows = system.fieldShortcuts.count
+        system.layOut(.american)
+        XCTAssertEqual(system.shortcuts.count, asked + 2)
+        XCTAssertEqual(system.fieldShortcuts.count, askedForRows + 1)
+        XCTAssertEqual(system.fieldShortcuts.last, rows)
+        XCTAssertEqual(listed("typing.field.0.key", as: NSTextField.self)?.stringValue, "1")
+        // One that the system does not give on this keyboard loses its number.
+        system.refusedFields = [2]
+        system.layOut(Self.french)
+        XCTAssertEqual(Set(system.listenedForFields.keys), [0, 1])
+        XCTAssertNil(listed("typing.field.2.key", as: NSTextField.self))
+        XCTAssertTrue(controller.panel.isShown)
+
+        // While logins are not typed, nothing is listened for on any keyboard.
+        try XCTUnwrap(listed("typing.panel.close", as: NSButton.self)).performClick(nil)
+        core.set(.autotype, to: 0)
+        system.layOut(.american)
+        XCTAssertEqual(system.shortcuts.last, .some(nil))
+        XCTAssertNil(controller.listens)
     }
 
     // MARK: A locked vault, and a system that does not let the app type
@@ -641,6 +1212,13 @@ final class TypingTests: XCTestCase {
         XCTAssertTrue(field.take(try press(kVK_Escape, [])))
         XCTAssertFalse(field.isRecording)
         XCTAssertEqual(field.title, "⌃⇧K")
+        // The key is the letter this keyboard has there, which the system is asked.
+        system.layOut(Self.french)
+        field.performClick(nil)
+        XCTAssertTrue(field.take(try press(kVK_ANSI_Q, [.control, .option])))
+        XCTAssertEqual(core.typingShortcut, TypingShortcut(control: true, option: true, key: "A"))
+        XCTAssertEqual(field.title, "⌃⌥A")
+        system.layOut(.american)
 
         // A shortcut the system would not give is said to be that.
         XCTAssertNil(setting("settings.autotype.shortcut.note", as: NSTextField.self))

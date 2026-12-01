@@ -18,7 +18,7 @@ xcode=(xcodebuild -project "$here/NativeWarden.xcodeproj" -scheme NativeWarden
 # Build first: the code that completes the two-step login is good for half a minute.
 "${xcode[@]}" build-for-testing -quiet
 
-# Three accounts: one each for the two tests that change things, and one with two-step
+# Four accounts: one each for the three tests that change things, and one with two-step
 # login for the test that logs in through the screen. That one last, since its code does
 # not keep.
 seed() {
@@ -26,6 +26,7 @@ seed() {
 }
 plain=$(seed)
 other=$(seed)
+typing=$(seed)
 # A server looks for a website's icon the first time it is asked for one, and one that is
 # cut off from the internet takes most of a minute to give up and answer with a placeholder.
 # Asked here, it has its answer ready when the app asks.
@@ -45,5 +46,7 @@ TEST_RUNNER_NW_TEST_PLAIN_EMAIL=$(value "$plain" email) \
 TEST_RUNNER_NW_TEST_PLAIN_PASSWORD=$(value "$plain" password) \
 TEST_RUNNER_NW_TEST_OTHER_EMAIL=$(value "$other" email) \
 TEST_RUNNER_NW_TEST_OTHER_PASSWORD=$(value "$other" password) \
+TEST_RUNNER_NW_TEST_TYPING_EMAIL=$(value "$typing" email) \
+TEST_RUNNER_NW_TEST_TYPING_PASSWORD=$(value "$typing" password) \
 TEST_RUNNER_NW_RENDER_DIR=${NW_RENDER_DIR:-} \
   "${xcode[@]}" test-without-building

@@ -842,6 +842,19 @@ struct Typing: Equatable, Sendable {
     let wasWrong: Bool
     /// What the login has to type, in the order to list it.
     let fields: [Field]
+    /// Where the login is chosen, the words the window can be remembered by, for the
+    /// login that is chosen to be the one for it from now on: the app offers to, and the
+    /// words are the user's to change. `nil` where nothing is remembered, which the core
+    /// says: at any other stage, for a browser's window, and in a vault that is not
+    /// changed here.
+    let remember: String?
+    /// The words the login has been remembered for the window by, once it has been.
+    let remembered: String?
+    /// Why the login is not remembered for the window, if it is not. Where a login is
+    /// still being chosen, the words it was to be remembered by were refused, and nothing
+    /// was chosen. Where the login is there to be typed, the address could not be added
+    /// to it: it is typed all the same.
+    let rememberProblem: Problem?
 }
 
 /// The keys that ask for a login to be typed, wherever they are pressed: one key that is
@@ -857,11 +870,16 @@ struct TypingShortcut: Equatable, Sendable {
     /// A capital letter of the Latin alphabet, or a digit.
     var key: Character
 
-    /// The shortcut as the menus of a Mac write one: the signs of the keys that are held,
-    /// in the order the system has them, and the key.
-    var written: String {
+    /// The keys that are held, as the menus of a Mac write them: their signs, in the
+    /// order the system has them.
+    var held: String {
         (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "")
-            + String(key)
+    }
+
+    /// The shortcut as the menus of a Mac write one: the signs of the keys that are held,
+    /// and the key.
+    var written: String {
+        held + String(key)
     }
 }
 
