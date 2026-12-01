@@ -34,6 +34,8 @@ nw rm Mail                     # to the trash; `nw restore Mail` brings it back
 nw attachment Papers           # lists an item's files; add a file name to save one
 nw attachment Papers --add scan.pdf   # attaches a file; --remove NAME takes one off
 nw generate --length 32 --no-ambiguous
+nw settings                    # every setting by name, with what it is set to
+nw settings set lock_timeout_secs 900   # changes one; the vault has to be open
 ```
 
 It is meant to be safe to use from a shell start-up file:
@@ -57,8 +59,11 @@ export GITHUB_TOKEN=$(nw get "GitHub token")
   this machine needs no such thing.
 
 - **A generated password is made the way the app's generator is set.** `nw generate`, and
-  `--generate` on `add` and `edit`, start from the generator settings in `settings.json`,
-  which are the ones the app's Password Generator shows. The flags say what is to differ for
+  `--generate` on `add` and `edit`, start from the generator settings,
+  which are the ones the app's Password Generator shows. What those are is known once the
+  vault is open, since the file they are in is believed only then: `nw generate` with the
+  vault locked makes a password the usual way, twenty characters of every kind, and says
+  so. The flags say what is to differ for
   this one password: `--length`, and for each kind of character a flag to use it and one to
   leave it out, such as `--symbols` and `--no-symbols`.
 
@@ -337,10 +342,9 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
   generates is made of: `length`, `lowercase`, `uppercase`, `digits`, `symbols` and
   `avoid_ambiguous`. `status_icon` (default true) is whether an app keeps an icon in the menu
   bar or the tray, to be found by while it has no window open. An app changes them in its
-  Settings window,
-  at once and in this file, and `nw ssh-agent` changes those two the same way. Anything else
-  an agent that `nw` started by itself reads when it starts, and goes on with until it is
-  stopped.
+  Settings window, at once and in this file, and `nw settings set` changes any of them the
+  same way, by the names they have here, with a dot for one inside another:
+  `nw settings set generator.length 24`.
 
   **A setting is changed only while the vault is open**, by an app or by `nw`. When the
   vault locks, how long a copied secret stays, whether `ssh` is given a signature without
@@ -348,11 +352,27 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
   and only whoever has opened the vault has shown to be that. So nothing is changed while
   it is locked, and nothing with nobody logged in either: whoever logs in next would find
   it made. An app has its settings there to be opened while the vault is open and at no
-  other time, and `nw` asks for the master password before it changes one. So with turning
-  off unlocking with the device. This is a rule for whoever uses the app or `nw`, and it is
-  the core's, so no client gets round it. It does not guard the file: `settings.json` is
-  not encrypted, and whoever can write files as you can write that one, as they can
-  replace the program itself.
+  other time, and `nw` asks for the master password before it shows or changes one. So
+  with turning off unlocking with the device.
+
+  **The file is signed, and is not to be edited.** It is there to be read by anyone, and
+  carries a `signature` that takes the vault's key to make, over what the file says and
+  not how it is laid out. When the vault is unlocked the file is held against it. A file
+  that does not carry it, because something else wrote the file or wrote into it, is not
+  what the settings are: it is removed, every setting is back to its default, and you are
+  told so, by the app in a dialog and by `nw` on standard error. Nothing of a changed
+  file is kept, since there is no telling the part that was changed from the rest. Until
+  the vault has been unlocked there is no key to hold the file against, and two settings
+  are taken from it on trust because something has to go by them that soon: whether an app
+  keeps its icon, and whether the SSH agent listens, which has no keys to list by then.
+  Everything else is as it starts out until the file has been checked. Logging out
+  removes the file with the rest of the account's data.
+
+  What this does not do: a file that has been deleted is no file, so deleting it puts the
+  settings back to their defaults without a word. A copy of the file from an earlier day
+  is as genuine as it was then, so putting one back brings back the settings of that day,
+  which were yours. And nothing kept on your machine is safe from a program that runs as
+  you and waits for you to open the vault.
 - `icons/` is where an app keeps the icons of websites, so that each is fetched once a month
   and not once a launch. It is encrypted with a key derived from your user key, and each file
   in it is named by a keyed hash of its site, so without the master password it says no more
@@ -454,7 +474,9 @@ What it does:
   clipboard, Touch ID and Apple Watch), and SSH Agent. The window is there to be opened
   while the vault is open, and goes when the vault is locked or logged out of: no setting
   is changed at any other time. The generator's window stays, and makes passwords, with
-  what a password is made of greyed in it.
+  what a password is made of greyed in it. If the settings file was changed by something
+  other than the app, which is found out when the vault is unlocked, every setting is
+  reset and the app says so in a sheet: see [files](#files).
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
   either unlocks both, and locking in either locks both.
 
@@ -743,7 +765,9 @@ example of one, and the SSH agent. Which settings
 there are, what kind of thing each is and which values to offer for it are the core's to
 say, and a change is made and kept by the core at once. The page is part of the open
 vault, and is not there while the vault is locked or nobody is logged in: no setting is
-changed then.
+changed then. If the settings file was changed by something other than the app, which is
+found out when the vault is unlocked, every setting is reset and the app says so in a
+dialog: see [files](#files).
 
 A secret that was copied is kept out of the clipboard's history, and taken off the clipboard
 again after the time the settings give it, or when the app is closed before that, if nothing
@@ -1017,6 +1041,11 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   logged in, the change is refused, and so is `nw_app_disable_device_unlock` on a locked
   vault. `NW_COMMAND_CHANGE_SETTINGS` says beforehand whether one can be changed, which is
   what a shell has its settings there by.
+- **What the user is to be told is in the snapshot until they have been.**
+  `nw_snapshot_notice` says that the settings were reset because their file was not as the
+  library wrote it, which it finds out by the file's signature when the vault is unlocked.
+  A shell says so in its own words and then calls `nw_app_dismiss_notice`. The number that
+  has a shell read its settings again goes up when they are reset, as for any other change.
 - **Icons are handed over as files.** `nw_app_icon` returns the bytes of an image for a host
   a snapshot named, or null if there is none yet, and never waits: when one arrives, a
   revision number in the snapshot goes up and the shell asks again.
@@ -1118,6 +1147,12 @@ have it. Where it could have had more, it is held to this:
   is. An item made here is given a key of its own, so that it is held to this, wherever the
   server says it is of a version that keeps such a key (2024.2 or later, which Vaultwarden
   says too); a server that does not say is sent the item as an older one.
+- **The settings file is signed with a key of the vault's.** The settings are not secret
+  and are kept in the open, but who may change them is whoever has opened the vault. So
+  the file carries an HMAC-SHA256 code under a key derived from the user key with HKDF,
+  for this purpose alone, over what the file says with every name in order. It is held
+  against the file when the vault is unlocked, and a file that fails is not used at all.
+  The key is the account's, so another account's file fails as well.
 - **The master password is checked against the open vault.** Where an item asks for it
   again, or a way to unlock with the device is set up, the password has to open the very key
   the vault is open with, and not just whatever key the server last sent wrapped.

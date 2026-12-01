@@ -61,8 +61,8 @@ pub use editor::Editing;
 pub use settings::{Setting, SettingKind};
 pub use ssh::{DeviceAnswer, SshHostSetup, SshQuestion, SshSetup};
 pub use view::{
-    AccountView, Activity, Challenge, Emptiness, LoginForm, Place, PlaceSection, Problem, Row,
-    Scope, Screen, StatusLine, View, item_kinds,
+    AccountView, Activity, Challenge, Emptiness, LoginForm, Notice, Place, PlaceSection, Problem,
+    Row, Scope, Screen, StatusLine, View, item_kinds,
 };
 
 use commands::commands_of;
@@ -134,6 +134,9 @@ struct Ui {
     device_asked: bool,
     /// See [`View::settings_revision`].
     settings_revision: u64,
+    /// The settings the view was last worked out with: when they are others, whoever
+    /// changed them, the revision goes up.
+    settings_shown: crate::Settings,
     view: Arc<View>,
 }
 
@@ -176,6 +179,7 @@ impl App {
         runtime: Handle,
         on_change: impl Fn() + Send + Sync + 'static,
     ) -> Arc<Self> {
+        let settings_shown = core.settings();
         let app = Arc::new(Self {
             core,
             runtime,
@@ -202,6 +206,7 @@ impl App {
                 device_wanted: false,
                 device_asked: false,
                 settings_revision: 0,
+                settings_shown,
                 view: Arc::new(View {
                     revision: 0,
                     screen: Screen::LoggedOut,
@@ -242,6 +247,7 @@ impl App {
                     ssh_question: SshQuestion::None,
                     password_ask: None,
                     confirm: None,
+                    notice: None,
                 }),
             }),
             icons: Icons::new(),
@@ -1100,6 +1106,15 @@ impl App {
                 ui.ssh_device_asked,
             );
 
+            // The settings change where no command of the app's changed them: when the
+            // vault is unlocked and their file is held against its signature, and when
+            // the account is logged out of. A shell reads them again all the same.
+            let settings = self.core.settings();
+            if settings != ui.settings_shown {
+                ui.settings_shown = settings;
+                ui.settings_revision += 1;
+            }
+
             // What is being asked about is asked for as long as it is there to be done.
             let confirm = ui.confirming.as_ref().and_then(|confirming| {
                 confirm::confirmation(
@@ -1186,6 +1201,7 @@ impl App {
                 ssh_question,
                 password_ask,
                 confirm,
+                notice: status.settings_reset.then_some(Notice::SettingsReset),
             };
             show_editor(&mut view, &ui);
             let changed = view != **old;

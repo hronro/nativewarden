@@ -1,6 +1,6 @@
 //! Unlocking the vault: with the master password, or with what only the device can produce.
 
-use super::{Core, Status, Unlocked, derive, device_binding};
+use super::{Core, SETTINGS_KEY, Status, Unlocked, derive, device_binding};
 use crate::{
     crypto::KeyRing,
     error::{Error, Result},
@@ -20,6 +20,7 @@ impl Core {
         if current.protected_user_key != account.protected_user_key {
             return Err(Error::WrongPassword);
         }
+        let settings_key = keys.local_key(SETTINGS_KEY)?;
         let unlocked = Unlocked::build(
             keys,
             state.vault.as_ref(),
@@ -27,6 +28,7 @@ impl Core {
         );
         state.unlocked = Some(unlocked);
         state.used();
+        self.check_settings(&mut state, &settings_key);
         state.ssh.unlocked();
         drop(state);
         self.announce_change();
@@ -194,6 +196,7 @@ impl Core {
                 .as_deref()
                 .is_none_or(|private_key| keys.add_private_key(private_key).is_ok());
             if still_fits {
+                let settings_key = keys.local_key(SETTINGS_KEY)?;
                 let unlocked = Unlocked::build(
                     keys,
                     state.vault.as_ref(),
@@ -201,6 +204,7 @@ impl Core {
                 );
                 state.unlocked = Some(unlocked);
                 state.used();
+                self.check_settings(&mut state, &settings_key);
                 state.ssh.unlocked();
             }
             !still_fits

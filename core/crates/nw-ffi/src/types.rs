@@ -372,6 +372,18 @@ pub enum NwConfirm {
     DiscardEdits = 6,
 }
 
+/// Something the user is to be told: see `nw_snapshot_notice`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwNotice {
+    /// There is nothing to tell.
+    None = 0,
+    /// The settings file had been changed by something other than this program, which was
+    /// found out when the vault was unlocked. Nothing of it was kept: every setting is back
+    /// to how it starts out.
+    SettingsReset = 1,
+}
+
 /// Whether the master password is being asked for again, for the selected item: see
 /// `nw_snapshot_password_ask`.
 #[repr(C)]

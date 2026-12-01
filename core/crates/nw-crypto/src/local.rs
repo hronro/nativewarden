@@ -48,6 +48,28 @@ impl LocalKey {
         HEXLOWER.encode(&mac.finalize().into_bytes()[..16])
     }
 
+    /// A code that says `contents` were written down by whoever has this key, and are as
+    /// they were written: for what is kept in the open, to be read by anyone, and must not
+    /// be changed by anyone else. The same code for the same contents every time.
+    pub fn tag(&self, contents: &[u8]) -> [u8; 32] {
+        self.tagging(contents).finalize().into_bytes().into()
+    }
+
+    /// Whether `tag` is the code [`LocalKey::tag`] gives for `contents`. Held against it
+    /// in a time that does not depend on where the two differ.
+    pub fn is_tag_of(&self, tag: &[u8], contents: &[u8]) -> bool {
+        self.tagging(contents).verify_slice(tag).is_ok()
+    }
+
+    fn tagging(&self, contents: &[u8]) -> Hmac<Sha256> {
+        // An HMAC key can be of any length, so this cannot fail. What is tagged is told
+        // from what is named by what goes before it.
+        let mut mac = Hmac::<Sha256>::new_from_slice(&*self.naming).expect("any length is a key");
+        mac.update(b"nativewarden tag\0");
+        mac.update(contents);
+        mac
+    }
+
     /// Encrypts `contents` for keeping.
     pub fn seal(&self, contents: &[u8]) -> Result<Vec<u8>, Error> {
         self.key.encrypt_file(contents)
@@ -125,6 +147,17 @@ mod tests {
             assert_eq!(other.open(&kept).unwrap_err(), Error::NotAuthentic);
         }
         assert_eq!(parent.decrypt_file(&kept).unwrap_err(), Error::NotAuthentic);
+
+        // What is tagged is as it was written by whoever has the key, and by nobody else.
+        let tag = key.tag(b"the settings");
+        assert_eq!(tag, again.tag(b"the settings"));
+        assert!(again.is_tag_of(&tag, b"the settings"));
+        assert!(!key.is_tag_of(&tag, b"the settings, altered"));
+        assert!(!key.is_tag_of(&tag[..31], b"the settings"));
+        assert!(!key.is_tag_of(&[], b"the settings"));
+        for other in [&other_purpose, &other_owner] {
+            assert!(!other.is_tag_of(&tag, b"the settings"));
+        }
 
         // A name is thirty-two digits whatever it is a name for, and differs with it.
         let name = key.name("example.com");

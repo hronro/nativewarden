@@ -536,19 +536,18 @@ mod tests {
         cache.synced_at = unix_now();
         store::save_vault(&paths, &cache).unwrap();
 
-        // The settings are in the profile before the core is opened on it: a locked vault
-        // lets none be changed.
-        let settings = Settings {
+        let core = Arc::new(Core::open(paths).unwrap());
+        core.unlock(&password).await.unwrap();
+        // Set with the vault open, as every setting is.
+        core.set_settings(Settings {
             ssh_agent: true,
             ssh_agent_ask: ask,
             // Nothing here is to lock the vault or reach for a server by itself.
             lock_timeout_secs: 0,
             sync_interval_secs: 0,
             ..Settings::default()
-        };
-        store::save_settings(&paths, &settings).unwrap();
-        let core = Arc::new(Core::open(paths).unwrap());
-        core.unlock(&password).await.unwrap();
+        })
+        .unwrap();
         (directory, core, password)
     }
 
@@ -1112,14 +1111,14 @@ mod tests {
         let ciphers = cache.data["ciphers"].as_array_mut().unwrap();
         ciphers.push(kept["encrypted"].clone());
         store::save_vault(&paths, &cache).unwrap();
-        let settings = Settings {
+        let core = Core::open(paths).unwrap();
+        core.unlock(&password).await.unwrap();
+        core.set_settings(Settings {
             ssh_agent: true,
             ssh_agent_ask: SshAsk::Never,
             ..Settings::default()
-        };
-        store::save_settings(&paths, &settings).unwrap();
-        let core = Core::open(paths).unwrap();
-        core.unlock(&password).await.unwrap();
+        })
+        .unwrap();
 
         let listed = core.ssh_identities();
         assert_eq!(listed.len(), 1);

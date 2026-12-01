@@ -74,18 +74,28 @@ impl Shell {
     /// What takes an open vault and nothing of a server is tested on this, wherever the
     /// tests are run: changing the settings, for one.
     fn open(host_agent: bool) -> Self {
+        Self::opened(host_agent).0
+    }
+
+    /// The same, with the master password that opens the vault again.
+    fn opened(host_agent: bool) -> (Self, CString) {
         let dir = tempfile::tempdir().unwrap();
         let paths = nw_core::Paths::in_dir(dir.path());
         let password = nw_core::testing::account_on_disk(nw_core::testing::CLASSIC, &paths);
         let shell = Self::in_dir(dir, host_agent);
         let password = c(&password);
+        shell.unlock(&password);
+        (shell, password)
+    }
+
+    /// Unlocks the vault with the master password, and waits until it is open.
+    fn unlock(&self, password: &CStr) {
         // SAFETY: the app is valid, and the password is NUL-terminated.
-        unsafe { nw_app_unlock(shell.app, password.as_ptr()) };
-        shell.until("the open vault", |snapshot| unsafe {
+        unsafe { nw_app_unlock(self.app, password.as_ptr()) };
+        self.until("the open vault", |snapshot| unsafe {
             nw_snapshot_screen(snapshot) == NwScreen::Unlocked
                 && nw_snapshot_activity(snapshot) == NwActivity::Idle
         });
-        shell
     }
 
     fn in_dir(dir: tempfile::TempDir, host_agent: bool) -> Self {
@@ -2633,11 +2643,15 @@ fn the_settings_are_read_offered_and_changed_through_the_c_abi() {
     assert_eq!(written["clear_clipboard_secs"], 30);
     assert_eq!(written["lock_timeout_secs"], 3_600);
 
-    // A value that is none of the usual ones is offered as well, for as long as it is set,
-    // and whatever else is in the file stays there.
+    // It is signed: the file is there to be read, and is believed as this wrote it.
+    assert!(written["signature"].as_str().unwrap().starts_with("v1."));
+
+    // A value that is none of the usual ones is offered as well, for as long as it is set.
+    // What something else wrote into the file meanwhile is not taken over when the file
+    // is written again: it is written from what is known to be this program's own.
     std::fs::write(
         &file,
-        r#"{"lock_timeout_secs": 3600, "something_newer": {"kept": true}}"#,
+        r#"{"lock_timeout_secs": 60, "something_else": {"slipped": "in"}}"#,
     )
     .unwrap();
     unsafe {
@@ -2655,7 +2669,12 @@ fn the_settings_are_read_offered_and_changed_through_the_c_abi() {
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(written["lock_timeout_secs"], 42);
     assert_eq!(written["website_icons"], false);
-    assert_eq!(written["something_newer"]["kept"], true);
+    assert_eq!(written["clear_clipboard_secs"], 30);
+    assert!(written.get("something_else").is_none());
+    assert!(written["signature"].as_str().unwrap().starts_with("v1."));
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_notice(snapshot), NwNotice::None);
+    });
 
     // A number that is no setting, and no app.
     unsafe {
@@ -3412,6 +3431,63 @@ fn whether_the_app_keeps_an_icon_in_the_menu_bar_is_a_setting_through_the_c_abi(
         unsafe { nw_app_setting(shell.app, NwSetting::LockWhenAway as u32 + 1) },
         0
     );
+}
+
+/// The settings file is believed as it was written with the vault open. One that something
+/// else changed is found out when the vault is unlocked: every setting is back to how it
+/// starts out, and the snapshot has that for the user to be told, until they have been.
+#[test]
+fn settings_that_something_else_changed_are_reset_and_said_through_the_c_abi() {
+    let (shell, password) = Shell::opened(false);
+    let app = shell.app;
+    let timeout = || unsafe { nw_app_setting(app, NwSetting::LockTimeout as u32) };
+    let notice = |shell: &Shell| shell.read(|snapshot| unsafe { nw_snapshot_notice(snapshot) });
+    let revision =
+        |shell: &Shell| shell.read(|snapshot| unsafe { nw_snapshot_settings_revision(snapshot) });
+    let file = shell.dir.path().join("settings.json");
+
+    unsafe { nw_app_set_setting(app, NwSetting::LockTimeout as u32, 300) };
+    assert_eq!(timeout(), 300);
+    // Locked and unlocked with the file as it was written, nothing is told.
+    unsafe { nw_app_lock(app) };
+    shell.unlock(&password);
+    assert_eq!(notice(&shell), NwNotice::None);
+    assert_eq!(timeout(), 300);
+
+    // Something else writes into it while the vault is locked: that the vault never locks.
+    unsafe { nw_app_lock(app) };
+    let mut altered: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    altered["lock_timeout_secs"] = 0.into();
+    std::fs::write(&file, serde_json::to_vec(&altered).unwrap()).unwrap();
+    let before = revision(&shell);
+    shell.unlock(&password);
+    assert_eq!(notice(&shell), NwNotice::SettingsReset);
+    assert_eq!(timeout(), 3_600);
+    assert!(
+        revision(&shell) > before,
+        "a shell reads its settings again"
+    );
+    assert!(!file.exists());
+    // It stays to be told until it has been, also across a lock.
+    unsafe { nw_app_lock(app) };
+    assert_eq!(notice(&shell), NwNotice::SettingsReset);
+    shell.unlock(&password);
+    assert_eq!(notice(&shell), NwNotice::SettingsReset);
+    unsafe { nw_app_dismiss_notice(app) };
+    assert_eq!(notice(&shell), NwNotice::None);
+    // And the settings are made again as before.
+    unsafe { nw_app_set_setting(app, NwSetting::LockTimeout as u32, 900) };
+    unsafe { nw_app_lock(app) };
+    shell.unlock(&password);
+    assert_eq!(timeout(), 900);
+    assert_eq!(notice(&shell), NwNotice::None);
+
+    // Nothing of this with nothing to do it with.
+    unsafe {
+        nw_app_dismiss_notice(ptr::null());
+        assert_eq!(nw_snapshot_notice(ptr::null()), NwNotice::None);
+    }
 }
 
 #[test]

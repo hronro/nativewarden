@@ -315,6 +315,11 @@ namespace nw
         nw_app_device_answered(m_app, request, answer, secret.empty() ? nullptr : secret.data(), secret.size());
     }
 
+    void Core::DismissNotice()
+    {
+        nw_app_dismiss_notice(m_app);
+    }
+
     void Core::NotePresent()
     {
         nw_app_note_present(m_app);

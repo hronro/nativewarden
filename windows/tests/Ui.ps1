@@ -35,19 +35,24 @@ $script:Element = [Windows.Automation.AutomationElement]
 $script:Tree = [Windows.Automation.TreeScope]
 
 # Starts the app for a platform and configuration, on a new profile that `Stop-App` removes.
-# `Settings` are settings the profile is to have that are not the usual ones, as its owner
-# would write them into its `settings.json`.
-function Start-App([string]$Platform, [string]$Configuration = 'Release', [hashtable]$Settings = @{}) {
+#
+# `Settings` is what is written into the profile's `settings.json` before the app starts,
+# by hand, which is to say without the signature of an open vault. The app takes one thing
+# from such a file on trust, while nobody is logged in: whether it keeps an icon in the
+# notification area, and so whether closing its window ends it. A test of the app with
+# nobody logged in says so here. A test that logs in writes nothing, with `$null`: a file
+# that was not written with the vault open is found out at the login, the settings are
+# reset, and the app says so, which is a test of its own. What such a test wants set, it
+# sets in the app with the vault open, as its user does.
+function Start-App([string]$Platform, [string]$Configuration = 'Release', [hashtable]$Settings = @{ status_icon = $false }) {
     $app = Join-Path $PSScriptRoot "..\$Platform\$Configuration\NativeWarden\NativeWarden.exe"
     if (-not (Test-Path $app)) { throw "The app is not at $app. Build it first." }
     $script:AppPath = $app
     $script:Profile = Join-Path ([IO.Path]::GetTempPath()) ("nw-test-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-    # An app that keeps an icon in the notification area stays when its window is closed.
-    # The tests close the window to end the app, so theirs keeps none unless a test says so.
-    $written = @{ status_icon = $false }
-    foreach ($name in $Settings.Keys) { $written[$name] = $Settings[$name] }
     New-Item -ItemType Directory -Force $script:Profile | Out-Null
-    [IO.File]::WriteAllText((Join-Path $script:Profile 'settings.json'), ($written | ConvertTo-Json))
+    if ($null -ne $Settings) {
+        [IO.File]::WriteAllText((Join-Path $script:Profile 'settings.json'), ($Settings | ConvertTo-Json))
+    }
     $env:NW_DATA_DIR = $script:Profile
     $script:App = Start-Process -FilePath $app -PassThru
     $deadline = (Get-Date).AddSeconds(60)
@@ -62,11 +67,17 @@ function Start-App([string]$Platform, [string]$Configuration = 'Release', [hasht
     $script:Window = $script:Element::FromHandle($script:App.MainWindowHandle)
 }
 
-# Closes the app as a user closes it, and says whether it ended by itself and how.
+# Ends the app as a user ends it, and says whether it ended by itself and how. Its window
+# is closed. An app that keeps an icon in the notification area stays when its window is
+# closed, as it does unless it was set not to, and is then told to end, the way its user
+# tells it from another start of it.
 function Stop-App {
     $ended = $null
     if ($script:App -and -not $script:App.HasExited) {
         $script:App.CloseMainWindow() | Out-Null
+        if (-not $script:App.WaitForExit(4000)) {
+            Start-Process -FilePath $script:AppPath -ArgumentList '--quit' | Out-Null
+        }
         if ($script:App.WaitForExit(15000)) { $ended = $script:App.ExitCode } else { Stop-Process -Id $script:App.Id -Force }
     }
     Stop-OtherProgram
@@ -474,7 +485,7 @@ function Save-Picture([string]$Name) {
 
 # Runs a test, and ends the script with what it found: the name of the step it failed at,
 # in a form a GitHub run shows as an error.
-function Invoke-Test([string]$Platform, [string]$Configuration, [scriptblock]$Test, [hashtable]$Settings = @{}) {
+function Invoke-Test([string]$Platform, [string]$Configuration, [scriptblock]$Test, [hashtable]$Settings = @{ status_icon = $false }) {
     $script:Step = 'starting the app'
     $failure = $null
     try {
@@ -482,7 +493,7 @@ function Invoke-Test([string]$Platform, [string]$Configuration, [scriptblock]$Te
         & $Test
         $script:Step = 'closing the app'
         $ended = Stop-App
-        Assert-Equal $ended 0 'The exit code of the app when its window is closed'
+        Assert-Equal $ended 0 'The exit code of the app when it is closed'
     } catch {
         $failure = "While $($script:Step): $($_.Exception.Message)"
         try { Save-Picture 'failed' } catch {}

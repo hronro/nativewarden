@@ -101,10 +101,12 @@ enum FillLogins {
 ///     see `SshKeyFixture`.
 ///   - hostsAgent: Whether the core answers `nw` and, where the settings say so, `ssh`. Off
 ///     unless a test is about that, since it means sockets in the data directory.
+///   - place: Told where the core keeps its files, for a test that looks at them.
 func makeUnlockedCore(
     in test: XCTestCase, vector name: String = Vector.classic, withSshKey: Bool = false,
     withFillLogins: Bool = false,
-    hostsAgent: Bool = false
+    hostsAgent: Bool = false,
+    told place: ((URL) -> Void)? = nil
 ) throws -> Core {
     let vector = try Vector(named: name)
     let account = vector.account
@@ -165,6 +167,8 @@ func makeUnlockedCore(
     test.addTeardownBlock {
         try? FileManager.default.removeItem(at: directory)
     }
+    // A test that looks at the core's files is told where they are.
+    place?(directory)
     try FileManager.default.createDirectory(
         at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     for (name, contents) in [("account.json", storedAccount), ("vault.json", storedVault)] {

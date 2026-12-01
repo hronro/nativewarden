@@ -351,6 +351,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show the settings, or change one
+    ///
+    /// With no more said, this lists every setting by name with what it is set to. They
+    /// are kept in a file that is signed with the vault's key, so they are changed here or
+    /// in an app, with the vault open, and not by editing the file: a file that something
+    /// else changed is found out when the vault is next unlocked, and every setting is then
+    /// reset to its default.
+    Settings {
+        #[command(subcommand)]
+        action: Option<SettingsAction>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Run the agent in the foreground, or stop the running one
     ///
     /// The agent holds the unlocked vault between commands. It is started in the background
@@ -406,7 +420,7 @@ struct GeneratorOptions {
 impl GeneratorOptions {
     /// A password as the settings say one is made, with whatever was said otherwise on the
     /// command line. What that comes to, and whether it can be made, is the core's to say.
-    fn generate(&self) -> Result<String, Problem> {
+    fn generate(&self, settings: &Settings) -> Result<String, Problem> {
         // Said one way, said the other, or not said.
         let said = |yes: bool, no: bool| match (yes, no) {
             (true, _) => Some(true),
@@ -421,7 +435,6 @@ impl GeneratorOptions {
             symbols: said(self.symbols, self.no_symbols),
             avoid_ambiguous: said(self.no_ambiguous, self.ambiguous),
         };
-        let settings = Settings::read(&Paths::from_env()?)?;
         Ok(nw_core::generate_password(
             &settings.generator.with(&wishes),
         )?)
@@ -447,6 +460,17 @@ impl Method {
             Method::Yubikey => TwoFactorProvider::Yubikey,
         }
     }
+}
+
+#[derive(Subcommand)]
+enum SettingsAction {
+    /// Change one setting
+    Set {
+        /// The setting's name, as `nw settings` lists it
+        name: String,
+        /// What to set it to: a number, true or false, or a word, whichever the setting is
+        value: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -625,7 +649,8 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             if password_stdin {
                 let password = terminal::line_from_stdin()?;
                 let password = password.into();
-                status(call(&mut client, Request::Unlock { password })?)?;
+                let now = status(call(&mut client, Request::Unlock { password })?)?;
+                tell_of_reset(&mut client, &now);
             } else {
                 // Asking the agent first avoids prompting for a password nobody needs.
                 let current = status(call(&mut client, Request::Status)?)?;
@@ -790,7 +815,67 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Generate { generator } => {
-            println!("{}", generator.generate()?);
+            // As the settings say, where a vault is open to say what they are: the file
+            // they are in is believed only once it has been held against its signature,
+            // which takes the vault's key. Without that a password is made the way one is
+            // when nothing has been set, and nobody is asked for a master password over it.
+            let paths = Paths::from_env()?;
+            let settings = match agent::connect_if_running(&paths)? {
+                Some(mut client) => {
+                    let current = status(call(&mut client, Request::Status)?)?;
+                    if current.state == nw_core::VaultState::Unlocked {
+                        Some(*call(&mut client, Request::Settings)?.settings()?)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+            let settings = settings.unwrap_or_else(|| {
+                if Settings::are_written(&paths) {
+                    eprintln!(
+                        "{NAME}: the vault is not open, so what the settings say a password is \
+                         made of is not known. This one is made the usual way; unlock first \
+                         for one made your way."
+                    );
+                }
+                Settings::default()
+            });
+            println!("{}", generator.generate(&settings)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Settings { action, json } => {
+            let mut client = agent::connect(&Paths::from_env()?)?;
+            // What the settings are is known once the vault is open, and they are changed
+            // only then.
+            let settings = settings_of_open_vault(&mut client, prompting)?;
+            let settings = match action {
+                None => settings,
+                Some(SettingsAction::Set { name, value }) => {
+                    let wanted = with_setting(&settings, &name, &value)?;
+                    let now = *call_unlocked(&mut client, prompting, || {
+                        Request::SetSettings(Box::new(wanted.clone()))
+                    })?
+                    .settings()?;
+                    if !json {
+                        let listed = listed_settings(&now)?;
+                        if let Some((name, value)) =
+                            listed.iter().find(|(listed, _)| *listed == name)
+                        {
+                            println!("{name} = {value}");
+                        }
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    now
+                }
+            };
+            if json {
+                print_json(&settings)?;
+            } else {
+                for (name, value) in listed_settings(&settings)? {
+                    println!("{name} = {value}");
+                }
+            }
             Ok(ExitCode::SUCCESS)
         }
         Command::Send { action } => send::run(action, prompting),
@@ -828,7 +913,8 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 if given.password.is_some() {
                     return Err(invalid("a password was given and one is to be generated"));
                 }
-                Some(generator.generate()?)
+                let mut client = agent::connect(&Paths::from_env()?)?;
+                Some(generator.generate(&settings_of_open_vault(&mut client, prompting)?)?)
             } else {
                 given.password
             };
@@ -921,7 +1007,8 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             let new_password = if password_stdin {
                 Some(terminal::line_from_stdin()?)
             } else if generate {
-                Some(generator.generate()?)
+                let mut client = agent::connect(&Paths::from_env()?)?;
+                Some(generator.generate(&settings_of_open_vault(&mut client, prompting)?)?)
             } else {
                 given.password
             };
@@ -1107,6 +1194,7 @@ fn login(
     loop {
         let failure = match call(&mut client, Request::Login(request.clone()))? {
             Reply::Status(current) => {
+                tell_of_reset(&mut client, &current);
                 println!(
                     "Logged in as {}. The vault is unlocked and has {} items.",
                     current.email.as_deref().unwrap_or(&email),
@@ -1249,6 +1337,94 @@ fn call_unlocked(
     }
 }
 
+/// Says, once, that the settings were reset, where the state after the vault was opened
+/// says they were and nobody has been told. It is said here and now, so whatever else holds
+/// the vault is told that it has been.
+fn tell_of_reset(client: &mut Client, status: &nw_core::Status) {
+    if status.settings_reset {
+        eprintln!(
+            "{NAME}: warning: the settings file was changed by another program. Settings are \
+             kept only as {NAME} or an app made them with the vault open, so every setting \
+             has been reset to its default. `{NAME} settings` lists them, and \
+             `{NAME} settings set` changes one."
+        );
+        let _ = client.call(Request::SettingsResetTold);
+    }
+}
+
+/// The settings as they are known to be: those of the open vault. A locked one is opened
+/// first, by asking for the master password, as for anything else that needs it open.
+fn settings_of_open_vault(client: &mut Client, prompting: bool) -> Result<Settings, Problem> {
+    match status(call(client, Request::Status)?)?.state {
+        nw_core::VaultState::Unlocked => {}
+        nw_core::VaultState::LoggedOut => return Err(nw_core::Error::NotLoggedIn.into()),
+        nw_core::VaultState::Locked => unlock_interactively(client, prompting)?,
+    }
+    Ok(*call(client, Request::Settings)?.settings()?)
+}
+
+/// The settings by name, each with what it is set to, as they are listed and named on the
+/// command line. One that is made of several is listed by each of them, with a dot between.
+fn listed_settings(settings: &Settings) -> Result<Vec<(String, String)>, Problem> {
+    fn list(value: &serde_json::Value, under: &str, listed: &mut Vec<(String, String)>) {
+        match value {
+            serde_json::Value::Object(parts) => {
+                for (name, part) in parts {
+                    let name = if under.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{under}.{name}")
+                    };
+                    list(part, &name, listed);
+                }
+            }
+            serde_json::Value::String(text) => listed.push((under.to_owned(), text.clone())),
+            other => listed.push((under.to_owned(), other.to_string())),
+        }
+    }
+    let all = serde_json::to_value(settings)
+        .map_err(|error| internal(format!("cannot list the settings: {error}")))?;
+    let mut listed = Vec::new();
+    list(&all, "", &mut listed);
+    listed.sort();
+    Ok(listed)
+}
+
+/// The settings with the one called `name` set to `value`, as it was typed. What a setting
+/// can be set to is the core's to say: what was typed is only taken for a number, a yes or
+/// no, or a word, whichever the setting is.
+fn with_setting(settings: &Settings, name: &str, value: &str) -> Result<Settings, Problem> {
+    let no_such = || {
+        invalid(format!(
+            "there is no setting called {name}; `{NAME} settings` lists them"
+        ))
+    };
+    let mut all = serde_json::to_value(settings)
+        .map_err(|error| internal(format!("cannot read the settings: {error}")))?;
+    let mut place = &mut all;
+    for part in name.split('.') {
+        place = place
+            .as_object_mut()
+            .and_then(|parts| parts.get_mut(part))
+            .ok_or_else(no_such)?;
+    }
+    *place = match place {
+        serde_json::Value::Object(_) => return Err(no_such()),
+        serde_json::Value::Bool(_) => match value {
+            "true" | "yes" | "on" => true.into(),
+            "false" | "no" | "off" => false.into(),
+            _ => return Err(invalid(format!("{name} is set to true or false"))),
+        },
+        serde_json::Value::Number(_) => value
+            .parse::<u64>()
+            .map_err(|_| invalid(format!("{name} is set to a number")))?
+            .into(),
+        _ => value.into(),
+    };
+    serde_json::from_value(all)
+        .map_err(|error| invalid(format!("{name} cannot be set to {value}: {error}")))
+}
+
 fn unlock_interactively(client: &mut Client, prompting: bool) -> Result<(), Problem> {
     if !prompting {
         return Err(nw_core::Error::Locked.into());
@@ -1274,7 +1450,11 @@ fn unlock_interactively(client: &mut Client, prompting: bool) -> Result<(), Prob
             {
                 eprintln!("{NAME}: {}", failure.message);
             }
-            reply => return ok(reply).map(|_| ()),
+            reply => {
+                let now = status(reply)?;
+                tell_of_reset(client, &now);
+                return Ok(());
+            }
         }
     }
     unreachable!("the last attempt always returns")

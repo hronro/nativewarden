@@ -185,6 +185,15 @@
   <data name="CoreProblem" xml:space="preserve">
     <value>NativeWarden could not start</value>
   </data>
+  <data name="NoticeSettingsResetTitle" xml:space="preserve">
+    <value>Your settings were reset</value>
+  </data>
+  <data name="NoticeSettingsResetBody" xml:space="preserve">
+    <value>The settings file was changed by another program. NativeWarden keeps settings only as they were made here, with the vault open, so nothing of the changed file was used: every setting is back to its default. You can set them again in Settings.</value>
+  </data>
+  <data name="NoticeRead" xml:space="preserve">
+    <value>OK</value>
+  </data>
   <data name="ProblemNotLoggedIn" xml:space="preserve">
     <value>Nobody is logged in.</value>
   </data>

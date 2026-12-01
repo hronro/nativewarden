@@ -629,6 +629,22 @@ typedef enum NwPasswordAsk {
 } NwPasswordAsk;
 
 /**
+ * Something the user is to be told: see `nw_snapshot_notice`.
+ */
+typedef enum NwNotice {
+  /**
+   * There is nothing to tell.
+   */
+  NW_NOTICE_NONE = 0,
+  /**
+   * The settings file had been changed by something other than this program, which was
+   * found out when the vault was unlocked. Nothing of it was kept: every setting is back
+   * to how it starts out.
+   */
+  NW_NOTICE_SETTINGS_RESET = 1,
+} NwNotice;
+
+/**
  * What the core is asking the user about before it does it, because it cannot be taken
  * back: see `nw_snapshot_confirm`.
  */
@@ -1561,6 +1577,16 @@ void nw_app_logout(const struct NwApp *app);
  * `app` must be null or valid.
  */
 void nw_app_answer_confirm(const struct NwApp *app, bool yes);
+
+/**
+ * Says that the user has been told what `nw_snapshot_notice` had for them. It then goes
+ * back to `NW_NOTICE_NONE`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_dismiss_notice(const struct NwApp *app);
 
 /**
  * Starts downloading the vault again.
@@ -2938,6 +2964,17 @@ enum NwPasswordAsk nw_snapshot_password_ask(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 const char *nw_snapshot_password_ask_item(const struct NwSnapshot *snapshot);
+
+/**
+ * Something the user is to be told, or `NW_NOTICE_NONE`. A shell tells them, in its own
+ * words, and then says that it has with `nw_app_dismiss_notice`, which is when this goes
+ * back to `NW_NOTICE_NONE`.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwNotice nw_snapshot_notice(const struct NwSnapshot *snapshot);
 
 /**
  * What the core is asking the user about before it does it, or `NW_CONFIRM_NONE`. The

@@ -174,9 +174,19 @@ impl App {
             .and_then(|()| self.core.set_settings(settings));
         {
             let mut ui = self.ui();
+            // Up whether or not it was taken: a shell that showed the choice puts back
+            // what is so.
             ui.settings_revision += 1;
+            ui.settings_shown = self.core.settings();
             ui.problem = result.as_ref().err().map(Problem::from);
         }
+        self.refresh();
+    }
+
+    /// Says that the person has been told what [`View::notice`](super::View::notice) had
+    /// for them, which then goes away.
+    pub fn dismiss_notice(&self) {
+        self.core.settings_reset_was_told();
         self.refresh();
     }
 }

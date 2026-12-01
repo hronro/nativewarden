@@ -10,7 +10,7 @@
 use nw_core::{
     Change, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential, FillTarget, Item,
     ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, SavedAttachment, SendChange, SendView,
-    SshAgentStatus, SshAsk, Status, TwoFactorProvider,
+    Settings, SshAgentStatus, SshAsk, Status, TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -158,6 +158,16 @@ pub enum Request {
         /// When it is to ask before it uses a key.
         ask: Option<SshAsk>,
     },
+    /// The settings as whoever holds the vault has them: held against their file's
+    /// signature once the vault has been open, and before that as they start out, but for
+    /// the two that something has to go by sooner. Answered with [`Reply::Settings`].
+    Settings,
+    /// Change the settings to these, which takes the vault being open. Answered with
+    /// [`Reply::Settings`], which is how they stand afterwards.
+    SetSettings(Box<Settings>),
+    /// Say that the person has been told that the settings were reset: see
+    /// `Status::settings_reset`.
+    SettingsResetTold,
     /// The logins to offer to whatever asks for one: those for any of `targets`, or, with
     /// `search`, those anywhere in the vault that it finds. Answered with
     /// [`Reply::Candidates`].
@@ -241,6 +251,8 @@ pub enum Reply {
     Send(Box<SendView>),
     /// How the SSH agent stands.
     SshAgent(SshAgentStatus),
+    /// The settings.
+    Settings(Box<Settings>),
     /// The logins to offer.
     Candidates(Vec<FillCandidate>),
     /// The login to fill in.
@@ -297,6 +309,8 @@ takers! {
     send => Send(Box<SendView>),
     /// How the SSH agent stands.
     ssh_agent => SshAgent(SshAgentStatus),
+    /// The settings.
+    settings => Settings(Box<Settings>),
     /// The logins to offer.
     candidates => Candidates(Vec<FillCandidate>),
     /// The login to fill in.

@@ -484,6 +484,14 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
         Request::RemoveSendPassword(which) => core.remove_send_password(&which).await.map(one_send),
         Request::DeleteSend(which) => core.delete_send(&which).await.map(one_send),
         Request::SshAgent { enabled, ask } => core.set_ssh_agent(enabled, ask).map(Reply::SshAgent),
+        Request::Settings => Ok(Reply::Settings(Box::new(core.settings()))),
+        Request::SetSettings(settings) => core
+            .set_settings(*settings)
+            .map(|()| Reply::Settings(Box::new(core.settings()))),
+        Request::SettingsResetTold => {
+            core.settings_reset_was_told();
+            Ok(Reply::Done)
+        }
         Request::FillCandidates { targets, search } => core
             .fill_candidates(&targets, &search)
             .map(Reply::Candidates),

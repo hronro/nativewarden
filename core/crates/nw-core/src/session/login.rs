@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use super::{Core, Status, Unlocked, derive};
+use super::{Core, SETTINGS_KEY, Status, Unlocked, derive};
 use crate::{
     api::{Api, Authorized, Call, ServerUrls},
     crypto::KeyRing,
@@ -94,12 +94,16 @@ impl Core {
 
         store::remove_account(&self.paths)?;
         store::save_account(&self.paths, &account)?;
+        let settings_key = keys.local_key(SETTINGS_KEY)?;
         {
             let mut state = self.state();
             state.unlocked = Some(Unlocked::build(keys, None, None));
             state.vault = None;
             state.account = Some(account);
             state.used();
+            // Settings that were here before anyone logged in were not made by whoever
+            // logs in now: there are none after a logout, so something else wrote them.
+            self.check_settings(&mut state, &settings_key);
             // Whatever was kept for unlocking with this device was for the account before.
             state.device_unlock = None;
             // And so were the SSH keys the agent listed.
@@ -137,8 +141,20 @@ impl Core {
         state.device_unlock = None;
         state.for_clipboard = None;
         state.ssh.logged_out();
+        // The settings were the account's to make, and go with it: whoever logs in next
+        // starts from how they start out.
+        state.settings_reset = false;
         drop(state);
+        *self
+            .settings_kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Default::default();
+        *self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = crate::Settings::default();
         self.announce_change();
+        store::remove_settings(&self.paths)?;
         store::remove_account(&self.paths)
     }
 

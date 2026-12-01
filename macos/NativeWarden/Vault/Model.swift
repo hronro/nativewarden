@@ -766,6 +766,17 @@ struct Snapshot: Equatable, Sendable {
     /// that would lose something puts its question here and does nothing more;
     /// `Core.answerConfirm` is what does it.
     var confirm: Confirmation?
+    /// Something the user is to be told. The app tells them, and then says that it has
+    /// with `Core.dismissNotice`, which is when this goes away.
+    var notice: Notice?
+}
+
+/// Something the core has for the user to be told.
+enum Notice: Equatable, Sendable {
+    /// The settings file had been changed by something other than this app, which was
+    /// found out when the vault was unlocked. Nothing of it was kept: every setting is back
+    /// to how it starts out.
+    case settingsReset
 }
 
 /// A question the core asks before it does something that cannot be taken back.

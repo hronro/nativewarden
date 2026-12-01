@@ -5,15 +5,16 @@
 use std::{ffi::c_char, ptr};
 
 use nw_core::{
-    Activity, Challenge, Confirm, Editing, Emptiness, PlaceSection, Screen, StatusLine,
+    Activity, Challenge, Confirm, Editing, Emptiness, Notice, PlaceSection, Screen, StatusLine,
     TwoFactorProvider,
 };
 
 use super::{
     DetailText, NwActivity, NwApp, NwChallenge, NwConfirm, NwEditing, NwEmptiness, NwItemKind,
-    NwPasswordAsk, NwPlaceSection, NwProblem, NwScope, NwScreen, NwSnapshot, NwStatusLine,
-    NwTwoFactorProvider, PlaceText, RowText, SshRequestText, app_of, collection_of, command_of,
-    folder_of, guard, kind_number, optional, problem_code, read, scope_kind, scope_number, text,
+    NwNotice, NwPasswordAsk, NwPlaceSection, NwProblem, NwScope, NwScreen, NwSnapshot,
+    NwStatusLine, NwTwoFactorProvider, PlaceText, RowText, SshRequestText, app_of, collection_of,
+    command_of, folder_of, guard, kind_number, optional, problem_code, read, scope_kind,
+    scope_number, text,
 };
 
 /// Takes a snapshot of the current state. The caller frees it with `nw_snapshot_free`.
@@ -835,6 +836,26 @@ pub unsafe extern "C" fn nw_snapshot_password_ask_item(
     unsafe {
         read(snapshot, ptr::null(), |snapshot| {
             optional(&snapshot.password_ask_item)
+        })
+    }
+}
+
+/// Something the user is to be told, or `NW_NOTICE_NONE`. A shell tells them, in its own
+/// words, and then says that it has with `nw_app_dismiss_notice`, which is when this goes
+/// back to `NW_NOTICE_NONE`.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_notice(snapshot: *const NwSnapshot) -> NwNotice {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwNotice::None, |snapshot| {
+            match snapshot.view.notice {
+                None => NwNotice::None,
+                Some(Notice::SettingsReset) => NwNotice::SettingsReset,
+            }
         })
     }
 }

@@ -44,7 +44,7 @@ $enDash = [char]0x2013
 $closeQuote = [char]0x201D
 # How long a secret is left on the clipboard in this test, in seconds: a setting of the
 # profile, which the core tells the app.
-$clearAfter = 4
+$clearAfter = 10
 
 Invoke-Test $Platform $Configuration {
     Step 'entering the account'
@@ -107,6 +107,16 @@ Invoke-Test $Platform $Configuration {
     Assert-True (Test-Selected 'Places' 'All items' $aPlace) 'the place that is shown is the one the core says is'
     Assert-True (Test-Shown 'NoSelection') 'no item is selected before one is chosen'
     Save-Picture 'vault'
+
+    Step 'having a copied secret stay ten seconds, which is set with the vault open'
+    Select-Control 'SettingsItem'
+    Wait-Until 'the settings' { Test-Shown 'Setting0' } 10
+    Assert-True (-not (Test-Path (Join-Path $script:Profile 'settings.json'))) 'nothing is written down until something is set'
+    Select-Chosen 'Setting2' "$clearAfter seconds"
+    Wait-Until 'the change written down' { (Get-WrittenSettings).clear_clipboard_secs -eq $clearAfter } 10
+    Assert-True ((Get-WrittenSettings).signature -like 'v1.*') 'what is written down is signed'
+    Select-Listed 'Places' 'All items' $aPlace
+    Wait-Until 'the vault again' { Test-Shown 'Items' } 10
 
     Step 'choosing a place'
     Select-Listed 'Places' 'Secure notes' $aPlace
@@ -641,7 +651,7 @@ Invoke-Test $Platform $Configuration {
     Wait-Until 'the settings' { Test-Shown 'Setting0' } 10
     Assert-True (-not (Test-Shown 'Items')) 'the settings are there in place of the vault'
     Assert-Equal (Get-Chosen 'Setting0') '1 hour' 'How long the vault stays open, as it is set'
-    Assert-Equal (Get-Chosen 'Setting2') "$clearAfter seconds" 'How long a copied secret stays, as the profile has it'
+    Assert-Equal (Get-Chosen 'Setting2') "$clearAfter seconds" 'How long a copied secret stays, as it was set'
     Assert-True (Test-Ticked 'Setting13') 'the vault is locked when the PC is left, unless that is turned off'
     Save-Picture 'settings'
     Select-Chosen 'Setting0' '15 minutes'
@@ -823,6 +833,47 @@ Invoke-Test $Platform $Configuration {
     Wait-Until 'the open vault' { Find 'Items' } 60
     Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 9 } 30
 
+    Step 'settings that something else wrote into the file, which are reset and said to be'
+    # The file is there to be read, and is believed only as the app wrote it with the vault
+    # open. Here something else changes it while the vault is locked: that it never locks.
+    Select-Control 'SettingsItem'
+    Wait-Until 'the settings' { Test-Shown 'Setting0' } 10
+    Assert-Equal (Get-Chosen 'Setting0') '15 minutes' 'How long the vault stays open, as it was set'
+    Invoke-Pressed 'AccountButton'
+    Wait-Until 'the account''s menu' { Find 'AccountLock' } 10
+    Invoke-Pressed 'AccountLock'
+    Wait-Until 'the locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20
+    $settingsFile = Join-Path $script:Profile 'settings.json'
+    $kept = Get-WrittenSettings
+    Assert-Equal $kept.lock_timeout_secs 900 'What the file says of when the vault locks'
+    $kept.lock_timeout_secs = 0
+    [IO.File]::WriteAllText($settingsFile, ($kept | ConvertTo-Json -Depth 6))
+    Set-Typed 'Password' $password
+    Invoke-Pressed 'Submit'
+    Wait-Until 'word that the settings were reset' { Find 'NoticeBody' } 60
+    Assert-True ((Get-Said 'NoticeBody') -like '*changed by another program*back to its default*') "the app says what happened, and what it did: $(Get-Said 'NoticeBody')"
+    Assert-Equal (Get-Said 'CloseButton') 'OK' 'The button that says it was read'
+    Save-Picture 'settings-reset'
+    Invoke-Pressed 'CloseButton'
+    Wait-Until 'the word to go' { -not (Find 'NoticeBody') } 10
+    Assert-True (-not (Test-Path $settingsFile)) 'nothing of the file that was changed is left'
+    Wait-Until 'the open vault' { Find 'Items' } 60
+    Select-Control 'SettingsItem'
+    Wait-Until 'the settings' { Test-Shown 'Setting0' } 10
+    Assert-Equal (Get-Chosen 'Setting0') '1 hour' 'How long the vault stays open, once the settings were reset'
+    Assert-Equal (Get-Chosen 'Setting2') '90 seconds' 'How long a copied secret stays, likewise'
+    # Told once: locked and unlocked again, nothing more is said.
+    Invoke-Pressed 'AccountButton'
+    Wait-Until 'the account''s menu' { Find 'AccountLock' } 10
+    Invoke-Pressed 'AccountLock'
+    Wait-Until 'the locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20
+    Set-Typed 'Password' $password
+    Invoke-Pressed 'Submit'
+    Wait-Until 'the open vault' { Find 'Items' } 60
+    Start-Sleep -Seconds 1
+    Assert-True (-not (Find 'NoticeBody')) 'nothing is said a second time'
+    Wait-Until 'the items' { (Get-Listed 'Items').Count -eq 9 } 30
+
     Step 'being asked before logging out, and saying no'
     Invoke-Pressed 'AccountButton'
     Wait-Until 'the account''s menu' { Find 'AccountLogOut' } 10
@@ -844,7 +895,7 @@ Invoke-Test $Platform $Configuration {
     Wait-Until 'the login form' { Test-Shown 'Email' } 30
     Assert-Equal (Get-Said 'Submit') 'Log in' 'The button that sends the form'
     Assert-Equal (Get-Said 'Email') '' 'The address field of a form nobody has filled in'
-} @{ clear_clipboard_secs = $clearAfter }
+} $null
 
 # A secret that was copied does not outlive the app. This is the app as it is set up when
 # nothing is, in which a secret has a minute and a half on the clipboard: it is not the
@@ -868,7 +919,7 @@ Invoke-Test $Platform $Configuration {
     Wait-Until 'the item' { (Get-Said 'DetailName') -eq 'GitHub' } 15
     Invoke-Pressed 'Field1.Copy'
     Wait-Until 'the password on the clipboard' { (Get-Copied) -eq 'correct horse battery staple' } 10
-}
+} $null
 if (Get-Copied) {
     Write-Host '::error::A secret that was copied was still on the clipboard after the app had been closed.'
     exit 1

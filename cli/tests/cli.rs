@@ -1238,12 +1238,11 @@ async fn a_lookup_is_fast_enough_for_a_shell_start_up_file() {
 async fn the_vault_locks_itself_when_it_has_not_been_used() {
     let account = account_with_github().await;
     let profile = Profile::new();
-    std::fs::write(
-        profile.dir.path().join("settings.json"),
-        r#"{ "lock_timeout_secs": 2 }"#,
-    )
-    .unwrap();
     profile.login(&account).ok();
+    // A setting is made with the vault open, and not by writing into the file.
+    profile
+        .nw(&["settings", "set", "lock_timeout_secs", "2"])
+        .ok();
 
     let status = profile.nw(&["status", "--json"]).ok().json();
     assert_eq!(status["state"], "unlocked");
@@ -1271,12 +1270,10 @@ async fn the_vault_locks_itself_when_it_has_not_been_used() {
 async fn a_stale_vault_is_refreshed_in_the_background() {
     let account = account_with_github().await;
     let profile = Profile::new();
-    std::fs::write(
-        profile.dir.path().join("settings.json"),
-        r#"{ "sync_interval_secs": 1 }"#,
-    )
-    .unwrap();
     profile.login(&account).ok();
+    profile
+        .nw(&["settings", "set", "sync_interval_secs", "1"])
+        .ok();
 
     account
         .create_login(&LoginSpec {
@@ -1309,13 +1306,11 @@ async fn a_stale_vault_is_refreshed_in_the_background() {
 async fn what_is_changed_elsewhere_is_there_without_a_sync() {
     let account = account_with_github().await;
     let (here, elsewhere) = (Profile::new(), Profile::new());
-    // Nothing is fetched on a timer here, so whatever turns up was announced.
-    std::fs::write(
-        here.dir.path().join("settings.json"),
-        r#"{"sync_interval_secs": 0, "lock_timeout_secs": 0}"#,
-    )
-    .unwrap();
     here.login(&account).ok();
+    // Nothing is fetched on a timer here, so whatever turns up was announced.
+    here.nw(&["settings", "set", "sync_interval_secs", "0"])
+        .ok();
+    here.nw(&["settings", "set", "lock_timeout_secs", "0"]).ok();
     elsewhere.login(&account).ok();
     let listed = |profile: &Profile| profile.nw(&["list"]).ok().stdout;
     assert!(!listed(&here).contains("Made elsewhere"));
@@ -2232,6 +2227,147 @@ fn log_in_over_ssh(dir: &std::path::Path, socket: &str, keys: &[(&str, &String)]
     eprintln!("logged in over ssh with {} keys from the vault", keys.len());
 }
 
+/// The settings are listed and changed from the command line, with the vault open, and are
+/// kept in a file that is believed only as it was written that way: one that something else
+/// changed is found out at the next unlock, every setting is reset, and it is said.
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn settings_are_made_with_the_vault_open_and_believed_only_as_they_were_made() {
+    let account = account_with_github().await;
+    let profile = Profile::new();
+    let file = profile.dir.path().join("settings.json");
+    let written = |file: &std::path::Path| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+    };
+    let set = |name: &str, value: &str| profile.nw(&["settings", "set", name, value]);
+    let unlock = || {
+        profile.nw_with_input(
+            &["unlock", "--password-stdin"],
+            &format!("{}\n", account.password),
+        )
+    };
+
+    // With nobody logged in they are nobody's to see or to change.
+    profile.nw(&["settings"]).failed_with(6);
+    set("lock_timeout_secs", "900").failed_with(6);
+    assert!(!file.exists());
+    profile.login(&account).ok();
+
+    // Each by its name, as it is when nothing has been set.
+    let listed = profile.nw(&["settings"]).ok().stdout;
+    for line in [
+        "lock_timeout_secs = 3600",
+        "generator.length = 20",
+        "generator.symbols = true",
+        "ssh_agent = false",
+        "ssh_agent_ask = always",
+    ] {
+        assert!(
+            listed.lines().any(|listed| listed == line),
+            "{line}: {listed}"
+        );
+    }
+    let all = profile.nw(&["settings", "--json"]).ok().json();
+    assert_eq!(all["generator"]["length"], 20);
+    assert_eq!(all["lock_when_away"], true);
+    assert!(all.get("signature").is_none());
+
+    // One is changed by its name, and what it now is is said.
+    assert_eq!(
+        set("lock_timeout_secs", "900").ok().stdout.trim_end(),
+        "lock_timeout_secs = 900"
+    );
+    set("ssh_agent_ask", "until_locked").ok();
+    set("generator.length", "33").ok();
+    for kind in ["lowercase", "uppercase", "symbols"] {
+        set(&format!("generator.{kind}"), "no").ok();
+    }
+    let all = profile.nw(&["settings", "--json"]).ok().json();
+    assert_eq!(all["lock_timeout_secs"], 900);
+    assert_eq!(all["ssh_agent_ask"], "until_locked");
+    assert_eq!(all["generator"]["symbols"], false);
+
+    // What is no setting, or nothing a setting can be, is refused and changes nothing.
+    let unknown = set("no_such_setting", "1").failed_with(2);
+    assert!(
+        unknown.stderr.contains("no setting called"),
+        "{}",
+        unknown.stderr
+    );
+    set("generator", "1").failed_with(2);
+    set("lock_timeout_secs", "soon").failed_with(2);
+    set("website_icons", "maybe").failed_with(2);
+    set("ssh_agent_ask", "sometimes").failed_with(2);
+    // Nothing left to make a password of.
+    set("generator.digits", "false").failed_with(2);
+    assert_eq!(profile.nw(&["settings", "--json"]).ok().json(), all);
+
+    // A password is made as the settings say, here and where an item gets one.
+    let made = profile.nw(&["generate"]).ok();
+    assert_eq!(made.stdout.trim_end().len(), 33);
+    assert!(
+        made.stdout
+            .trim_end()
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+    );
+    assert_eq!(made.stderr, "");
+    profile.nw(&["add", "Made here", "--generate"]).ok();
+    let kept = profile.nw(&["get", "Made here"]).ok().stdout;
+    assert_eq!(kept.trim_end().len(), 33);
+    assert!(
+        kept.trim_end().bytes().all(|byte| byte.is_ascii_digit()),
+        "{kept}"
+    );
+
+    // The file says all of it, for anyone to read, and is signed.
+    let kept = written(&file);
+    assert_eq!(kept["lock_timeout_secs"], 900);
+    assert_eq!(kept["generator"]["length"], 33);
+    assert!(kept["signature"].as_str().unwrap().starts_with("v1."));
+
+    // Locked, the settings are not known for what they are: they are not shown or changed
+    // without the master password, and a password is made the usual way.
+    profile.nw(&["lock"]).ok();
+    profile.nw(&["settings"]).failed_with(5);
+    set("lock_timeout_secs", "0").failed_with(5);
+    let usual = profile.nw(&["generate"]).ok();
+    assert_eq!(usual.stdout.trim_end().len(), 20);
+    assert!(usual.stderr.contains("not open"), "{}", usual.stderr);
+    // Unlocked with the file as it was written, they are as they were, and nothing is said.
+    let unlocked = unlock().ok();
+    assert_eq!(unlocked.stderr, "");
+    assert_eq!(profile.nw(&["settings", "--json"]).ok().json(), all);
+
+    // Something else writes into the file while the vault is locked: that it never locks.
+    // At the next unlock every setting is as it starts out, and that is said, once.
+    profile.nw(&["lock"]).ok();
+    let mut altered = kept.clone();
+    altered["lock_timeout_secs"] = 0.into();
+    std::fs::write(&file, altered.to_string()).unwrap();
+    let unlocked = unlock().ok();
+    assert!(
+        unlocked.stderr.contains("changed by another program"),
+        "{}",
+        unlocked.stderr
+    );
+    assert!(unlocked.stderr.contains("reset"), "{}", unlocked.stderr);
+    assert!(unlocked.stdout.contains("The vault is unlocked."));
+    let reset = profile.nw(&["settings", "--json"]).ok().json();
+    assert_eq!(reset["lock_timeout_secs"], 3600);
+    assert_eq!(reset["generator"]["length"], 20);
+    assert_eq!(reset["ssh_agent_ask"], "always");
+    assert!(!file.exists());
+    profile.nw(&["lock"]).ok();
+    assert_eq!(unlock().ok().stderr, "");
+
+    // They are made again as before, and go with the account when it is logged out of.
+    set("lock_timeout_secs", "900").ok();
+    assert!(file.exists());
+    profile.nw(&["logout"]).ok();
+    assert!(!file.exists());
+}
+
 #[test]
 fn generated_passwords_follow_the_options() {
     let profile = Profile::new();
@@ -2264,21 +2400,27 @@ fn generated_passwords_follow_the_options() {
             .contains("No agent is running")
     );
 
-    // A password starts as the settings say one is made, the ones an app's generator shows
-    // and keeps; what is said on the command line goes over them.
+    // A password starts as the settings say one is made, where a vault is open to say
+    // what they are: see the test of the settings. A file that something wrote by hand is
+    // not what the settings are, and a weak password is not made on its word. One is made
+    // the usual way, and it is said why.
     std::fs::write(
         profile.dir.path().join("settings.json"),
-        r#"{"generator":{"length":33,"lowercase":false,"uppercase":false,"digits":true,"symbols":false}}"#,
+        r#"{"generator":{"length":5,"lowercase":false,"uppercase":false,"digits":true,"symbols":false}}"#,
     )
     .unwrap();
-    let saved = profile.nw(&["generate"]).ok().stdout;
-    assert_eq!(saved.trim_end().len(), 33);
-    assert!(
-        saved.trim_end().bytes().all(|byte| byte.is_ascii_digit()),
-        "{saved}"
-    );
+    let unsaid = profile.nw(&["generate"]).ok();
+    assert_eq!(unsaid.stdout.trim_end().len(), 20);
+    assert!(unsaid.stderr.contains("not open"), "{}", unsaid.stderr);
+    // What is said on the command line goes over the usual way as it does over any other.
     let over = profile
-        .nw(&["generate", "--length", "12", "--lowercase"])
+        .nw(&[
+            "generate",
+            "--length",
+            "12",
+            "--no-symbols",
+            "--no-uppercase",
+        ])
         .ok()
         .stdout;
     let over = over.trim_end();
@@ -2294,7 +2436,15 @@ fn generated_passwords_follow_the_options() {
         .nw(&["generate", "--symbols", "--no-symbols"])
         .failed_with(2);
     // Nothing left to make a password of is a usage error, as it was.
-    profile.nw(&["generate", "--no-digits"]).failed_with(2);
+    profile
+        .nw(&[
+            "generate",
+            "--no-digits",
+            "--no-lowercase",
+            "--no-uppercase",
+            "--no-symbols",
+        ])
+        .failed_with(2);
 }
 
 #[tokio::test]

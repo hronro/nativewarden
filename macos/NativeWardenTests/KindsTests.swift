@@ -577,6 +577,81 @@ final class KindsTests: XCTestCase {
         XCTAssertEqual(lock.titleOfSelectedItem, "Never")
     }
 
+    /// The settings file is believed only as the app wrote it with the vault open. One
+    /// that something else changed is found out when the vault is unlocked: every setting
+    /// is back to how it starts out, and the user is told so, once. What there is to tell,
+    /// and when, is the core's to say.
+    func testSettingsThatSomethingElseChangedAreResetAndTheUserIsTold() throws {
+        var directory: URL?
+        stage = Stage(core: try makeUnlockedCore(in: self) { directory = $0 })
+        let password = try Vector(named: Vector.classic).password
+        let file = try XCTUnwrap(directory).appendingPathComponent("settings.json")
+        var told: [Notice] = []
+        var read: (() -> Void)?
+        let notices = try XCTUnwrap(stage.controller.notices)
+        notices.tell = { notice, _, whenRead in
+            told.append(notice)
+            read = whenRead
+            return true
+        }
+        func unlock() {
+            stage.type(password, into: "unlock.password")
+            stage.click("unlock.submit")
+            wait(for: core, toShow: "the open vault", timeout: 60) {
+                $0.screen == .unlocked && $0.activity == .idle
+            }
+        }
+
+        // Made here, with the vault open, a setting is kept across a lock, and nothing
+        // is told.
+        core.set(.lockTimeout, to: 300)
+        core.set(.clearClipboard, to: 30)
+        core.lock()
+        settle()
+        unlock()
+        XCTAssertEqual(core.setting(.lockTimeout).value, 300)
+        XCTAssertNil(core.snapshot.notice)
+        XCTAssertTrue(told.isEmpty)
+
+        // Something else writes into the file while the vault is locked: that it never
+        // locks. Unlocked, the settings are as they start out, and the user is told.
+        core.lock()
+        settle()
+        var written = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        XCTAssertNotNil(written["signature"], "the file carries the signature of an open vault")
+        written["lock_timeout_secs"] = 0
+        try JSONSerialization.data(withJSONObject: written).write(to: file)
+        unlock()
+        XCTAssertEqual(core.snapshot.notice, .settingsReset)
+        XCTAssertEqual(told, [.settingsReset])
+        XCTAssertTrue(notices.isTelling)
+        XCTAssertEqual(core.setting(.lockTimeout).value, 3_600)
+        XCTAssertEqual(core.setting(.clearClipboard).value, 90)
+        XCTAssertEqual(core.clearsClipboardAfter, 90, "what goes by a setting goes by the reset")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        // It is told once, however often the core says something meanwhile.
+        core.set(.lockTimeout, to: 900)
+        XCTAssertEqual(told.count, 1)
+        // Read, it is over, and the core has it no longer.
+        read?()
+        XCTAssertFalse(notices.isTelling)
+        XCTAssertNil(core.snapshot.notice)
+        core.lock()
+        settle()
+        unlock()
+        XCTAssertEqual(told.count, 1)
+        XCTAssertEqual(core.setting(.lockTimeout).value, 900)
+
+        // In the app's words: what happened, that nothing of the file was used, and
+        // where to set them again.
+        let alert = NSAlert.notice(.settingsReset)
+        XCTAssertEqual(alert.messageText, "Your settings were reset")
+        XCTAssertTrue(alert.informativeText.contains("changed by another program"))
+        XCTAssertTrue(alert.informativeText.contains("back to its default"))
+        XCTAssertEqual(alert.buttons.map(\.title), ["OK"])
+    }
+
     func testTheVaultIsLockedWhenTheMacIsLeftUnlessThatIsTurnedOff() throws {
         try open()
         let settings = SettingsWindowController(

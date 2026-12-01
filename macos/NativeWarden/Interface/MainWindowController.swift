@@ -17,6 +17,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
     /// What asks the user what the core asks before it does something that cannot be
     /// taken back.
     private(set) var confirmations: ConfirmationController?
+    private(set) var notices: NoticeController?
 
     private let searchItem = NSSearchToolbarItem(itemIdentifier: .search)
     private var shownScreen: Screen?
@@ -62,6 +63,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate {
             // A test's window gets no sheet: the tests answer the core, or put their own
             // answer here.
             confirmations?.ask = { _, _, _ in {} }
+        }
+        notices = NoticeController(core: core, window: window)
+        if isHostingTests {
+            // Nor is a test's window told anything in a sheet: a test that is about a
+            // notice puts its own telling here.
+            notices?.tell = { _, _, _ in false }
         }
         core.follow(self) { $0.update() }
         update()

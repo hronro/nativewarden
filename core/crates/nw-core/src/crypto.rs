@@ -538,6 +538,15 @@ impl LocalKey {
         self.0.name(what)
     }
 
+    /// A code that says `contents` were written down with this key and are as they were.
+    pub(crate) fn tag(&self, contents: &[u8]) -> [u8; 32] {
+        self.0.tag(contents)
+    }
+
+    pub(crate) fn is_tag_of(&self, tag: &[u8], contents: &[u8]) -> bool {
+        self.0.is_tag_of(tag, contents)
+    }
+
     pub(crate) fn seal(&self, contents: &[u8]) -> Result<Vec<u8>> {
         self.0
             .seal(contents)

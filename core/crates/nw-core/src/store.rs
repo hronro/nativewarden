@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::{
     api::ServerUrls,
-    crypto::KdfParams,
+    crypto::{KdfParams, LocalKey},
     error::{Error, Result},
     paths::{Paths, create_private_dir},
 };
@@ -58,7 +58,11 @@ pub(crate) struct DeviceUnlock {
     pub wrapped_user_key: String,
 }
 
-/// Settings a user can change by editing `settings.json`.
+/// The settings, which are kept in `settings.json`.
+///
+/// The file is there to be read by anyone, and is signed with a key that only an open vault
+/// has: see [`check_settings`]. It is changed through whatever holds the vault, and not by
+/// editing it, which is found out the next time the vault is unlocked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -90,11 +94,20 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The settings as the profile at `paths` has them written down, or as they are when
-    /// nothing is written down. For a program that only reads them: whatever holds the
-    /// vault has its own copy, and is where they are changed.
+    /// The settings as far as the file at `paths` is taken on trust, which is whether the
+    /// SSH agent is on and whether an app keeps its icon: nothing here says that the file
+    /// is as it was written. Everything else is as it starts out. For a program that only
+    /// wants to know whether something is listening. Whatever holds the vault has its own
+    /// copy, which it has held against the file's signature, and is where they are had in
+    /// full and changed.
     pub fn read(paths: &Paths) -> Result<Settings> {
-        load_settings(paths)
+        Ok(load_settings(paths))
+    }
+
+    /// Whether any settings are written down for the profile at `paths`, whatever they are
+    /// and whoever wrote them.
+    pub fn are_written(paths: &Paths) -> bool {
+        paths.settings_file().exists()
     }
 }
 
@@ -274,24 +287,159 @@ pub(crate) fn remove_device_unlock(paths: &Paths) -> Result<()> {
     }
 }
 
-pub(crate) fn load_settings(paths: &Paths) -> Result<Settings> {
-    Ok(read_json(&paths.settings_file())?.unwrap_or_default())
+/// What a settings file holds, name by name.
+pub(crate) type SettingsContents = serde_json::Map<String, serde_json::Value>;
+
+/// The name the settings file keeps its signature under.
+const SIGNATURE: &str = "signature";
+
+/// What a signature begins with, so that another way of making one can be told from this.
+const SIGNATURE_KIND: &str = "v1.";
+
+/// The settings for as long as there is no key to hold the file against: before the vault
+/// has been unlocked, and with nobody logged in.
+///
+/// Two of them are taken from the file on trust, because something has to go by them that
+/// soon and nothing comes of it: whether an app keeps its icon, and whether the SSH agent
+/// listens, which has no keys to list before the vault has been open. Everything else is
+/// as it starts out until the file has been held against its signature: how the vault
+/// locks, when the SSH agent asks and what a password is made of are not taken from a
+/// file that anything could have written. A file that cannot be read is as good as none
+/// here. It is found out when the vault is unlocked, like any other that is not as it was
+/// written.
+pub(crate) fn load_settings(paths: &Paths) -> Settings {
+    let written: Settings = read_json(&paths.settings_file())
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    Settings {
+        status_icon: written.status_icon,
+        ssh_agent: written.ssh_agent,
+        ..Settings::default()
+    }
 }
 
-/// Writes the settings. Whatever else is in the file, such as a setting of a newer version
-/// of this program, stays as it is.
-pub(crate) fn save_settings(paths: &Paths, settings: &Settings) -> Result<()> {
-    let file = paths.settings_file();
-    let mut kept: serde_json::Map<String, serde_json::Value> =
-        read_json(&file).ok().flatten().unwrap_or_default();
-    let ours = serde_json::to_value(settings)
-        .map_err(|error| Error::Storage(format!("cannot encode the settings: {error}")))?;
-    if let serde_json::Value::Object(ours) = ours {
-        kept.extend(ours);
+/// What the settings file turned out to be when it was held against its signature.
+pub(crate) enum KeptSettings {
+    /// There is no file: nothing has been set, and the settings are as they start out.
+    Nothing,
+    /// The file is as it was written by whoever had the key: the settings in it, and all it
+    /// holds but its signature, for writing it again.
+    Genuine(Box<Settings>, SettingsContents),
+    /// The file is there and is not that. It has no signature, or not one of this key's,
+    /// or one for other contents, or it cannot be read.
+    Altered,
+}
+
+/// Holds the settings file against its signature, which takes the key of an open vault.
+///
+/// The signature is over what the file says and not over how it is laid out, so that the
+/// file can be read by a person and is the same file whatever wrote it: every name with its
+/// value, in the order of the names, with nothing between them. A setting that this version
+/// does not know is part of what is signed, so a file written by a newer version is as
+/// genuine to this one.
+pub(crate) fn check_settings(paths: &Paths, key: &LocalKey) -> KeptSettings {
+    let bytes = match fs::read(paths.settings_file()) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return KeptSettings::Nothing,
+        Err(_) => return KeptSettings::Altered,
+    };
+    let Ok(serde_json::Value::Object(mut contents)) = serde_json::from_slice(&bytes) else {
+        return KeptSettings::Altered;
+    };
+    let tag = contents
+        .remove(SIGNATURE)
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        .and_then(|signature| signature.strip_prefix(SIGNATURE_KIND))
+        .and_then(|code| data_encoding::BASE64.decode(code.as_bytes()).ok());
+    let Some(tag) = tag else {
+        return KeptSettings::Altered;
+    };
+    if !key.is_tag_of(&tag, &signed(&contents)) {
+        return KeptSettings::Altered;
     }
-    let bytes = serde_json::to_vec_pretty(&kept)
-        .map_err(|error| Error::Storage(format!("cannot encode the settings: {error}")))?;
-    write_private(paths, &file, &bytes)
+    match serde_json::from_value(serde_json::Value::Object(contents.clone())) {
+        Ok(settings) => KeptSettings::Genuine(Box::new(settings), contents),
+        // Signed, and yet not settings: nothing this program wrote.
+        Err(_) => KeptSettings::Altered,
+    }
+}
+
+/// Writes the settings, signed with `key`, and returns what the file now holds but for its
+/// signature. `kept` is what it held when it was last held against its signature: whatever
+/// of that is not a setting of this version, such as one of a newer version, stays as it is.
+/// What is in the file at this moment is not looked at, since nothing says it is genuine.
+pub(crate) fn save_settings(
+    paths: &Paths,
+    settings: &Settings,
+    kept: &SettingsContents,
+    key: &LocalKey,
+) -> Result<SettingsContents> {
+    let encode = |error| Error::Storage(format!("cannot encode the settings: {error}"));
+    let mut contents = kept.clone();
+    contents.remove(SIGNATURE);
+    if let serde_json::Value::Object(ours) = serde_json::to_value(settings).map_err(encode)? {
+        contents.extend(ours);
+    }
+    let code = data_encoding::BASE64.encode(&key.tag(&signed(&contents)));
+    let mut written = contents.clone();
+    written.insert(
+        SIGNATURE.to_owned(),
+        format!("{SIGNATURE_KIND}{code}").into(),
+    );
+    let bytes = serde_json::to_vec_pretty(&written).map_err(encode)?;
+    write_private(paths, &paths.settings_file(), &bytes)?;
+    Ok(contents)
+}
+
+/// Removes the settings file, so that the settings are as they start out.
+pub(crate) fn remove_settings(paths: &Paths) -> Result<()> {
+    let file = paths.settings_file();
+    match fs::remove_file(&file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(storage_error("remove", &file, error))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// What a signature is made over: the contents with every name in order, at every depth,
+/// and nothing between one thing and the next.
+fn signed(contents: &SettingsContents) -> Vec<u8> {
+    fn write(value: &serde_json::Value, out: &mut Vec<u8>) {
+        match value {
+            serde_json::Value::Object(named) => {
+                let mut names: Vec<&String> = named.keys().collect();
+                names.sort();
+                out.push(b'{');
+                for (index, name) in names.into_iter().enumerate() {
+                    if index > 0 {
+                        out.push(b',');
+                    }
+                    write(&serde_json::Value::String(name.clone()), out);
+                    out.push(b':');
+                    write(&named[name], out);
+                }
+                out.push(b'}');
+            }
+            serde_json::Value::Array(items) => {
+                out.push(b'[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        out.push(b',');
+                    }
+                    write(item, out);
+                }
+                out.push(b']');
+            }
+            // A text, a number, yes or no, or nothing: written the one way there is.
+            plain => out.extend(serde_json::to_vec(plain).unwrap_or_default()),
+        }
+    }
+    let mut out = Vec::new();
+    write(&serde_json::Value::Object(contents.clone()), &mut out);
+    out
 }
 
 /// Removes everything that belongs to the logged-in account.

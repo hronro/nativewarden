@@ -26,6 +26,10 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use self::lock::LastUse;
+
+/// What the key that signs the settings is derived for. Changing this makes every settings
+/// file there is one that was not written by this program.
+const SETTINGS_KEY: &str = "settings";
 use crate::{
     api::{Api, Device, ServerUrls},
     autofill::Equivalents,
@@ -70,12 +74,20 @@ pub struct Status {
     /// with Touch ID, for one. That is set up from an app.
     #[serde(default)]
     pub device_unlock: bool,
+    /// Whether the settings were put back to how they start out because their file was not
+    /// as it was written, and whoever uses this has not been told yet: see
+    /// [`Core::settings_were_reset`].
+    #[serde(default)]
+    pub settings_reset: bool,
 }
 
 /// The core. One per process, shared by everything in it.
 pub struct Core {
     paths: Paths,
     settings: Mutex<Settings>,
+    /// What the settings file held, but for its signature, when it was last held against
+    /// that. It is what the file is written again from: see [`store::save_settings`].
+    settings_kept: Mutex<store::SettingsContents>,
     device_id: String,
     state: Mutex<State>,
     /// Held by anything that talks to the server, so that two requests never refresh the same
@@ -107,6 +119,9 @@ struct State {
     /// [`Core::hand_to_clipboard`].
     for_clipboard: Option<Zeroizing<String>>,
     clipboard_asked: u64,
+    /// Whether the settings were reset and nobody has been told: see
+    /// [`Core::settings_were_reset`].
+    settings_reset: bool,
 }
 
 impl State {
@@ -244,7 +259,7 @@ impl Unlocked {
 impl Core {
     /// Opens the core on the state stored under `paths`. Nothing is unlocked by this.
     pub fn open(paths: Paths) -> Result<Self> {
-        let settings = store::load_settings(&paths)?;
+        let settings = store::load_settings(&paths);
         let device_id = store::device_id(&paths)?;
         let account = store::load_account(&paths)?;
         // The vault file is a cache. If it cannot be read, the next sync replaces it.
@@ -262,6 +277,7 @@ impl Core {
         Ok(Self {
             paths,
             settings: Mutex::new(settings),
+            settings_kept: Mutex::default(),
             device_id,
             state: Mutex::new(State {
                 device_unlock,
@@ -275,6 +291,7 @@ impl Core {
                 copies: false,
                 for_clipboard: None,
                 clipboard_asked: 0,
+                settings_reset: false,
             }),
             network: tokio::sync::Mutex::new(()),
             changes: tokio::sync::watch::Sender::new(0),
@@ -300,8 +317,9 @@ impl Core {
         &self.paths
     }
 
-    /// The settings as they stand: read from `settings.json` when the core was opened, and
-    /// changed since by [`Core::set_settings`].
+    /// The settings as they stand: read from `settings.json` when the core was opened,
+    /// held against the file's signature when the vault was unlocked, and changed since by
+    /// [`Core::set_settings`].
     pub fn settings(&self) -> Settings {
         self.settings
             .lock()
@@ -319,12 +337,20 @@ impl Core {
     /// to say, and only whoever has opened the vault has shown to be that. Settings made
     /// before anyone logged in would be waiting for whoever logs in next.
     ///
-    /// This is a rule for whoever uses an app or the command line. It does not guard the
-    /// file: `settings.json` is not encrypted, and whoever can write files as the user
-    /// can write that one.
+    /// The file is written with a signature that only an open vault can make, which is
+    /// what keeps the rule where no client is asked: a file that was changed some other way
+    /// is found out the next time the vault is unlocked. See [`Core::settings_were_reset`].
     pub fn set_settings(&self, settings: Settings) -> Result<()> {
-        self.state().unlocked().map(|_| ())?;
-        store::save_settings(&self.paths, &settings)?;
+        let key = self.state().unlocked()?.keys.local_key(SETTINGS_KEY)?;
+        // What a password is made of has to be something a password can be made of.
+        settings.generator.check()?;
+        {
+            let mut kept = self
+                .settings_kept
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *kept = store::save_settings(&self.paths, &settings, &kept, &key)?;
+        }
         *self
             .settings
             .lock()
@@ -332,6 +358,53 @@ impl Core {
         // When the vault locks and when it is next fetched may both have changed.
         self.announce_change();
         Ok(())
+    }
+
+    /// Holds the settings file against its signature, now that the vault is being opened
+    /// and there is a key to hold it against. Called with the state in hand, before
+    /// anything goes by the settings of an open vault.
+    ///
+    /// A file that is as it was written is what the settings are. No file is the settings
+    /// as they start out. A file that is neither was changed by something other than this
+    /// program with the vault open: it is removed, the settings are as they start out, and
+    /// that is remembered until whoever uses this has been told. Nothing of an altered file
+    /// is kept, however harmless it looks: there is no telling a harmless part from the rest.
+    fn check_settings(&self, state: &mut State, key: &LocalKey) {
+        let (settings, kept) = match store::check_settings(&self.paths, key) {
+            store::KeptSettings::Nothing => Default::default(),
+            store::KeptSettings::Genuine(settings, kept) => (*settings, kept),
+            store::KeptSettings::Altered => {
+                // If it cannot be removed it is found altered again the next time, and
+                // is not gone by meanwhile.
+                let _ = store::remove_settings(&self.paths);
+                state.settings_reset = true;
+                Default::default()
+            }
+        };
+        *self
+            .settings_kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = kept;
+        *self
+            .settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+    }
+
+    /// Whether the settings were put back to how they start out because their file had
+    /// been changed by something other than this program, and nobody has been told yet.
+    /// Whoever holds this core tells the person so, and then says that it did with
+    /// [`Core::settings_reset_was_told`].
+    pub fn settings_were_reset(&self) -> bool {
+        self.state().settings_reset
+    }
+
+    /// Says that the person has been told that the settings were reset.
+    pub fn settings_reset_was_told(&self) {
+        let was = std::mem::take(&mut self.state().settings_reset);
+        if was {
+            self.announce_change();
+        }
     }
 
     /// Whether there is an account whose vault is not open.
@@ -370,6 +443,7 @@ impl Core {
                     .map_or(0, |unlocked| unlocked.undecryptable),
             locks_in_secs: self.locks_in_with(&state).map(|left| left.as_secs()),
             device_unlock: state.account.is_some() && state.device_unlock.is_some(),
+            settings_reset: state.settings_reset,
         }
     }
 
@@ -725,6 +799,167 @@ mod tests {
         check(include_str!(
             "../tests/vectors/bitwarden/users/v2-argon2id-blob.json"
         ));
+    }
+
+    /// The settings file is there to be read by anyone, and is believed only as this program
+    /// wrote it with the vault open: it carries a signature that takes the vault's key. A
+    /// file that something else changed is found out when the vault is next unlocked. Then
+    /// nothing of it is kept, and whoever uses the program is to be told.
+    #[tokio::test]
+    async fn the_settings_file_is_believed_only_as_it_was_written_with_the_vault_open() {
+        use crate::{Settings, SshAsk, testing::CLASSIC};
+
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+        let password = account_on_disk(CLASSIC, &paths);
+        let file = paths.settings_file();
+        let read = |file: &std::path::Path| -> Value {
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+        };
+        let core = Core::open(paths.clone()).unwrap();
+        core.unlock(&password).await.unwrap();
+        assert!(!core.settings_were_reset());
+        assert!(!file.exists(), "nothing is written until something is set");
+
+        // Set with the vault open, the file says what was set, for anyone to read, and
+        // carries the signature.
+        let chosen = Settings {
+            lock_timeout_secs: 300,
+            ssh_agent: true,
+            ssh_agent_ask: SshAsk::Never,
+            ..Settings::default()
+        };
+        core.set_settings(chosen.clone()).unwrap();
+        let written = read(&file);
+        assert_eq!(written["lock_timeout_secs"], 300);
+        assert_eq!(written["ssh_agent_ask"], "never");
+        assert!(written["signature"].as_str().unwrap().starts_with("v1."));
+
+        // The program started again reads the file on trust, since it has no key yet, and
+        // finds it genuine once the vault is open: nothing is reset, and nobody told.
+        // Until then only what something has to go by that soon is taken from it: that
+        // the SSH agent is on. How the vault locks and when the agent asks are not.
+        drop(core);
+        let core = Core::open(paths.clone()).unwrap();
+        let on_trust = Settings {
+            ssh_agent: true,
+            ..Settings::default()
+        };
+        assert_eq!(core.settings(), on_trust);
+        core.unlock(&password).await.unwrap();
+        assert_eq!(core.settings(), chosen);
+        assert!(!core.status().settings_reset);
+
+        // What is signed is what the file says, not how it is laid out.
+        std::fs::write(&file, serde_json::to_string(&written).unwrap()).unwrap();
+        core.lock();
+        core.unlock(&password).await.unwrap();
+        assert_eq!(core.settings(), chosen);
+        assert!(!core.settings_were_reset());
+        // And a change made here is signed again.
+        let changed = Settings {
+            sync_interval_secs: 0,
+            ..chosen.clone()
+        };
+        core.set_settings(changed.clone()).unwrap();
+        core.lock();
+        core.unlock(&password).await.unwrap();
+        assert_eq!(core.settings(), changed);
+        assert!(!core.settings_were_reset());
+
+        // A setting that this version does not know, in a file a newer version wrote and
+        // signed, is as genuine as the rest, and stays when this version writes the file.
+        let key = core.local_key(SETTINGS_KEY).unwrap();
+        let mut newer = store::SettingsContents::new();
+        newer.insert("something_newer".into(), json!({ "kept": true }));
+        store::save_settings(&paths, &changed, &newer, &key).unwrap();
+        core.lock();
+        core.unlock(&password).await.unwrap();
+        assert_eq!(core.settings(), changed);
+        assert!(!core.settings_were_reset());
+        core.set_settings(chosen.clone()).unwrap();
+        assert_eq!(read(&file)["something_newer"]["kept"], true);
+        core.set_settings(changed.clone()).unwrap();
+        // What is written into the file while the vault is open is not taken over, though:
+        // the file is written again from what was last found genuine.
+        let mut slipped = read(&file);
+        slipped["something_else"] = json!("slipped in");
+        std::fs::write(&file, serde_json::to_vec(&slipped).unwrap()).unwrap();
+        core.set_settings(changed.clone()).unwrap();
+        assert!(read(&file).get("something_else").is_none());
+        assert_eq!(read(&file)["something_newer"]["kept"], true);
+
+        // Changed by something else while the vault is locked: one number, so that the
+        // vault never locks. Nothing is known of it until the vault is opened. Then the
+        // settings are as they start out, the file is gone, and it is there to be told.
+        core.lock();
+        let mut altered = read(&file);
+        altered["lock_timeout_secs"] = json!(0);
+        std::fs::write(&file, serde_json::to_vec_pretty(&altered).unwrap()).unwrap();
+        assert_eq!(core.settings(), changed);
+        let status = core.unlock(&password).await.unwrap();
+        assert!(status.settings_reset);
+        assert!(core.settings_were_reset());
+        assert_eq!(core.settings(), Settings::default());
+        assert!(!file.exists());
+        // Told once. Locking and unlocking with nothing changed tells nothing more.
+        core.settings_reset_was_told();
+        assert!(!core.settings_were_reset());
+        core.lock();
+        assert!(!core.unlock(&password).await.unwrap().settings_reset);
+        // And settings are made again as before.
+        core.set_settings(chosen.clone()).unwrap();
+        let genuine = std::fs::read(&file).unwrap();
+
+        // A file with no signature, as written by hand: read on trust by a program that
+        // has just started, and not kept once the vault is open.
+        drop(core);
+        std::fs::write(&file, r#"{ "lock_timeout_secs": 0, "ssh_agent": true }"#).unwrap();
+        let core = Core::open(paths.clone()).unwrap();
+        assert_eq!(core.settings(), on_trust);
+        assert!(!core.settings_were_reset());
+        core.unlock(&password).await.unwrap();
+        assert!(core.settings_were_reset());
+        assert_eq!(core.settings(), Settings::default());
+        core.settings_reset_was_told();
+
+        // Nor a file that cannot be read at all, which must not keep the program from
+        // starting either. Nor one that kept its signature and lost a setting.
+        for altered in [
+            b"not settings".to_vec(),
+            serde_json::to_vec(&json!({ "signature": written["signature"] })).unwrap(),
+        ] {
+            core.lock();
+            std::fs::write(&file, altered).unwrap();
+            drop(Core::open(paths.clone()).unwrap());
+            core.unlock(&password).await.unwrap();
+            assert!(core.settings_were_reset());
+            assert_eq!(core.settings(), Settings::default());
+            assert!(!file.exists());
+            core.settings_reset_was_told();
+        }
+
+        // Another account's settings are not this account's: the key is the vault's.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let other_paths = Paths::in_dir(elsewhere.path());
+        let other_password = account_on_disk(
+            include_str!("../tests/vectors/bitwarden/users/v1-argon2id-password.json"),
+            &other_paths,
+        );
+        std::fs::write(other_paths.settings_file(), &genuine).unwrap();
+        let other = Core::open(other_paths.clone()).unwrap();
+        other.unlock(&other_password).await.unwrap();
+        assert!(other.settings_were_reset());
+        assert_eq!(other.settings(), Settings::default());
+
+        // Logging out takes the settings along: whoever logs in next starts from how they
+        // start out, and is told nothing.
+        core.set_settings(chosen).unwrap();
+        assert!(file.exists());
+        core.logout().unwrap();
+        assert!(!file.exists());
+        assert_eq!(core.settings(), Settings::default());
+        assert!(!core.settings_were_reset());
     }
 
     pub(super) fn keys_of(vector: &str) -> KeyRing {

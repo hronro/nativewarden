@@ -386,6 +386,18 @@ pub unsafe extern "C" fn nw_app_answer_confirm(app: *const NwApp, yes: bool) {
     with_app(app, |app| app.answer_confirm(yes));
 }
 
+/// Says that the user has been told what `nw_snapshot_notice` had for them. It then goes
+/// back to `NW_NOTICE_NONE`.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_dismiss_notice(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.dismiss_notice());
+}
+
 /// Starts downloading the vault again.
 ///
 /// # Safety

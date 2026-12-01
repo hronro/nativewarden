@@ -272,6 +272,12 @@ final class Core {
         refresh()
     }
 
+    /// Says that the user has been told what the snapshot's `notice` had for them.
+    func dismissNotice() {
+        nw_app_dismiss_notice(handle.app)
+        refresh()
+    }
+
     func sync() {
         nw_app_sync(handle.app)
         refresh()
@@ -933,6 +939,7 @@ extension Snapshot {
         confirm = what.map {
             Confirmation(what: $0, subject: string(nw_snapshot_confirm_subject(raw)) ?? "")
         }
+        notice = nw_snapshot_notice(raw) == NW_NOTICE_SETTINGS_RESET ? .settingsReset : nil
         let ask = nw_snapshot_password_ask(raw)
         passwordAsk =
             ask == NW_PASSWORD_ASK_NONE

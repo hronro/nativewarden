@@ -84,6 +84,8 @@ namespace nw
         // said so. Both are the core's to say.
         bool DeviceUnlock() const noexcept { return nw_snapshot_device_unlock(m_snapshot); }
         bool AsksDevice() const noexcept { return nw_snapshot_asks_device(m_snapshot); }
+        // Something the core has for the user to be told, if there is anything.
+        NwNotice Notice() const noexcept { return nw_snapshot_notice(m_snapshot); }
         // The item that is selected, if one is: what the detail shows.
         bool HasDetail() const noexcept { return nw_snapshot_has_detail(m_snapshot); }
         std::wstring DetailId() const { return Wide(nw_snapshot_detail_id(m_snapshot)); }
@@ -135,6 +137,8 @@ namespace nw
         // Answers what the snapshot says the core is asking about before it does it. Yes
         // does it; no leaves everything as it is.
         void AnswerConfirm(bool yes);
+        // Says that the user has been told what the snapshot had for them to be told.
+        void DismissNotice();
 
         // Looking at the vault: fetch it again; look in one of the places the snapshot
         // lists, by its position; filter the list; select an item, or none with nothing.

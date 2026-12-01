@@ -35,6 +35,17 @@ namespace winrt::NativeWarden::implementation
         void FollowConfirm(nw::Snapshot const& snapshot);
         winrt::fire_and_forget Ask(NwConfirm what, std::wstring subject);
 
+        // Tells the user what the core has for them to be told, in the system's dialog,
+        // and tells the core once it has been read. What there is to tell, and when, is
+        // the core's to say: that the settings were reset, because their file had been
+        // changed by something other than this app.
+        void FollowNotice(nw::Snapshot const& snapshot);
+        winrt::fire_and_forget Tell(NwNotice notice);
+        Microsoft::UI::Xaml::Controls::ContentDialog m_notice{ nullptr };
+        // Looks again shortly at what the core asks and has to tell, when the screen was
+        // not free for a dialog.
+        void LookAgainShortly();
+
         // Puts to the user a request to use one of the vault's SSH keys, the way the core
         // says to put it, and passes the answer on. Whether to ask, how, and what follows
         // from the answer are the core's to say.

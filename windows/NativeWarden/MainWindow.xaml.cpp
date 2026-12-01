@@ -174,28 +174,105 @@ namespace winrt::NativeWarden::implementation
             {
                 m_question = nullptr;
             }
-            if (!m_askAgain)
-            {
-                m_askAgain = DispatcherQueue().CreateTimer();
-                m_askAgain.Interval(std::chrono::milliseconds{ 200 });
-                m_askAgain.IsRepeating(false);
-                m_askAgain.Tick([weak = get_weak()](auto&&, auto&&)
-                {
-                    if (auto self = weak.get(); self && self->m_core)
-                    {
-                        auto snapshot = self->m_core->Take();
-                        self->FollowConfirm(snapshot);
-                        self->FollowSshRequest(snapshot);
-                    }
-                });
-            }
-            m_askAgain.Start();
+            LookAgainShortly();
             co_return;
         }
         // The dialog has gone, and the screen is free for whatever the core asks now.
         if (m_core)
         {
-            FollowConfirm(m_core->Take());
+            auto snapshot = m_core->Take();
+            FollowConfirm(snapshot);
+            FollowNotice(snapshot);
+        }
+    }
+
+    void MainWindow::LookAgainShortly()
+    {
+        if (!m_askAgain)
+        {
+            m_askAgain = DispatcherQueue().CreateTimer();
+            m_askAgain.Interval(std::chrono::milliseconds{ 200 });
+            m_askAgain.IsRepeating(false);
+            m_askAgain.Tick([weak = get_weak()](auto&&, auto&&)
+            {
+                if (auto self = weak.get(); self && self->m_core)
+                {
+                    auto snapshot = self->m_core->Take();
+                    self->FollowConfirm(snapshot);
+                    self->FollowSshRequest(snapshot);
+                    self->FollowNotice(snapshot);
+                }
+            });
+        }
+        m_askAgain.Start();
+    }
+
+    void MainWindow::FollowNotice(nw::Snapshot const& snapshot)
+    {
+        auto notice = snapshot.Notice();
+        if (m_notice && notice == NW_NOTICE_NONE)
+        {
+            // Told somewhere else meanwhile, at the command line for one: taken off the
+            // screen, it tells the core nothing.
+            std::exchange(m_notice, nullptr).Hide();
+        }
+        if (notice != NW_NOTICE_NONE && !m_notice)
+        {
+            Tell(notice);
+        }
+    }
+
+    winrt::fire_and_forget MainWindow::Tell(NwNotice notice)
+    {
+        auto alive = get_strong();
+
+        ContentDialog told;
+        told.XamlRoot(Content().XamlRoot());
+        TextBlock says;
+        switch (notice)
+        {
+        case NW_NOTICE_SETTINGS_RESET:
+        default:
+            told.Title(box_value(nw::Word(L"NoticeSettingsResetTitle")));
+            says.Text(nw::Word(L"NoticeSettingsResetBody"));
+            break;
+        }
+        says.TextWrapping(TextWrapping::Wrap);
+        Automation::AutomationProperties::SetAutomationId(says, L"NoticeBody");
+        told.Content(says);
+        told.CloseButtonText(nw::Word(L"NoticeRead"));
+        told.DefaultButton(ContentDialogButton::Close);
+        // The core is told as the dialog is closed by its user, and not when it was only
+        // taken off the screen: see `Ask`.
+        told.Closing([this](ContentDialog const& sender, auto&&)
+        {
+            if (m_notice == sender && m_core)
+            {
+                m_notice = nullptr;
+                m_core->DismissNotice();
+            }
+        });
+
+        m_notice = told;
+        try
+        {
+            co_await told.ShowAsync();
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // The screen is not free for a dialog at this moment. It is told shortly.
+            if (m_notice == told)
+            {
+                m_notice = nullptr;
+            }
+            LookAgainShortly();
+            co_return;
+        }
+        if (m_core)
+        {
+            auto snapshot = m_core->Take();
+            FollowConfirm(snapshot);
+            FollowSshRequest(snapshot);
         }
     }
 
@@ -307,10 +384,7 @@ namespace winrt::NativeWarden::implementation
             {
                 m_keyQuestion = nullptr;
             }
-            if (m_askAgain)
-            {
-                m_askAgain.Start();
-            }
+            LookAgainShortly();
             co_return;
         }
         if (m_core)
@@ -318,6 +392,7 @@ namespace winrt::NativeWarden::implementation
             auto snapshot = m_core->Take();
             FollowConfirm(snapshot);
             FollowSshRequest(snapshot);
+            FollowNotice(snapshot);
         }
     }
 
@@ -327,6 +402,7 @@ namespace winrt::NativeWarden::implementation
         auto screen = snapshot.Screen();
         FollowConfirm(snapshot);
         FollowSshRequest(snapshot);
+        FollowNotice(snapshot);
 
         // The search and the account are an open vault's. Whether each thing in the
         // account's menu can be done just now is the core's to say.

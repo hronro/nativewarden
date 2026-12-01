@@ -354,6 +354,19 @@ pub struct View {
     /// answers with [`App::answer_confirm`]. The question goes away by itself when what it
     /// was about does, and a shell then takes it off the screen.
     pub confirm: Option<Confirmation>,
+    /// Something the person is to be told. A shell tells them, in its own words, and then
+    /// says that it has with [`App::dismiss_notice`], which is when this goes away.
+    pub notice: Option<Notice>,
+}
+
+/// Something the person is to be told: see [`View::notice`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// The settings file had been changed by something other than this program, which was
+    /// found out when the vault was unlocked: it did not carry the signature that only an
+    /// open vault makes. Nothing of it was kept. Every setting is back to how it starts
+    /// out, and is there to be made again.
+    SettingsReset,
 }
 
 /// Whether an item is among what a scope shows.

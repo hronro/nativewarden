@@ -237,9 +237,7 @@ Invoke-Test $Platform "$Configuration-standins" {
     Assert-Equal (Get-Asked 'agree*').Count 3 'How often Hello was asked to agree: not again'
 
     Step 'a program that asks while the app is put away in the notification area'
-    Show-Settings
-    Invoke-Pressed 'Setting12'
-    Wait-Until 'the change written down' { (Get-WrittenSettings).status_icon -eq $true } 10
+    # It keeps an icon there unless it is set not to, and closing its window puts it away.
     $shown = [IntPtr]$script:App.MainWindowHandle
     $script:App.CloseMainWindow() | Out-Null
     Wait-Until 'the window put away' { -not [NwWindow]::IsWindowVisible($shown) } 10
@@ -250,9 +248,6 @@ Invoke-Test $Platform "$Configuration-standins" {
     Invoke-Pressed 'CloseButton'
     Assert-True ($signing.WaitForExit(30000)) 'the program was answered'
     Assert-True ($signing.ExitCode -ne 0) 'and was refused'
-    Wait-Until 'the settings again' { Test-Enabled 'Setting12' } 10
-    Invoke-Pressed 'Setting12'
-    Wait-Until 'the change written down' { (Get-WrittenSettings).status_icon -eq $false } 10
     Remove-Item -LiteralPath $keyFile, $signed, "$signed.sig" -Force -ErrorAction SilentlyContinue
 
     Step 'a Hello that has been taken away from Windows since'
@@ -312,6 +307,6 @@ Invoke-Test $Platform "$Configuration-standins" {
     Invoke-Pressed 'PrimaryButton'
     Wait-Until 'the login form' { Test-Shown 'Email' } 30
     Assert-Equal @(Get-Asked)[-1] 'forget' 'The last thing asked of Hello: to remove its key'
-}
+} $null
 Remove-Item -LiteralPath $hello -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host 'Windows Hello is turned on with the master password, opens the vault from the button and for whoever comes back, says yes to a program that wants a key, and is turned off again.'
