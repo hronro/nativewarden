@@ -22,6 +22,7 @@ public static class NwWindow {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int which);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hwnd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int size);
@@ -33,6 +34,16 @@ public static class NwWindow {
 
 $script:Element = [Windows.Automation.AutomationElement]
 $script:Tree = [Windows.Automation.TreeScope]
+
+# Puts the pointer where it is over nothing of the app's: near the far corner of the screen.
+# A pointer that rests on the window raises tips there and takes part in what a list that is
+# open does, and the window is read and used here by other means. The pointer is only ever
+# on the window because a test clicked something for real: see `Start-OtherProgramInFront`.
+function Move-PointerAway {
+    $width = [NwWindow]::GetSystemMetrics(0)
+    $height = [NwWindow]::GetSystemMetrics(1)
+    [NwWindow]::SetCursorPos($width - 24, $height - 140) | Out-Null
+}
 
 # Starts the app for a platform and configuration, on a new profile that `Stop-App` removes.
 #
@@ -54,6 +65,7 @@ function Start-App([string]$Platform, [string]$Configuration = 'Release', [hasht
         [IO.File]::WriteAllText((Join-Path $script:Profile 'settings.json'), ($Settings | ConvertTo-Json))
     }
     $env:NW_DATA_DIR = $script:Profile
+    Move-PointerAway
     $script:App = Start-Process -FilePath $app -PassThru
     $deadline = (Get-Date).AddSeconds(60)
     while ($script:App.MainWindowHandle -eq 0) {
@@ -410,6 +422,7 @@ function Start-OtherProgramInFront {
 
 function Stop-OtherProgram {
     if ($script:Other -and -not $script:Other.HasExited) { Stop-Process -Id $script:Other.Id -Force -ErrorAction SilentlyContinue }
+    if ($script:Other) { Move-PointerAway }
     $script:Other = $null
 }
 
@@ -434,9 +447,13 @@ function Invoke-More([string]$Id) {
 
 # The first control whose name in the XAML is like a pattern. Nothing if there is none.
 function Find-Like([string]$Pattern) {
-    foreach ($part in $script:Window.FindAll($script:Tree::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
-        if ($part.Current.AutomationId -like $Pattern) { return $part }
-    }
+    # The window is walked while it changes: a part that goes away under the walk ends it
+    # with an error, which is nothing found this time. Whoever waits for the part looks again.
+    try {
+        foreach ($part in $script:Window.FindAll($script:Tree::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+            if ($part.Current.AutomationId -like $Pattern) { return $part }
+        }
+    } catch {}
 }
 
 # Presses a control, given by its name in the XAML or as it was found.
