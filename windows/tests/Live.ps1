@@ -656,7 +656,9 @@ Invoke-Test $Platform $Configuration {
     Save-Picture 'settings'
     Select-Chosen 'Setting0' '15 minutes'
     Wait-Until 'the change written down' { (Get-WrittenSettings).lock_timeout_secs -eq 900 } 10
-    Assert-Equal (Get-Chosen 'Setting0') '15 minutes' 'How long the vault stays open, once changed'
+    # The page is drawn again when a setting has changed, and is not there to be read while
+    # it is: it is waited for, and then says what was chosen.
+    Wait-Until 'the settings drawn again, with what was chosen' { (Find 'Setting0') -and (Get-Chosen 'Setting0') -eq '15 minutes' } 10
 
     Step 'choosing what a generated password is made of'
     Select-Chosen 'Setting6' '32 characters'

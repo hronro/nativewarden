@@ -227,22 +227,36 @@ function Set-TypedCalled([string]$Name, [string]$Text) {
 # Chooses one of the things a box of choices offers, by what the choice is called: opens
 # the box, takes the choice, as a click on it does.
 function Select-Chosen($Box, [string]$Choice) {
-    if ($Box -is [string]) { $Box = Need $Box }
-    $opens = $Box.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-    $opens.Expand()
-    $offered = $null
-    $deadline = (Get-Date).AddSeconds(10)
-    while (-not $offered) {
-        $offered = Find-Called $Choice ([Windows.Automation.ControlType]::ListItem)
-        if ($offered) { break }
-        if ((Get-Date) -gt $deadline) { throw "The box of choices does not offer '$Choice'." }
-        Start-Sleep -Milliseconds 150
+    # The list of a box opens when the box is told to, most of the time. A box that has
+    # just been drawn, or drawn again, may not be the one that was found, and a list may
+    # close as it opens. So it is looked for anew and told again until the choice is there.
+    $named = if ($Box -is [string]) { $Box } else { $null }
+    $deadline = (Get-Date).AddSeconds(15)
+    $state = 'never found'
+    while ($true) {
+        $offered = $null
+        try {
+            if ($named) { $Box = Need $named }
+            $opens = $Box.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $state = $opens.Current.ExpandCollapseState
+            if ($state -ne [Windows.Automation.ExpandCollapseState]::Expanded) { $opens.Expand() }
+            foreach ($wait in 1..6) {
+                $offered = Find-Called $Choice ([Windows.Automation.ControlType]::ListItem)
+                if ($offered) { break }
+                Start-Sleep -Milliseconds 150
+            }
+            if ($offered) {
+                $offered.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                try { $opens.Collapse() } catch {}
+                return
+            }
+        } catch {
+            $state = "not to be had: $($_.Exception.Message)"
+        }
+        if ((Get-Date) -gt $deadline) { throw "The box of choices does not offer '$Choice'. The box was $state." }
+        Start-Sleep -Milliseconds 200
     }
-    $offered.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-    try { $opens.Collapse() } catch {}
 }
-
-# What a box of choices has chosen, by what the choice is called. Nothing if it has none.
 function Get-Chosen([string]$Id) {
     $chosen = (Need $Id).GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
     if ($chosen.Count -gt 0) { $chosen[0].Current.Name }
@@ -422,8 +436,8 @@ function Test-InFront {
 # the real mouse, and they use it on that window. `Stop-OtherProgram` ends it.
 function Start-OtherProgramInFront {
     $shows = 'Add-Type -AssemblyName System.Windows.Forms; ' +
-        '$form = New-Object Windows.Forms.Form; $form.Text = "Another program"; ' +
-        '$form.StartPosition = "Manual"; $form.Left = 420; $form.Top = 160; $form.Width = 760; $form.Height = 420; ' +
+        '$form = New-Object Windows.Forms.Form; $form.Text = ''Another program''; ' +
+        '$form.StartPosition = ''Manual''; $form.Left = 420; $form.Top = 160; $form.Width = 760; $form.Height = 420; ' +
         '[Windows.Forms.Application]::Run($form)'
     $script:Other = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $shows -PassThru
     $deadline = (Get-Date).AddSeconds(30)
