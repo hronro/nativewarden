@@ -342,8 +342,10 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
   generates is made of: `length`, `lowercase`, `uppercase`, `digits`, `symbols` and
   `avoid_ambiguous`. `status_icon` (default true) is whether an app keeps an icon in the menu
   bar or the tray, to be found by while it has no window open. `autotype` (default false)
-  is whether the Windows app types a login into another program's window when its shortcut
-  is pressed there: see [the Windows app](#the-windows-app). An app changes them in its
+  is whether an app types a login into another program's window when its shortcut is
+  pressed there, and `autotype_shortcut` (default `ctrl+alt+b`) is that shortcut: see
+  [typing a login into another program](#typing-a-login-into-another-program). An app
+  changes them in its
   Settings window, at once and in this file, and `nw settings set` changes any of them the
   same way, by the names they have here, with a dot for one inside another:
   `nw settings set generator.length 24`.
@@ -469,6 +471,10 @@ What it does:
   and then the app stays in the Dock.
 - **Opening at login**, if you turn it on in Settings (macOS 13 or later). Opened that way,
   with the icon in the menu bar, the app starts there without a window.
+- **Typing a login into another app**, one field at a time, if you turn it on in Settings:
+  see [typing a login into another program](#typing-a-login-into-another-program). It is
+  for apps that the system's AutoFill does not reach. It takes the Accessibility
+  permission, and has not been run for real yet: see [what is missing](#what-is-missing).
 - **What is changed elsewhere arrives by itself.** The server says when another device has
   changed the vault, and the app fetches it again, a moment later. See
   [staying up to date](#staying-up-to-date).
@@ -721,6 +727,59 @@ run. Everything around it has: the tests use keys in the real Secure Enclave, on
 the same but for asking and one for a watch that is made and never used, and a stand-in for
 the sensor and the watch.
 
+## Typing a login into another program
+
+For a program that nothing fills in for: a remote desktop, a VPN client, a launcher, a
+terminal, an app with a login form of its own make. Both apps do it, if it is turned on in
+their settings, which it is not at first.
+
+Put the cursor in the program's window and press the shortcut, Ctrl+Alt+B unless you choose
+another (on a Mac, Control-Option-B). A small panel comes up beside the window and lists
+what the login for that window has: its user name, its password, its one-time code, the
+fields of its own. Each has a **Type** button, which types that one thing where your
+cursor is, as you would have typed it. The panel never takes the keyboard: the cursor
+stays in the field you put it in, and going on to the next field, with Tab or the mouse,
+is yours to do. The panel stays until you close it.
+
+An earlier way typed the user name, the Tab key and the password in one go. What Tab does
+is every program's own business, and it went wrong often enough to be given up.
+
+What types knows nothing of forms. It sees which window is in front, by its title and its
+program. So the rules are careful, and they are the core's, the same for both apps:
+
+- **Which logins are for a window** is Bitwarden's own rule, so that a login set up in
+  Bitwarden's desktop app is offered for the same windows: a login is for a window if one
+  of its addresses begins with `apptitle://` and the rest of that address is in the
+  window's title, whatever the case of either. `apptitle://Remote Desktop` is for a window
+  titled "Remote Desktop Connection". Add such an address to a login in its editor, among
+  its website addresses. On a Mac, where a window is not titled after its app, the app's
+  name counts as part of the title.
+- **The login is listed at once** only when it is the one login for the window, and the
+  window is not a web browser's.
+- **Otherwise you are asked which login you mean**, in a small window with a box to look
+  for any login in the vault: when there are several logins for the window, or none, and
+  always for a web browser. A browser's window is titled by the page it shows, and a page
+  calls itself what it likes: which site a page is from is something a browser's own
+  extension knows, and this does not.
+- **Nothing secret is shown.** The panel shows a user name and a field that is not a
+  hidden one. A password, a code and a hidden field are dots. A code is the one for the
+  moment it is typed.
+- **A login that asks for the master password** is listed once that has been given. **A
+  locked vault** is unlocked first: the app comes forward at its lock screen and says what
+  is waiting.
+- **It types into the window the shortcut was pressed in, and no other.** The buttons are
+  for use while that window is the one in front, and nothing is typed when another is.
+  The panel goes when that window closes, when the vault is locked, and when nothing has
+  been done with it for two minutes.
+
+What it cannot do: tell a login form from any other place text goes. What you have it
+type is typed wherever your cursor is.
+
+On a Mac, typing into other apps and reading the titles of their windows takes the
+Accessibility permission, which macOS has you give in System Settings under Privacy &
+Security. The app asks for it when you turn this on, and its settings say whether it has
+it.
+
 ## The Windows app
 
 It has been started, and reads and changes a vault. It logs in, with the second step where
@@ -762,44 +821,14 @@ then closing its window does not end it. It goes on holding the vault for `nw` a
 window comes back by itself when a program wants to use a key and has to be answered.
 Started with `--quit`, it tells the copy that is running to end.
 
-It types a login into another program's window, if you turn that on in the settings. Put
-the cursor where the user name goes and press Ctrl+Alt+B: the app types the user name, the
-Tab key and the password, as you would have, and leaves sending them to you. This is for
-programs that nothing else fills in: a remote desktop, a VPN client, a launcher. What
-types knows nothing of forms. It sees which window is in front, by its title and its
-program, and asks Windows where the keyboard is in it. So the rules are careful, and they
-are the core's:
-
-- **Which logins are for a window** is Bitwarden's own rule, so that a login set up in
-  Bitwarden's desktop app is typed into the same windows: a login is for a window if one of
-  its addresses begins with `apptitle://` and the rest of that address is in the window's
-  title, whatever the case of either. `apptitle://Remote Desktop` is for a window titled
-  "Remote Desktop Connection". Add such an address to a login in its editor, among its
-  website addresses.
-- **A login is typed without asking** only when it is the one login for the window, the
-  window is not a web browser's, and the cursor is in a field that text is typed into. In
-  the field for a password, the password alone is typed.
-- **Otherwise the app asks**, in a small window over what is in front: which login, with a
-  box to look for any login in the vault, and whether to type the user name and the
-  password, or one of the two. It asks when there are several logins for the window, or
-  none; when the cursor is not known to be in a text field, since keys typed where no text
-  goes are commands to whatever has them; and always for a web browser. A browser's window
-  is titled by the page it shows, and a page calls itself what it likes: which site a page
-  is from is something a browser's own extension knows, and this does not. Nothing is taken
-  to be for a browser's window by its title.
-- **A login that asks for the master password** is typed once that has been given, in the
-  same small window. **A locked vault** is unlocked first: the app comes forward at its
-  lock screen, says what is waiting, and types when the vault is open. A request that is
-  not seen through in two minutes is forgotten, and so is one whose vault is locked under
-  it.
-- **It types into the window the shortcut was pressed in, and no other.** That window is
-  put back in front first, and looked at again before each thing that is typed: if another
-  window has come in front, the typing stops.
-
+It types a login into another program's window, one field at a time, if you turn that on
+in the settings: see [typing a login into another program](#typing-a-login-into-another-program).
+The shortcut is Ctrl+Alt+B until you choose another, by pressing it on the button for it in
+the settings. If Windows will not give the app the shortcut, because another program has
+it, the settings say so. The panel that lists what a login has is a window that Windows is
+told never to make the one in front: clicking in it leaves the cursor where it was.
 What it cannot do: type into a window of a program that runs as administrator, which
-Windows keeps other programs' keys from, and the app says so; tell a login form from any
-other place text goes; or know that Tab goes from the user name to the password, which it
-does in most programs and not in all.
+Windows keeps other programs' keys from, and the app says so.
 
 It starts with Windows, if you turn that on in the settings: Windows then starts it when
 you sign in. The app asks for that the way a program that is not installed as a package
@@ -934,8 +963,8 @@ Hello is asked rightly is tried by hand.
 
 Typing a login into another program is tested by `tests\Typing.ps1`, which `live-tests.ps1`
 runs as well. It makes a window of its own to be the other program, presses the shortcut
-for real, and reads what the app typed there. So while it runs it has the keyboard and
-the mouse of the machine it runs on.
+for real, clicks into fields and on the panel's buttons for real, and reads what the app
+typed there. So while it runs it has the keyboard and the mouse of the machine it runs on.
 
 Starting with Windows is tested in that second build too, by `tests\Startup.ps1`: a test
 that entered the app where Windows looks would have it started on the machine it ran on,
@@ -1110,14 +1139,18 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   vault. `NW_COMMAND_CHANGE_SETTINGS` says beforehand whether one can be changed, which is
   what a shell has its settings there by.
 - **Typing a login into another program is the shell's to do and the library's to
-  decide.** A shell has the shortcut, finds which window was in front and where the
-  keyboard was in it, and says so with `nw_app_type_into`. From then on the snapshot says
-  where the request has got to (`nw_snapshot_typing_stage`): the vault is to be unlocked,
-  the user is to choose a login from those it lists, the master password is to be given,
-  there is something to type, or nothing typed would reach the window. What to type is
-  handed over once, by `nw_app_take_typing`, only at the last of those, and the shell types
-  it into the window the request was made in. Which logins are for a window, when the user
-  is asked first, and what is typed are rules of the library's.
+  decide.** A shell has the shortcut, finds which window was in front, and says so with
+  `nw_app_type_into`. From then on the snapshot says where the request has got to
+  (`nw_snapshot_typing_stage`): the vault is to be unlocked, the user is to say which
+  login they mean, the master password is to be given, the login is there to be typed, or
+  nothing typed would reach the window. At the stage that has the login, the snapshot
+  lists what it has to type (`nw_snapshot_typing_field_count` and its companions, with
+  nothing secret among them), and a shell lists that in something that does not take the
+  keyboard from the window being typed into. For the one the user points at, it takes
+  what to type with `nw_app_take_typing`, and types it where the cursor is. Which logins
+  are for a window, when the user is asked, what a login has to type and which keys make
+  a shortcut (`nw_app_typing_shortcut`, `nw_app_set_typing_shortcut`) are rules of the
+  library's.
 - **Whether the app starts without a window is the library's to say.** What started the
   app only a shell knows: its user, or the system as the user logged in, or a part of the
   app that runs elsewhere. A shell says which, once, as it starts, and
@@ -1375,16 +1408,10 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   which it has. The Windows app shows a vault, makes, edits and deletes items of every
   kind, folders and Sends, has its settings, is an SSH agent and keeps an icon in the
   notification area, is unlocked with Windows Hello, starts with Windows if it is set
-  to, and types a login into another program's window. That is typing, not filling in: it
-  does not know which website a browser shows, and a browser extension, which would, is
-  not written. It does not type a one-time code, and its shortcut cannot be changed. It
-  goes by the address Bitwarden's desktop app goes by today, `apptitle://`, and does not
-  read the one Bitwarden is working on, which names a program by its file: that one is not
-  released. Its tests type into a window made for them, and by hand it was tried with a
-  window of the older Windows Forms kind as well, which it types into the same way. What it
-  says of a program that runs as administrator could not be tried: the machine it was
-  tested on runs every program with those rights, so that nothing there is out of the
-  app's reach. It has no icon of
+  to, and types a login into another program's window. For what that lacks on both
+  systems, see the next point. On Windows, what it says of a program that runs as
+  administrator could not be tried: the machine it was tested on runs every program with
+  those rights, so that nothing there is out of the app's reach. It has no icon of
   its own, and draws the one in the notification area from the system's icon font. It is
   not packaged or signed: a build is a folder that runs where it is put. The icon in the
   notification area was looked at by hand, and its menu was not tried; locking when the PC
@@ -1401,6 +1428,21 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   wrote it. Its tests run against Vaultwarden only. Against Bitwarden's own server it was
   tried by hand, by the maintainer: it connects and logs in, and which of the other flows
   were gone through is not written down. The Linux app has not been started.
+- **Typing a login into another program** is typing, not filling in. It does not know
+  which website a browser shows, and a browser extension, which would, is not written. It
+  goes by the address Bitwarden's desktop app goes by today, `apptitle://`, and does not
+  read the one Bitwarden is working on, which names a program by its file: that one is not
+  released. There is no way yet to tie a login to a window from where the login is asked
+  for: the address is added in the login's editor. The panel is for the pointer: it never
+  has the keyboard, which is the point of it, and so cannot be reached with the keyboard,
+  and on Windows a press sent to one of its buttons by an assistive program, and not by
+  the pointer, was seen to type nothing. **On a Mac it has never been run for
+  real.** What listens for the shortcut, reads which window is in front, types, and keeps
+  the panel from taking the keyboard is written to Apple's documentation and has tests
+  that stand in for the system, because the tests may not press keys on the machine they
+  run on or ask for its permissions. Whether the shortcut is heard, the text arrives, a
+  password field takes it and the panel leaves the cursor alone is for someone at a Mac to
+  see. There, too, the shortcut's key is taken to be where it is on a US keyboard.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the

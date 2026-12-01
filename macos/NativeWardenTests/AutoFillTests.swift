@@ -628,7 +628,7 @@ final class AutoFillTests: XCTestCase {
         func settings(with system: FakeAutoFill) -> SettingsWindowController {
             SettingsWindowController(
                 core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard,
-                loginItem: FakeLoginItem(), autoFill: system)
+                loginItem: FakeLoginItem(), autoFill: system, typing: FakeTyping())
         }
         func find<View: NSView>(_ name: String, in window: NSWindow?, as type: View.Type) -> View? {
             func search(_ view: NSView) -> View? {

@@ -319,6 +319,7 @@ extension Setting {
         case .generatorAvoidAmbiguous:
             String(localized: "Leave out characters that look alike: l, I, O, 1 and 0")
         case .statusIcon: String(localized: "Show NativeWarden in the menu bar")
+        case .autotype: String(localized: "Type logins into other apps with a shortcut")
         }
     }
 

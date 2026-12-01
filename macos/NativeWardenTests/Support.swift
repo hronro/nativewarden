@@ -810,6 +810,87 @@ final class FakeAutoFill: AutoFillSystem {
     }
 }
 
+/// The system's side of typing a login into another app, as a test wants it. Nothing of
+/// the system's is asked or told: no shortcut is listened for, no permission asked, and
+/// what is "typed" goes into a list here and nowhere else.
+@MainActor
+final class FakeTyping: TypingSystem {
+    /// Whether the user has allowed the app to type into others.
+    var isTrusted = true
+    /// Whether the system gives the app the shortcut it asks for.
+    var givesShortcut = true
+    /// What is in front, and which apps are running.
+    var inFront: TypingFront?
+    var running: Set<pid_t> = []
+    var changed: (@MainActor () -> Void)?
+
+    /// What was asked of the system, in the order it was asked.
+    private(set) var shortcuts: [TypingShortcut?] = []
+    private(set) var trustAsked = 0
+    private(set) var trustSettingsShown = 0
+    private(set) var broughtForward: [pid_t] = []
+    /// What was typed, each time something was.
+    private(set) var typed: [String] = []
+    private var pressed: (@MainActor () -> Void)?
+
+    func askToBeTrusted() {
+        trustAsked += 1
+    }
+
+    func showTrustSettings() {
+        trustSettingsShown += 1
+    }
+
+    func listen(for shortcut: TypingShortcut?, pressed: @escaping @MainActor () -> Void) -> Bool {
+        shortcuts.append(shortcut)
+        self.pressed = shortcut != nil && givesShortcut ? pressed : nil
+        return shortcut != nil && givesShortcut
+    }
+
+    func front() -> TypingFront? {
+        inFront
+    }
+
+    func isInFront(_ app: pid_t) -> Bool {
+        inFront?.app == app
+    }
+
+    func isRunning(_ app: pid_t) -> Bool {
+        running.contains(app)
+    }
+
+    func bringForward(_ app: pid_t) {
+        broughtForward.append(app)
+    }
+
+    func type(_ text: [UInt16]) {
+        typed.append(String(decoding: text, as: UTF16.self))
+    }
+
+    /// Presses the shortcut, as the user does, if it is listened for.
+    func press() {
+        pressed?()
+    }
+
+    /// Puts another app in front, or none, and says so as the system does.
+    func bring(_ front: TypingFront?) {
+        inFront = front
+        if let front {
+            running.insert(front.app)
+        }
+        changed?()
+    }
+
+    /// Has an app quit, and says so as the system does.
+    func quit(_ app: pid_t) {
+        running.remove(app)
+        if inFront?.app == app {
+            inFront = nil
+        }
+        changed?()
+    }
+}
+
 // MARK: Logging in without the screen
 
 extension Core {

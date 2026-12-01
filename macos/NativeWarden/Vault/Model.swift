@@ -61,6 +61,9 @@ enum Setting: CaseIterable, Sendable {
     /// Whether the app keeps an icon in the menu bar, by which it is found while it has no
     /// window open.
     case statusIcon
+    /// Whether the app types a login into another app's window when its shortcut is
+    /// pressed there. Which shortcut that is, is `Core.typingShortcut`.
+    case autotype
 }
 
 /// When the SSH agent asks before it uses a key.
@@ -769,6 +772,97 @@ struct Snapshot: Equatable, Sendable {
     /// Something the user is to be told. The app tells them, and then says that it has
     /// with `Core.dismissNotice`, which is when this goes away.
     var notice: Notice?
+    /// A request to type a login into another app's window that is being seen through,
+    /// from the shortcut being pressed until the user is done. See `Typing`.
+    var typing: Typing?
+}
+
+/// A request to type a login into another app's window, as the core has it.
+///
+/// The app has the mechanism: the shortcut, which window was in front, and the typing.
+/// Which logins are for a window, when the user is asked which they mean, and what a
+/// login has to type are the core's to say, and are here.
+struct Typing: Equatable, Sendable {
+    /// Where the request has got to, which says what the app shows.
+    enum Stage: Equatable, Sendable {
+        /// The vault is locked, and the request waits for it to be opened.
+        case unlock
+        /// The user says which login they mean.
+        case choose
+        /// The master password is asked for, for the login that was chosen.
+        case password
+        /// The login is there to be typed, one thing at a time.
+        case fields
+        /// Nothing typed would reach the window.
+        case unreachable
+    }
+
+    /// A login to choose from. Nothing in it is secret.
+    struct Login: Equatable, Sendable {
+        let id: String
+        let name: String
+        /// Empty for a login that has none.
+        let username: String
+    }
+
+    /// One of the things a login has to type. Nothing in it is secret.
+    struct Field: Equatable, Sendable {
+        enum Kind: Equatable, Sendable {
+            case username, password
+            /// The authenticator's code for the moment it is typed at.
+            case code
+            /// A field of the item's own, which goes by the name its owner gave it.
+            case custom
+        }
+
+        let kind: Kind
+        /// The name of a field of the item's own. Empty for the others.
+        let label: String
+        /// What it holds, where that is shown in the open. `nil` for what is concealed.
+        let shown: String?
+    }
+
+    /// Which request this is: what `Core.typeInto` returned for it.
+    let request: UInt64
+    /// The title of the window the login is typed into, as the core was told it.
+    let window: String
+    let stage: Stage
+    /// Whether the user is asked which login they mean because the window is a web
+    /// browser's, whose title says nothing sure of the page it shows.
+    let isBrowser: Bool
+    /// What is being looked for among the logins.
+    let search: String
+    /// The logins to choose from: the ones for the window while nothing is looked for,
+    /// and otherwise the ones that were found.
+    let logins: [Login]
+    /// The name of the login the master password is asked for, or that is there to be
+    /// typed.
+    let login: String?
+    /// Whether the master password that was given was not the one.
+    let wasWrong: Bool
+    /// What the login has to type, in the order to list it.
+    let fields: [Field]
+}
+
+/// The keys that ask for a login to be typed, wherever they are pressed: one key that is
+/// a letter or a digit, with the keys that are held with it. What makes a shortcut, and
+/// which one there is until another is chosen, the core says.
+struct TypingShortcut: Equatable, Sendable {
+    var control = false
+    /// The Option key.
+    var option = false
+    var shift = false
+    /// The Command key.
+    var command = false
+    /// A capital letter of the Latin alphabet, or a digit.
+    var key: Character
+
+    /// The shortcut as the menus of a Mac write one: the signs of the keys that are held,
+    /// in the order the system has them, and the key.
+    var written: String {
+        (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "")
+            + String(key)
+    }
 }
 
 /// Something the core has for the user to be told.

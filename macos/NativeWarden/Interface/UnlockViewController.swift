@@ -12,6 +12,8 @@ final class UnlockViewController: NSViewController {
     private let deviceProblem = NSTextField.paragraph()
     /// Says that `ssh` is waiting to use a key, when it is.
     private let sshNote = NSTextField.paragraph()
+    /// Says that a login is waiting to be typed into another app, when one is.
+    private let typingNote = NSTextField.paragraph()
     /// Whether the device is being asked for its secret right now.
     private(set) var isAskingDevice = false
 
@@ -86,11 +88,14 @@ final class UnlockViewController: NSViewController {
         sshNote.font = .preferredFont(forTextStyle: .subheadline)
         sshNote.isHidden = true
         sshNote.named("unlock.sshRequest")
+        typingNote.font = .preferredFont(forTextStyle: .subheadline)
+        typingNote.isHidden = true
+        typingNote.named("unlock.typing")
 
         let buttons = row([logOutButton, spacer(), spinner, deviceButton, unlockButton])
         let form = column(
             [
-                lock, accountLabel, serverLabel, sshNote,
+                lock, accountLabel, serverLabel, sshNote, typingNote,
                 captioned(String(localized: "Master Password"), passwordField), problemView,
                 deviceProblem, buttons,
             ], spacing: 12)
@@ -98,6 +103,7 @@ final class UnlockViewController: NSViewController {
         form.setCustomSpacing(4, after: accountLabel)
         form.setCustomSpacing(26, after: serverLabel)
         form.setCustomSpacing(18, after: sshNote)
+        form.setCustomSpacing(18, after: typingNote)
         form.setCustomSpacing(18, after: problemView)
         form.translatesAutoresizingMaskIntoConstraints = false
 
@@ -259,6 +265,11 @@ final class UnlockViewController: NSViewController {
         let waiting = snapshot.sshRequest
         sshNote.stringValue = waiting?.waitingNote ?? ""
         sshNote.isHidden = waiting == nil
+        // So is a login that is to be typed into another app, which waits for the vault
+        // as the core says it does.
+        let typing = snapshot.typing.flatMap { $0.stage == .unlock ? $0 : nil }
+        typingNote.stringValue = typing?.waitingNote ?? ""
+        typingNote.isHidden = typing == nil
         let asked = waiting.flatMap { snapshot.sshQuestion == .device ? $0 : nil }
         // Only the screen that is up asks: one that has been taken down may still be
         // told of changes for a moment, and is nobody's lock screen any more.

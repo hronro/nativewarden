@@ -40,6 +40,16 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private let clipboard: Clipboard
     private let loginItem: any LoginItem
     private let autoFill: any AutoFillSystem
+    private let typing: any TypingSystem
+    /// Whether the system gave the app the shortcut it listens for, or `nil` while it
+    /// listens for none: what listens says so.
+    private let typingListens: () -> Bool?
+    private let typeBox = NSButton()
+    private let shortcutField = ShortcutField()
+    private let shortcutNote = NSTextField.paragraph()
+    private let trustStatus = NSTextField(labelWithString: "")
+    private let trustNote = NSTextField.paragraph()
+    private let trustButton = NSButton()
     private let autoFillStatus = NSTextField(labelWithString: "")
     private let autoFillNote = NSTextField.paragraph()
     private let autoFillButton = NSButton()
@@ -67,13 +77,16 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 
     init(
         core: Core, deviceUnlocker: any DeviceUnlocker, clipboard: Clipboard,
-        loginItem: any LoginItem, autoFill: any AutoFillSystem
+        loginItem: any LoginItem, autoFill: any AutoFillSystem, typing: any TypingSystem,
+        typingListens: @escaping () -> Bool? = { nil }
     ) {
         self.core = core
         self.deviceUnlocker = deviceUnlocker
         self.clipboard = clipboard
         self.loginItem = loginItem
         self.autoFill = autoFill
+        self.typing = typing
+        self.typingListens = typingListens
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -156,6 +169,49 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             Self.padded(column([autoFillLine, autoFillNote], spacing: 6))
         ])
 
+        // Typing a login into another app, where nothing fills it in. Whether it is done,
+        // and with which shortcut, are settings the core keeps. Whether the system lets
+        // the app type into others is the system's to say, so here is how that stands
+        // and the way there.
+        box(typeBox, for: .autotype, action: #selector(typeToggled))
+        let typeNote = note(
+            String(
+                localized:
+                    "Press the shortcut in another app, and NativeWarden lists what the login for its window has to type. Put the cursor where each one goes and click Type. A login is for a window when one of its addresses begins with apptitle:// followed by words from the window's title or the app's name, such as apptitle://Remote Desktop. Otherwise you choose the login."
+            ))
+        shortcutField.controlSize = .small
+        shortcutField.setAccessibilityLabel(String(localized: "Shortcut"))
+        shortcutField.named("settings.autotype.shortcut")
+        shortcutField.onRecorded = { [weak self] in self?.shortcutRecorded($0) }
+        shortcutNote.font = .systemFont(ofSize: 11)
+        shortcutNote.textColor = .secondaryLabelColor
+        shortcutNote.named("settings.autotype.shortcut.note")
+        let shortcutLine = row([
+            NSTextField(labelWithString: String(localized: "Shortcut")), spacer(), shortcutField,
+        ])
+        shortcutLine.alignment = .centerY
+        trustStatus.textColor = .secondaryLabelColor
+        trustStatus.named("settings.autotype.trust.status")
+        trustNote.font = .systemFont(ofSize: 11)
+        trustNote.textColor = .secondaryLabelColor
+        trustNote.named("settings.autotype.trust.note")
+        trustButton.title = String(localized: "Open System Settings…")
+        trustButton.bezelStyle = .rounded
+        trustButton.controlSize = .small
+        trustButton.target = self
+        trustButton.action = #selector(trustClicked)
+        trustButton.named("settings.autotype.trust.open")
+        let trustLine = row([
+            NSTextField(labelWithString: String(localized: "Accessibility")), spacer(),
+            trustStatus, trustButton,
+        ])
+        trustLine.alignment = .centerY
+        let typingCard = CardView(rows: [
+            Self.padded(column([typeBox, typeNote], spacing: 6)),
+            Self.padded(column([shortcutLine, shortcutNote], spacing: 6)),
+            Self.padded(column([trustLine, trustNote], spacing: 6)),
+        ])
+
         box(iconsBox, for: .websiteIcons, action: #selector(iconsToggled))
         let icons = CardView(rows: [
             Self.padded(
@@ -176,7 +232,8 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
                     "These are kept in settings.json, next to the vault. The nw command line reads them when it starts."
             ))
         kept.textColor = .tertiaryLabelColor
-        panes[.general] = column([presence, filling, icons, syncing, kept], spacing: 14)
+        panes[.general] = column(
+            [presence, filling, typingCard, icons, syncing, kept], spacing: 14)
 
         // MARK: Security
 
@@ -390,6 +447,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         statusBox.state = hasStatusIcon ? .on : .off
         refreshLoginItem()
         refreshAutoFill()
+        refreshTyping()
         let isAgent = core.setting(.sshAgent).value != 0
         sshBox.state = isAgent ? .on : .off
         // When it asks is a question only while it is one.
@@ -429,6 +487,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         refreshDevice()
         refreshLoginItem()
         refreshAutoFill()
+        refreshTyping()
     }
 
     /// Draws the boxes for the device again: which proofs unlock the vault, whether each
@@ -627,6 +686,69 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 
     @objc private func autoFillClicked() {
         autoFill.showSettings()
+    }
+
+    // MARK: Typing logins into other apps
+
+    /// Draws how typing logins into other apps stands. Whether it is done and with which
+    /// shortcut are the core's settings. Whether the system gave the app that shortcut,
+    /// and whether it lets the app type into others, are the system's to say, and are
+    /// asked here and whenever the window or the app comes back to the front: both can
+    /// change in System Settings and in other apps.
+    func refreshTyping() {
+        let canChange = core.snapshot.can.contains(.changeSettings)
+        let isOn = core.setting(.autotype).value != 0
+        typeBox.state = isOn ? .on : .off
+        typeBox.isEnabled = canChange
+        shortcutField.shortcut = core.typingShortcut
+        // Which shortcut is a question only while there is one to listen for.
+        shortcutField.isEnabled = canChange && isOn
+        // The system gives a shortcut to one app at a time, and another may have this one.
+        let isRefused = isOn && typingListens() == false
+        shortcutNote.stringValue =
+            isRefused
+            ? String(
+                localized:
+                    "macOS would not give NativeWarden this shortcut. Another app may be using it: choose another one."
+            ) : ""
+        shortcutNote.isHidden = !isRefused
+        let isTrusted = typing.isTrusted
+        trustStatus.stringValue =
+            isTrusted ? String(localized: "Allowed") : String(localized: "Not Allowed")
+        trustNote.stringValue =
+            isTrusted
+            ? String(
+                localized:
+                    "macOS lets NativeWarden type into other apps and read the titles of their windows."
+            )
+            : String(
+                localized:
+                    "NativeWarden types into other apps, and reads the titles of their windows, only once you have allowed it under Privacy & Security and Accessibility in System Settings."
+            )
+        trustButton.isHidden = isTrusted
+    }
+
+    @objc private func typeToggled() {
+        let turnsOn = typeBox.state == .on
+        core.set(.autotype, to: turnsOn ? 1 : 0)
+        // Turned on, it needs the system's leave to type into other apps, which the
+        // system asks the user for in its own words, once.
+        if turnsOn, core.setting(.autotype).value != 0, !typing.isTrusted {
+            typing.askToBeTrusted()
+        }
+        refreshTyping()
+    }
+
+    /// Other keys were pressed for the shortcut. Whether they make one is the core's to
+    /// say: what it refuses is the problem shown under the settings, and the shortcut
+    /// that is shown is the one there is.
+    private func shortcutRecorded(_ shortcut: TypingShortcut) {
+        core.setTypingShortcut(shortcut)
+        refreshTyping()
+    }
+
+    @objc private func trustClicked() {
+        typing.showTrustSettings()
     }
 
     @objc private func loginToggled() {

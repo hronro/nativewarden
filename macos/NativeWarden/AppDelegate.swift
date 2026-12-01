@@ -21,6 +21,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     var loginItem: any LoginItem = SystemLoginItem()
     /// The system's side of AutoFill. A test brings its own.
     var autoFill: any AutoFillSystem = SystemAutoFill()
+    /// The system's side of typing a login into another app: the shortcut, what is in
+    /// front, and the typing. A test brings its own.
+    var typingSystem: any TypingSystem = SystemTyping()
+    /// What sees a request to type a login into another app through.
+    private(set) var typing: TypingController?
     /// What keeps the system's suggestions in step with the vault, in a copy of the app
     /// that provides logins.
     private(set) var fillSuggestions: FillSuggestions?
@@ -47,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
                 name: NSWindow.willCloseNotification, object: nil)
             applyShellSettings()
             startAutoFill()
+            startTyping()
             watchForBeingLeft()
             // Opened by the system at login, with an icon in the menu bar to be found by,
             // the app starts there and keeps its window to itself until it is asked for.
@@ -150,12 +156,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         fillSuggestions = FillSuggestions(core: core, system: autoFill)
     }
 
+    /// Listens for the shortcut that asks for a login to be typed into another app, where
+    /// the settings say so, and sees such a request through.
+    func startTyping() {
+        guard let core else { return }
+        typing = TypingController(core: core, system: typingSystem) { [weak self] in
+            self?.showMainWindow(nil)
+        }
+    }
+
     /// Back from somewhere else, which may have been System Settings, where the app is
     /// turned on for AutoFill and the system's list of suggestions is emptied when it is
     /// turned off.
     func applicationDidBecomeActive(_ notification: Notification) {
         fillSuggestions?.update(forgettingWhatWasWritten: true)
         settingsWindow?.refreshAutoFill()
+        // And where the app is allowed to type into others.
+        settingsWindow?.refreshTyping()
     }
 
     private func coreDidChange() {
@@ -191,7 +208,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     /// menu bar is one of those, and so is a popover.
     private func hasWindows(otherThan closing: NSWindow?) -> Bool {
         NSApp.windows.contains { window in
+            // Nor is what a login is typed into another app from: it floats over that
+            // app's window, and is no window of this app's to come back to.
             window !== closing && window.styleMask.contains(.titled)
+                && window !== typing?.chooser.window && window !== typing?.panel.window
                 && (window.isVisible || window.isMiniaturized)
         }
     }
@@ -319,7 +339,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
             settingsWindow
             ?? SettingsWindowController(
                 core: core, deviceUnlocker: deviceUnlocker, clipboard: clipboard,
-                loginItem: loginItem, autoFill: autoFill)
+                loginItem: loginItem, autoFill: autoFill, typing: typingSystem,
+                typingListens: { [weak self] in self?.typing?.listens })
         settingsWindow = settings
         show(settings)
     }

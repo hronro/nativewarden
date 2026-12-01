@@ -23,7 +23,7 @@ final class DeviceUnlockTests: XCTestCase {
         stage = Stage(core: try makeUnlockedCore(in: self))
         settings = SettingsWindowController(
             core: core, deviceUnlocker: stage.device, clipboard: stage.clipboard,
-            loginItem: FakeLoginItem(), autoFill: FakeAutoFill())
+            loginItem: FakeLoginItem(), autoFill: FakeAutoFill(), typing: FakeTyping())
         // Turning a proof on takes the master password. The test gives it, as the user
         // would in a sheet.
         typed = password

@@ -352,6 +352,86 @@ final class Core {
         refresh()
     }
 
+    // MARK: Typing a login into another app
+
+    /// The shortcut that asks for a login to be typed into the window in front, which the
+    /// app listens for while `Setting.autotype` is on.
+    var typingShortcut: TypingShortcut {
+        TypingShortcut(number: nw_app_typing_shortcut(handle.app))
+    }
+
+    /// Changes that shortcut, at once and for good, like any setting. Keys that make no
+    /// shortcut are refused, which is the snapshot's problem.
+    func setTypingShortcut(_ shortcut: TypingShortcut) {
+        nw_app_set_typing_shortcut(handle.app, shortcut.number)
+        refresh()
+    }
+
+    /// Says that the shortcut was pressed with a window of another app in front, and
+    /// returns the number of the request that makes, or zero if it makes none: where
+    /// logins are not typed, and where nobody is logged in. What happens to the request is
+    /// in the snapshot's `typing` from then on.
+    ///
+    /// - Parameters:
+    ///   - title: The window's title, with the app's name after it: a Mac's windows are
+    ///     not titled after their app.
+    ///   - program: The file of the app the window belongs to, if the system says.
+    ///   - reachable: Whether what the app types would reach the window at all.
+    func typeInto(title: String, program: String?, reachable: Bool) -> UInt64 {
+        let request: UInt64
+        if let program {
+            request = nw_app_type_into(handle.app, title, program, reachable)
+        } else {
+            request = nw_app_type_into(handle.app, title, nil, reachable)
+        }
+        refresh()
+        return request
+    }
+
+    /// Looks for logins to type among all there are, while the user is choosing one.
+    func typingSearch(_ text: String) {
+        nw_app_typing_search(handle.app, text)
+        refresh()
+    }
+
+    /// Chooses the login that is meant, by its id: one of those the snapshot offers.
+    func typingChoose(itemID: String) {
+        nw_app_typing_choose(handle.app, itemID)
+        refresh()
+    }
+
+    /// Gives the master password for the login that asks for it before it is typed.
+    func typingPassword(_ password: String) {
+        nw_app_typing_password(handle.app, password)
+        refresh()
+    }
+
+    /// Ends the request to type a login, at whatever stage it is.
+    func typingCancel() {
+        nw_app_typing_cancel(handle.app)
+        refresh()
+    }
+
+    /// What to type for one of the things the login has, by its place in `Typing.fields`,
+    /// as the keys of a keyboard take text: in UTF-16. `nil` for any request but the one
+    /// that is there to be typed, and for a place there is nothing at.
+    ///
+    /// It is a secret. It is copied once, out of what the core wrote over as it was freed,
+    /// and whoever takes it writes over this copy when it has been typed.
+    func takeTyping(request: UInt64, field: Int) -> [UInt16]? {
+        guard let text = nw_app_take_typing(handle.app, request, field) else { return nil }
+        defer { nw_string_free(text) }
+        let length = strlen(text)
+        var units: [UInt16] = []
+        // Room for all of it from the start, so that no shorter copy is left behind.
+        units.reserveCapacity(length)
+        let bytes = UnsafeRawBufferPointer(start: text, count: length)
+        _ = transcode(bytes.makeIterator(), from: UTF8.self, to: UTF16.self, stoppingOnError: false) {
+            units.append($0)
+        }
+        return units
+    }
+
     // MARK: The password generator
 
     /// A password made as the settings say one is made, to show and to copy. Another each
@@ -947,6 +1027,7 @@ extension Snapshot {
             Confirmation(what: $0, subject: string(nw_snapshot_confirm_subject(raw)) ?? "")
         }
         notice = nw_snapshot_notice(raw) == NW_NOTICE_SETTINGS_RESET ? .settingsReset : nil
+        typing = Typing(readingFrom: raw)
         let ask = nw_snapshot_password_ask(raw)
         passwordAsk =
             ask == NW_PASSWORD_ASK_NONE
@@ -1233,6 +1314,7 @@ extension Setting {
             case .generatorSymbols: NW_SETTING_GENERATOR_SYMBOLS
             case .generatorAvoidAmbiguous: NW_SETTING_GENERATOR_AVOID_AMBIGUOUS
             case .statusIcon: NW_SETTING_STATUS_ICON
+            case .autotype: NW_SETTING_AUTOTYPE
             }
         return setting.rawValue
     }
@@ -1329,6 +1411,69 @@ extension TwoFactorProvider {
             case .other: NW_TWO_FACTOR_PROVIDER_OTHER
             }
         return provider.rawValue
+    }
+}
+
+extension Typing {
+    /// Copies what the core says of the request out of a snapshot, if there is one.
+    fileprivate init?(readingFrom raw: OpaquePointer?) {
+        let stage: Stage
+        switch nw_snapshot_typing_stage(raw) {
+        case NW_TYPING_STAGE_UNLOCK: stage = .unlock
+        case NW_TYPING_STAGE_CHOOSE: stage = .choose
+        case NW_TYPING_STAGE_PASSWORD: stage = .password
+        case NW_TYPING_STAGE_FIELDS: stage = .fields
+        case NW_TYPING_STAGE_UNREACHABLE: stage = .unreachable
+        default: return nil
+        }
+        self.stage = stage
+        request = nw_snapshot_typing_request(raw)
+        window = string(nw_snapshot_typing_window(raw)) ?? ""
+        isBrowser = nw_snapshot_typing_caution(raw) == NW_TYPING_CAUTION_BROWSER
+        search = string(nw_snapshot_typing_search(raw)) ?? ""
+        logins = (0..<nw_snapshot_typing_login_count(raw)).map { index in
+            Login(
+                id: string(nw_snapshot_typing_login_id(raw, index)) ?? "",
+                name: string(nw_snapshot_typing_login_name(raw, index)) ?? "",
+                username: string(nw_snapshot_typing_login_username(raw, index)) ?? "")
+        }
+        login = string(nw_snapshot_typing_login(raw))
+        wasWrong = nw_snapshot_typing_wrong(raw)
+        fields = (0..<nw_snapshot_typing_field_count(raw)).map { index in
+            let kind: Field.Kind =
+                switch nw_snapshot_typing_field_kind(raw, index) {
+                case NW_TYPED_FIELD_USERNAME: .username
+                case NW_TYPED_FIELD_PASSWORD: .password
+                case NW_TYPED_FIELD_CODE: .code
+                default: .custom
+                }
+            return Field(
+                kind: kind, label: string(nw_snapshot_typing_field_label(raw, index)) ?? "",
+                shown: string(nw_snapshot_typing_field_shown(raw, index)))
+        }
+    }
+}
+
+extension TypingShortcut {
+    /// The shortcut a number of the core's stands for: the key in its lowest eight bits,
+    /// and a bit for each key that is held with it.
+    init(number: UInt32) {
+        control = number & UInt32(NW_SHORTCUT_CONTROL) != 0
+        option = number & UInt32(NW_SHORTCUT_ALT) != 0
+        shift = number & UInt32(NW_SHORTCUT_SHIFT) != 0
+        command = number & UInt32(NW_SHORTCUT_META) != 0
+        key = Character(Unicode.Scalar(UInt8(number & 0xFF)))
+    }
+
+    /// The shortcut as the core's number for it. A key that is no single ASCII character
+    /// is none, which the core refuses.
+    var number: UInt32 {
+        var number = UInt32(key.asciiValue ?? 0)
+        if control { number |= UInt32(NW_SHORTCUT_CONTROL) }
+        if option { number |= UInt32(NW_SHORTCUT_ALT) }
+        if shift { number |= UInt32(NW_SHORTCUT_SHIFT) }
+        if command { number |= UInt32(NW_SHORTCUT_META) }
+        return number
     }
 }
 

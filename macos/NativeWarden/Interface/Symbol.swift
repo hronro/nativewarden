@@ -67,6 +67,7 @@ enum Symbol: String, CaseIterable {
     case settings = "gearshape"
     case paste = "doc.on.clipboard"
     case warning = "exclamationmark.triangle.fill"
+    case close = "xmark.circle.fill"
 
     /// The symbol as an image, described in words for someone who cannot see it.
     func image(_ description: String) -> NSImage? {
