@@ -22,7 +22,14 @@
 //!
 //! [`App::typing_cancel`] ends a request at any stage. One also ends by itself: when
 //! another is made, when the vault is locked under it, when its login is gone, and when
-//! nothing has been done with it for a while.
+//! nothing has been done with it for a while. The shortcut pressed again in the window a
+//! login is being typed into ends it too: it is how the list is put away from the
+//! keyboard.
+//!
+//! Where the person says which login they mean, they can have it remembered for the
+//! window: [`Typing::remember`] is what is offered to remember the window by, and what
+//! they make of that goes along with their choice. The login is then changed, like any
+//! change to an item, and the view says how that went.
 //!
 //! The rules are in [`crate::autotype`]. That nothing is typed unless the person asked
 //! for it, the vault is open, and a login that asks for the master password has been
@@ -35,9 +42,9 @@ use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
-use super::{Activity, App, Screen, Ui};
+use super::{Activity, App, Problem, Screen, Ui, by_id};
 use crate::{
-    Core, FillCandidate,
+    Change, Core, FillCandidate, Shortcut,
     autotype::{self, TypeCaution, TypeTarget, TypedField},
     error::Error,
     session::VaultState,
@@ -63,6 +70,11 @@ pub(super) struct TypingRequest {
     /// Whether it has been looked at with the vault open, which is when a login that is
     /// the only one for the window is taken without asking.
     settled: bool,
+    /// What the login that was chosen is to be remembered for the window by, until it
+    /// has been: the address that goes into the login, and the words it was made of.
+    to_remember: Option<(String, String)>,
+    /// How remembering went, once it has been tried.
+    remembered: Option<std::result::Result<String, Problem>>,
 }
 
 enum Stage {
@@ -110,6 +122,15 @@ pub struct Typing {
     /// What the login has to type, at [`TypingStage::Fields`], in the order a shell
     /// lists it. A shell asks for one of them by its place here.
     pub fields: Vec<TypedField>,
+    /// At [`TypingStage::Choose`], what the window can be remembered by, for the login
+    /// that is chosen to be the one for it from now on: words to look for in a window's
+    /// title, which a shell offers and the person may change. `None` where nothing is
+    /// remembered: for a browser's window, and in a vault this client does not change.
+    pub remember: Option<String>,
+    /// The words the login has been remembered for the window by, once it has been.
+    pub remembered: Option<String>,
+    /// Why it could not be remembered, if it could not. The login is typed all the same.
+    pub remember_problem: Option<Problem>,
 }
 
 /// Where a request to type a login has got to: see the [module](self).
@@ -193,6 +214,14 @@ pub(super) fn settle(ui: &mut Ui, core: &Core, screen: Screen) -> Option<Typing>
             }
         }
     }
+    let remember = (matches!(request.stage, Stage::Choosing) && core.check_writable().is_ok())
+        .then(|| autotype::remembered_words(&request.target))
+        .flatten();
+    let (remembered, remember_problem) = match &request.remembered {
+        Some(Ok(words)) => (Some(words.clone()), None),
+        Some(Err(problem)) => (None, Some(problem.clone())),
+        None => (None, None),
+    };
     let (stage, login, wrong, fields) = match &request.stage {
         Stage::Locked => (TypingStage::Unlock, None, false, Vec::new()),
         Stage::Choosing => (TypingStage::Choose, None, false, Vec::new()),
@@ -228,6 +257,9 @@ pub(super) fn settle(ui: &mut Ui, core: &Core, screen: Screen) -> Option<Typing>
         login,
         wrong,
         fields,
+        remember,
+        remembered,
+        remember_problem,
     })
 }
 
@@ -249,7 +281,8 @@ impl App {
     /// logins are not typed, which is a setting, and where nobody is logged in.
     ///
     /// A request that was being seen through is over, and this one takes its place. What
-    /// happens to it is in the view from then on.
+    /// happens to it is in the view from then on. Pressed in the window whose login is
+    /// listed to be typed, it ends that and makes no other: zero then, too.
     pub fn type_into(self: &Arc<Self>, target: TypeTarget) -> u64 {
         if !self.core.settings().autotype {
             return 0;
@@ -261,6 +294,17 @@ impl App {
         };
         let id = {
             let mut ui = self.ui();
+            // Pressed again in the window a login is being typed into, the shortcut
+            // puts the list away: it has no other way to be reached from the keyboard.
+            let is_there = ui.typing.as_ref().is_some_and(|request| {
+                matches!(request.stage, Stage::Fields { .. }) && request.target == target
+            });
+            if is_there {
+                ui.typing = None;
+                drop(ui);
+                self.refresh();
+                return 0;
+            }
             ui.typing_count += 1;
             let id = ui.typing_count;
             let stage = if !target.reachable {
@@ -277,6 +321,8 @@ impl App {
                 search: String::new(),
                 stage,
                 settled: false,
+                to_remember: None,
+                remembered: None,
             });
             id
         };
@@ -306,29 +352,93 @@ impl App {
     /// Chooses the login that is meant, by its id. It has to be one of the logins the
     /// view offers just now. A login that asks for the master password is not there to be
     /// typed before that has been given: see [`App::typing_password`].
-    pub fn typing_choose(self: &Arc<Self>, item: &str) {
+    ///
+    /// With `remember`, the login is remembered for the window by those words, which are
+    /// what [`Typing::remember`] offered or what the person made of it: an address that
+    /// says so is added to the login, once the login is there to be typed. Words that
+    /// would not be for this window are a problem, and nothing is chosen.
+    pub fn typing_choose(self: &Arc<Self>, item: &str, remember: Option<&str>) {
         let chosen = {
             let mut ui = self.ui();
             match ui.typing.as_mut() {
-                Some(request) if matches!(request.stage, Stage::Choosing) => self
-                    .core
-                    .type_candidates(&request.target.title, &request.search)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|login| login.id == item)
-                    .map(|login| request.choose(&login))
-                    .is_some(),
-                _ => false,
+                Some(request) if matches!(request.stage, Stage::Choosing) => {
+                    let to_remember = match remember {
+                        Some(words) => autotype::remembering(words, &request.target)
+                            .map(|address| Some((address, words.trim().to_owned()))),
+                        None => Ok(None),
+                    };
+                    let login = self
+                        .core
+                        .type_candidates(&request.target.title, &request.search)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|login| login.id == item);
+                    match (to_remember, login) {
+                        (Ok(to_remember), Some(login)) => {
+                            request.to_remember = to_remember;
+                            request.choose(&login);
+                            Ok(())
+                        }
+                        (Err(error), _) => Err(error),
+                        (_, None) => Err(Error::InvalidInput(
+                            "that login is not one of those offered for typing".into(),
+                        )),
+                    }
+                }
+                _ => Err(Error::InvalidInput(
+                    "no login is being chosen for typing".into(),
+                )),
             }
         };
-        if chosen {
-            self.forget_typing_in_time();
-            self.refresh();
-        } else {
-            self.fail(&Error::InvalidInput(
-                "that login is not one of those offered for typing".into(),
-            ));
+        match chosen {
+            Ok(()) => {
+                // What was wrong with an earlier try is no longer so.
+                self.ui().problem = None;
+                self.forget_typing_in_time();
+                self.remember_typing();
+                self.refresh();
+            }
+            Err(error) => self.fail(&error),
         }
+    }
+
+    /// Remembers the login that is there to be typed for its window, if that was asked
+    /// for and has not been done: the address is added to the login, as any change to an
+    /// item is made, and how it went is in the view. Nothing while the login still waits
+    /// for the master password.
+    fn remember_typing(self: &Arc<Self>) {
+        let wanted = {
+            let mut ui = self.ui();
+            match ui.typing.as_mut() {
+                Some(request) => match (&request.stage, request.to_remember.take()) {
+                    (Stage::Fields { item }, Some((address, words))) => {
+                        Some((request.id, item.clone(), address, words))
+                    }
+                    (_, kept) => {
+                        request.to_remember = kept;
+                        None
+                    }
+                },
+                None => None,
+            }
+        };
+        let Some((id, item, address, words)) = wanted else {
+            return;
+        };
+        let app = self.clone();
+        self.runtime.spawn(async move {
+            let saved = app
+                .core
+                .edit(&by_id(&item, false), vec![Change::AddUri(address)])
+                .await;
+            if let Some(request) = app.ui().typing.as_mut().filter(|request| request.id == id) {
+                request.remembered = Some(match &saved {
+                    Ok(_) => Ok(words),
+                    Err(error) => Err(Problem::from(error)),
+                });
+            }
+            app.refresh();
+        });
     }
 
     /// Checks the master password that was given for the login that asks for it. While it
@@ -393,9 +503,17 @@ impl App {
             };
             if is_given {
                 app.forget_typing_in_time();
+                app.remember_typing();
             }
             Ok(())
         });
+    }
+
+    /// The shortcut that types one of the things the login has, by its place in
+    /// [`Typing::fields`], for a shell to listen for while it lists them: the keys of
+    /// [`App::typing_shortcut`] with the digit of the place. `None` where a place has none.
+    pub fn typing_field_shortcut(&self, field: usize) -> Option<Shortcut> {
+        self.typing_shortcut().for_field(field)
     }
 
     /// Ends the request to type a login, at whatever stage it is. Nothing more is typed.
@@ -621,13 +739,13 @@ mod tests {
         app.typing_search("");
         assert_eq!(names(&app), ["VPN one", "VPN two"]);
         // Only what is offered can be chosen.
-        app.typing_choose(&ids[0]);
+        app.typing_choose(&ids[0], None);
         assert!(app.view().problem.is_some());
         assert_eq!(stage(&app), Some(TypingStage::Choose));
-        app.typing_choose("no such login");
+        app.typing_choose("no such login", None);
         assert_eq!(stage(&app), Some(TypingStage::Choose));
         // One of the two.
-        app.typing_choose(&ids[2]);
+        app.typing_choose(&ids[2], None);
         let view = app.view();
         let typing = view.typing.as_ref().unwrap();
         assert_eq!(typing.stage, TypingStage::Fields);
@@ -647,7 +765,7 @@ mod tests {
         assert_eq!(typing.stage, TypingStage::Choose);
         assert_eq!(typing.caution, Some(TypeCaution::Browser));
         assert_eq!(names(&app), ["Remote Desktop"]);
-        app.typing_choose(&ids[0]);
+        app.typing_choose(&ids[0], None);
         assert_eq!(typed(&app, request, 0).as_deref(), Some("admin"));
 
         // A window there is no login for: nothing is offered, and one can be looked for.
@@ -657,13 +775,121 @@ mod tests {
         assert!(names(&app).is_empty());
         app.typing_search("vpn one");
         assert_eq!(names(&app), ["VPN one"]);
-        app.typing_choose(&ids[1]);
+        app.typing_choose(&ids[1], None);
         assert_eq!(typed(&app, request, 0).as_deref(), Some("one"));
 
         // Saying no ends it.
         app.type_into(window("Example VPN"));
         app.typing_cancel();
         assert_eq!(app.view().typing, None);
+    }
+
+    /// Where the person says which login they mean, they can have it remembered for the
+    /// window. What is offered to remember it by is the core's, what is made of that
+    /// has to be for the window, and the login is there to be typed whether or not it
+    /// could be remembered.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_login_that_is_chosen_can_be_remembered_for_the_window() {
+        let (_directory, app, ids, _) = app().await;
+        let offered = |app: &App| {
+            app.view()
+                .typing
+                .as_ref()
+                .and_then(|it| it.remember.clone())
+        };
+
+        // Offered where a login is chosen: the part of the title that names the program.
+        let request = app.type_into(window("Sign in - Example VPN"));
+        assert_eq!(stage(&app), Some(TypingStage::Choose));
+        assert_eq!(offered(&app).as_deref(), Some("Example VPN"));
+        // Words that are not in the title are not what the window is remembered by,
+        // and nothing is chosen with them.
+        app.typing_choose(&ids[1], Some("Another program"));
+        assert!(app.view().problem.is_some());
+        assert_eq!(stage(&app), Some(TypingStage::Choose));
+        app.typing_choose(&ids[1], Some("   "));
+        assert_eq!(stage(&app), Some(TypingStage::Choose));
+        // With words of the title's, the login is there to be typed at once. Changing
+        // the login takes the server, which this vault has none of: that it could not
+        // be remembered is said, and takes nothing from what there is to type.
+        app.typing_choose(&ids[1], Some(" sign IN "));
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
+        assert_eq!(
+            offered(&app),
+            None,
+            "nothing more is offered once it is chosen"
+        );
+        assert_eq!(typed(&app, request, 0).as_deref(), Some("one"));
+        for _ in 0..2_000 {
+            if app
+                .view()
+                .typing
+                .as_ref()
+                .is_some_and(|it| it.remember_problem.is_some())
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let view = app.view();
+        let typing = view.typing.as_ref().unwrap();
+        assert!(
+            typing.remember_problem.is_some(),
+            "it says that it was not remembered"
+        );
+        assert_eq!(typing.remembered, None);
+        assert_eq!(typing.stage, TypingStage::Fields);
+        assert!(
+            view.problem.is_none(),
+            "which is no problem of the app's as a whole"
+        );
+        assert_eq!(typed(&app, request, 1).as_deref(), Some("vpn-one"));
+        app.typing_cancel();
+
+        // Nothing is remembered for a browser's window, offered or asked for.
+        let mut browser = window("Example VPN - Chrome");
+        browser.program = Some("chrome.exe".into());
+        app.type_into(browser);
+        assert_eq!(stage(&app), Some(TypingStage::Choose));
+        assert_eq!(offered(&app), None);
+        app.typing_choose(&ids[1], Some("Example VPN"));
+        assert!(app.view().problem.is_some());
+        assert_eq!(stage(&app), Some(TypingStage::Choose));
+        app.typing_choose(&ids[1], None);
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
+    }
+
+    /// The list is used from the keyboard, which it never has: each thing by a shortcut
+    /// of its own, and the shortcut that brought the list puts it away again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_list_is_typed_from_and_put_away_with_shortcuts() {
+        let (_directory, app, _, _) = app().await;
+        let keys = |field| app.typing_field_shortcut(field).map(|it| it.to_text());
+        assert_eq!(keys(0).as_deref(), Some("ctrl+alt+1"));
+        assert_eq!(keys(4).as_deref(), Some("ctrl+alt+5"));
+        assert_eq!(keys(9), None);
+        app.set_typing_shortcut(Shortcut::parse("ctrl+shift+2").unwrap());
+        assert_eq!(keys(0).as_deref(), Some("ctrl+shift+1"));
+        assert_eq!(keys(1), None, "the shortcut's own key is not a place's");
+
+        // Pressed in the window whose login is listed, the shortcut puts the list away
+        // and makes no request. Pressed once more, it brings it back.
+        let title = "Remote Desktop Connection";
+        let first = app.type_into(window(title));
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
+        assert_eq!(app.type_into(window(title)), 0);
+        assert_eq!(app.view().typing, None);
+        let again = app.type_into(window(title));
+        assert!(again > first);
+        assert_eq!(stage(&app), Some(TypingStage::Fields));
+        // In another window it is a request for that window.
+        let other = app.type_into(window("Example VPN"));
+        assert!(other > again);
+        assert_eq!(stage(&app), Some(TypingStage::Choose));
+        // And where a login is still being chosen, pressing again asks again.
+        let asked_again = app.type_into(window("Example VPN"));
+        assert!(asked_again > other);
+        assert_eq!(stage(&app), Some(TypingStage::Choose));
     }
 
     #[tokio::test(flavor = "multi_thread")]

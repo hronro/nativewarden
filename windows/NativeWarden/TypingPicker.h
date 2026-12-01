@@ -48,6 +48,15 @@ namespace nw
         winrt::Microsoft::UI::Xaml::Controls::ListView m_logins{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock m_empty{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button m_choose{ nullptr };
+        // Remembering the login for the window: whether to, and by what. The core
+        // offers the words, and says whether what was made of them will do.
+        winrt::Microsoft::UI::Xaml::Controls::StackPanel m_remembering{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::CheckBox m_remember{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBox m_rememberWords{ nullptr };
+        // What the core would not have, said where it was asked.
+        winrt::Microsoft::UI::Xaml::Controls::InfoBar m_problem{ nullptr };
+        // The words that were offered, to put them in the box once and leave it alone.
+        std::wstring m_offered;
         // The master password, for a login that asks for it.
         winrt::Microsoft::UI::Xaml::Controls::StackPanel m_asking{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock m_askedFor{ nullptr };

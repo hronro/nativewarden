@@ -1459,3 +1459,133 @@ async fn a_shell_is_asked_for_a_two_step_code_and_can_try_again() {
     shell.app.cancel_login();
     assert!(shell.app.view().challenge.is_none());
 }
+
+/// A login that is chosen for a window is remembered for it: an address that says so is
+/// added to the login on the server, whichever way the login is kept there, and the next
+/// time the login is the one for the window. A login that asks for the master password
+/// is remembered once that has been given.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn a_login_is_remembered_for_the_window_it_was_chosen_for() {
+    use std::sync::Arc;
+
+    use nw_core::{App, Setting, TypeTarget, TypingStage};
+
+    let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
+    let plain = account
+        .create_login(&LoginSpec {
+            name: "Plain",
+            username: Some("plain"),
+            password: Some("plain-password"),
+            uris: &["https://plain.example"],
+            ..LoginSpec::default()
+        })
+        .await;
+    let keyed = account
+        .create_login(&LoginSpec {
+            name: "Keyed",
+            username: Some("keyed"),
+            password: Some("keyed-password"),
+            item_key: true,
+            reprompt: true,
+            ..LoginSpec::default()
+        })
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = Arc::new(open(&dir));
+    core.login(request(&account)).await.unwrap();
+    let app = App::new(core.clone(), tokio::runtime::Handle::current(), || {});
+    app.set_setting(Setting::Autotype, 1);
+    let window = |title: &str| TypeTarget {
+        title: title.to_owned(),
+        program: Some(r"C:\Tools\tool.exe".into()),
+        reachable: true,
+    };
+    let typing = |app: &App| app.view().typing.clone();
+    let stage = |app: &App| typing(app).map(|it| it.stage);
+    let addresses = |id: &str| core.peek_item(id).unwrap().login.unwrap().uris;
+
+    // No login is for the window: one is looked for, chosen, and remembered by what was
+    // offered.
+    let request_id = app.type_into(window("report.txt - Plain Tool"));
+    assert_eq!(stage(&app), Some(TypingStage::Choose));
+    assert_eq!(
+        typing(&app).unwrap().remember.as_deref(),
+        Some("Plain Tool")
+    );
+    app.typing_search("plain");
+    app.typing_choose(&plain, Some("Plain Tool"));
+    assert_eq!(stage(&app), Some(TypingStage::Fields));
+    eventually("word that the login was remembered", || {
+        typing(&app).is_some_and(|it| it.remembered.is_some() || it.remember_problem.is_some())
+    })
+    .await;
+    let view = typing(&app).unwrap();
+    assert_eq!(view.remember_problem, None);
+    assert_eq!(view.remembered.as_deref(), Some("Plain Tool"));
+    assert_eq!(
+        addresses(&plain),
+        ["https://plain.example", "apptitle://Plain Tool"]
+    );
+    // The server has it: another device would find it there.
+    assert_eq!(
+        account.item(&plain).await["login"]["uris"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(
+        app.take_typing(request_id, 0)
+            .as_deref()
+            .map(String::as_str),
+        Some("plain")
+    );
+    // The shortcut again puts the list away, and once more brings the login without
+    // asking, whatever the window shows by then.
+    assert_eq!(app.type_into(window("report.txt - Plain Tool")), 0);
+    let request_id = app.type_into(window("other.txt - plain tool"));
+    assert_eq!(stage(&app), Some(TypingStage::Fields));
+    assert_eq!(typing(&app).unwrap().login.as_deref(), Some("Plain"));
+    assert_eq!(
+        app.take_typing(request_id, 1)
+            .as_deref()
+            .map(String::as_str),
+        Some("plain-password")
+    );
+    app.typing_cancel();
+    // Remembered twice, it is there once.
+    app.type_into(window("Plain Tool - Setup"));
+    assert_eq!(stage(&app), Some(TypingStage::Fields));
+    app.typing_cancel();
+
+    // A login with a key of its own, which asks for the master password: remembered
+    // once that is given, and not before.
+    app.type_into(window("Keyed Console"));
+    assert_eq!(
+        typing(&app).unwrap().remember.as_deref(),
+        Some("Keyed Console")
+    );
+    app.typing_search("keyed");
+    app.typing_choose(&keyed, Some("keyed console"));
+    assert_eq!(stage(&app), Some(TypingStage::Password));
+    assert!(
+        addresses(&keyed).is_empty(),
+        "nothing is changed before it is given"
+    );
+    app.typing_password(&account.password);
+    eventually("the login to type", || {
+        stage(&app) == Some(TypingStage::Fields)
+    })
+    .await;
+    eventually("word that the login was remembered", || {
+        typing(&app).is_some_and(|it| it.remembered.is_some() || it.remember_problem.is_some())
+    })
+    .await;
+    assert_eq!(typing(&app).unwrap().remember_problem, None);
+    assert_eq!(addresses(&keyed), ["apptitle://keyed console"]);
+    app.typing_cancel();
+    // It is the login for the window now, and still asks for the master password.
+    app.type_into(window("Keyed Console - Session 2"));
+    assert_eq!(stage(&app), Some(TypingStage::Password));
+    assert_eq!(typing(&app).unwrap().login.as_deref(), Some("Keyed"));
+}

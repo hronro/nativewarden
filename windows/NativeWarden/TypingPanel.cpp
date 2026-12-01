@@ -27,8 +27,10 @@ namespace nw
         constexpr int Width = 340;
         constexpr int HeaderHeight = 44;
         constexpr int RowHeight = 54;
-        // The space around the rows, and the two lines under them that say how it is used.
-        constexpr int Margins = 76;
+        // The space around the rows, and the lines under them that say how it is used.
+        constexpr int Margins = 112;
+        // A line more, where it says how remembering the login for the window went.
+        constexpr int RememberedHeight = 40;
 
         // What stands for something that is not shown.
         constexpr wchar_t Concealed[] = L"••••••••";
@@ -43,6 +45,7 @@ namespace nw
         // The window goes with the app: one that was left would keep the app running.
         m_isGoing = true;
         m_isShown = false;
+        ListenForFieldShortcuts({}, nullptr);
         if (m_watch)
         {
             m_watch.Stop();
@@ -109,10 +112,10 @@ namespace nw
 
         Grid root;
         root.Padding(Thickness{ 14, 6, 10, 12 });
-        for (auto height : { GridLengthHelper::Auto(), GridLengthHelper::Auto(), GridLengthHelper::Auto() })
+        for (int rows = 0; rows < 4; ++rows)
         {
             RowDefinition row;
-            row.Height(height);
+            row.Height(GridLengthHelper::Auto());
             root.RowDefinitions().Append(row);
         }
         AutomationProperties::SetAutomationId(root, L"TypingPanel");
@@ -168,6 +171,16 @@ namespace nw
         Grid::SetRow(m_hint, 2);
         root.Children().Append(m_hint);
 
+        // How remembering the login for the window went, where that was asked for.
+        m_remembered = TextBlock{};
+        m_remembered.Style(Styled(L"FieldLabel"));
+        m_remembered.TextWrapping(TextWrapping::Wrap);
+        m_remembered.Margin(Thickness{ 0, 8, 4, 0 });
+        m_remembered.Visibility(Visibility::Collapsed);
+        AutomationProperties::SetAutomationId(m_remembered, L"TypingPanelRemembered");
+        Grid::SetRow(m_remembered, 3);
+        root.Children().Append(m_remembered);
+
         m_window.Content(root);
 
         m_watch = m_window.DispatcherQueue().CreateTimer();
@@ -207,7 +220,8 @@ namespace nw
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &across, &down);
         auto rows = static_cast<int>(m_listed.size());
         auto width = MulDiv(Width, static_cast<int>(across), 96);
-        auto height = MulDiv(HeaderHeight + rows * RowHeight + Margins, static_cast<int>(down), 96);
+        auto says = m_remembered && m_remembered.Visibility() == Visibility::Visible ? RememberedHeight : 0;
+        auto height = MulDiv(HeaderHeight + rows * RowHeight + Margins + says, static_cast<int>(down), 96);
         auto gap = MulDiv(10, static_cast<int>(across), 96);
         auto const& area = described.rcWork;
         height = (std::min)(height, static_cast<int>(area.bottom - area.top));
@@ -236,6 +250,7 @@ namespace nw
         // What each row says: what it is, and what it holds where that is shown.
         std::vector<std::wstring> listed;
         std::vector<std::pair<std::wstring, std::wstring>> rows;
+        std::vector<uint32_t> shortcuts;
         for (size_t at = 0; at < count; ++at)
         {
             std::wstring label;
@@ -248,7 +263,11 @@ namespace nw
             }
             auto shown = nw_snapshot_typing_field_shown(raw, at);
             auto value = shown ? Wide(shown) : std::wstring{ Concealed };
-            listed.push_back(label + L"\n" + value);
+            // The shortcut that types it from the keyboard, which the core says: drawn
+            // again when it is another.
+            auto shortcut = m_core->TypingFieldShortcut(at);
+            shortcuts.push_back(shortcut);
+            listed.push_back(label + L"\n" + value + L"\n" + std::to_wstring(shortcut));
             rows.emplace_back(std::move(label), std::move(value));
         }
         if (listed == m_listed && m_buttons.size() == count)
@@ -258,6 +277,10 @@ namespace nw
         m_listed = std::move(listed);
         m_rows.Children().Clear();
         m_buttons.clear();
+        // Listened for while the list is there, and typed as the buttons type. Windows
+        // may not give every one of them: a place whose shortcut it would not give has
+        // none shown.
+        auto given = ListenForFieldShortcuts(shortcuts, [this](size_t at) { Type(at); });
         for (size_t at = 0; at < count; ++at)
         {
             auto const& [label, value] = rows[at];
@@ -266,9 +289,27 @@ namespace nw
             row.MinHeight(RowHeight - 2);
             row.ColumnSpacing(10);
             row.ColumnDefinitions().Append(ColumnDefinition{});
-            ColumnDefinition narrow;
-            narrow.Width(GridLengthHelper::Auto());
-            row.ColumnDefinitions().Append(narrow);
+            for (int more = 0; more < 2; ++more)
+            {
+                ColumnDefinition narrow;
+                narrow.Width(GridLengthHelper::Auto());
+                row.ColumnDefinitions().Append(narrow);
+            }
+            // The digit of its place, where that types it: said as a key is.
+            if (at < given.size() && given[at])
+            {
+                Border key;
+                key.Style(Styled(L"FieldCard"));
+                key.Padding(Thickness{ 7, 1, 7, 2 });
+                key.VerticalAlignment(VerticalAlignment::Center);
+                TextBlock digit;
+                digit.Text(hstring{ std::wstring(1, static_cast<wchar_t>(shortcuts[at] & 0xFF)) });
+                digit.Style(Styled(L"FieldLabel"));
+                AutomationProperties::SetAutomationId(digit, hstring{ L"TypingFieldKey" + number });
+                key.Child(digit);
+                Grid::SetColumn(key, 1);
+                row.Children().Append(key);
+            }
             StackPanel texts;
             texts.VerticalAlignment(VerticalAlignment::Center);
             TextBlock called;
@@ -291,7 +332,7 @@ namespace nw
             AutomationProperties::SetAutomationId(type, hstring{ L"TypingType" + number });
             AutomationProperties::SetName(type, Word(L"TypingTypeNamed", label));
             type.Click([this, at](auto&&, auto&&) { Type(at); });
-            Grid::SetColumn(type, 1);
+            Grid::SetColumn(type, 2);
             row.Children().Append(type);
             m_rows.Children().Append(row);
             m_buttons.push_back(type);
@@ -311,8 +352,25 @@ namespace nw
         m_target = target;
         m_targetTitle = snapshot.TypingWindow();
         m_login.Text(Wide(nw_snapshot_typing_login(snapshot.get())));
+        m_shortcut = m_core->TypingShortcut();
         ShowFields(snapshot);
-        if (isAnother || rowsBefore != m_listed.size())
+        // How remembering the login for this window went, where it was asked for: the
+        // words it is remembered by, or why it could not be. The login is typed either way.
+        auto raw = snapshot.get();
+        auto saidBefore = m_remembered.Visibility() == Visibility::Visible;
+        auto remembered = Wide(nw_snapshot_typing_remembered(raw));
+        auto problem = nw_snapshot_typing_remember_problem(raw);
+        if (!remembered.empty())
+        {
+            m_remembered.Text(Word(L"TypingRemembered", remembered));
+        }
+        else if (problem != NW_PROBLEM_NONE)
+        {
+            m_remembered.Text(Word(L"TypingNotRemembered", Summary(problem)));
+        }
+        auto says = !remembered.empty() || problem != NW_PROBLEM_NONE;
+        m_remembered.Visibility(says ? Visibility::Visible : Visibility::Collapsed);
+        if (isAnother || rowsBefore != m_listed.size() || says != saidBefore)
         {
             Place();
         }
@@ -336,6 +394,10 @@ namespace nw
         m_request = 0;
         m_target = nullptr;
         m_watch.Stop();
+        // The shortcuts of its places are listened for only while it is there, and are
+        // asked for again with the next list.
+        ListenForFieldShortcuts({}, nullptr);
+        m_listed.clear();
         m_window.AppWindow().Hide();
     }
 
@@ -360,7 +422,18 @@ namespace nw
         {
             type.IsEnabled(m_isTargetInFront);
         }
-        m_hint.Text(m_isTargetInFront ? Word(L"TypingPanelHow") : Word(L"TypingPanelHint", m_targetTitle));
+        if (m_isTargetInFront)
+        {
+            // How it is used, with the pointer and from the keyboard: the keys that are
+            // held for the shortcut with a place's digit, and the shortcut itself.
+            auto shortcut = ShortcutWords(m_shortcut);
+            auto held = shortcut.substr(0, shortcut.rfind(L'+'));
+            m_hint.Text(Word(L"TypingPanelHow", { held, shortcut }));
+        }
+        else
+        {
+            m_hint.Text(Word(L"TypingPanelHint", m_targetTitle));
+        }
     }
 
     void TypingPanel::Type(size_t index)

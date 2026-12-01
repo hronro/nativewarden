@@ -4313,11 +4313,37 @@ void nw_app_typing_search(const struct NwApp *app, const char *text);
  * goes to `NW_TYPING_STAGE_FIELDS`, or, for a login that asks for the master password,
  * to `NW_TYPING_STAGE_PASSWORD` first.
  *
+ * `remember` is null, or the words the login is to be remembered for the window by:
+ * what `nw_snapshot_typing_remember` offered, or what the user made of it. An address
+ * that says so is then added to the login, as any change to an item is made, once the
+ * login is there to be typed, and `nw_snapshot_typing_remembered` or
+ * `nw_snapshot_typing_remember_problem` says how that went. Words that are not in the
+ * window's title are a problem, and nothing is chosen.
+ *
  * # Safety
  *
- * `app` must be null or valid; `item_id` must be null or a NUL-terminated UTF-8 string.
+ * `app` must be null or valid; `item_id` and `remember` must be null or NUL-terminated
+ * UTF-8 strings.
  */
-void nw_app_typing_choose(const struct NwApp *app, const char *item_id);
+void nw_app_typing_choose(const struct NwApp *app, const char *item_id, const char *remember);
+
+/**
+ * The shortcut that types one of the things the login has, by its place among
+ * `nw_snapshot_typing_field_count`: the keys of `nw_app_typing_shortcut` with the digit of
+ * the place, as a number of the same kind. A shell listens for these while it lists what
+ * the login has, and types the one whose shortcut is pressed as it does for the pointer:
+ * it is how the list is used from the keyboard, which the list itself never has. Zero
+ * where a place has none: past the ninth, and the place whose digit is the shortcut's
+ * own key.
+ *
+ * The shortcut itself, pressed again in the window whose login is listed, puts the list
+ * away: `nw_app_type_into` then ends that request and returns zero.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+uint32_t nw_app_typing_field_shortcut(const struct NwApp *app, size_t field);
 
 /**
  * Gives the master password for the login that asks for it before it is typed. While it
@@ -4536,6 +4562,49 @@ const char *nw_snapshot_typing_field_shown(const struct NwSnapshot *snapshot, si
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 bool nw_snapshot_typing_wrong(const struct NwSnapshot *snapshot);
+
+/**
+ * At `NW_TYPING_STAGE_CHOOSE`, what the window can be remembered by, for the login that
+ * is chosen to be the one for it from now on: words to look for in a window's title. A
+ * shell offers to remember, shows the words for the user to change, and passes what they
+ * made of them to `nw_app_typing_choose`. Null where nothing is remembered: at any other
+ * stage, for a browser's window, and in a vault this library does not change.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_typing_remember(const struct NwSnapshot *snapshot);
+
+/**
+ * The words the login has been remembered for the window by, once it has been. Null
+ * until then, and where that was not asked for.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_typing_remembered(const struct NwSnapshot *snapshot);
+
+/**
+ * Why the login could not be remembered for the window, or `NW_PROBLEM_NONE`. The login
+ * is there to be typed all the same, and a shell says this beside it.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+enum NwProblem nw_snapshot_typing_remember_problem(const struct NwSnapshot *snapshot);
+
+/**
+ * A sentence that says why the login could not be remembered. Null where there is no
+ * such problem.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_typing_remember_problem_message(const struct NwSnapshot *snapshot);
 
 #ifdef __cplusplus
 }  // extern "C"

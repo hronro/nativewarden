@@ -1008,7 +1008,7 @@
     <value>Shortcut: {0}. Press to choose another.</value>
   </data>
   <data name="SettingAutotypeNote" xml:space="preserve">
-    <value>Press the shortcut in another program’s window. A small panel lists what the login for that window has: its user name, its password, a one-time code, its other fields. Put the cursor in a field and click Type beside the one that goes there. A login is for a window when it has an address beginning with apptitle:// followed by words from the window’s title, such as apptitle://Remote Desktop. Where there is none, or several, you are asked which login you mean.</value>
+    <value>Press the shortcut in another program’s window. A small panel lists what the login for that window has: its user name, its password, a one-time code, its other fields. Put the cursor in a field and click Type beside the one that goes there, or press the shortcut’s keys with the row’s number. The shortcut again puts the panel away. Where no login is set up for a window, or several are, you are asked which you mean, and can have it remembered for that window.</value>
   </data>
   <data name="SettingAutotypeTaken" xml:space="preserve">
     <value>{0} is taken</value>
@@ -1062,10 +1062,22 @@
     <value>Close</value>
   </data>
   <data name="TypingPanelHow" xml:space="preserve">
-    <value>Put the cursor in a field, then click Type beside what goes there.</value>
+    <value>Put the cursor in a field, then click Type beside what goes there, or press {0} and its number. {1} puts this away.</value>
   </data>
   <data name="TypingPanelHint" xml:space="preserve">
     <value>Click into “{0}” to type there.</value>
+  </data>
+  <data name="TypingRemember" xml:space="preserve">
+    <value>Remember this login for windows with these words in their title</value>
+  </data>
+  <data name="TypingRememberWords" xml:space="preserve">
+    <value>Words in the title</value>
+  </data>
+  <data name="TypingRemembered" xml:space="preserve">
+    <value>Remembered for windows with “{0}” in their title.</value>
+  </data>
+  <data name="TypingNotRemembered" xml:space="preserve">
+    <value>Not remembered for this window: {0}</value>
   </data>
   <data name="TypingClose" xml:space="preserve">
     <value>Close</value>

@@ -98,6 +98,12 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                 window: text(&typing.window),
                 search: text(&typing.search),
                 login: typing.login.as_deref().map(text),
+                remember: typing.remember.as_deref().map(text),
+                remembered: typing.remembered.as_deref().map(text),
+                remember_problem: typing
+                    .remember_problem
+                    .as_ref()
+                    .map(|problem| text(&problem.message)),
                 fields: typing
                     .fields
                     .iter()

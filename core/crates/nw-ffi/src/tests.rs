@@ -4638,10 +4638,10 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
     assert_eq!(offered().len(), 2);
     // What is not offered is not chosen.
     let other = c(&ids[0]);
-    unsafe { nw_app_typing_choose(app, other.as_ptr()) };
+    unsafe { nw_app_typing_choose(app, other.as_ptr(), ptr::null()) };
     assert_eq!(stage(), NwTypingStage::Choose);
     let chosen = c(&ids[2]);
-    unsafe { nw_app_typing_choose(app, chosen.as_ptr()) };
+    unsafe { nw_app_typing_choose(app, chosen.as_ptr(), ptr::null()) };
     assert_eq!(stage(), NwTypingStage::Fields);
     assert_eq!(take(request, 0).as_deref(), Some("two"));
     assert_eq!(take(request, 1).as_deref(), Some("vpn-two"));
@@ -4661,6 +4661,57 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
         );
         assert_eq!(nw_snapshot_typing_login_count(snapshot), 1);
     });
+
+    // A login that is chosen can be remembered for the window, by words the snapshot
+    // offers. This vault has no server to change the login on: that it could not be
+    // remembered is said beside what there is to type, which is there all the same.
+    let request = ask("Sign in - Example VPN", mstsc, true);
+    shell.read(|snapshot| unsafe {
+        assert_eq!(
+            str_from(nw_snapshot_typing_remember(snapshot)),
+            Some("Example VPN")
+        );
+        assert!(nw_snapshot_typing_remembered(snapshot).is_null());
+        assert_eq!(
+            nw_snapshot_typing_remember_problem(snapshot),
+            NwProblem::None
+        );
+    });
+    let chosen = c(&ids[1]);
+    let not_there = c("Another program");
+    unsafe { nw_app_typing_choose(app, chosen.as_ptr(), not_there.as_ptr()) };
+    assert_eq!(stage(), NwTypingStage::Choose);
+    let words = c("Example VPN");
+    unsafe { nw_app_typing_choose(app, chosen.as_ptr(), words.as_ptr()) };
+    assert_eq!(stage(), NwTypingStage::Fields);
+    shell.until("word that it could not be remembered", |snapshot| unsafe {
+        nw_snapshot_typing_remember_problem(snapshot) != NwProblem::None
+    });
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_typing_remember(snapshot).is_null());
+        assert!(nw_snapshot_typing_remembered(snapshot).is_null());
+        assert!(!nw_snapshot_typing_remember_problem_message(snapshot).is_null());
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
+    });
+    assert_eq!(take(request, 0).as_deref(), Some("one"));
+    // The shortcut, pressed again in that window, puts the list away.
+    assert_eq!(ask("Sign in - Example VPN", mstsc, true), 0);
+    assert_eq!(stage(), NwTypingStage::None);
+    // Each thing a login has is typed from the keyboard by the shortcut's keys and the
+    // digit of its place.
+    unsafe {
+        let usual = NW_SHORTCUT_CONTROL | NW_SHORTCUT_ALT;
+        assert_eq!(
+            nw_app_typing_field_shortcut(app, 0),
+            usual | u32::from(b'1')
+        );
+        assert_eq!(
+            nw_app_typing_field_shortcut(app, 8),
+            usual | u32::from(b'9')
+        );
+        assert_eq!(nw_app_typing_field_shortcut(app, 9), 0);
+        assert_eq!(nw_app_typing_field_shortcut(ptr::null(), 0), 0);
+    }
 
     // A window that nothing typed would reach.
     let request = ask("Remote Desktop Connection", mstsc, false);
@@ -4744,7 +4795,7 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
             0
         );
         nw_app_typing_search(ptr::null(), ptr::null());
-        nw_app_typing_choose(ptr::null(), ptr::null());
+        nw_app_typing_choose(ptr::null(), ptr::null(), ptr::null());
         nw_app_typing_password(ptr::null(), ptr::null());
         nw_app_typing_cancel(ptr::null());
         assert!(nw_app_take_typing(ptr::null(), 1, 0).is_null());
@@ -4769,6 +4820,13 @@ fn a_login_is_typed_into_another_programs_window_through_the_c_abi() {
         assert!(nw_snapshot_typing_field_label(ptr::null(), 0).is_null());
         assert!(nw_snapshot_typing_field_shown(ptr::null(), 0).is_null());
         assert!(!nw_snapshot_typing_wrong(ptr::null()));
+        assert!(nw_snapshot_typing_remember(ptr::null()).is_null());
+        assert!(nw_snapshot_typing_remembered(ptr::null()).is_null());
+        assert_eq!(
+            nw_snapshot_typing_remember_problem(ptr::null()),
+            NwProblem::None
+        );
+        assert!(nw_snapshot_typing_remember_problem_message(ptr::null()).is_null());
     }
     shell.read(|snapshot| unsafe {
         assert!(nw_snapshot_typing_window(snapshot).is_null());

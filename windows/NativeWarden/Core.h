@@ -157,7 +157,11 @@ namespace nw
         // What comes of each is in the snapshot.
         uint64_t TypeInto(std::wstring_view title, std::wstring_view program, bool reachable);
         void TypingSearch(std::wstring_view text);
-        void TypingChoose(std::wstring_view item);
+        // `remember` is what the window is to be remembered by, for the login to be the
+        // one for it from now on, or nothing where it is not to be.
+        void TypingChoose(std::wstring_view item, std::optional<std::wstring> const& remember = std::nullopt);
+        // The shortcut that types what is at a place of the list, as a number, or zero.
+        uint32_t TypingFieldShortcut(size_t field) const;
         void TypingPassword(std::wstring_view password);
         void TypingCancel();
         // What is typed for one of the things the login of a request has, by its place

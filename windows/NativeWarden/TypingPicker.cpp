@@ -24,19 +24,26 @@ namespace nw
     {
         // The window's size, in the units a layout is measured in, for each thing it shows.
         constexpr int Width = 580;
-        int HeightFor(NwTypingStage stage)
+        int HeightFor(NwTypingStage stage, bool remembers)
         {
             switch (stage)
             {
             case NW_TYPING_STAGE_PASSWORD: return 290;
             case NW_TYPING_STAGE_UNREACHABLE: return 230;
-            default: return 480;
+            // With room for what remembers the window, where that is offered.
+            default: return remembers ? 570 : 480;
             }
         }
 
         Visibility Shown(bool isShown)
         {
             return isShown ? Visibility::Visible : Visibility::Collapsed;
+        }
+
+        bool IsTicked(CheckBox const& box)
+        {
+            auto ticked = box.IsChecked();
+            return ticked && ticked.Value();
         }
     }
 
@@ -141,6 +148,12 @@ namespace nw
         searchRow.Height(GridLengthHelper::Auto());
         m_choosing.RowDefinitions().Append(searchRow);
         m_choosing.RowDefinitions().Append(RowDefinition{});
+        for (int more = 0; more < 2; ++more)
+        {
+            RowDefinition under;
+            under.Height(GridLengthHelper::Auto());
+            m_choosing.RowDefinitions().Append(under);
+        }
         m_search = TextBox{};
         m_search.PlaceholderText(Word(L"TypingSearch"));
         AutomationProperties::SetAutomationId(m_search, L"TypingSearch");
@@ -169,6 +182,33 @@ namespace nw
         AutomationProperties::SetAutomationId(m_empty, L"TypingEmpty");
         Grid::SetRow(m_empty, 1);
         m_choosing.Children().Append(m_empty);
+
+        // Remembering the login for the window, where the core offers to: a box to tick,
+        // and the words the window is remembered by, which are the user's to change.
+        m_remembering = StackPanel{};
+        m_remembering.Spacing(6);
+        m_remember = CheckBox{};
+        m_remember.Content(box_value(Word(L"TypingRemember")));
+        AutomationProperties::SetAutomationId(m_remember, L"TypingRemember");
+        auto follow = [this](auto&&, auto&&) { m_rememberWords.IsEnabled(IsTicked(m_remember)); };
+        m_remember.Checked(follow);
+        m_remember.Unchecked(follow);
+        m_remembering.Children().Append(m_remember);
+        m_rememberWords = TextBox{};
+        m_rememberWords.IsEnabled(false);
+        AutomationProperties::SetAutomationId(m_rememberWords, L"TypingRememberWords");
+        AutomationProperties::SetName(m_rememberWords, Word(L"TypingRememberWords"));
+        m_remembering.Children().Append(m_rememberWords);
+        Grid::SetRow(m_remembering, 2);
+        m_choosing.Children().Append(m_remembering);
+
+        // What the core would not have of what was chosen, or of the words.
+        m_problem = InfoBar{};
+        m_problem.Severity(InfoBarSeverity::Error);
+        m_problem.IsClosable(false);
+        AutomationProperties::SetAutomationId(m_problem, L"TypingProblem");
+        Grid::SetRow(m_problem, 3);
+        m_choosing.Children().Append(m_problem);
         Grid::SetRow(m_choosing, 2);
         root.Children().Append(m_choosing);
 
@@ -292,7 +332,7 @@ namespace nw
         UINT down = 96;
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &across, &down);
         auto width = MulDiv(Width, static_cast<int>(across), 96);
-        auto height = MulDiv(HeightFor(m_stage), static_cast<int>(down), 96);
+        auto height = MulDiv(HeightFor(m_stage, !m_offered.empty()), static_cast<int>(down), 96);
         auto const& area = described.rcWork;
         width = (std::min)(width, static_cast<int>(area.right - area.left));
         height = (std::min)(height, static_cast<int>(area.bottom - area.top));
@@ -372,6 +412,8 @@ namespace nw
             m_search.Text(L"");
             m_ids.clear();
             m_logins.Items().Clear();
+            m_remember.IsChecked(false);
+            m_offered.clear();
         }
         if (isAnother || isAnotherStage)
         {
@@ -400,6 +442,31 @@ namespace nw
         if (isChoosing)
         {
             ShowLogins(snapshot);
+            // What the window can be remembered by, where the core offers anything: put
+            // in the box when it is first offered, and the user's from then on.
+            auto offered = Wide(nw_snapshot_typing_remember(raw));
+            auto offers = !offered.empty();
+            if (offers && offered != m_offered)
+            {
+                m_rememberWords.Text(offered);
+            }
+            auto offeredBefore = !m_offered.empty();
+            m_offered = offered;
+            m_remembering.Visibility(Shown(offers));
+            if (offers != offeredBefore)
+            {
+                isAnotherStage = true;
+            }
+            // And what it would not have, the last time something was chosen.
+            auto problem = snapshot.Problem();
+            auto hasProblem = problem != NW_PROBLEM_NONE;
+            if (hasProblem)
+            {
+                m_problem.Title(Summary(problem));
+                m_problem.Message(snapshot.ProblemDetail());
+            }
+            m_problem.Visibility(Shown(hasProblem));
+            m_problem.IsOpen(hasProblem);
         }
         if (isAsking)
         {
@@ -487,7 +554,13 @@ namespace nw
         {
             return;
         }
-        m_core->TypingChoose(m_ids[static_cast<size_t>(at)]);
+        // Remembered for the window, if that is ticked, by the words as they stand.
+        std::optional<std::wstring> remember;
+        if (!m_offered.empty() && IsTicked(m_remember))
+        {
+            remember = std::wstring{ m_rememberWords.Text() };
+        }
+        m_core->TypingChoose(m_ids[static_cast<size_t>(at)], remember);
     }
 
     void TypingPicker::GivePassword()

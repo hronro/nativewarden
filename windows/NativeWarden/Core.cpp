@@ -337,9 +337,21 @@ namespace nw
         nw_app_typing_search(m_app, Narrow{ text }.get());
     }
 
-    void Core::TypingChoose(std::wstring_view item)
+    void Core::TypingChoose(std::wstring_view item, std::optional<std::wstring> const& remember)
     {
-        nw_app_typing_choose(m_app, Narrow{ item }.get());
+        if (remember)
+        {
+            nw_app_typing_choose(m_app, Narrow{ item }.get(), Narrow{ *remember }.get());
+        }
+        else
+        {
+            nw_app_typing_choose(m_app, Narrow{ item }.get(), nullptr);
+        }
+    }
+
+    uint32_t Core::TypingFieldShortcut(size_t field) const
+    {
+        return nw_app_typing_field_shortcut(m_app, field);
     }
 
     void Core::TypingPassword(std::wstring_view password)

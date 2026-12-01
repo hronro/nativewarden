@@ -28,6 +28,29 @@ namespace nw
         // The shortcut that is listened for, as the core has it.
         uint32_t s_shortcut{ 0 };
         std::function<void()> s_pressed;
+        // The shortcuts of the places of the list, which are numbered from here, how
+        // many of them are listened for, and what is told of one being pressed.
+        constexpr int FirstFieldId = 100;
+        std::vector<bool> s_fieldListens;
+        std::function<void(size_t)> s_fieldPressed;
+
+        LRESULT CALLBACK Hear(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
+
+        // The window that hears of the shortcuts, which shows nothing.
+        void MakeListener()
+        {
+            if (s_listener)
+            {
+                return;
+            }
+            WNDCLASSEXW described{};
+            described.cbSize = sizeof(described);
+            described.lpfnWndProc = Hear;
+            described.hInstance = GetModuleHandleW(nullptr);
+            described.lpszClassName = ListenerClass;
+            RegisterClassExW(&described);
+            s_listener = CreateWindowExW(0, ListenerClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, described.hInstance, nullptr);
+        }
 
         UINT ModifiersOf(uint32_t shortcut)
         {
@@ -49,6 +72,12 @@ namespace nw
                     auto pressed = s_pressed;
                     pressed();
                 }
+                return 0;
+            }
+            if (message == WM_HOTKEY && wparam >= FirstFieldId && s_fieldPressed)
+            {
+                auto pressed = s_fieldPressed;
+                pressed(static_cast<size_t>(wparam) - FirstFieldId);
                 return 0;
             }
             return DefWindowProcW(window, message, wparam, lparam);
@@ -356,21 +385,37 @@ namespace nw
         {
             return false;
         }
-        if (!s_listener)
-        {
-            WNDCLASSEXW described{};
-            described.cbSize = sizeof(described);
-            described.lpfnWndProc = Hear;
-            described.hInstance = GetModuleHandleW(nullptr);
-            described.lpszClassName = ListenerClass;
-            RegisterClassExW(&described);
-            s_listener = CreateWindowExW(0, ListenerClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, described.hInstance, nullptr);
-        }
+        MakeListener();
         s_shortcut = shortcut;
         // Held down, the shortcut is pressed once. The key is a letter or a digit, which
         // Windows knows by the same number as the core does.
         s_listens = s_listener && RegisterHotKey(s_listener, ShortcutId, ModifiersOf(shortcut) | MOD_NOREPEAT, shortcut & 0xFF);
         return s_listens;
+    }
+
+    std::vector<bool> ListenForFieldShortcuts(std::vector<uint32_t> const& shortcuts, std::function<void(size_t)> pressed)
+    {
+        for (size_t at = 0; at < s_fieldListens.size(); ++at)
+        {
+            if (s_fieldListens[at])
+            {
+                UnregisterHotKey(s_listener, FirstFieldId + static_cast<int>(at));
+            }
+        }
+        s_fieldListens.assign(shortcuts.size(), false);
+        s_fieldPressed = std::move(pressed);
+        if (shortcuts.empty())
+        {
+            return {};
+        }
+        MakeListener();
+        for (size_t at = 0; at < shortcuts.size(); ++at)
+        {
+            auto shortcut = shortcuts[at];
+            s_fieldListens[at] = shortcut != 0 && s_listener
+                && RegisterHotKey(s_listener, FirstFieldId + static_cast<int>(at), ModifiersOf(shortcut) | MOD_NOREPEAT, shortcut & 0xFF);
+        }
+        return s_fieldListens;
     }
 
     std::optional<TypingTarget> FindTypingTarget()

@@ -337,7 +337,7 @@ try {
         Invoke-Pressed $setting
         Wait-Until 'the switch, turned on' { Test-Ticked $setting } 10
         Assert-True ((Get-Said 'SettingAutotypeShortcut') -like '*Ctrl+Alt+B*') "the shortcut is Bitwarden's until another is chosen: $(Get-Said 'SettingAutotypeShortcut')"
-        Assert-True ((Get-Said 'SettingAutotypeNote') -like '*panel*apptitle://*') "the settings say how it is used: $(Get-Said 'SettingAutotypeNote')"
+        Assert-True ((Get-Said 'SettingAutotypeNote') -like '*panel*row*number*remembered for that window*') "the settings say how it is used: $(Get-Said 'SettingAutotypeNote')"
         Assert-True (-not (Find 'SettingAutotypeTaken')) 'Windows gave the app the shortcut'
         Show-Control 'SettingAutotypeShortcut'
         Save-Picture 'settings-typing'
@@ -353,6 +353,8 @@ try {
         Assert-True (Test-TargetInFront) 'the other program is still the one in front'
         Assert-True ((Find-InTarget 'user').Current.HasKeyboardFocus) 'and the cursor is where it was'
         Assert-Equal (Get-Typed) '|' 'What was typed by the shortcut alone, which is nothing'
+        Assert-Equal ((0..3 | ForEach-Object { Get-Said "TypingFieldKey$_" }) -join '') '1234' 'The digit each thing is typed with from the keyboard'
+        Assert-True ((Get-Said 'TypingPanelHint') -like '*press Ctrl+Alt and its number*Ctrl+Alt+B puts this away*') "the list says how it is used: $(Get-Said 'TypingPanelHint')"
         Save-WindowOf 'TypingPanelLogin' 'typing-panel'
 
         Step 'typing one thing at a time, each where the cursor is'
@@ -389,6 +391,27 @@ try {
         Assert-True ((Get-Said 'TypingPanelHint') -like '*Click into*NW Typing Test - Sign in*') "the list says what to do: $(Get-Said 'TypingPanelHint')"
         Set-TargetFocus 'user'
         Wait-Until 'the buttons to be used again' { Test-Enabled 'TypingType0' } 10
+
+        Step 'typing from the keyboard, and putting the list away with it'
+        # The keys of the shortcut with the digit of a place: Ctrl, Alt and 1, then 2.
+        Set-TargetFocus 'user'
+        Send-Shortcut @(0x11, 0x12, 0x31)
+        Wait-Typed 'the user name typed by its keys' { (Get-Typed) -eq 'one|' } 20
+        Set-TargetFocus 'pass' -Keep
+        Send-Shortcut @(0x11, 0x12, 0x32)
+        Wait-Typed 'the password typed by its keys' { (Get-Typed) -eq "one|$odd" } 20
+        Assert-True (Test-TargetInFront) 'the other program is still the one in front'
+        # The shortcut itself, pressed again in that window, puts the list away, and
+        # pressed once more brings it back.
+        Send-Shortcut
+        Wait-Until 'the list put away' { -not (Test-Listing) } 10
+        Start-Sleep -Seconds 1
+        Assert-Equal (Get-Typed) "one|$odd" 'What is there after the list was put away, which is what was there'
+        Send-Shortcut @(0x11, 0x12, 0x31)
+        Start-Sleep -Seconds 2
+        Assert-Equal (Get-Typed) "one|$odd" 'What a place''s keys type while there is no list, which is nothing'
+        Send-Shortcut
+        Wait-Until 'the list again' { Test-Listing } 20
 
         Step 'being done with it, and the other window going'
         Invoke-Pressed 'TypingPanelClose'
@@ -448,7 +471,7 @@ try {
         Invoke-Pressed 'TypingPanelClose'
         Wait-Until 'the list to go' { -not (Test-Listing) } 10
 
-        Step 'a window there is no login for, where one is looked for'
+        Step 'a window there is no login for, where one is looked for and remembered'
         Start-Target 'Some other program'
         Set-TargetFocus 'user'
         Send-Shortcut
@@ -459,14 +482,41 @@ try {
         Wait-Until 'word that nothing was found' { (Get-Said 'TypingEmpty') -like 'No login found*' } 10
         Set-Typed 'TypingSearch' 'typing three'
         Wait-Until 'the login that was looked for' { ((Get-Listed 'TypingLogins') -join ', ') -eq 'Typing three' } 10
+        # The login can be remembered for the window, by words the core offers: for a
+        # title that names nothing but its program, the title. Not unless it is asked for.
+        Assert-True (-not (Test-Ticked 'TypingRemember')) 'nothing is remembered unless that is ticked'
+        Assert-Equal (Get-Said 'TypingRememberWords') 'Some other program' 'The words that are offered to remember the window by'
+        Assert-True (-not (Test-Enabled 'TypingRememberWords')) 'which are not to be changed while it is not ticked'
+        Invoke-Pressed 'TypingRemember'
+        Wait-Until 'the words to be changed' { Test-Enabled 'TypingRememberWords' } 10
+        # Words the window's title does not have would not be for this window.
+        Set-Typed 'TypingRememberWords' 'not in its title'
+        Invoke-Pressed 'TypingChoose'
+        Wait-Until 'word that those words will not do' { Get-Reported 'TypingProblem' } 10
+        Assert-True ((Test-Asking) -and -not (Test-Listing)) 'nothing is chosen with them'
+        Save-WindowOf 'TypingInto' 'typing-remember'
+        Set-Typed 'TypingRememberWords' 'other program'
         Invoke-Pressed 'TypingChoose'
         Wait-Until 'what it has, listed' { (Test-Listing) -and (Get-Said 'TypingPanelLogin') -eq 'Typing three' } 20
+        Wait-Until 'word that it was remembered' { (Get-Said 'TypingPanelRemembered') -like '*other program*' } 30
         Wait-Until 'the buttons to be used' { Test-Enabled 'TypingType1' } 10
         Invoke-Type 1
         Wait-Typed 'its password typed where the cursor was' { (Get-Typed) -eq 'third-secret|' } 20
-        # Saying no in the window that asks, with Cancel, types nothing and lists nothing.
+        Save-WindowOf 'TypingPanelLogin' 'typing-remembered'
         Invoke-Pressed 'TypingPanelClose'
         Wait-Until 'the list to go' { -not (Test-Listing) } 10
+        # It is the login for the window now: asked for again, it is listed without a
+        # question, and says nothing more of having been remembered.
+        Set-TargetFocus 'user'
+        Send-Shortcut
+        Wait-Until 'the remembered login, listed at once' { (Test-Listing) -and (Get-Said 'TypingPanelLogin') -eq 'Typing three' } 20
+        Assert-True (-not (Test-Asking)) 'nothing was asked'
+        Assert-True (-not (Find 'TypingPanelRemembered')) 'nothing is said of remembering where nothing was remembered just now'
+        Invoke-Pressed 'TypingPanelClose'
+        Wait-Until 'the list to go' { -not (Test-Listing) } 10
+
+        Step 'saying no where a login is asked for, which types nothing'
+        Start-Target 'Nothing for this one'
         Set-TargetFocus 'user'
         Send-Shortcut
         Wait-Until 'the window that asks which login' { Test-Asking } 20
@@ -552,6 +602,10 @@ try {
         Assert-True (-not (Test-Listing)) 'the shortcut that was is no longer listened for'
         Send-Shortcut @(0x11, 0x10, 0x4B)
         Wait-Until 'the list, at the new shortcut' { Test-Listing } 20
+        # The places are typed by the new shortcut's keys with their digits.
+        Assert-True ((Get-Said 'TypingPanelHint') -like '*press Ctrl+Shift and its number*Ctrl+Shift+K puts this away*') "the list says how it is used now: $(Get-Said 'TypingPanelHint')"
+        Send-Shortcut @(0x11, 0x10, 0x31)
+        Wait-Typed 'the user name typed by the new keys' { (Get-Typed) -eq 'one|' } 20
         Invoke-Pressed 'TypingPanelClose'
         Wait-Until 'the list to go' { -not (Test-Listing) } 10
 

@@ -48,6 +48,11 @@ namespace nw
         winrt::Microsoft::UI::Xaml::Controls::Button m_close{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::StackPanel m_rows{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock m_hint{ nullptr };
+        // How remembering the login for the window went, where that was asked for.
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock m_remembered{ nullptr };
+        // The shortcut the list was brought by, to say what puts it away again and what
+        // types from it.
+        uint32_t m_shortcut{ 0 };
         std::vector<winrt::Microsoft::UI::Xaml::Controls::Button> m_buttons;
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_watch{ nullptr };
 

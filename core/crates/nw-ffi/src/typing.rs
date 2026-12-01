@@ -14,8 +14,8 @@ use std::{
 use nw_core::{Shortcut, TypeCaution, TypeTarget, TypedFieldKind, TypingStage};
 
 use super::{
-    NwApp, NwSnapshot, NwTypedField, NwTypingCaution, NwTypingStage, SecretText, app_of, guard,
-    optional, read, str_from, with_app,
+    NwApp, NwProblem, NwSnapshot, NwTypedField, NwTypingCaution, NwTypingStage, SecretText, app_of,
+    guard, optional, problem_code, read, str_from, with_app,
 };
 
 /// The texts of a request to type a login.
@@ -28,6 +28,11 @@ pub(crate) struct TypingText {
     /// For each thing the login has to type: the name of a field of the item's own, and
     /// what it holds where that is shown in the open.
     pub(crate) fields: Vec<(CString, Option<CString>)>,
+    /// What the window can be remembered by, the words it has been remembered by, and
+    /// what there is to add to why it could not be.
+    pub(crate) remember: Option<CString>,
+    pub(crate) remembered: Option<CString>,
+    pub(crate) remember_problem: Option<CString>,
 }
 
 /// In a shortcut as a number, the bit that says the Control key is held with the key.
@@ -54,20 +59,24 @@ pub unsafe extern "C" fn nw_app_typing_shortcut(app: *const NwApp) -> u32 {
         let Some(app) = (unsafe { app_of(app) }) else {
             return 0;
         };
-        let shortcut = app.typing_shortcut();
-        let mut number = u32::from(shortcut.key);
-        for (held, bit) in [
-            (shortcut.control, NW_SHORTCUT_CONTROL),
-            (shortcut.alt, NW_SHORTCUT_ALT),
-            (shortcut.shift, NW_SHORTCUT_SHIFT),
-            (shortcut.meta, NW_SHORTCUT_META),
-        ] {
-            if held {
-                number |= bit;
-            }
-        }
-        number
+        number_of(app.typing_shortcut())
     })
+}
+
+/// A shortcut as the number it is handed over as.
+fn number_of(shortcut: Shortcut) -> u32 {
+    let mut number = u32::from(shortcut.key);
+    for (held, bit) in [
+        (shortcut.control, NW_SHORTCUT_CONTROL),
+        (shortcut.alt, NW_SHORTCUT_ALT),
+        (shortcut.shift, NW_SHORTCUT_SHIFT),
+        (shortcut.meta, NW_SHORTCUT_META),
+    ] {
+        if held {
+            number |= bit;
+        }
+    }
+    number
 }
 
 /// Changes that shortcut, at once and for good, like any setting: only while the vault is
@@ -160,15 +169,52 @@ pub unsafe extern "C" fn nw_app_typing_search(app: *const NwApp, text: *const c_
 /// goes to `NW_TYPING_STAGE_FIELDS`, or, for a login that asks for the master password,
 /// to `NW_TYPING_STAGE_PASSWORD` first.
 ///
+/// `remember` is null, or the words the login is to be remembered for the window by:
+/// what `nw_snapshot_typing_remember` offered, or what the user made of it. An address
+/// that says so is then added to the login, as any change to an item is made, once the
+/// login is there to be typed, and `nw_snapshot_typing_remembered` or
+/// `nw_snapshot_typing_remember_problem` says how that went. Words that are not in the
+/// window's title are a problem, and nothing is chosen.
+///
 /// # Safety
 ///
-/// `app` must be null or valid; `item_id` must be null or a NUL-terminated UTF-8 string.
+/// `app` must be null or valid; `item_id` and `remember` must be null or NUL-terminated
+/// UTF-8 strings.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_app_typing_choose(app: *const NwApp, item_id: *const c_char) {
+pub unsafe extern "C" fn nw_app_typing_choose(
+    app: *const NwApp,
+    item_id: *const c_char,
+    remember: *const c_char,
+) {
     with_app(app, |app| {
-        // SAFETY: the caller promises null or a NUL-terminated string.
-        app.typing_choose(unsafe { str_from(item_id) }.unwrap_or_default());
+        // SAFETY: the caller promises null or NUL-terminated strings.
+        let (item, remember) = unsafe { (str_from(item_id), str_from(remember)) };
+        app.typing_choose(item.unwrap_or_default(), remember);
     });
+}
+
+/// The shortcut that types one of the things the login has, by its place among
+/// `nw_snapshot_typing_field_count`: the keys of `nw_app_typing_shortcut` with the digit of
+/// the place, as a number of the same kind. A shell listens for these while it lists what
+/// the login has, and types the one whose shortcut is pressed as it does for the pointer:
+/// it is how the list is used from the keyboard, which the list itself never has. Zero
+/// where a place has none: past the ninth, and the place whose digit is the shortcut's
+/// own key.
+///
+/// The shortcut itself, pressed again in the window whose login is listed, puts the list
+/// away: `nw_app_type_into` then ends that request and returns zero.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_typing_field_shortcut(app: *const NwApp, field: usize) -> u32 {
+    guard(0, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        unsafe { app_of(app) }
+            .and_then(|app| app.typing_field_shortcut(field))
+            .map_or(0, number_of)
+    })
 }
 
 /// Gives the master password for the login that asks for it before it is typed. While it
@@ -581,6 +627,93 @@ pub unsafe extern "C" fn nw_snapshot_typing_wrong(snapshot: *const NwSnapshot) -
                 .typing
                 .as_ref()
                 .is_some_and(|typing| typing.wrong)
+        })
+    }
+}
+
+/// At `NW_TYPING_STAGE_CHOOSE`, what the window can be remembered by, for the login that
+/// is chosen to be the one for it from now on: words to look for in a window's title. A
+/// shell offers to remember, shows the words for the user to change, and passes what they
+/// made of them to `nw_app_typing_choose`. Null where nothing is remembered: at any other
+/// stage, for a browser's window, and in a vault this library does not change.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_typing_remember(snapshot: *const NwSnapshot) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .typing
+                .as_ref()
+                .map_or(ptr::null(), |typing| optional(&typing.remember))
+        })
+    }
+}
+
+/// The words the login has been remembered for the window by, once it has been. Null
+/// until then, and where that was not asked for.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_typing_remembered(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .typing
+                .as_ref()
+                .map_or(ptr::null(), |typing| optional(&typing.remembered))
+        })
+    }
+}
+
+/// Why the login could not be remembered for the window, or `NW_PROBLEM_NONE`. The login
+/// is there to be typed all the same, and a shell says this beside it.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_typing_remember_problem(
+    snapshot: *const NwSnapshot,
+) -> NwProblem {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, NwProblem::None, |snapshot| {
+            snapshot
+                .view
+                .typing
+                .as_ref()
+                .and_then(|typing| typing.remember_problem.as_ref())
+                .map_or(NwProblem::None, |problem| problem_code(problem.code))
+        })
+    }
+}
+
+/// A sentence that says why the login could not be remembered. Null where there is no
+/// such problem.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_typing_remember_problem_message(
+    snapshot: *const NwSnapshot,
+) -> *const c_char {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, ptr::null(), |snapshot| {
+            snapshot
+                .typing
+                .as_ref()
+                .map_or(ptr::null(), |typing| optional(&typing.remember_problem))
         })
     }
 }

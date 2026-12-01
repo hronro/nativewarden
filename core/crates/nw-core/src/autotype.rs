@@ -22,6 +22,12 @@
 //! the page it shows, and a page calls itself what it likes. Which site a page is from is
 //! what a browser's own extension knows, and nothing here does. So nothing is taken to be
 //! for a browser's window by its title alone: the person says which login they mean.
+//!
+//! **A login can be remembered for a window** where the person has said which one they
+//! mean: the address that says so is added to the login, and the next time it is the login
+//! for the window. What goes into that address is offered here and is theirs to change: the
+//! last part of the title, which is where a window names its program. It has to be in the
+//! title, or it would not be for this window, and nothing is remembered for a browser.
 
 use zeroize::Zeroizing;
 
@@ -157,6 +163,55 @@ pub(crate) fn opens_at_once(target: &TypeTarget, logins_for_it: usize) -> bool {
     logins_for_it == 1 && caution(target).is_none()
 }
 
+/// How long the words that are remembered for a window may be. A title is not long, and
+/// an address is not the place for a text.
+const REMEMBERED_AT_MOST: usize = 120;
+
+/// What is offered to be remembered of this window, for a login to be the one for it
+/// from now on: the words that will be looked for in a window's title. Nothing for a
+/// browser's window, which nothing is taken to be for by its title, and for a window
+/// that has no title.
+///
+/// A window is mostly titled by what it shows and then its program, with a dash between:
+/// "notes.txt - Notepad". What it shows changes and the program does not, so the last
+/// part is what is offered. A title without a dash is offered whole.
+pub(crate) fn remembered_words(target: &TypeTarget) -> Option<String> {
+    if caution(target).is_some() {
+        return None;
+    }
+    let title = target.title.trim();
+    let last = [" - ", " \u{2013} ", " \u{2014} "]
+        .iter()
+        .filter_map(|dash| title.rfind(dash).map(|at| &title[at + dash.len()..]))
+        .min_by_key(|part| part.len())
+        .unwrap_or(title)
+        .trim();
+    let words = if last.is_empty() { title } else { last };
+    (!words.is_empty() && words.chars().count() <= REMEMBERED_AT_MOST).then(|| words.to_owned())
+}
+
+/// The address that remembers a login for this window by these words, which are the
+/// person's to have changed from what was offered. They have to be something, and to be
+/// in the window's title, whatever the case of either: an address that is not for this
+/// window is not what was asked for. Nothing is remembered for a browser's window.
+pub(crate) fn remembering(words: &str, target: &TypeTarget) -> Result<String> {
+    let words = words.trim();
+    let no = |why: &str| Err(Error::InvalidInput(why.to_owned()));
+    if caution(target).is_some() {
+        return no("a login is not remembered for a web browser's window");
+    }
+    if words.is_empty() {
+        return no("there is nothing to remember the window by");
+    }
+    if words.chars().count() > REMEMBERED_AT_MOST {
+        return no("that is too long to remember a window by");
+    }
+    if !target.title.to_lowercase().contains(&words.to_lowercase()) {
+        return no("the window's title does not have those words in it");
+    }
+    Ok(format!("{TITLE_SCHEME}{words}"))
+}
+
 /// What a login has to type, with what each of those is typed as: its username, its
 /// password, its authenticator's code for `now`, and the fields of its own that hold
 /// text, hidden or not. What is empty is left out, and so is a field that only says yes
@@ -262,6 +317,22 @@ impl Shortcut {
 
     /// That shortcut as it is written.
     pub const USUAL_TEXT: &'static str = "ctrl+alt+b";
+
+    /// The shortcut that types one of the things a login has, by its place in the list,
+    /// while the list is on the screen: the same keys held, with the digit of the place,
+    /// one for the first. It is how the list is used from the keyboard, since the list
+    /// never has the keyboard itself. Nothing past the ninth, and nothing for the place
+    /// whose digit is the shortcut's own key.
+    pub fn for_field(&self, index: usize) -> Option<Shortcut> {
+        let digit = u32::try_from(index + 1)
+            .ok()
+            .filter(|place| *place <= 9)
+            .and_then(|place| char::from_digit(place, 10))?;
+        (digit != self.key).then_some(Shortcut {
+            key: digit,
+            ..*self
+        })
+    }
 
     /// Whether these keys make a shortcut: see [`Shortcut`].
     pub fn is_one(&self) -> bool {
@@ -446,6 +517,54 @@ mod tests {
         assert_eq!(caution(&target(mstsc)), None);
     }
 
+    #[test]
+    fn a_window_is_remembered_by_the_part_of_its_title_that_names_its_program() {
+        let titled = |title: &str, program: Option<&str>| TypeTarget {
+            title: title.to_owned(),
+            program: program.map(str::to_owned),
+            reachable: true,
+        };
+        let offered = |title: &str| remembered_words(&titled(title, None));
+        assert_eq!(offered("notes.txt - Notepad").as_deref(), Some("Notepad"));
+        assert_eq!(
+            offered("server1 - example.com - Remote Desktop Connection").as_deref(),
+            Some("Remote Desktop Connection")
+        );
+        assert_eq!(offered("Inbox \u{2014} Mail").as_deref(), Some("Mail"));
+        // A title without a dash is offered whole, and one that ends in a dash too.
+        assert_eq!(offered("  Example VPN  ").as_deref(), Some("Example VPN"));
+        assert_eq!(offered("Example - ").as_deref(), Some("Example -"));
+        // Nothing for a window without a title, for a title that is a text, and for a
+        // browser's window.
+        assert_eq!(offered("   "), None);
+        assert_eq!(offered(&"x".repeat(121)), None);
+        assert_eq!(
+            remembered_words(&titled("Sign in - Example - Chrome", Some("chrome.exe"))),
+            None
+        );
+
+        // What is remembered is an address of the kind that says which windows a login
+        // is for, with the words as they were given, less the space around them.
+        let window = titled("notes.txt - Notepad", Some(r"C:\Windows\notepad.exe"));
+        assert_eq!(
+            remembering("Notepad", &window).unwrap(),
+            "apptitle://Notepad"
+        );
+        assert_eq!(
+            remembering("  NOTES.txt ", &window).unwrap(),
+            "apptitle://NOTES.txt"
+        );
+        // And is for the window it was remembered for.
+        let (summary, facts) = login(&[&remembering("notepad", &window).unwrap()]);
+        assert!(offers(&summary, &facts, &window.title.to_lowercase()));
+        // Not nothing, not words the title has not got, not a text, and not for a browser.
+        for words in ["", "   ", "Wordpad", &"n".repeat(121)] {
+            assert!(remembering(words, &window).is_err(), "{words}");
+        }
+        let browser = titled("notes - Notepad", Some("firefox.exe"));
+        assert!(remembering("Notepad", &browser).is_err());
+    }
+
     fn item() -> Item {
         let field = |name: &str, value: Option<&str>, kind, linked_id| FieldView {
             name: name.into(),
@@ -579,6 +698,17 @@ mod tests {
         );
         assert_eq!(read.to_text(), "shift+meta+7");
         assert_eq!(Shortcut::parse("option+k").unwrap().to_text(), "alt+k");
+        // The things a login has are typed from the keyboard with the same keys held
+        // and the digit of their place: the first nine, and not the place whose digit
+        // is the shortcut's own key.
+        let usual = Shortcut::USUAL;
+        assert_eq!(usual.for_field(0).unwrap().to_text(), "ctrl+alt+1");
+        assert_eq!(usual.for_field(8).unwrap().to_text(), "ctrl+alt+9");
+        assert_eq!(usual.for_field(9), None);
+        let seven = Shortcut::parse("cmd+shift+7").unwrap();
+        assert_eq!(seven.for_field(5).unwrap().to_text(), "shift+meta+6");
+        assert_eq!(seven.for_field(6), None);
+        assert!(seven.for_field(7).unwrap().is_one());
         // A key that is typed is no shortcut, with the Shift key or without.
         for not_one in [
             "b",

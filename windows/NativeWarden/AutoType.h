@@ -22,6 +22,12 @@ namespace nw
     // Asking for what is already so changes nothing, and says how it stands.
     bool ListenForTypingShortcut(bool listens, uint32_t shortcut);
 
+    // Listens for the shortcuts that type the things a login has from the keyboard: one
+    // for each place in the list, zero for a place that has none, in place of whatever
+    // was listened for before, and for none with an empty list. `pressed` is called with
+    // the place, on the thread this is called on. Says for each whether Windows gave it.
+    std::vector<bool> ListenForFieldShortcuts(std::vector<uint32_t> const& shortcuts, std::function<void(size_t)> pressed);
+
     // The window that was in front when the shortcut was pressed, as the core is told of it.
     struct TypingTarget
     {
