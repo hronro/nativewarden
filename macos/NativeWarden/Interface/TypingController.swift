@@ -145,7 +145,8 @@ final class TypingController {
             chooser.hide()
             let wasShown = panel.isShown
             panel.show(
-                typing, app: target.front.name, canType: system.isInFront(target.front.app))
+                typing, app: target.front.name, canType: system.isInFront(target.front.app),
+                beside: target.front.windowFrame)
             if !wasShown {
                 float(panel.window)
             }

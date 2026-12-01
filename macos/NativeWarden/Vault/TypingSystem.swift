@@ -14,6 +14,10 @@ struct TypingFront: Equatable, Sendable {
     /// The title of its window that has the keyboard. `nil` where it has none, or the
     /// system would not say: it says so only to an app its user has allowed to ask.
     let windowTitle: String?
+    /// Where that window is on the screens, as the Accessibility interface says it:
+    /// measured from the top left of the main screen, downwards. `nil` where the system
+    /// would not say. It is what the panel is put beside.
+    var windowFrame: CGRect? = nil
 
     /// The title the core is told. A Mac's windows are not titled after their app, as
     /// windows elsewhere are, and which logins are for a window goes by what is in its
@@ -195,17 +199,19 @@ final class SystemTyping: TypingSystem {
         guard !isHostingTests, let app = NSWorkspace.shared.frontmostApplication,
             app.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { return nil }
+        let window = Self.window(of: app.processIdentifier)
         return TypingFront(
             app: app.processIdentifier,
             name: app.localizedName ?? app.executableURL?.lastPathComponent ?? "",
-            program: app.executableURL?.path, windowTitle: Self.windowTitle(of: app.processIdentifier))
+            program: app.executableURL?.path, windowTitle: window.title,
+            windowFrame: window.frame)
     }
 
-    /// The title of the window of an app that has the keyboard, as the app says it
-    /// through the Accessibility interface. An app that takes long to answer is not
-    /// waited for.
-    private static func windowTitle(of app: pid_t) -> String? {
-        guard AXIsProcessTrusted() else { return nil }
+    /// The window of an app that has the keyboard, as the app says of it through the
+    /// Accessibility interface: its title, and where it is. An app that takes long to
+    /// answer is not waited for.
+    private static func window(of app: pid_t) -> (title: String?, frame: CGRect?) {
+        guard AXIsProcessTrusted() else { return (nil, nil) }
         let element = AXUIElementCreateApplication(app)
         AXUIElementSetMessagingTimeout(element, 0.5)
         var window: CFTypeRef?
@@ -213,13 +219,36 @@ final class SystemTyping: TypingSystem {
             AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &window)
                 == .success,
             let window, CFGetTypeID(window) == AXUIElementGetTypeID()
-        else { return nil }
-        var title: CFTypeRef?
+        else { return (nil, nil) }
         // Checked to be one just above.
         let focused = window as! AXUIElement
-        guard AXUIElementCopyAttributeValue(focused, kAXTitleAttribute as CFString, &title) == .success
+        var title: CFTypeRef?
+        let hasTitle =
+            AXUIElementCopyAttributeValue(focused, kAXTitleAttribute as CFString, &title)
+            == .success
+        return (hasTitle ? title as? String : nil, frame(of: focused))
+    }
+
+    /// Where a window is: its top left corner and its size, which the interface hands
+    /// over as two values of its own kind.
+    private static func frame(of window: AXUIElement) -> CGRect? {
+        var position: CFTypeRef?
+        var size: CFTypeRef?
+        guard
+            AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position)
+                == .success,
+            AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success,
+            let position, let size,
+            CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
         else { return nil }
-        return title as? String
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        // Checked to be values of that kind just above.
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+            AXValueGetValue(size as! AXValue, .cgSize, &extent),
+            extent.width > 0, extent.height > 0
+        else { return nil }
+        return CGRect(origin: origin, size: extent)
     }
 
     func isInFront(_ app: pid_t) -> Bool {

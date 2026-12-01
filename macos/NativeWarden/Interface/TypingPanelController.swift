@@ -110,7 +110,9 @@ final class TypingPanelController {
 
     /// Draws what the login has to type. `app` is what the app that is typed into is
     /// called, and `canType` whether it is the one in front, which is when a button types.
-    func show(_ typing: Typing, app: String, canType: Bool) {
+    /// `beside` is where the window that is typed into is, as the Accessibility interface
+    /// says it, for a panel that is not on the screen yet to be put next to.
+    func show(_ typing: Typing, app: String, canType: Bool, beside: CGRect? = nil) {
         let isAnother = request != typing.request || !isShown
         request = typing.request
         isShown = true
@@ -127,7 +129,7 @@ final class TypingPanelController {
             let top = window.frame.maxY
             window.setContentSize(content.fittingSize)
             if isAnother {
-                place()
+                place(beside: beside)
             } else {
                 // The top stays where the user has it, and the bottom moves.
                 window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: top))
@@ -198,13 +200,62 @@ final class TypingPanelController {
         }
     }
 
-    /// Puts the panel where it is out of the way of what is typed into: at the top of the
-    /// screen the user is on, to the right. It is theirs to drag from there.
-    private func place() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let area = screen.visibleFrame
-        window.setFrameTopLeftPoint(
-            NSPoint(x: area.maxX - window.frame.width - 24, y: area.maxY - 24))
+    /// Puts the panel next to the window that is typed into. It is its user's to drag
+    /// from there.
+    private func place(beside: CGRect?) {
+        let screens = NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) }
+        let main = (NSScreen.main ?? NSScreen.screens.first).map {
+            (frame: $0.frame, visible: $0.visibleFrame)
+        }
+        guard
+            let corner = Self.corner(
+                for: window.frame.size, beside: beside, screens: screens, main: main)
+        else { return }
+        window.setFrameTopLeftPoint(corner)
+    }
+
+    /// Where the top left corner of a panel of this size goes, in the system's own
+    /// measure for windows, which is from the bottom left of the main screen upwards.
+    ///
+    /// Next to the window that is typed into, level with its top, on the screen that
+    /// window is on: to its right where there is room, and else to its left. Where there
+    /// is room on neither side, or the system did not say where the window is, at the top
+    /// right of the screen, which is out of the way of most of what is typed into.
+    ///
+    /// `beside` is that window as the Accessibility interface measures it: from the top
+    /// left of the main screen, downwards. `screens` are the screens there are, the main
+    /// one first, each with the part of it that is free of the menu bar and the Dock.
+    static func corner(
+        for panel: CGSize, beside: CGRect?,
+        screens: [(frame: CGRect, visible: CGRect)], main: (frame: CGRect, visible: CGRect)?
+    ) -> CGPoint? {
+        let gap: CGFloat = 10
+        let aside: CGFloat = 24
+        guard let primary = screens.first, let main = main ?? screens.first else { return nil }
+        let inTheCorner = { (area: CGRect) in
+            CGPoint(x: area.maxX - panel.width - aside, y: area.maxY - aside)
+        }
+        guard let beside else { return inTheCorner(main.visible) }
+        // The same window, measured as windows are: upwards, from the bottom of the
+        // main screen.
+        let target = CGRect(
+            x: beside.minX, y: primary.frame.maxY - beside.maxY, width: beside.width,
+            height: beside.height)
+        // The screen that has most of the window on it.
+        let area =
+            screens.max { one, other in
+                one.frame.intersection(target).area < other.frame.intersection(target).area
+            }
+            .flatMap { $0.frame.intersects(target) ? $0.visible : nil } ?? main.visible
+        // Level with the window's top, and wholly on the screen.
+        let top = min(max(target.maxY, area.minY + panel.height), area.maxY)
+        if target.maxX + gap + panel.width <= area.maxX {
+            return CGPoint(x: target.maxX + gap, y: top)
+        }
+        if target.minX - gap - panel.width >= area.minX {
+            return CGPoint(x: target.minX - gap - panel.width, y: top)
+        }
+        return inTheCorner(area)
     }
 
     // MARK: What the user does
@@ -216,5 +267,12 @@ final class TypingPanelController {
 
     @objc private func closeClicked() {
         onClose()
+    }
+}
+
+extension CGRect {
+    /// How much of the plane it covers. Nothing for a rectangle that is none.
+    fileprivate var area: CGFloat {
+        isNull || isEmpty ? 0 : width * height
     }
 }

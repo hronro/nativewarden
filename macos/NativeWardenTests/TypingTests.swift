@@ -177,6 +177,59 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(other.title, "Notes")
     }
 
+    /// The panel comes up next to the window that is typed into, as far as the system
+    /// said where that is: to its right, or to its left, level with its top, on the
+    /// screen it is on, and in the corner of the screen where there is room on neither
+    /// side or nothing was said.
+    func testThePanelIsPutNextToTheWindowThatIsTypedInto() {
+        // A screen of 1440 by 900 with its menu bar, and a larger one to its right.
+        let first = (
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visible: CGRect(x: 0, y: 0, width: 1440, height: 875)
+        )
+        let second = (
+            frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080),
+            visible: CGRect(x: 1440, y: 0, width: 1920, height: 1055)
+        )
+        let panel = CGSize(width: 300, height: 200)
+        // Where a window is said to be is measured from the top of the main screen
+        // downwards. Where a window is put is measured from its bottom upwards.
+        let corner = { (window: CGRect?) in
+            TypingPanelController.corner(
+                for: panel, beside: window, screens: [first, second], main: first)
+        }
+        // To the right of the window, level with its top.
+        XCTAssertEqual(
+            corner(CGRect(x: 100, y: 100, width: 600, height: 400)), CGPoint(x: 710, y: 800))
+        // No room to the right: to the left.
+        XCTAssertEqual(
+            corner(CGRect(x: 1000, y: 100, width: 420, height: 400)), CGPoint(x: 690, y: 800))
+        // No room on either side: in the corner of the screen, clear of the menu bar.
+        XCTAssertEqual(
+            corner(CGRect(x: 20, y: 60, width: 1400, height: 700)), CGPoint(x: 1116, y: 851))
+        // A window whose top is under the menu bar: the panel is wholly on the screen.
+        XCTAssertEqual(
+            corner(CGRect(x: 100, y: 0, width: 600, height: 400)), CGPoint(x: 710, y: 875))
+        // And one near the bottom: the panel does not hang off it.
+        XCTAssertEqual(
+            corner(CGRect(x: 100, y: 800, width: 600, height: 90)), CGPoint(x: 710, y: 200))
+        // A window on the other screen has the panel beside it there.
+        XCTAssertEqual(
+            corner(CGRect(x: 1600, y: 50, width: 800, height: 600)), CGPoint(x: 2410, y: 850))
+        // Where the system did not say where the window is: the corner of the screen
+        // the user is on.
+        XCTAssertEqual(corner(nil), CGPoint(x: 1116, y: 851))
+        XCTAssertEqual(
+            TypingPanelController.corner(
+                for: panel, beside: nil, screens: [first, second], main: second),
+            CGPoint(x: 3036, y: 1031))
+        // And nowhere at all without a screen.
+        XCTAssertNil(
+            TypingPanelController.corner(
+                for: panel, beside: CGRect(x: 0, y: 0, width: 10, height: 10), screens: [],
+                main: nil))
+    }
+
     // MARK: Choosing a login, and typing it
 
     func testAWindowThereIsNoLoginForAsksWhichAndThatLoginIsTypedOneThingAtATime() throws {

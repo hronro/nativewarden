@@ -474,7 +474,8 @@ What it does:
 - **Typing a login into another app**, one field at a time, if you turn it on in Settings:
   see [typing a login into another program](#typing-a-login-into-another-program). It is
   for apps that the system's AutoFill does not reach. It takes the Accessibility
-  permission, and has not been run for real yet: see [what is missing](#what-is-missing).
+  permission. Its tests stand in for the system: see [what is missing](#what-is-missing)
+  for how far it has been tried by hand.
 - **What is changed elsewhere arrives by itself.** The server says when another device has
   changed the vault, and the app fetches it again, a moment later. See
   [staying up to date](#staying-up-to-date).
@@ -737,7 +738,8 @@ Put the cursor in the program's window and press the shortcut, Ctrl+Alt+B unless
 another (on a Mac, Control-Option-B). A small panel comes up beside the window and lists
 what the login for that window has: its user name, its password, its one-time code, the
 fields of its own. Each has a **Type** button, which types that one thing where your
-cursor is, as you would have typed it. The panel never takes the keyboard: the cursor
+cursor is, as you would have typed it. The panel comes up next to the window, to its right
+where there is room. The panel never takes the keyboard: the cursor
 stays in the field you put it in, and going on to the next field, with Tab or the mouse,
 is yours to do. The panel stays until you close it.
 
@@ -1450,13 +1452,14 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   taken a character in is typed into by the clock, and a program that is slower than the
   clock allows, in a field of that kind, could still take one character for another:
   none was found that does, and Notepad, which did it in its text, says when. **On a Mac
-  it has never been run for
-  real.** What listens for the shortcut, reads which window is in front, types, and keeps
-  the panel from taking the keyboard is written to Apple's documentation and has tests
-  that stand in for the system, because the tests may not press keys on the machine they
-  run on or ask for its permissions. Whether the shortcut is heard, the text arrives, a
-  password field takes it and the panel leaves the cursor alone is for someone at a Mac to
-  see. There, too, the shortcut's key is taken to be where it is on a US keyboard.
+  its tests stand in for the system**, because they may not press keys on the machine they
+  run on or ask for its permissions: what listens for the shortcut, reads which window is
+  in front, types, and keeps the panel from taking the keyboard is written to Apple's
+  documentation. The maintainer has tried it by hand, with a signed build. The panel came
+  up in the corner of the screen and not by the window, which was put right since, by
+  reading where the window is. That reading has not been run on a Mac yet, and which of
+  the rest was gone through by hand is not written down. There, too, the shortcut's key is
+  taken to be where it is on a US keyboard.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it
   would mean writing the older format into a vault that has left it. Moving an item to the
