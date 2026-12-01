@@ -44,6 +44,9 @@ mod send;
 mod session;
 pub mod ssh_agent;
 mod store;
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod testing;
 mod totp;
 mod write;
 

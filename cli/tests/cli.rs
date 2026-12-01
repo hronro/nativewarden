@@ -196,6 +196,16 @@ fn a_fresh_profile_is_logged_out() {
 
     let get = profile.nw(&["get", "anything"]).failed_with(6);
     assert!(get.stderr.contains("not logged in"));
+
+    // Nor is a setting changed with nobody logged in: whoever logs in next would find it
+    // made. How things stand is still said.
+    let agent = profile
+        .nw(&["ssh-agent", "on", "--ask", "never"])
+        .failed_with(6);
+    assert!(agent.stderr.contains("not logged in"), "{}", agent.stderr);
+    let stands = profile.nw(&["ssh-agent", "--json"]).ok().json();
+    assert_eq!(stands["enabled"], false);
+    assert_eq!(stands["ask"], "always");
     assert!(get.stderr.contains("nw login"));
     profile.nw(&["list"]).failed_with(6);
     profile.nw(&["sync"]).failed_with(6);

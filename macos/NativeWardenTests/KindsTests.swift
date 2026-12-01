@@ -534,24 +534,23 @@ final class KindsTests: XCTestCase {
 
         XCTAssertEqual(Setting.syncInterval.valueLabel(86_400), "1 day")
         XCTAssertEqual(Setting.lockTimeout.valueLabel(42), "42 seconds")
-        // The command is there whether or not a vault is open.
+        // The command is there while the vault is open, and only then.
         XCTAssertTrue(stage.offers(#selector(AppDelegate.showSettings(_:))))
 
         // A locked vault lets nobody change a setting: how it locks, and what it gives out
-        // without asking, are for whoever has opened it to say. The window shows them all
-        // the same, greyed, and says why. When that is, the core says.
-        let note = try XCTUnwrap(find("settings.locked", as: NSTextField.self))
-        XCTAssertTrue(note.isHidden)
+        // without asking, are for whoever has opened it to say. The window goes when the
+        // vault is locked, and is not to be had again until it is open. When that is, the
+        // core says.
         XCTAssertTrue(core.snapshot.can.contains(.changeSettings))
+        let closed = expectation(
+            forNotification: NSWindow.willCloseNotification, object: settings.window)
         core.lock()
+        wait(for: [closed], timeout: 5)
         settle()
         XCTAssertEqual(core.snapshot.screen, .locked)
         XCTAssertFalse(core.snapshot.can.contains(.changeSettings))
-        XCTAssertFalse(note.isHidden)
-        XCTAssertTrue(note.stringValue.contains("locked"))
-        if let window = settings.window {
-            render(window, as: "settings-locked")
-        }
+        XCTAssertFalse(stage.offers(#selector(AppDelegate.showSettings(_:))))
+        // What was in it is greyed as it goes.
         XCTAssertEqual(lock.titleOfSelectedItem, "Never", "what is set is still shown")
         for name in ["settings.lockTimeout", "settings.clearClipboard", "settings.syncInterval"] {
             XCTAssertEqual(find(name, as: NSPopUpButton.self)?.isEnabled, false, name)

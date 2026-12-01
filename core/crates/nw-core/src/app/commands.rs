@@ -67,10 +67,10 @@ pub enum Command {
     RemoveAttachment = 23,
     /// Get what sets `ssh` up to use the selected item's key: [`App::ssh_host_setup`].
     SetUpSsh = 24,
-    /// Change a setting, or stop the vault from being unlocked with the device. Not while
-    /// the vault is locked: whoever finds it locked has not shown to be its owner, and
-    /// how it locks and what it gives out without asking are its owner's to say. A shell
-    /// shows its settings all the same, and lets none of them be changed.
+    /// Change a setting, or stop the vault from being unlocked with the device. Only while
+    /// the vault is open: how it locks and what it gives out without asking are its
+    /// owner's to say, and only whoever has opened it has shown to be that. A shell has
+    /// its settings there to be chosen while this can be done, and at no other time.
     ChangeSettings = 25,
 }
 
@@ -176,7 +176,7 @@ pub(super) fn commands_of(view: &View) -> (Commands, Commands) {
             free && can_change && offers.has(RemoveAttachment),
         )
         .with(SetUpSsh, reads && offers.has(SetUpSsh))
-        .with(ChangeSettings, view.screen != Screen::Locked);
+        .with(ChangeSettings, unlocked);
     (can, offers)
 }
 
@@ -230,10 +230,11 @@ mod tests {
         let can = |view: &View| listed(commands_of(view).0);
         let offers = |view: &View| listed(commands_of(view).1);
 
-        // Nobody logged in: nothing but the settings, which are nobody's yet.
+        // Nobody logged in: nothing at all. Not the settings either: whoever logs in
+        // next would find them made.
         let logged_out = View::clone(&app.view());
-        assert_eq!(can(&logged_out), [ChangeSettings]);
-        assert_eq!(listed(app.view().can), [ChangeSettings]);
+        assert_eq!(can(&logged_out), []);
+        assert_eq!(app.view().can, Commands::default());
         // Locked: logging out, and no more. The settings are the owner's, and whoever
         // finds the vault locked has not shown to be the owner.
         let locked = View {

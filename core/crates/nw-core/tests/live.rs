@@ -371,14 +371,15 @@ async fn what_another_device_changes_arrives_without_being_fetched() {
     let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
     let (here_dir, there_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let here = Arc::new(open(&here_dir));
-    // Nothing is fetched on a timer here, so whatever arrives was announced.
+    assert_eq!(here.login(request(&account)).await.unwrap().items, Some(0));
+    // Nothing is fetched on a timer here, so whatever arrives was announced. Set once the
+    // vault is open: no setting is changed before that.
     here.set_settings(nw_core::Settings {
         sync_interval_secs: 0,
         lock_timeout_secs: 0,
         ..nw_core::Settings::default()
     })
     .unwrap();
-    assert_eq!(here.login(request(&account)).await.unwrap().items, Some(0));
     let there = open(&there_dir);
     there.login(request(&account)).await.unwrap();
     let names = |core: &Core| -> Vec<String> {

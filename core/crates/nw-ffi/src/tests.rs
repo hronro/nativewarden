@@ -66,7 +66,29 @@ struct Shell {
 
 impl Shell {
     fn new(host_agent: bool) -> Self {
+        Self::in_dir(tempfile::tempdir().unwrap(), host_agent)
+    }
+
+    /// An app whose vault is open, with no server anywhere: the account of one of
+    /// Bitwarden's vectors, on disk as a login and a sync would have left it, and unlocked.
+    /// What takes an open vault and nothing of a server is tested on this, wherever the
+    /// tests are run: changing the settings, for one.
+    fn open(host_agent: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
+        let paths = nw_core::Paths::in_dir(dir.path());
+        let password = nw_core::testing::account_on_disk(nw_core::testing::CLASSIC, &paths);
+        let shell = Self::in_dir(dir, host_agent);
+        let password = c(&password);
+        // SAFETY: the app is valid, and the password is NUL-terminated.
+        unsafe { nw_app_unlock(shell.app, password.as_ptr()) };
+        shell.until("the open vault", |snapshot| unsafe {
+            nw_snapshot_screen(snapshot) == NwScreen::Unlocked
+                && nw_snapshot_activity(snapshot) == NwActivity::Idle
+        });
+        shell
+    }
+
+    fn in_dir(dir: tempfile::TempDir, host_agent: bool) -> Self {
         let context = Arc::<Context>::default();
         let data_dir = text(dir.path().to_str().unwrap());
         let options = NwAppOptions {
@@ -2574,7 +2596,8 @@ fn the_settings_are_read_offered_and_changed_through_the_c_abi() {
     );
     assert_eq!(nw_item_kind(kinds.len()), NwItemKind::Other);
     assert_eq!(string(nw_generator_symbols()).as_deref(), Some("!@#$%^&*"));
-    let shell = Shell::new(false);
+    // Changing one takes the vault being open.
+    let shell = Shell::open(false);
     let app = shell.app;
     let value = |setting: NwSetting| unsafe { nw_app_setting(app, setting as u32) };
     let choices = |setting: NwSetting| -> Vec<u64> {
@@ -3346,10 +3369,26 @@ fn a_vault_is_unlocked_with_the_devices_secret_through_the_c_abi() {
 
 #[test]
 fn whether_the_app_keeps_an_icon_in_the_menu_bar_is_a_setting_through_the_c_abi() {
-    let shell = Shell::new(false);
+    // With nobody logged in no setting is changed: whoever logs in next would find it
+    // made. They are read all the same, and are as they are when nothing is set.
+    let nobodys = Shell::new(false);
+    nobodys.read(|snapshot| unsafe {
+        assert!(!nw_snapshot_can(snapshot, NwCommand::ChangeSettings as u32));
+    });
+    unsafe {
+        assert_eq!(nw_app_setting(nobodys.app, NwSetting::StatusIcon as u32), 1);
+        nw_app_set_setting(nobodys.app, NwSetting::StatusIcon as u32, 0);
+        assert_eq!(nw_app_setting(nobodys.app, NwSetting::StatusIcon as u32), 1);
+    }
+    nobodys.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::NotLoggedIn);
+    });
+    assert!(!nobodys.dir.path().join("settings.json").exists());
+
+    // They are changed with the vault open, and only then: a locked one lets nobody
+    // change them either, which the test of the device's secret has.
+    let shell = Shell::open(false);
     let value = |setting: NwSetting| unsafe { nw_app_setting(shell.app, setting as u32) };
-    // With nobody logged in there is no vault, and the settings are changed by whoever
-    // is there. A locked vault lets nobody change them: see the test of the device's secret.
     shell.read(|snapshot| unsafe {
         assert!(nw_snapshot_can(snapshot, NwCommand::ChangeSettings as u32));
     });
@@ -3377,7 +3416,7 @@ fn whether_the_app_keeps_an_icon_in_the_menu_bar_is_a_setting_through_the_c_abi(
 
 #[test]
 fn what_a_generated_password_is_made_of_is_set_through_the_c_abi() {
-    let shell = Shell::new(false);
+    let shell = Shell::open(false);
     let app = shell.app;
     let value = |setting: NwSetting| unsafe { nw_app_setting(app, setting as u32) };
     let set = |setting: NwSetting, to: u64| unsafe { nw_app_set_setting(app, setting as u32, to) };
@@ -3513,7 +3552,7 @@ fn ssh_string(bytes: &[u8]) -> Vec<u8> {
 
 #[test]
 fn the_ssh_agent_is_set_up_through_the_c_abi() {
-    let shell = Shell::new(true);
+    let shell = Shell::open(true);
     let app = shell.app;
     let value = |setting: NwSetting| unsafe { nw_app_setting(app, setting as u32) };
     let choices = |setting: NwSetting| -> Vec<u64> {

@@ -1,10 +1,11 @@
 //! The SSH agent as `ssh` meets it: something listening where it was told to look, that
 //! answers in SSH's own agent protocol.
 //!
-//! No vault is open here, so there are no keys: what is tried is the listening, that it
-//! starts and stops with the setting, and that what this agent does not do is refused
-//! rather than misunderstood. Signing with a key is tried where there is a vault with keys
-//! in it: in the core's own tests, and from the command line against a server.
+//! There are no keys here: nobody is logged in, or the vault that is open has none. What
+//! is tried is the listening, that it starts and stops with the setting, and that what this
+//! agent does not do is refused rather than misunderstood. Signing with a key is tried
+//! where there is a vault with keys in it: in the core's own tests, and from the command
+//! line against a server.
 
 use std::{
     fs,
@@ -25,6 +26,13 @@ struct Served {
 }
 
 fn serve(ssh_agent: bool) -> Served {
+    serve_whose(ssh_agent, false)
+}
+
+/// The same, on a profile whose vault is open if `open`: an account of one of Bitwarden's
+/// vectors, with no server anywhere and no SSH key in it. A setting is changed with the
+/// vault open, and at no other time.
+fn serve_whose(ssh_agent: bool, open: bool) -> Served {
     let directory = tempfile::tempdir().unwrap();
     let paths = Paths::in_dir(directory.path());
     fs::write(
@@ -32,6 +40,8 @@ fn serve(ssh_agent: bool) -> Served {
         serde_json::json!({ "ssh_agent": ssh_agent }).to_string(),
     )
     .unwrap();
+    let password =
+        open.then(|| nw_core::testing::account_on_disk(nw_core::testing::CLASSIC, &paths));
     let core = Arc::new(Core::open(paths.clone()).unwrap());
     assert_eq!(core.settings().ssh_agent, ssh_agent);
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -39,6 +49,9 @@ fn serve(ssh_agent: bool) -> Served {
         .enable_all()
         .build()
         .unwrap();
+    if let Some(password) = password {
+        runtime.block_on(core.unlock(&password)).unwrap();
+    }
     runtime.spawn(nw_agent::serve(core.clone()));
     Served {
         core,
@@ -174,7 +187,7 @@ fn the_agent_lists_and_signs_and_does_nothing_else() {
 #[test]
 fn the_agent_listens_while_the_setting_says_so() {
     // Off is how it starts out, and then nothing listens.
-    let served = serve(false);
+    let served = serve_whose(false, true);
     // The agent for `nw` listens either way; when it does, the SSH agent would by now.
     let deadline = Instant::now() + Duration::from_secs(20);
     while nw_agent::Client::connect(&served.paths).is_err() {

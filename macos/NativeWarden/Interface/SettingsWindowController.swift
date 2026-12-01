@@ -58,12 +58,6 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     /// What the boxes were last drawn for.
     private var shownDevice: DeviceState?
     private let problemView = ProblemView(named: "settings.problem")
-    /// Says why nothing can be changed, while the vault is locked.
-    private let lockedNote = NSTextField.paragraph(
-        String(
-            localized:
-                "The vault is locked. Unlock it to change these settings."
-        ))
     private var shownRevision: UInt64?
     /// Whether the controls were last drawn as ones that can be used.
     private var shownCanChange: Bool?
@@ -262,11 +256,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 
         // The pages are all there, one under the other, and all but one are hidden, which
         // takes them out of the layout: the window is as tall as the page that shows.
-        lockedNote.textColor = .secondaryLabelColor
-        lockedNote.isHidden = true
-        lockedNote.named("settings.locked")
-        let form = column(
-            [lockedNote] + Pane.allCases.compactMap { panes[$0] } + [problemView], spacing: 14)
+        let form = column(Pane.allCases.compactMap { panes[$0] } + [problemView], spacing: 14)
         form.translatesAutoresizingMaskIntoConstraints = false
         for view in form.arrangedSubviews {
             view.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
@@ -368,15 +358,18 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             refreshDevice()
         }
         settleAwaited()
-        // Whether a setting can be changed just now is the core's to say: not while the
-        // vault is locked. The settings are shown all the same, and say why they are greyed.
+        // Whether a setting can be changed just now is the core's to say: only while the
+        // vault is open. The window is not there at any other time. It goes when the
+        // vault is locked or logged out of, and what is in it is greyed as it goes.
         let canChange = snapshot.can.contains(.changeSettings)
         guard shownRevision != snapshot.settingsRevision || shownCanChange != canChange else {
             return
         }
+        if !canChange, shownCanChange != false {
+            window?.close()
+        }
         shownRevision = snapshot.settingsRevision
         shownCanChange = canChange
-        lockedNote.isHidden = canChange
         for box in [iconsBox, statusBox, awayBox, sshBox] {
             box.isEnabled = canChange
         }

@@ -223,8 +223,9 @@ signature.
 It is off until you turn it on: in the app's Settings, or with `nw ssh-agent on`. Either
 takes effect at once, and both say where the agent listens and print the lines that point
 `ssh` there. Turning it on or off, and changing when it asks, are changes to the settings,
-which take the vault being open: `nw` asks for the master password first if it is locked.
-`nw ssh-agent` by itself only says how things stand, and needs nothing:
+which take the vault being open: `nw` asks for the master password first if it is locked,
+and says so if nobody is logged in. `nw ssh-agent` by itself only says how things stand,
+and needs nothing:
 
 ```sh
 nw ssh-agent                   # whether it is on, when it asks, where it listens, and how to use it
@@ -341,16 +342,17 @@ set), and `%LOCALAPPDATA%\nativewarden` on Windows. `NW_DATA_DIR` overrides it.
   an agent that `nw` started by itself reads when it starts, and goes on with until it is
   stopped.
 
-  **No setting is changed while the vault is locked**, by an app or by `nw`. When the
+  **A setting is changed only while the vault is open**, by an app or by `nw`. When the
   vault locks, how long a copied secret stays, whether `ssh` is given a signature without
   being asked and what a generated password is made of are for the vault's owner to say,
-  and whoever finds it locked has not shown to be that. An app shows its settings then,
-  greyed, and `nw` asks for the master password before it changes one. So with turning off
-  unlocking with the device. With nobody logged in there is no vault, and nothing is
-  refused. This is a rule for whoever uses the app or `nw`, and it is the core's, so no
-  client gets round it. It does not guard the file: `settings.json` is not encrypted, and
-  whoever can write files as you can write that one, as they can replace the program
-  itself.
+  and only whoever has opened the vault has shown to be that. So nothing is changed while
+  it is locked, and nothing with nobody logged in either: whoever logs in next would find
+  it made. An app has its settings there to be opened while the vault is open and at no
+  other time, and `nw` asks for the master password before it changes one. So with turning
+  off unlocking with the device. This is a rule for whoever uses the app or `nw`, and it is
+  the core's, so no client gets round it. It does not guard the file: `settings.json` is
+  not encrypted, and whoever can write files as you can write that one, as they can
+  replace the program itself.
 - `icons/` is where an app keeps the icons of websites, so that each is fetched once a month
   and not once a launch. It is encrypted with a key derived from your user key, and each file
   in it is named by a keyed hash of its site, so without the master password it says no more
@@ -449,9 +451,10 @@ What it does:
 - **Settings**, in a window with three pages: General (the menu bar, opening at login,
   icons, how often the vault is fetched), Security (how long until the
   vault locks, whether it locks when the Mac is left, how long a copied secret stays on the
-  clipboard, Touch ID and Apple Watch), and SSH Agent. While the vault is locked the window
-  shows them greyed, and says why: no setting is changed then, nor what a generated
-  password is made of, which is chosen in the generator's window.
+  clipboard, Touch ID and Apple Watch), and SSH Agent. The window is there to be opened
+  while the vault is open, and goes when the vault is locked or logged out of: no setting
+  is changed at any other time. The generator's window stays, and makes passwords, with
+  what a password is made of greyed in it.
 - **One vault with `nw`.** While the app runs it answers the command line, so unlocking in
   either unlocks both, and locking in either locks both.
 
@@ -739,7 +742,8 @@ again, whether the icons of websites are shown, what a generated password is mad
 example of one, and the SSH agent. Which settings
 there are, what kind of thing each is and which values to offer for it are the core's to
 say, and a change is made and kept by the core at once. The page is part of the open
-vault, and is not there while the vault is locked: no setting is changed then.
+vault, and is not there while the vault is locked or nobody is logged in: no setting is
+changed then.
 
 A secret that was copied is kept out of the clipboard's history, and taken off the clipboard
 again after the time the settings give it, or when the app is closed before that, if nothing
@@ -1009,9 +1013,10 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   `nw_app_take_for_clipboard`, to copy as it copies its own secrets.
 - **Settings are numbers the library offers values for.** `nw_app_setting` and
   `nw_app_setting_choice` say what each is and what to offer; `nw_app_set_setting` changes
-  one at once and writes it down. Not while the vault is locked: the change is refused,
-  and so is `nw_app_disable_device_unlock`. `NW_COMMAND_CHANGE_SETTINGS` says beforehand
-  whether one can be changed, which is what a shell greys its settings by.
+  one at once and writes it down. Only while the vault is open: locked, or with nobody
+  logged in, the change is refused, and so is `nw_app_disable_device_unlock` on a locked
+  vault. `NW_COMMAND_CHANGE_SETTINGS` says beforehand whether one can be changed, which is
+  what a shell has its settings there by.
 - **Icons are handed over as files.** `nw_app_icon` returns the bytes of an image for a host
   a snapshot named, or null if there is none yet, and never waits: when one arrives, a
   revision number in the snapshot goes up and the shell asks again.

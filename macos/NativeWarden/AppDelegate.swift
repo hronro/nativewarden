@@ -311,7 +311,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     }
 
     @objc func showSettings(_ sender: Any?) {
-        guard let core, let clipboard else { return }
+        guard let core, let clipboard, core.snapshot.can.contains(.changeSettings) else {
+            return
+        }
         let settings =
             settingsWindow
             ?? SettingsWindowController(
@@ -516,6 +518,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         #selector(copyUsername(_:)): .copyUsername,
         #selector(copyPassword(_:)): .copyPassword,
         #selector(copyVerificationCode(_:)): .copyCode,
+        // The settings are there to be opened while one of them can be changed, which
+        // is while the vault is open: when that is, the core says.
+        #selector(showSettings(_:)): .changeSettings,
     ]
 
     /// Whether a command of this delegate can be carried out now. Menu items and toolbar

@@ -32,8 +32,8 @@ final class GeneratorTests: XCTestCase {
     }
 
     func testAPasswordIsMadeTheWayTheChoicesSayAndCopiedAsASecret() throws {
-        // Making passwords takes no vault: nobody is logged in here.
-        let core = try makeCore(in: self)
+        // What a password is made of is a setting, and is chosen with the vault open.
+        let core = try makeUnlockedCore(in: self)
         // Never the general pasteboard: that one is the user's.
         pasteboard = NSPasteboard(name: NSPasteboard.Name("nativewarden-tests-\(UUID().uuidString)"))
         generator = GeneratorWindowController(
@@ -128,6 +128,39 @@ final class GeneratorTests: XCTestCase {
         // Changed somewhere else, the choices here follow.
         core.set(.generatorLength, to: 12)
         XCTAssertEqual(length.titleOfSelectedItem, "12 characters")
+
+        // With the vault locked a password is made all the same, as the settings have it,
+        // and what it is made of is not changed: the choices are greyed, and say why.
+        XCTAssertTrue(length.isEnabled)
+        XCTAssertNil(find("generator.locked", as: NSTextField.self))
+        core.lock()
+        XCTAssertFalse(length.isEnabled)
+        XCTAssertFalse(try box(.generatorSymbols).isEnabled)
+        XCTAssertNotNil(find("generator.locked", as: NSTextField.self))
+        try XCTUnwrap(find("generator.again", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(generator.password.count, 12)
+        core.set(.generatorLength, to: 20)
+        XCTAssertEqual(core.setting(.generatorLength).value, 12)
+        XCTAssertEqual(length.titleOfSelectedItem, "12 characters")
+    }
+
+    func testMakingAPasswordTakesNoVaultAndItsChoicesTakeAnOpenOne() throws {
+        // Nobody is logged in here. A password is made, twenty characters of every kind,
+        // which is how it is when nothing has been chosen. Nothing is chosen now either:
+        // whoever logs in next would find it made.
+        let core = try makeCore(in: self)
+        pasteboard = NSPasteboard(name: NSPasteboard.Name("nativewarden-tests-\(UUID().uuidString)"))
+        generator = GeneratorWindowController(
+            core: core, clipboard: Clipboard(pasteboard: pasteboard, clearsAfter: nil))
+        XCTAssertEqual(generator.password.count, 20)
+        let length = try XCTUnwrap(find("generator.length", as: NSPopUpButton.self))
+        XCTAssertFalse(length.isEnabled)
+        XCTAssertFalse(try box(.generatorSymbols).isEnabled)
+        XCTAssertNotNil(find("generator.locked", as: NSTextField.self))
+        XCTAssertFalse(core.snapshot.can.contains(.changeSettings))
+        core.set(.generatorLength, to: 12)
+        XCTAssertEqual(core.setting(.generatorLength).value, 20)
+        XCTAssertEqual(core.snapshot.problem?.kind, .notLoggedIn)
     }
 
     func testAPasswordIsShownInItsColoursAndBrokenWhereTheLineEnds() throws {

@@ -14,9 +14,9 @@ final class GeneratorOptionsView: NSView {
     private let lengthPopUp = NSPopUpButton()
     private var boxes: [Setting: NSButton] = [:]
     private let problemView = ProblemView(named: "generator.problem")
-    /// Says why the choices are greyed, while the vault is locked: they are settings.
+    /// Says why the choices are greyed, while the vault is not open: they are settings.
     private let lockedNote = NSTextField.paragraph(
-        String(localized: "Unlock the vault to change what a password is made of."))
+        String(localized: "What a password is made of is changed while the vault is open."))
 
     /// Called when a choice has been made and taken: passwords are made another way now.
     var changed: () -> Void = {}
@@ -105,8 +105,8 @@ final class GeneratorOptionsView: NSView {
             lengthPopUp.lastItem?.representedObject = choice
         }
         lengthPopUp.selectItem(at: lengths.firstIndex(of: length) ?? 0)
-        // What a password is made of is a setting, and is not changed while the vault is
-        // locked: when that is, the core says. A password is made all the same.
+        // What a password is made of is a setting, and is changed only while the vault is
+        // open: when that is, the core says. A password is made all the same.
         let canChange = core.snapshot.can.contains(.changeSettings)
         lengthPopUp.isEnabled = canChange
         lockedNote.isHidden = canChange

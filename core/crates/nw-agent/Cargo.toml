@@ -30,6 +30,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+# For an account on disk that a test opens without a server.
+nw-core = { workspace = true, features = ["testing"] }
 serde_json = { workspace = true }
 tempfile = "3"
 tokio = { workspace = true, features = ["rt-multi-thread"] }

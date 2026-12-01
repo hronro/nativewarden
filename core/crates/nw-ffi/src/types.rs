@@ -656,8 +656,9 @@ pub enum NwCommand {
     /// Get what sets `ssh` up to use the selected item's key: `nw_app_ssh_host_setup`.
     SetUpSsh = 24,
     /// Change a setting with `nw_app_set_setting`, or stop the vault from being unlocked
-    /// with the device. Not while the vault is locked: a shell shows its settings then,
-    /// and lets none of them be changed. The library refuses the change either way.
+    /// with the device. Only while the vault is open: a shell has its settings there to
+    /// be chosen while this can be done, and at no other time. The library refuses the
+    /// change either way.
     ChangeSettings = 25,
 }
 

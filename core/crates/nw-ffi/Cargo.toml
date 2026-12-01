@@ -25,6 +25,8 @@ cbindgen = { version = "0.29.4", default-features = false }
 # Finds the platform's C and C++ compilers for `tests/c.rs`.
 cc = "1"
 nw-testkit = { workspace = true }
+# For an account on disk that a test opens without a server.
+nw-core = { workspace = true, features = ["testing"] }
 serde_json = { workspace = true }
 tempfile = "3"
 
