@@ -214,9 +214,15 @@ namespace winrt::NativeWarden::implementation
             m_noticedRequest = 0;
             return;
         }
-        if (request != m_noticedRequest)
+        // Whoever asked is in a terminal somewhere, or behind another window, and waits.
+        // The window comes forward for a request it has something to show for: the lock
+        // screen's word of what waits, or the question in words. Where Windows Hello is
+        // asked with the vault open, its own prompt says what is asked and comes up over
+        // whatever is in front. The window then stays where it is, and whoever answered
+        // is back where they were, with the program that asked.
+        auto showsSomething = snapshot.Screen() != NW_SCREEN_UNLOCKED || question == NW_SSH_QUESTION_WORDS;
+        if (showsSomething && request != m_noticedRequest)
         {
-            // Whoever asked is in a terminal somewhere, or behind another window, and waits.
             m_noticedRequest = request;
             nw::ComeForward();
         }

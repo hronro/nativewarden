@@ -702,8 +702,9 @@ in the same editor; its link is copied, its password taken off, and it is delete
 It is an SSH agent, if the settings say so: it lets `ssh` and `git` use the keys in the vault,
 on the pipes the core listens on. When a program wants to sign with a key, the app comes
 forward and asks, in the system's dialog, who is asking and what for, with no as the answer
-Return gives. While the vault is locked the lock screen says what is waiting and what
-unlocking will come to. The settings show where the agent listens and copy the lines that
+Return gives. It comes in front of whatever is in front, which is the terminal `ssh` was
+run in more often than not. While the vault is locked the lock screen says what is waiting
+and what unlocking will come to. The settings show where the agent listens and copy the lines that
 point `ssh` at it. The page of an SSH key item has the two buttons that make `ssh` use that
 key for one server: one saves the key's public half to a file, in a dialog that begins in
 the folder `ssh` keeps its files in, and one copies the lines for `~/.ssh/config` that name
@@ -741,9 +742,10 @@ turned on in the settings, which takes the master password. The lock screen then
 button for it, and whoever opens the app or comes back to it and finds it locked is asked
 without pressing the button, once: when that is, the core says. A program that wants to use
 an SSH key is answered with Hello too, where the core says Hello's word will do. With the
-vault open, Hello's own prompt says which key and what for; locked, the lock screen says
-it, and opening the vault with Hello is the yes. Turning it off asks for nothing, and
-removes the key Hello kept.
+vault open, Hello's own prompt says which key and what for, and comes up over the program
+that asked: the app's window stays where it is, and whoever answered is back in their
+terminal. Locked, the lock screen says it, and opening the vault with Hello is the yes.
+Turning it off asks for nothing, and removes the key Hello kept.
 
 Hello is asked in the two ways it has. A key that Hello keeps, and lets be used only once
 it has seen its owner, signs the same bytes to the same signature every time: that
@@ -751,8 +753,17 @@ signature is the secret the core keeps the vault's key under, made again each ti
 kept nowhere. And for a yes to a program, with the vault already open, Hello is simply
 asked whether its owner agrees to what its prompt says. Whatever runs as you on the PC can
 ask Hello for the same signature, and Hello will ask you: say yes to a prompt of Hello's
-only when you were the one who asked for it. The prompt is another program's window, and
-Windows leaves it behind the app's window unless it is fetched, so the app fetches it.
+only when you were the one who asked for it.
+
+Windows does not let a program put a window in front while someone is working in another
+one: all it lets it do is have a button on the taskbar flash. That is the case every time
+`ssh` in a terminal wants a key, and it holds for Hello's prompt as well, which is another
+program's window and is left behind even where the app itself is in front. So the app
+fetches what has to be seen. It does it the way other programs do: it hands the system an
+input that is nothing, a movement of the mouse by no distance, after which Windows takes it
+for the program that was last used and lets it put a window in front. Nothing is moved,
+pressed or typed. A prompt that was asked for at the app is fetched from behind the app
+only; one that answers a program somewhere else is put in front of whatever is in front.
 
 What it does not do yet is under [what is missing](#what-is-missing).
 
@@ -790,7 +801,9 @@ msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=x64
 The last line runs the app's tests that need no server. The tests start what was built, on a
 profile of its own, and read and use its window through UI Automation, the way a screen
 reader does: nothing is typed or clicked with the real keyboard and mouse. They need a
-desktop to show a window on. The rest of the tests log in through the screen to an account
+desktop to show a window on. The rest of the tests have one exception to that: to see that
+the app comes in front of a program someone is working in, they make a window of their own
+and click into it with the real mouse. They log in through the screen to an account
 with two-step login, go through the vault and what is done with an item, the item that asks
 for the master password among them, and then lock, unlock and log out. They copy to the
 clipboard of whoever runs them, and replace what is on it; they attach a file and save one
@@ -1228,13 +1241,14 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   not packaged or signed: a build is a folder that runs where it is put. The icon in the
   notification area was looked at by hand, and its menu was not tried; locking when the PC
   is left was tried by telling the app what the system tells it, not by locking the screen
-  of the machine it was tested on. Windows Hello has not been gone through with a real PIN,
-  face or finger yet: its tests answer for Hello with a stand-in, and with Windows' own
-  Hello it was tried as far as the prompt, which comes up in front of the app when Hello is
-  turned on and is taken for a no when it is called off. So the moment of the proof, the
-  second prompt that follows it, the prompt on the lock screen and the one for an SSH key
-  are still to be tried by hand, and so is a Windows older than Windows 11 24H2, where the
-  prompt is asked for in another way. It has been run against Vaultwarden only, not against
+  of the machine it was tested on. Windows Hello's tests answer for Hello with a stand-in.
+  With Windows' own Hello and a real PIN, turning it on, the button on the lock screen and
+  being asked on coming back to the app were gone through by hand, and work. The prompt for
+  an SSH key was tried as far as it goes without the PIN: it comes up over the terminal,
+  says which key and what for, and is the no when it is called off; the yes to it is still
+  to be tried by hand. Not tried at all: a face or a finger, and a Windows older than
+  Windows 11 24H2, where the prompt is asked for in another way. It has been run against
+  Vaultwarden only, not against
   Bitwarden's own server. The Linux app has not been started.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
   reads works for them. `nw add` and `nw edit` say that this is not supported yet, because it

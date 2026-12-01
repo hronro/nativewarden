@@ -20,6 +20,9 @@ public static class NwWindow {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int how);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hwnd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int size);
   [DllImport("user32.dll", EntryPoint = "SendMessageW")] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
@@ -66,6 +69,7 @@ function Stop-App {
         $script:App.CloseMainWindow() | Out-Null
         if ($script:App.WaitForExit(15000)) { $ended = $script:App.ExitCode } else { Stop-Process -Id $script:App.Id -Force }
     }
+    Stop-OtherProgram
     if ($script:Profile) { Remove-Item -LiteralPath $script:Profile -Recurse -Force -ErrorAction SilentlyContinue }
     $ended
 }
@@ -341,8 +345,61 @@ function Send-CameBack {
     [NwWindow]::ShowWindow($handle, $minimized) | Out-Null
     Start-Sleep -Milliseconds 500
     [NwWindow]::ShowWindow($handle, $restored) | Out-Null
+    # Windows lets a program put a window in front only while it was the last to be given
+    # input, which these tests are not once something has been clicked for real. An input
+    # that is nothing, a movement of the mouse by no distance, makes them that.
+    [NwWindow]::mouse_event(0, 0, 0, 0, [UIntPtr]::Zero)
     [NwWindow]::SetForegroundWindow($handle) | Out-Null
     Start-Sleep -Milliseconds 500
+}
+
+# Whether the app's window is the one in front, which gets what is typed.
+function Test-InFront {
+    [NwWindow]::GetForegroundWindow() -eq [IntPtr]$script:App.MainWindowHandle
+}
+
+# Starts another program and clicks into its window with the mouse, as someone does who is
+# working in it. It is then the one in front, and the last to have been given input, which
+# is when Windows lets no other program come forward by itself. The program is a window of
+# the tests' own making, in a process of its own. This is the one place where the tests use
+# the real mouse, and they use it on that window. `Stop-OtherProgram` ends it.
+function Start-OtherProgramInFront {
+    $shows = 'Add-Type -AssemblyName System.Windows.Forms; ' +
+        '$form = New-Object Windows.Forms.Form; $form.Text = "Another program"; ' +
+        '$form.StartPosition = "Manual"; $form.Left = 420; $form.Top = 160; $form.Width = 760; $form.Height = 420; ' +
+        '[Windows.Forms.Application]::Run($form)'
+    $script:Other = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $shows -PassThru
+    $deadline = (Get-Date).AddSeconds(30)
+    while ($script:Other.MainWindowHandle -eq 0) {
+        if ($script:Other.HasExited) { throw 'The other program ended as it started.' }
+        if ((Get-Date) -gt $deadline) { throw 'The other program showed no window.' }
+        Start-Sleep -Milliseconds 200
+        $script:Other.Refresh()
+    }
+    $handle = [IntPtr]$script:Other.MainWindowHandle
+    $leftDown = 0x0002
+    $leftUp = 0x0004
+    $deadline = (Get-Date).AddSeconds(10)
+    do {
+        Start-Sleep -Milliseconds 300
+        # A window that has just been made comes up behind the one that is in front. It is
+        # put on top first, as `Send-CameBack` puts the app's, and then clicked into.
+        [NwWindow]::mouse_event(0, 0, 0, 0, [UIntPtr]::Zero)
+        [NwWindow]::SetForegroundWindow($handle) | Out-Null
+        Start-Sleep -Milliseconds 200
+        $rect = New-Object NwWindow+RECT
+        [NwWindow]::GetWindowRect($handle, [ref]$rect) | Out-Null
+        [NwWindow]::SetCursorPos([int](($rect.Left + $rect.Right) / 2), [int](($rect.Top + $rect.Bottom) / 2)) | Out-Null
+        [NwWindow]::mouse_event($leftDown, 0, 0, 0, [UIntPtr]::Zero)
+        [NwWindow]::mouse_event($leftUp, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 300
+        if ((Get-Date) -gt $deadline) { throw 'The other program could not be put in front.' }
+    } while ([NwWindow]::GetForegroundWindow() -ne $handle)
+}
+
+function Stop-OtherProgram {
+    if ($script:Other -and -not $script:Other.HasExited) { Stop-Process -Id $script:Other.Id -Force -ErrorAction SilentlyContinue }
+    $script:Other = $null
 }
 
 # Types into the box that searches, which is a box inside the control of that name.

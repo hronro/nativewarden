@@ -112,6 +112,30 @@ namespace nw
         s_comeBackTo.erase(told);
     }
 
+    bool PutInFront(HWND window)
+    {
+        if (!window)
+        {
+            return false;
+        }
+        if (GetForegroundWindow() == window)
+        {
+            return true;
+        }
+        // Asked for plainly first, which is all it takes where this app is in front.
+        SetForegroundWindow(window);
+        if (GetForegroundWindow() == window)
+        {
+            return true;
+        }
+        // An input that is nothing, and then asked for again: see the header.
+        INPUT nothing{};
+        nothing.type = INPUT_MOUSE;
+        SendInput(1, &nothing, sizeof(nothing));
+        SetForegroundWindow(window);
+        return GetForegroundWindow() == window;
+    }
+
     void ComeForward()
     {
         if (!s_window)
@@ -128,7 +152,7 @@ namespace nw
         {
             ShowWindow(s_window, SW_RESTORE);
         }
-        if (!SetForegroundWindow(s_window))
+        if (!PutInFront(s_window))
         {
             FLASHWINFO flash{ sizeof(flash), s_window, FLASHW_ALL | FLASHW_TIMERNOFG, 3, 0 };
             FlashWindowEx(&flash);

@@ -192,6 +192,10 @@ Invoke-Test $Platform "$Configuration-standins" {
     }
 
     Step 'a program that wants to sign with a key: Hello is asked, and says what for'
+    # Whoever runs the program is working in another one, as in a terminal. Hello's own
+    # prompt says what is asked, so the app's window has nothing to show and stays where
+    # it is: whoever answered is back with the program that asked.
+    Start-OtherProgramInFront
     Set-Hello 'proved'
     $signing = & $sign
     Assert-True ($signing.WaitForExit(30000)) 'the program was answered'
@@ -200,6 +204,7 @@ Invoke-Test $Platform "$Configuration-standins" {
     Assert-Equal (Get-Asked 'agree*').Count 1 'How often Hello was asked to agree'
     Assert-True (@(Get-Asked 'agree*')[-1] -like '*Deploy key*sign*file*') "Hello says which key, and what for: $(@(Get-Asked 'agree*')[-1])"
     Assert-True (-not (Find 'SshAskBody')) 'the question is not put in words as well'
+    Assert-True (-not (Test-InFront)) 'the app did not come in front of the other program for it'
     # Calling it off is the no.
     Set-Hello 'declined'
     $signing = & $sign
@@ -207,10 +212,14 @@ Invoke-Test $Platform "$Configuration-standins" {
     Assert-True ($signing.ExitCode -ne 0) 'and was refused'
     Assert-True (-not (Test-Path "$signed.sig")) 'nothing was signed'
     Assert-True (-not (Find 'SshAskBody')) 'a no is not asked about again in words'
-    # Where nothing comes of asking Hello, the question is put in words.
+    Assert-True (-not (Test-InFront)) 'nor did the app come forward for a no'
+    # Where nothing comes of asking Hello, the question is put in words, which the app's
+    # window is needed for: it comes in front of the other program.
     Set-Hello 'failed'
     $signing = & $sign
     Wait-Until 'the question about the key, in words' { Find 'SshAskBody' } 30
+    Wait-Until 'the app in front of the other program' { Test-InFront } 10
+    Stop-OtherProgram
     Invoke-Pressed 'PrimaryButton'
     Assert-True ($signing.WaitForExit(30000)) 'the program was answered'
     Assert-Equal $signing.ExitCode 0 'The exit code of a program that was allowed the key in words'

@@ -716,6 +716,18 @@ Invoke-Test $Platform $Configuration {
     Assert-Equal $signing.ExitCode 0 'The exit code of a program that was allowed the key'
     Assert-True (Test-Path "$signed.sig") 'the file was signed'
 
+    Step 'being asked while someone is working in another program, which the question comes in front of'
+    Start-OtherProgramInFront
+    Assert-True (-not (Test-InFront)) 'the other program is in front'
+    Remove-Item -LiteralPath "$signed.sig" -Force -ErrorAction SilentlyContinue
+    $signing = & $sign
+    Wait-Until 'the question about the key' { Find 'SshAskBody' } 30
+    Wait-Until 'the app in front of the other program' { Test-InFront } 10
+    Invoke-Pressed 'CloseButton'
+    Assert-True ($signing.WaitForExit(20000)) 'the program was answered'
+    Assert-True ($signing.ExitCode -ne 0) 'and was refused'
+    Stop-OtherProgram
+
     Step 'having what makes ssh use the key for one server, on the key''s own page'
     Assert-True (Test-Shown 'DetailSshExplains') 'the page of a key says what the two buttons are for'
     Assert-Equal (Get-Said 'DetailSshSave') ('Save public key' + [char]0x2026) 'The button that saves the file'

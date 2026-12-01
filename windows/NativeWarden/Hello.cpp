@@ -92,19 +92,30 @@ namespace nw
             return takes;
         }
 
-        // Sees to it that the system's prompt is in front of the app's window.
+        // Sees to it that the system's prompt is in front, where whoever it is for sees it.
         //
         // The prompt is another program's window, and Windows does not let another
         // program's window come to the front by itself just because this one asked for
-        // it: it is put behind the app's window, where nobody sees it, and its button on
-        // the taskbar flashes. That is so even where the prompt is given a window to
-        // belong to. So the prompt is let come forward before it is asked for, and for a
-        // few seconds after that it is looked for, and brought forward if it has not come.
-        // A program may do that while it is the one in front, which this one is: whoever
-        // asked for Hello did it here.
+        // it: it is put behind, where nobody sees it, and its button on the taskbar
+        // flashes. That is so even where the prompt is given a window to belong to. So
+        // the prompt is let come forward before it is asked for, and for a few seconds
+        // after that it is looked for, and brought forward if it has not come.
+        //
+        // How far it is fetched depends on where whoever it is for is. A prompt that was
+        // asked for at the app, with a button or a switch, is fetched from behind the
+        // app's window and from nowhere else: if its user has gone to another program
+        // meanwhile, the prompt is not sent after them. A prompt that answers a program
+        // somewhere else, as `ssh` in a terminal, is put in front of whatever is in front:
+        // whoever it is for is there, and not here.
+        enum class Fetched
+        {
+            FromBehindTheApp,
+            OverEverything,
+        };
+
         Microsoft::UI::Dispatching::DispatcherQueueTimer s_fronting{ nullptr };
 
-        void BringPromptForward()
+        void BringPromptForward(Fetched how)
         {
             AllowSetForegroundWindow(ASFW_ANY);
             auto queue = Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
@@ -121,17 +132,14 @@ namespace nw
             // Looked for six seconds, and once it is there a few times more: it is made
             // before it is shown.
             auto looks = std::make_shared<int>(40);
-            s_fronting.Tick([looks](Microsoft::UI::Dispatching::DispatcherQueueTimer const& timer, auto&&)
+            s_fronting.Tick([looks, how](Microsoft::UI::Dispatching::DispatcherQueueTimer const& timer, auto&&)
             {
                 auto prompt = FindWindowW(L"Credential Dialog Xaml Host", nullptr);
                 if (prompt && IsWindowVisible(prompt))
                 {
-                    // Fetched from behind this app's window, and from nowhere else: if
-                    // whoever asked has gone to another program meanwhile, the prompt is
-                    // not sent after them.
-                    if (GetForegroundWindow() == MainWindowHandle())
+                    if (how == Fetched::OverEverything || GetForegroundWindow() == MainWindowHandle())
                     {
-                        SetForegroundWindow(prompt);
+                        PutInFront(prompt);
                     }
                     *looks = (std::min)(*looks, 4);
                 }
@@ -145,7 +153,7 @@ namespace nw
 
         IAsyncOperation<KeyCredentialRetrievalResult> Make(hstring const& name)
         {
-            BringPromptForward();
+            BringPromptForward(Fetched::FromBehindTheApp);
             if (auto window = TakesWindow() ? Window() : std::nullopt)
             {
                 return KeyCredentialManager::RequestCreateForWindowAsync(*window, name, KeyCredentialCreationOption::ReplaceExisting);
@@ -155,7 +163,7 @@ namespace nw
 
         IAsyncOperation<KeyCredentialOperationResult> Sign(KeyCredential const& key, IBuffer const& challenge)
         {
-            BringPromptForward();
+            BringPromptForward(Fetched::FromBehindTheApp);
             if (auto window = TakesWindow() ? Window() : std::nullopt)
             {
                 return key.RequestSignForWindowAsync(*window, challenge);
@@ -220,7 +228,9 @@ namespace nw
         // answer is the word in `answer.txt` (`proved` if there is none), Hello counts as
         // not set up while `setup.txt` says `no`, and each asking is written to
         // `asked.log`. The secret is made from what the core is given to keep, so that it
-        // is the same again each time, as the real one is.
+        // is the same again each time, as the real one is. Agreeing needs no key, so it
+        // can be left to Windows' own Hello while the keys are stood in for: `agree.txt`
+        // then says `real`, for trying its prompt by hand.
         constexpr uint8_t StandInMark[]{ 'N', 'W', 'T', '1' };
 
         std::optional<std::filesystem::path> StandIn()
@@ -416,7 +426,9 @@ namespace nw
                 auto asker = get_activation_factory<UserConsentVerifier, ::IUserConsentVerifierInterop>();
                 hstring says{ message };
                 IAsyncOperation<UserConsentVerificationResult> asking{ nullptr };
-                BringPromptForward();
+                // What is agreed to here is asked by a program somewhere else, and the
+                // prompt says what it is: it goes where whoever is asked is.
+                BringPromptForward(Fetched::OverEverything);
                 check_hresult(asker->RequestVerificationForWindowAsync(
                     MainWindowHandle(), static_cast<HSTRING>(get_abi(says)),
                     guid_of<IAsyncOperation<UserConsentVerificationResult>>(), put_abi(asking)));
@@ -519,7 +531,7 @@ namespace nw
     void HelloAgree(std::wstring message, HelloAnswered then)
     {
 #ifdef NW_STAND_INS
-        if (auto folder = StandIn())
+        if (auto folder = StandIn(); folder && Said(*folder / L"agree.txt") != "real")
         {
             Note(*folder, "agree " + to_string(message));
             auto answer = StandInAnswer(*folder);

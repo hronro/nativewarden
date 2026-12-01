@@ -13,6 +13,17 @@ namespace nw
     // Brings the app's window to the front, as far as the system lets a program do that
     // for itself: where it does not, the window's button on the taskbar asks for attention.
     void ComeForward();
+    // Puts a window in front of whatever is in front, the app's own or another program's
+    // that the app asked for, such as a prompt of the system's. Says whether it is in
+    // front afterwards.
+    //
+    // Windows lets a program do that only while it is the one in front itself, or was the
+    // last to be given input. A program that has to ask something of someone who is in
+    // another program, as when `ssh` in a terminal wants a key, is neither, and all it is
+    // let do is have a button on the taskbar flash. The way round it that programs take is
+    // to hand the system an input that is nothing, a movement of the mouse by no distance:
+    // the program is then the last to have had input. Nothing is moved, pressed or typed.
+    bool PutInFront(HWND window);
 
     // Asks which file to take, or where to put one, in the system's dialog. Nothing if the
     // user would not say. Where to put one is asked beginning in `startingFolder`, if one
