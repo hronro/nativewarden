@@ -78,15 +78,16 @@ final class ItemDetailViewController: NSViewController {
     /// Asks where the public half of an SSH key is to be saved, which is where `ssh` looks
     /// for such files unless it is told otherwise: the name to suggest, the window to ask
     /// in, and what to call with the answer. The tests answer for themselves.
-    var choosePublicKeyDestination: (String, NSWindow, @escaping (URL?) -> Void) -> Void = {
-        name, window, answer in
+    var choosePublicKeyDestination: (SshHostSetup, NSWindow, @escaping (URL?) -> Void) -> Void = {
+        setup, window, answer in
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = name
+        panel.nameFieldStringValue = setup.fileName
         panel.canCreateDirectories = true
         // The folder's name begins with a dot, which a panel leaves out unless it is told.
         panel.showsHiddenFiles = true
-        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
-        if FileManager.default.fileExists(atPath: folder.path) {
+        // Which folder the file belongs in is the core's to say, as it wrote the lines
+        // that name it. The panel starts there if the folder is there.
+        if let folder = setup.folder, FileManager.default.fileExists(atPath: folder.path) {
             panel.directoryURL = folder
         }
         panel.beginSheetModal(for: window) { response in
@@ -331,7 +332,7 @@ final class ItemDetailViewController: NSViewController {
         guard let detail = core.snapshot.detail, let window = view.window,
             let setup = core.sshHostSetup(itemID: detail.id)
         else { return }
-        choosePublicKeyDestination(setup.fileName, window) { [weak window] destination in
+        choosePublicKeyDestination(setup, window) { [weak window] destination in
             guard let destination else { return }
             do {
                 try setup.publicKey.write(to: destination, atomically: true, encoding: .utf8)

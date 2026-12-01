@@ -958,6 +958,12 @@ typedef enum NwSshHostSetup {
    * Lines for `~/.ssh/config`, in which `example.com` stands for the server.
    */
   NW_SSH_HOST_SETUP_CONFIG = 2,
+  /**
+   * The folder those lines look for the file in: what `~/.ssh` comes to for the person
+   * who runs this. A shell that asks where to save the file starts there, if the folder
+   * is there. Null where the system does not say where their own folder is.
+   */
+  NW_SSH_HOST_SETUP_FOLDER = 3,
 } NwSshHostSetup;
 
 /**
@@ -3607,8 +3613,9 @@ char *nw_app_ssh_setup(const struct NwApp *app, uint32_t part);
  * server. `part` is an `NwSshHostSetup` value. `ssh` is told which key by a file that holds
  * the public half, which is no secret; the agent holds the private half.
  *
- * Returns null if there is no such item, it has no public key, the vault is locked, or
- * `part` is not a part. The caller frees the result with `nw_string_free`.
+ * Returns null if there is no such item, it has no public key, the vault is locked,
+ * `part` is not a part, or the part is the folder and the system does not say where the
+ * person's own folder is. The caller frees the result with `nw_string_free`.
  *
  * # Safety
  *

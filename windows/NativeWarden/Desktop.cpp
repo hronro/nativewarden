@@ -109,7 +109,7 @@ namespace nw
         return Chosen(dialog.get());
     }
 
-    std::optional<std::wstring> ChooseWhereToSave(std::wstring_view suggestedName)
+    std::optional<std::wstring> ChooseWhereToSave(std::wstring_view suggestedName, std::wstring const& startingFolder)
     {
         winrt::com_ptr<IFileSaveDialog> dialog;
         if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.put()))))
@@ -121,21 +121,36 @@ namespace nw
         // The dialog asks before a file that is there is written over.
         dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
         dialog->SetFileName(std::wstring{ suggestedName }.c_str());
+        if (!startingFolder.empty())
+        {
+            // A folder that is not there is not one to begin in: the dialog then begins
+            // where it would have.
+            winrt::com_ptr<IShellItem> folder;
+            if (SUCCEEDED(SHCreateItemFromParsingName(startingFolder.c_str(), nullptr, IID_PPV_ARGS(folder.put()))))
+            {
+                dialog->SetFolder(folder.get());
+            }
+        }
         return Chosen(dialog.get());
     }
 
-    bool WriteText(std::wstring const& path, std::wstring_view text)
+    std::optional<std::wstring> WriteText(std::wstring const& path, std::wstring_view text)
     {
+        auto why = [] { return std::wstring{ winrt::hresult_error{ HRESULT_FROM_WIN32(GetLastError()) }.message() }; };
         auto bytes = winrt::to_string(text);
         auto file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
         {
-            return false;
+            return why();
         }
         DWORD written = 0;
-        auto isWritten = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) && written == bytes.size();
+        std::optional<std::wstring> problem;
+        if (!WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) || written != bytes.size())
+        {
+            problem = why();
+        }
         CloseHandle(file);
-        return isWritten;
+        return problem;
     }
 
     winrt::Microsoft::UI::Xaml::Media::ImageSource Picture(std::vector<uint8_t> const& bytes)

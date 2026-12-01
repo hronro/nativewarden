@@ -276,6 +276,10 @@ pub enum NwSshHostSetup {
     PublicKey = 1,
     /// Lines for `~/.ssh/config`, in which `example.com` stands for the server.
     Config = 2,
+    /// The folder those lines look for the file in: what `~/.ssh` comes to for the person
+    /// who runs this. A shell that asks where to save the file starts there, if the folder
+    /// is there. Null where the system does not say where their own folder is.
+    Folder = 3,
 }
 
 /// How a shell is to put the waiting request to use an SSH key to the user just now: see

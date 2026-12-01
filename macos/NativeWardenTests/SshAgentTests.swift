@@ -469,13 +469,15 @@ final class SshAgentTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let viewer = try XCTUnwrap(stage.controller.root.vault?.detail)
-        var suggested: String?
-        viewer.choosePublicKeyDestination = { name, _, answer in
-            suggested = name
-            answer(folder.appendingPathComponent(name))
+        var suggested: SshHostSetup?
+        viewer.choosePublicKeyDestination = { setup, _, answer in
+            suggested = setup
+            answer(folder.appendingPathComponent(setup.fileName))
         }
         stage.click("detail.ssh.savePublicKey")
-        XCTAssertEqual(suggested, "deploy-key.pub")
+        XCTAssertEqual(suggested?.fileName, "deploy-key.pub")
+        // Where the panel starts is the folder the lines look in, which the core names.
+        XCTAssertEqual(suggested?.folder?.lastPathComponent, ".ssh")
         let saved = try String(
             contentsOf: folder.appendingPathComponent("deploy-key.pub"), encoding: .utf8)
         XCTAssertEqual(saved, "\(key.publicKey) Deploy key\n")

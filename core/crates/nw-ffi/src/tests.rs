@@ -3557,7 +3557,10 @@ fn a_request_to_use_an_ssh_key_is_shown_and_answered_through_the_c_abi() {
         config.ends_with("    IdentityFile ~/.ssh/deploy-key.pub\n    IdentitiesOnly yes\n"),
         "{config}"
     );
-    unsafe { assert!(nw_app_ssh_host_setup(app, id.as_ptr(), 3).is_null()) };
+    // The folder the lines name is the one the file is offered to be saved in.
+    let folder = host(NwSshHostSetup::Folder);
+    assert!(std::path::Path::new(&folder).ends_with(".ssh"), "{folder}");
+    unsafe { assert!(nw_app_ssh_host_setup(app, id.as_ptr(), 4).is_null()) };
     // A login has no key to set up.
     shell.select("GitHub");
     let login =

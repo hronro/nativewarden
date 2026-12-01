@@ -197,6 +197,9 @@ struct SshSetup: Equatable, Sendable {
 struct SshHostSetup: Equatable, Sendable {
     /// A name for the file the public key goes in, in `~/.ssh`.
     let fileName: String
+    /// The folder the lines look for that file in, which is where the panel that asks
+    /// where to save it starts if the folder is there. `nil` where the core names none.
+    let folder: URL?
     /// What goes in that file.
     let publicKey: String
     /// Lines for `~/.ssh/config`, in which `example.com` stands for the server.

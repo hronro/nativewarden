@@ -621,6 +621,7 @@ Invoke-Test $Platform $Configuration {
     Invoke-Pressed 'NewFileSend'
     Wait-Until 'the editor' { (Get-Said 'EditorTitle') -eq 'New file Send' } 15
     Set-Typed 'EditorName' 'A file'
+    Wait-Until 'the button that chooses the file' { Find-Like 'Field*.Choose' } 10
     Invoke-Pressed (Find-Like 'Field*.Choose')
     Set-FileChosen $shared
     Wait-Until 'something to save' { Test-Enabled 'Save' } 10
@@ -715,12 +716,36 @@ Invoke-Test $Platform $Configuration {
     Assert-Equal $signing.ExitCode 0 'The exit code of a program that was allowed the key'
     Assert-True (Test-Path "$signed.sig") 'the file was signed'
 
-    Step 'having the lines that make ssh use the key for one server'
-    Invoke-More 'CommandSetUpSsh'
-    Wait-Until 'the lines' { Find 'SshSetupLines' } 10
-    Assert-True ((Get-Said 'SshSetupLines') -like '*example.com*') 'the lines stand for a server to be named'
-    Invoke-Pressed 'PrimaryButton'
-    Wait-Until 'the lines on the clipboard' { (Get-Copied) -like '*example.com*' } 10
+    Step 'having what makes ssh use the key for one server, on the key''s own page'
+    Assert-True (Test-Shown 'DetailSshExplains') 'the page of a key says what the two buttons are for'
+    Assert-Equal (Get-Said 'DetailSshSave') ('Save public key' + [char]0x2026) 'The button that saves the file'
+    Assert-Equal (Get-Said 'DetailSshCopy') 'Copy lines for ~/.ssh/config' 'The button that copies the lines'
+    Set-Copied 'something else'
+    Invoke-Pressed 'DetailSshCopy'
+    Wait-Until 'the lines on the clipboard' { (Get-Copied) -like 'Host example.com*IdentityAgent*IdentityFile ~/.ssh/deploy-key.pub*IdentitiesOnly yes*' } 10
+    Save-Picture 'vault-ssh-key'
+    # The file those lines name. The dialog suggests the name the lines give the file,
+    # and begins in the folder they look in where there is one. The test saves it somewhere
+    # else all the same: that folder is the person's own.
+    $public = Join-Path ([IO.Path]::GetTempPath()) ('nw-public-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.pub')
+    Invoke-Pressed 'DetailSshSave'
+    Set-FileChosen $public
+    Assert-Equal $script:FileDialog.Suggested 'deploy-key.pub' 'The name the dialog suggests for the file'
+    $keys = Join-Path $env:USERPROFILE '.ssh'
+    if (Test-Path $keys) {
+        Assert-Equal $script:FileDialog.Folder $keys 'The folder the dialog begins in'
+    } else {
+        Write-Host "  (there is no $keys here, so where the dialog begins was not looked at)"
+    }
+    Wait-Until 'the public key in its file' { (Test-Path $public) -and (Get-Content $public -Raw) } 20
+    Assert-Equal (Get-Content $public -Raw) ((Get-Said 'Field0.Value') + " Deploy key`n") 'What the file holds'
+    Assert-True (-not (Get-Reported 'DetailSshProblem')) 'nothing is said to have gone wrong'
+    # An item of another kind has no key to set up.
+    Select-Listed 'Items' 'GitHub'
+    Wait-Until 'a login' { (Get-Said 'DetailName') -eq 'GitHub' } 15
+    Assert-True (-not (Find 'DetailSshSave')) 'a login has no key to save'
+    Select-Listed 'Items' 'Deploy key'
+    Wait-Until 'the key again' { (Get-Said 'DetailName') -eq 'Deploy key' } 15
 
     Step 'a program that asks for a key while the vault is locked'
     Invoke-Pressed 'AccountButton'

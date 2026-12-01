@@ -6,8 +6,11 @@
 //! syntax that is easy to get wrong where a path has a space in it. So the lines are written
 //! here, once, for the platform the program runs on, and a shell shows them.
 
+use std::path::Path;
+
 use super::{App, Problem, Screen};
 use crate::error::{Error, Result};
+use crate::paths::home_dir;
 use crate::session::{SshRequest, VaultState};
 
 /// How to point `ssh` at the agent.
@@ -29,6 +32,10 @@ pub struct SshSetup {
 pub struct SshHostSetup {
     /// A name for the file the public key goes in, in `~/.ssh`.
     pub file_name: String,
+    /// The folder the lines look for that file in: what `~/.ssh` comes to for the person
+    /// who runs this. It is where a shell starts when it asks where to save the file, if
+    /// the folder is there. Nothing where the system does not say where their own folder is.
+    pub folder: Option<String>,
     /// What goes in that file: the public key, on a line of its own.
     pub public_key: String,
     /// Lines for `~/.ssh/config`. `example.com` stands for the server.
@@ -179,6 +186,7 @@ impl App {
             &item.name,
             public_key,
             &self.core.ssh_agent_address(),
+            home_dir().as_deref(),
             cfg!(windows),
         ))
     }
@@ -205,7 +213,13 @@ fn setup(address: &str, windows: bool) -> SshSetup {
     }
 }
 
-fn host_setup(name: &str, public_key: &str, address: &str, windows: bool) -> SshHostSetup {
+fn host_setup(
+    name: &str,
+    public_key: &str,
+    address: &str,
+    home: Option<&Path>,
+    windows: bool,
+) -> SshHostSetup {
     let file_name = format!("{}.pub", file_stem(name));
     // The type and the key, and after them what the key is called here, as `ssh-keygen`
     // puts a comment there.
@@ -227,6 +241,8 @@ fn host_setup(name: &str, public_key: &str, address: &str, windows: bool) -> Ssh
             config_quoted(address, windows)
         ),
         file_name,
+        // The same folder the lines name, which is the one `ssh` keeps its own files in.
+        folder: home.map(|home| home.join(".ssh").to_string_lossy().into_owned()),
         public_key: line,
     }
 }
@@ -379,9 +395,15 @@ mod tests {
             "GitHub (work)",
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample someone@laptop",
             "/home/someone/.local/share/nativewarden/ssh-agent.sock",
+            Some(Path::new("/home/someone")),
             false,
         );
         assert_eq!(made.file_name, "github-work.pub");
+        // Where the lines look for the file is where it is offered to be saved.
+        assert_eq!(
+            made.folder.as_deref().map(Path::new),
+            Some(Path::new("/home/someone/.ssh"))
+        );
         // The comment a key came with is not kept: the item's name says which key it is.
         assert_eq!(
             made.public_key,
@@ -405,9 +427,11 @@ mod tests {
         assert_eq!(file_stem(&"x".repeat(200)).len(), 48);
 
         // A name with a line break in it does not become a second line of the file.
-        let made = host_setup("two\nlines", "ssh-rsa AAAA", "/s", false);
+        let made = host_setup("two\nlines", "ssh-rsa AAAA", "/s", None, false);
         assert_eq!(made.public_key, "ssh-rsa AAAA twolines\n");
-        let made = host_setup(" ", "ssh-rsa AAAA", "/s", false);
+        // Where the system does not say whose folder to look in, no folder is named.
+        assert_eq!(made.folder, None);
+        let made = host_setup(" ", "ssh-rsa AAAA", "/s", None, false);
         assert_eq!(made.public_key, "ssh-rsa AAAA\n");
     }
 }

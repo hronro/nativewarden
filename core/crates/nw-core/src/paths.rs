@@ -16,6 +16,14 @@ pub const DATA_DIR_VARIABLE: &str = "NW_DATA_DIR";
 /// someone turned it on.
 pub const OPENSSH_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
 
+/// The person's own folder, as the system says where it is: what `~` stands for in a path
+/// given to `ssh`. Nothing where the system does not say.
+pub fn home_dir() -> Option<PathBuf> {
+    env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+}
+
 /// The directories the core uses.
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -40,12 +48,8 @@ impl Paths {
         if let Some(dir) = env::var_os(DATA_DIR_VARIABLE).filter(|dir| !dir.is_empty()) {
             return Ok(Self::in_dir(dir));
         }
-        let home = || {
-            env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-                .filter(|home| !home.is_empty())
-                .map(PathBuf::from)
-                .ok_or_else(|| Error::Storage("cannot find the home directory".into()))
-        };
+        let home =
+            || home_dir().ok_or_else(|| Error::Storage("cannot find the home directory".into()));
         let set = |name: &str| {
             env::var_os(name)
                 .filter(|v| !v.is_empty())

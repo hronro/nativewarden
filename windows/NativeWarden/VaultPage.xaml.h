@@ -30,7 +30,6 @@ namespace winrt::NativeWarden::implementation
         void OnRenameFolder(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnDeleteFolder(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnCopyLink(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
-        void OnSetUpSsh(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnRemoveSendPassword(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnEdit(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnFavorite(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -81,9 +80,12 @@ namespace winrt::NativeWarden::implementation
         void ShowPast(size_t index);
         void CopyPast(size_t index);
         void SaveAttachment(size_t index);
-        // Shows what makes `ssh` use the selected item's key for one server, which the core
-        // gives, with ways to copy the lines and to save the file they name.
-        winrt::fire_and_forget ShowSshSetup();
+        // What makes `ssh` use the selected item's key for one server, on the item's own
+        // page: a way to save the file that holds the key's public half, and a way to copy
+        // the lines that name it. What goes in both is the core's to say.
+        void AddSshSetup();
+        void SaveSshPublicKey();
+        void CopySshConfig();
         // Asks for the name of a folder: of a new one, or another for the one that has
         // `current`. What the core makes of the name is the core's to say.
         winrt::fire_and_forget AskFolderName(std::wstring current);
@@ -106,8 +108,10 @@ namespace winrt::NativeWarden::implementation
         void ShowValue(FieldRow& row);
         void ShowCode(FieldRow& row);
         void OnSecond();
-        // Says on the button that copied that it did, for a moment.
-        void ConfirmCopied(Microsoft::UI::Xaml::Controls::Button const& button);
+        // Says on the button that copied that it did, for a moment. A button that is a
+        // picture alone says it in its name as well; one with words beside its picture,
+        // which is then given, keeps its words.
+        void ConfirmCopied(Microsoft::UI::Xaml::Controls::Button const& button, Microsoft::UI::Xaml::Controls::FontIcon const& besideWords = nullptr);
         void EndConfirmation();
 
         std::shared_ptr<nw::Core> m_core;
@@ -134,6 +138,11 @@ namespace winrt::NativeWarden::implementation
         // The buttons beside the item's files, which can be pressed when the core says so.
         std::vector<Microsoft::UI::Xaml::Controls::Button> m_saveButtons;
         std::vector<Microsoft::UI::Xaml::Controls::Button> m_removeButtons;
+        // The buttons that set `ssh` up for the item's key, the picture on the one that
+        // copies, and where it is said that the file could not be saved.
+        std::vector<Microsoft::UI::Xaml::Controls::Button> m_sshButtons;
+        Microsoft::UI::Xaml::Controls::FontIcon m_sshCopyIcon{ nullptr };
+        Microsoft::UI::Xaml::Controls::InfoBar m_sshProblem{ nullptr };
         // The icons of websites that have been asked of the core, by host, until the core
         // says there are others to ask for.
         std::map<std::wstring, Microsoft::UI::Xaml::Media::ImageSource> m_icons;
@@ -152,6 +161,7 @@ namespace winrt::NativeWarden::implementation
         winrt::event_token m_tick{};
         // The button that says it copied, while it says so, and what ends that.
         Microsoft::UI::Xaml::Controls::Button m_copied{ nullptr };
+        Microsoft::UI::Xaml::Controls::FontIcon m_copiedBesideWords{ nullptr };
         Microsoft::UI::Xaml::DispatcherTimer m_confirming{ nullptr };
         winrt::event_token m_confirmed{};
 

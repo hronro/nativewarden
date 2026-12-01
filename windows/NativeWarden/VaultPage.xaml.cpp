@@ -295,7 +295,6 @@ namespace winrt::NativeWarden::implementation
         show(CommandEdit(), NW_COMMAND_EDIT);
         show(CommandFavorite(), NW_COMMAND_TOGGLE_FAVORITE);
         show(CommandAttach(), NW_COMMAND_ATTACH_FILE);
-        show(CommandSetUpSsh(), NW_COMMAND_SET_UP_SSH);
         show(CommandCopyLink(), NW_COMMAND_COPY_SEND_LINK);
         show(CommandRemovePassword(), NW_COMMAND_REMOVE_SEND_PASSWORD);
         show(CommandTrash(), NW_COMMAND_MOVE_TO_TRASH);
@@ -303,8 +302,7 @@ namespace winrt::NativeWarden::implementation
         show(CommandDelete(), NW_COMMAND_DELETE);
         CommandFavorite().IsChecked(snapshot.HasDetail() && nw_snapshot_detail_favorite(snapshot.get()));
         // The button for more is there while there is more: one of the commands under it.
-        auto hasMore = snapshot.Offers(NW_COMMAND_ATTACH_FILE) || snapshot.Offers(NW_COMMAND_SET_UP_SSH)
-            || snapshot.Offers(NW_COMMAND_REMOVE_SEND_PASSWORD);
+        auto hasMore = snapshot.Offers(NW_COMMAND_ATTACH_FILE) || snapshot.Offers(NW_COMMAND_REMOVE_SEND_PASSWORD);
         ItemCommands().OverflowButtonVisibility(hasMore ? CommandBarOverflowButtonVisibility::Visible : CommandBarOverflowButtonVisibility::Collapsed);
         // Something can be made if any of the things in the menu can. What can be done
         // with the folder that is being looked in is offered while one is.
@@ -338,6 +336,10 @@ namespace winrt::NativeWarden::implementation
         for (auto const& button : m_removeButtons)
         {
             button.IsEnabled(snapshot.Can(NW_COMMAND_REMOVE_ATTACHMENT));
+        }
+        for (auto const& button : m_sshButtons)
+        {
+            button.IsEnabled(snapshot.Can(NW_COMMAND_SET_UP_SSH));
         }
     }
 
@@ -523,6 +525,9 @@ namespace winrt::NativeWarden::implementation
         m_past.clear();
         m_saveButtons.clear();
         m_removeButtons.clear();
+        m_sshButtons.clear();
+        m_sshCopyIcon = nullptr;
+        m_sshProblem = nullptr;
         m_detailPicture = nullptr;
         Detail().Children().Clear();
 
@@ -614,6 +619,13 @@ namespace winrt::NativeWarden::implementation
                 rows.Children().Append(divider);
             }
             AddField(rows, snapshot, index);
+        }
+
+        // What helps to have ssh use the item's key, where the core says the item has
+        // that: it comes with the key, right under it.
+        if (snapshot.Offers(NW_COMMAND_SET_UP_SSH))
+        {
+            AddSshSetup();
         }
 
         // What else the item has: files, the passwords it had before, the collections it
@@ -987,72 +999,122 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
-    void VaultPage::OnSetUpSsh(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    // What helps to have `ssh` use this item's key for one server and offer it no other.
+    //
+    // `ssh` offers a server every key an agent lists, one after another, and a server
+    // gives up after a few. It is told which one to use by a file that holds the public
+    // half, which is no secret, and by a few lines in its configuration that are easy to
+    // get wrong. Both are the core's, and are handed over here.
+    void VaultPage::AddSshSetup()
     {
-        ShowSshSetup();
+        auto rows = AddCard(nw::Word(L"GroupSsh"));
+        StackPanel body;
+        body.Padding(Thickness{ 16, 12, 16, 16 });
+        body.Spacing(12);
+        TextBlock explains;
+        explains.Text(nw::Word(L"SshSetupExplains"));
+        explains.Style(nw::Styled(L"FieldLabel"));
+        explains.TextWrapping(TextWrapping::Wrap);
+        AutomationProperties::SetAutomationId(explains, L"DetailSshExplains");
+        body.Children().Append(explains);
+
+        // A button that says in words what it does, with a picture before them.
+        auto worded = [this](wchar_t const* glyph, hstring const& does, wchar_t const* id, FontIcon& icon)
+        {
+            icon = FontIcon{};
+            icon.Glyph(glyph);
+            icon.FontSize(16);
+            TextBlock words;
+            words.Text(does);
+            StackPanel content;
+            content.Orientation(Orientation::Horizontal);
+            content.Spacing(8);
+            content.Children().Append(icon);
+            content.Children().Append(words);
+            Button button;
+            button.Content(content);
+            AutomationProperties::SetName(button, does);
+            AutomationProperties::SetAutomationId(button, id);
+            m_sshButtons.push_back(button);
+            return button;
+        };
+        StackPanel buttons;
+        buttons.Orientation(Orientation::Horizontal);
+        buttons.Spacing(8);
+        FontIcon saveIcon{ nullptr };
+        auto save = worded(L"\uE74E", nw::Word(L"SshSetupSave"), L"DetailSshSave", saveIcon);
+        save.Click([this](auto&&, auto&&) { SaveSshPublicKey(); });
+        buttons.Children().Append(save);
+        auto copy = worded(CopyGlyph, nw::Word(L"SshSetupCopy"), L"DetailSshCopy", m_sshCopyIcon);
+        copy.Click([this](auto&&, auto&&) { CopySshConfig(); });
+        buttons.Children().Append(copy);
+        body.Children().Append(buttons);
+
+        // Where it is said that the file could not be saved, if it could not. Until then
+        // it is not there at all: a bar that is merely closed still takes its place in the
+        // column, and the space before it.
+        m_sshProblem = InfoBar{};
+        m_sshProblem.Severity(InfoBarSeverity::Error);
+        m_sshProblem.IsOpen(false);
+        m_sshProblem.Visibility(Visibility::Collapsed);
+        AutomationProperties::SetAutomationId(m_sshProblem, L"DetailSshProblem");
+        body.Children().Append(m_sshProblem);
+        rows.Children().Append(body);
     }
 
-    winrt::fire_and_forget VaultPage::ShowSshSetup()
+    // Saves the public half of the item's key to a file, for `ssh` to be pointed at.
+    void VaultPage::SaveSshPublicKey()
     {
-        auto alive = get_strong();
         if (!m_core || m_itemId.empty())
         {
-            co_return;
+            return;
         }
-        // The name for the file, what goes in it, and the lines for ssh's configuration
+        // The name for the file, what goes in it, and the folder the lines look for it in
         // are the core's to say: the public half of a key is no secret.
         auto fileName = m_core->SshHostSetup(m_itemId, NW_SSH_HOST_SETUP_FILE_NAME);
         auto publicKey = m_core->SshHostSetup(m_itemId, NW_SSH_HOST_SETUP_PUBLIC_KEY);
-        auto config = m_core->SshHostSetup(m_itemId, NW_SSH_HOST_SETUP_CONFIG);
-        if (!fileName || !publicKey || !config)
+        if (!fileName || !publicKey)
         {
-            co_return;
+            return;
         }
-
-        StackPanel content;
-        content.Spacing(12);
-        TextBlock explains;
-        explains.Text(nw::Word(L"SshSetupExplains", *fileName));
-        explains.TextWrapping(TextWrapping::Wrap);
-        content.Children().Append(explains);
-        TextBlock lines;
-        lines.Text(*config);
-        lines.Style(nw::Styled(L"FieldValueFixed"));
-        AutomationProperties::SetAutomationId(lines, L"SshSetupLines");
-        content.Children().Append(lines);
-
-        ContentDialog dialog;
-        dialog.XamlRoot(XamlRoot());
-        dialog.Title(box_value(nw::Word(L"SshSetupTitle")));
-        dialog.Content(content);
-        dialog.PrimaryButtonText(nw::Word(L"SshSetupCopy"));
-        dialog.SecondaryButtonText(nw::Word(L"SshSetupSave"));
-        dialog.CloseButtonText(nw::Word(L"SshSetupDone"));
-        dialog.DefaultButton(ContentDialogButton::Primary);
-
-        auto answer = ContentDialogResult::None;
-        try
+        auto folder = m_core->SshHostSetup(m_itemId, NW_SSH_HOST_SETUP_FOLDER).value_or(std::wstring{});
+        if (m_sshProblem)
         {
-            answer = co_await dialog.ShowAsync();
+            m_sshProblem.IsOpen(false);
+            m_sshProblem.Visibility(Visibility::Collapsed);
         }
-        catch (winrt::hresult_error const&)
+        // The system's dialog, once the press of the button is over: see `SaveAttachment`.
+        DispatcherQueue().TryEnqueue([weak = get_weak(), name = *fileName, key = *publicKey, folder, itemId = m_itemId]
         {
-            co_return;
-        }
-        if (answer == ContentDialogResult::Primary)
-        {
-            nw::Copy(*config, false, 0);
-        }
-        else if (answer == ContentDialogResult::Secondary)
-        {
-            // The system's dialog, once this one has gone: see `SaveAttachment`.
-            DispatcherQueue().TryEnqueue([name = *fileName, key = *publicKey]
+            auto path = nw::ChooseWhereToSave(name, folder);
+            if (!path)
             {
-                if (auto path = nw::ChooseWhereToSave(name))
-                {
-                    nw::WriteText(*path, key);
-                }
-            });
+                return;
+            }
+            auto problem = nw::WriteText(*path, key);
+            auto self = weak.get();
+            // Said on the page of the key it is about, if that is still the page.
+            if (problem && self && self->m_itemId == itemId && self->m_sshProblem)
+            {
+                self->m_sshProblem.Title(nw::Word(L"SshSetupNotSaved"));
+                self->m_sshProblem.Message(*problem);
+                self->m_sshProblem.Visibility(Visibility::Visible);
+                self->m_sshProblem.IsOpen(true);
+            }
+        });
+    }
+
+    // Copies the lines that make `ssh` use the item's key for one server.
+    void VaultPage::CopySshConfig()
+    {
+        if (!m_core || m_itemId.empty() || m_sshButtons.empty())
+        {
+            return;
+        }
+        auto config = m_core->SshHostSetup(m_itemId, NW_SSH_HOST_SETUP_CONFIG);
+        if (config && nw::Copy(*config, false, 0))
+        {
+            ConfirmCopied(m_sshButtons.back(), m_sshCopyIcon);
         }
     }
 
@@ -1312,7 +1374,7 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
-    void VaultPage::ConfirmCopied(Button const& button)
+    void VaultPage::ConfirmCopied(Button const& button, FontIcon const& besideWords)
     {
         EndConfirmation();
         if (!button)
@@ -1320,18 +1382,32 @@ namespace winrt::NativeWarden::implementation
             return;
         }
         m_copied = button;
-        auto does = nw::Word(L"ActionCopied");
-        button.Content().as<FontIcon>().Glyph(CopiedGlyph);
-        ToolTipService::SetToolTip(button, box_value(does));
-        AutomationProperties::SetName(button, does);
+        m_copiedBesideWords = besideWords;
+        if (besideWords)
+        {
+            besideWords.Glyph(CopiedGlyph);
+        }
+        else
+        {
+            auto does = nw::Word(L"ActionCopied");
+            button.Content().as<FontIcon>().Glyph(CopiedGlyph);
+            ToolTipService::SetToolTip(button, box_value(does));
+            AutomationProperties::SetName(button, does);
+        }
         m_confirming.Start();
     }
 
     void VaultPage::EndConfirmation()
     {
         m_confirming.Stop();
+        auto besideWords = std::exchange(m_copiedBesideWords, nullptr);
         if (auto button = std::exchange(m_copied, nullptr))
         {
+            if (besideWords)
+            {
+                besideWords.Glyph(CopyGlyph);
+                return;
+            }
             auto does = nw::Word(L"ActionCopy");
             button.Content().as<FontIcon>().Glyph(CopyGlyph);
             ToolTipService::SetToolTip(button, box_value(does));

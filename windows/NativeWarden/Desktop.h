@@ -15,12 +15,14 @@ namespace nw
     void ComeForward();
 
     // Asks which file to take, or where to put one, in the system's dialog. Nothing if the
-    // user would not say.
+    // user would not say. Where to put one is asked beginning in `startingFolder`, if one
+    // is given and it is there.
     std::optional<std::wstring> ChooseFileToOpen();
-    std::optional<std::wstring> ChooseWhereToSave(std::wstring_view suggestedName);
+    std::optional<std::wstring> ChooseWhereToSave(std::wstring_view suggestedName, std::wstring const& startingFolder = {});
 
-    // Writes text to the file at a path, in place of what is there. Says whether it did.
-    bool WriteText(std::wstring const& path, std::wstring_view text);
+    // Writes text to the file at a path, in place of what is there. Nothing if it did,
+    // and otherwise the system's words for why it could not.
+    std::optional<std::wstring> WriteText(std::wstring const& path, std::wstring_view text);
 
     // A picture to draw, from the bytes of an image file of a kind the system reads.
     // Nothing for no bytes.

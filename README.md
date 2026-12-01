@@ -702,8 +702,11 @@ on the pipes the core listens on. When a program wants to sign with a key, the a
 forward and asks, in the system's dialog, who is asking and what for, with no as the answer
 Return gives. While the vault is locked the lock screen says what is waiting and what
 unlocking will come to. The settings show where the agent listens and copy the lines that
-point `ssh` at it, and an SSH key item has the lines that make `ssh` use that key for one
-server. Whether to ask, how, and what the lines are, the core says.
+point `ssh` at it. The page of an SSH key item has the two buttons that make `ssh` use that
+key for one server: one saves the key's public half to a file, in a dialog that begins in
+the folder `ssh` keeps its files in, and one copies the lines for `~/.ssh/config` that name
+the file. Whether to ask, how, what the lines are and which folder they look in, the core
+says.
 
 It is one app however often it is started: a second start brings the first one's window
 forward. Unless the settings say otherwise it keeps an icon in the notification area, and

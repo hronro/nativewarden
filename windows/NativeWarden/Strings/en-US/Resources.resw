@@ -908,23 +908,20 @@
   <data name="SshWaitingLet" xml:space="preserve">
     <value>{0} Unlock the vault to let it use the SSH key “{1}”, or leave it locked to refuse.</value>
   </data>
-  <data name="CommandSetUpSsh.Label" xml:space="preserve">
-    <value>Use for a server</value>
-  </data>
-  <data name="SshSetupTitle" xml:space="preserve">
-    <value>Use this key for one server</value>
+  <data name="GroupSsh" xml:space="preserve">
+    <value>With ssh</value>
   </data>
   <data name="SshSetupExplains" xml:space="preserve">
-    <value>ssh is told which key to use for a server by a file that holds the key’s public half. Save it as “{0}” in the .ssh folder of your profile, and add these lines to the config file there, with the server’s name in place of example.com.</value>
-  </data>
-  <data name="SshSetupCopy" xml:space="preserve">
-    <value>Copy lines</value>
+    <value>To have ssh use this key for one server and offer no other, save the public key and paste the lines into ~/.ssh/config, with the server’s name in place of example.com. The private key stays in the vault: the SSH agent, turned on in Settings, signs with it.</value>
   </data>
   <data name="SshSetupSave" xml:space="preserve">
     <value>Save public key…</value>
   </data>
-  <data name="SshSetupDone" xml:space="preserve">
-    <value>Done</value>
+  <data name="SshSetupCopy" xml:space="preserve">
+    <value>Copy lines for ~/.ssh/config</value>
+  </data>
+  <data name="SshSetupNotSaved" xml:space="preserve">
+    <value>The public key could not be saved</value>
   </data>
   <data name="TrayTip" xml:space="preserve">
     <value>NativeWarden</value>

@@ -140,9 +140,6 @@
                         <AppBarButton x:Name="CommandAttach" x:Uid="CommandAttach" Click="OnAttach">
                             <AppBarButton.Icon><FontIcon Glyph="&#xE723;" /></AppBarButton.Icon>
                         </AppBarButton>
-                        <AppBarButton x:Name="CommandSetUpSsh" x:Uid="CommandSetUpSsh" Click="OnSetUpSsh">
-                            <AppBarButton.Icon><FontIcon Glyph="&#xE756;" /></AppBarButton.Icon>
-                        </AppBarButton>
                         <AppBarButton x:Name="CommandRemovePassword" x:Uid="CommandRemovePassword" Click="OnRemoveSendPassword">
                             <AppBarButton.Icon><FontIcon Glyph="&#xE785;" /></AppBarButton.Icon>
                         </AppBarButton>

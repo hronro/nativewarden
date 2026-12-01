@@ -21,6 +21,7 @@ public static class NwWindow {
   [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hwnd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int size);
   [DllImport("user32.dll", EntryPoint = "SendMessageW")] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
+  [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageText(IntPtr hwnd, uint message, IntPtr wparam, System.Text.StringBuilder text);
 }
 "@
 [NwWindow]::SetProcessDPIAware() | Out-Null
@@ -269,6 +270,15 @@ function Set-FileChosen([string]$Path) {
             }
         }
     }
+    # What the dialog is made of, for saying so when it is not what was expected.
+    $described = {
+        $parts = foreach ($part in $dialog.FindAll($script:Tree::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+            if ($part.Current.ClassName -in 'Edit', 'Button', 'ComboBox', 'Static') {
+                '{0}#{1}"{2}"' -f $part.Current.ClassName, $part.Current.AutomationId, $part.Current.Name
+            }
+        }
+        '"{0}": {1}' -f $dialog.Current.Name, (($parts | Select-Object -First 60) -join ' | ')
+    }
     $box = [IntPtr]::Zero
     $deadline = (Get-Date).AddSeconds(10)
     while ($box -eq [IntPtr]::Zero) {
@@ -278,9 +288,19 @@ function Set-FileChosen([string]$Path) {
             if ($class.ToString() -eq 'ComboBox' -and [NwWindow]::IsWindowVisible($edit.Handle)) { $box = $edit.Handle; break }
         }
         if ($box -ne [IntPtr]::Zero) { break }
-        if ((Get-Date) -gt $deadline) { throw 'The dialog for choosing a file has no box for the name.' }
+        if ((Get-Date) -gt $deadline) { throw "The dialog for choosing a file has no box for the name. It has: $(& $described)" }
         Start-Sleep -Milliseconds 200
     }
+    # What the dialog came up with, kept for a test to hold against what it should have: the
+    # name it suggests, and the folder it begins in, which its address bar says after a
+    # word and a colon.
+    $getText = 0x000D
+    $suggested = New-Object Text.StringBuilder 520
+    [NwWindow]::SendMessageText($box, $getText, [IntPtr]520, $suggested) | Out-Null
+    $address = foreach ($part in $dialog.FindAll($script:Tree::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+        if ($part.Current.ClassName -eq 'ToolbarWindow32' -and $part.Current.Name -match '^[^:]+: (.+)$') { $Matches[1]; break }
+    }
+    $script:FileDialog = [pscustomobject]@{ Suggested = $suggested.ToString(); Folder = [string]$address }
     # Typed over what is there, a character at a time: a dialog that suggests a name goes
     # by what was typed into the box, and not by what the box was merely told it holds.
     $selectAll = 0x00B1
@@ -297,12 +317,7 @@ function Set-FileChosen([string]$Path) {
     $deadline = (Get-Date).AddSeconds(10)
     while ([NwWindow]::IsWindow($button)) {
         if ((Get-Date) -gt $deadline) {
-            $parts = foreach ($part in $dialog.FindAll($script:Tree::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
-                if ($part.Current.ClassName -in 'Edit', 'Button', 'ComboBox', 'Static') {
-                    '{0}#{1}"{2}"' -f $part.Current.ClassName, $part.Current.AutomationId, $part.Current.Name
-                }
-            }
-            throw "The dialog for choosing a file did not go when its button was pressed. It has: $(($parts | Select-Object -First 60) -join ' | ')"
+            throw "The dialog for choosing a file did not go when its button was pressed. It has: $(& $described)"
         }
         Start-Sleep -Milliseconds 150
     }

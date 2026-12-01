@@ -376,7 +376,11 @@ final class Core {
             let publicKey = part(NW_SSH_HOST_SETUP_PUBLIC_KEY),
             let config = part(NW_SSH_HOST_SETUP_CONFIG)
         else { return nil }
-        return SshHostSetup(fileName: fileName, publicKey: publicKey, config: config)
+        let folder = part(NW_SSH_HOST_SETUP_FOLDER).map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        }
+        return SshHostSetup(
+            fileName: fileName, folder: folder, publicKey: publicKey, config: config)
     }
 
     // MARK: Asking for the master password again

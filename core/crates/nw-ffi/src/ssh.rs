@@ -335,8 +335,9 @@ pub unsafe extern "C" fn nw_app_ssh_setup(app: *const NwApp, part: u32) -> *mut 
 /// server. `part` is an `NwSshHostSetup` value. `ssh` is told which key by a file that holds
 /// the public half, which is no secret; the agent holds the private half.
 ///
-/// Returns null if there is no such item, it has no public key, the vault is locked, or
-/// `part` is not a part. The caller frees the result with `nw_string_free`.
+/// Returns null if there is no such item, it has no public key, the vault is locked,
+/// `part` is not a part, or the part is the folder and the system does not say where the
+/// person's own folder is. The caller frees the result with `nw_string_free`.
 ///
 /// # Safety
 ///
@@ -362,6 +363,11 @@ pub unsafe extern "C" fn nw_app_ssh_host_setup(
             setup.public_key
         } else if part == NwSshHostSetup::Config as u32 {
             setup.config
+        } else if part == NwSshHostSetup::Folder as u32 {
+            match setup.folder {
+                Some(folder) => folder,
+                None => return ptr::null_mut(),
+            }
         } else {
             return ptr::null_mut();
         };
