@@ -64,6 +64,10 @@ namespace winrt::NativeWarden::implementation
         // The key that was made for what the core is checking: forgotten if it comes to nothing.
         std::vector<uint8_t> m_pendingKey;
 
+        // What goes with typing logins into other programs: how it is used, and word of
+        // it where Windows would not give the app the shortcut.
+        void AddTypingNotes(Microsoft::UI::Xaml::Controls::StackPanel const& rows);
+
         // Starting with Windows, which Windows keeps and shows in its own settings: this
         // asks it to, shows how it stands there, and leads to those settings where the
         // user turned it off in them. Whether the app then starts without a window is

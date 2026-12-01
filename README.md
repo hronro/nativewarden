@@ -762,6 +762,45 @@ then closing its window does not end it. It goes on holding the vault for `nw` a
 window comes back by itself when a program wants to use a key and has to be answered.
 Started with `--quit`, it tells the copy that is running to end.
 
+It types a login into another program's window, if you turn that on in the settings. Put
+the cursor where the user name goes and press Ctrl+Alt+B: the app types the user name, the
+Tab key and the password, as you would have, and leaves sending them to you. This is for
+programs that nothing else fills in: a remote desktop, a VPN client, a launcher. What
+types knows nothing of forms. It sees which window is in front, by its title and its
+program, and asks Windows where the keyboard is in it. So the rules are careful, and they
+are the core's:
+
+- **Which logins are for a window** is Bitwarden's own rule, so that a login set up in
+  Bitwarden's desktop app is typed into the same windows: a login is for a window if one of
+  its addresses begins with `apptitle://` and the rest of that address is in the window's
+  title, whatever the case of either. `apptitle://Remote Desktop` is for a window titled
+  "Remote Desktop Connection". Add such an address to a login in its editor, among its
+  website addresses.
+- **A login is typed without asking** only when it is the one login for the window, the
+  window is not a web browser's, and the cursor is in a field that text is typed into. In
+  the field for a password, the password alone is typed.
+- **Otherwise the app asks**, in a small window over what is in front: which login, with a
+  box to look for any login in the vault, and whether to type the user name and the
+  password, or one of the two. It asks when there are several logins for the window, or
+  none; when the cursor is not known to be in a text field, since keys typed where no text
+  goes are commands to whatever has them; and always for a web browser. A browser's window
+  is titled by the page it shows, and a page calls itself what it likes: which site a page
+  is from is something a browser's own extension knows, and this does not. Nothing is taken
+  to be for a browser's window by its title.
+- **A login that asks for the master password** is typed once that has been given, in the
+  same small window. **A locked vault** is unlocked first: the app comes forward at its
+  lock screen, says what is waiting, and types when the vault is open. A request that is
+  not seen through in two minutes is forgotten, and so is one whose vault is locked under
+  it.
+- **It types into the window the shortcut was pressed in, and no other.** That window is
+  put back in front first, and looked at again before each thing that is typed: if another
+  window has come in front, the typing stops.
+
+What it cannot do: type into a window of a program that runs as administrator, which
+Windows keeps other programs' keys from, and the app says so; tell a login form from any
+other place text goes; or know that Tab goes from the user name to the password, which it
+does in most programs and not in all.
+
 It starts with Windows, if you turn that on in the settings: Windows then starts it when
 you sign in. The app asks for that the way a program that is not installed as a package
 does, by entering itself among the programs Windows runs for you at sign-in. So it is in
@@ -892,6 +931,11 @@ It is built beside the app, in `Release-standins`, and is not the app that is ha
 that one has no stand-in in it. Everything but Hello itself is the same in both, so what
 these tests show is when Hello is asked and what its answer comes to. That Windows' own
 Hello is asked rightly is tried by hand.
+
+Typing a login into another program is tested by `tests\Typing.ps1`, which `live-tests.ps1`
+runs as well. It makes a window of its own to be the other program, presses the shortcut
+for real, and reads what the app typed there. So while it runs it has the keyboard and
+the mouse of the machine it runs on.
 
 Starting with Windows is tested in that second build too, by `tests\Startup.ps1`: a test
 that entered the app where Windows looks would have it started on the machine it ran on,
@@ -1330,8 +1374,17 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   [the macOS app](#the-macos-app) for what it lacks, and for Touch ID and Apple Watch,
   which it has. The Windows app shows a vault, makes, edits and deletes items of every
   kind, folders and Sends, has its settings, is an SSH agent and keeps an icon in the
-  notification area, is unlocked with Windows Hello, and starts with Windows if it is set
-  to. It fills nothing in in other programs. It has no icon of
+  notification area, is unlocked with Windows Hello, starts with Windows if it is set
+  to, and types a login into another program's window. That is typing, not filling in: it
+  does not know which website a browser shows, and a browser extension, which would, is
+  not written. It does not type a one-time code, and its shortcut cannot be changed. It
+  goes by the address Bitwarden's desktop app goes by today, `apptitle://`, and does not
+  read the one Bitwarden is working on, which names a program by its file: that one is not
+  released. Its tests type into a window made for them, and by hand it was tried with a
+  window of the older Windows Forms kind as well, which it types into the same way. What it
+  says of a program that runs as administrator could not be tried: the machine it was
+  tested on runs every program with those rights, so that nothing there is out of the
+  app's reach. It has no icon of
   its own, and draws the one in the notification area from the system's icon font. It is
   not packaged or signed: a build is a folder that runs where it is put. The icon in the
   notification area was looked at by hand, and its menu was not tried; locking when the PC

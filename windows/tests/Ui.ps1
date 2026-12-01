@@ -534,16 +534,18 @@ function Assert-True($Condition, [string]$What) {
 }
 
 # Saves a picture of the window as it is drawn, where NW_RENDER_DIR says to keep pictures.
-function Save-Picture([string]$Name) {
+function Save-Picture([string]$Name, [IntPtr]$Of = [IntPtr]::Zero) {
     if (-not $env:NW_RENDER_DIR) { return }
     Start-Sleep -Milliseconds 700
     New-Item -ItemType Directory -Force $env:NW_RENDER_DIR | Out-Null
+    # The app's main window, unless another window of its is the one to picture.
+    $pictured = if ($Of -ne [IntPtr]::Zero) { $Of } else { [IntPtr]$script:App.MainWindowHandle }
     $rect = New-Object NwWindow+RECT
-    [NwWindow]::GetWindowRect($script:App.MainWindowHandle, [ref]$rect) | Out-Null
+    [NwWindow]::GetWindowRect($pictured, [ref]$rect) | Out-Null
     $bitmap = New-Object Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     $surface = $graphics.GetHdc()
-    [NwWindow]::PrintWindow($script:App.MainWindowHandle, $surface, 2) | Out-Null
+    [NwWindow]::PrintWindow($pictured, $surface, 2) | Out-Null
     $graphics.ReleaseHdc($surface)
     $bitmap.Save((Join-Path $env:NW_RENDER_DIR "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
 }

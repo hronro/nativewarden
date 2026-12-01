@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "Core.h"
 
+#include "AutoType.h"
+
 using winrt::Microsoft::UI::Dispatching::DispatcherQueue;
 
 namespace nw
@@ -323,6 +325,53 @@ namespace nw
     bool Core::StartsQuietly(bool byTheUser) const
     {
         return nw_app_starts_quietly(m_app, byTheUser);
+    }
+
+    uint64_t Core::TypeInto(std::wstring_view title, std::wstring_view program, NwTypingFocus focus, bool reachable)
+    {
+        return nw_app_type_into(m_app, Narrow{ title }.get(), program.empty() ? nullptr : Narrow{ program }.get(), focus, reachable);
+    }
+
+    void Core::TypingSearch(std::wstring_view text)
+    {
+        nw_app_typing_search(m_app, Narrow{ text }.get());
+    }
+
+    void Core::TypingChoose(std::wstring_view item, NwTypedPart part)
+    {
+        nw_app_typing_choose(m_app, Narrow{ item }.get(), part);
+    }
+
+    void Core::TypingPassword(std::wstring_view password)
+    {
+        nw_app_typing_password(m_app, Narrow{ password }.get());
+    }
+
+    void Core::TypingCancel()
+    {
+        nw_app_typing_cancel(m_app);
+    }
+
+    std::vector<TypedKey> Core::TakeTyping(uint64_t request)
+    {
+        std::vector<TypedKey> keys;
+        auto taken = nw_app_take_typing(m_app, request);
+        auto count = nw_typed_keys_count(taken);
+        for (size_t at = 0; at < count; ++at)
+        {
+            if (nw_typed_keys_kind(taken, at) == NW_KEYSTROKE_TAB)
+            {
+                TypedKey tab;
+                tab.isTab = true;
+                keys.push_back(std::move(tab));
+            }
+            else
+            {
+                keys.push_back(TypedText(nw_typed_keys_text(taken, at)));
+            }
+        }
+        nw_typed_keys_free(taken);
+        return keys;
     }
 
     void Core::NotePresent()

@@ -160,6 +160,12 @@ namespace winrt::NativeWarden::implementation
             WaitingBar().Message(nw::SshWaiting(snapshot.get()));
             WaitingBar().IsOpen(true);
         }
+        else if (snapshot.TypingStage() == NW_TYPING_STAGE_UNLOCK)
+        {
+            // So does a login that is to be typed into another program's window.
+            WaitingBar().Message(nw::Word(L"TypingWaiting", snapshot.TypingWindow()));
+            WaitingBar().IsOpen(true);
+        }
         else
         {
             WaitingBar().IsOpen(false);

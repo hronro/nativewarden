@@ -10,6 +10,8 @@
 // side.
 namespace nw
 {
+    struct TypedKey;
+
     // Text from the core, which is UTF-8, as Windows has it. Nothing for a null.
     std::wstring Wide(char const* text);
 
@@ -86,6 +88,11 @@ namespace nw
         bool AsksDevice() const noexcept { return nw_snapshot_asks_device(m_snapshot); }
         // Something the core has for the user to be told, if there is anything.
         NwNotice Notice() const noexcept { return nw_snapshot_notice(m_snapshot); }
+        // A request to type a login into another program's window: where it has got to,
+        // which request it is, and the title of the window it is for.
+        NwTypingStage TypingStage() const noexcept { return nw_snapshot_typing_stage(m_snapshot); }
+        uint64_t TypingRequest() const noexcept { return nw_snapshot_typing_request(m_snapshot); }
+        std::wstring TypingWindow() const { return Wide(nw_snapshot_typing_window(m_snapshot)); }
         // The item that is selected, if one is: what the detail shows.
         bool HasDetail() const noexcept { return nw_snapshot_has_detail(m_snapshot); }
         std::wstring DetailId() const { return Wide(nw_snapshot_detail_id(m_snapshot)); }
@@ -142,6 +149,20 @@ namespace nw
         // Whether the app keeps its window to itself as it starts, to be found by its
         // icon: the core's to say, of an app that something other than its user started.
         bool StartsQuietly(bool byTheUser) const;
+
+        // Typing a login into another program's window. That the shortcut was pressed
+        // with this window in front, which gives the number of the request it makes, or
+        // zero for none; what is looked for among the logins; which login was chosen,
+        // and how much of it; the master password for a login that asks for it; and that
+        // nothing is to be typed after all. What comes of each is in the snapshot.
+        uint64_t TypeInto(std::wstring_view title, std::wstring_view program, NwTypingFocus focus, bool reachable);
+        void TypingSearch(std::wstring_view text);
+        void TypingChoose(std::wstring_view item, NwTypedPart part);
+        void TypingPassword(std::wstring_view password);
+        void TypingCancel();
+        // What there is to type for a request that is ready, handed over once: nothing
+        // for any other. It holds secrets, which are written over when it is let go of.
+        std::vector<TypedKey> TakeTyping(uint64_t request);
 
         // Looking at the vault: fetch it again; look in one of the places the snapshot
         // lists, by its position; filter the list; select an item, or none with nothing.

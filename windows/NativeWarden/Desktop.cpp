@@ -37,6 +37,18 @@ namespace nw
             }
         }
 
+        // Who is told when the app is left for another program.
+        std::map<uint32_t, std::function<void()>> s_left;
+
+        void WasLeft()
+        {
+            auto told = s_left;
+            for (auto const& [_, then] : told)
+            {
+                then();
+            }
+        }
+
         // Sees what the system tells the window about the session, the machine's power,
         // and the app's being come to from another program.
         LRESULT CALLBACK Watch(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR)
@@ -48,6 +60,10 @@ namespace nw
                     core->NotePresent();
                 }
                 WasComeBackTo();
+            }
+            if (message == WM_ACTIVATEAPP && !wparam)
+            {
+                WasLeft();
             }
             auto isLeft = false;
             if (message == WM_WTSSESSION_CHANGE)
@@ -110,6 +126,17 @@ namespace nw
     void NoLongerWhenComeBackTo(uint32_t told)
     {
         s_comeBackTo.erase(told);
+    }
+
+    uint32_t WhenLeft(std::function<void()> then)
+    {
+        s_left.emplace(++s_lastComeBackTo, std::move(then));
+        return s_lastComeBackTo;
+    }
+
+    void NoLongerWhenLeft(uint32_t told)
+    {
+        s_left.erase(told);
     }
 
     bool PutInFront(HWND window)

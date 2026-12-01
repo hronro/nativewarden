@@ -55,4 +55,8 @@ namespace nw
     // for one.
     uint32_t WhenComeBackTo(std::function<void()> then);
     void NoLongerWhenComeBackTo(uint32_t told);
+    // The same for the app being left for another program: for what is on the screen
+    // only while its user is at it.
+    uint32_t WhenLeft(std::function<void()> then);
+    void NoLongerWhenLeft(uint32_t told);
 }

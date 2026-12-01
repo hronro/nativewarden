@@ -70,7 +70,13 @@ if (Test-Path (Join-Path $PSScriptRoot "$Platform\$Configuration-standins\Native
     # where a test can look and Windows does not, so that nothing is started when this
     # machine is next signed in to. See tests\Startup.ps1.
     & (Join-Path $PSScriptRoot 'tests\Startup.ps1') -Platform $Platform -Configuration $Configuration
-    exit $LASTEXITCODE
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} else {
+    Write-Host 'Windows Hello and starting with Windows were not tested: there is no build of the app with stand-ins.'
 }
-Write-Host 'Windows Hello and starting with Windows were not tested: there is no build of the app with stand-ins.'
-exit 0
+
+# Typing a login into another program's window, which presses the shortcut and has the
+# app type for real: see tests\Typing.ps1. Last, since it makes logins in the account the
+# tests before it count the items of.
+& (Join-Path $PSScriptRoot 'tests\Typing.ps1') -Platform $Platform -Configuration $Configuration
+exit $LASTEXITCODE

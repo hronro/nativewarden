@@ -8,6 +8,7 @@
 
 #include <winrt/Windows.System.h>
 
+#include "AutoType.h"
 #include "Clipboard.h"
 #include "Desktop.h"
 #include "Hello.h"
@@ -121,6 +122,12 @@ namespace winrt::NativeWarden::implementation
         {
             AddAgentSetup(agent);
         }
+
+        // Typing a login into another program's window, with a shortcut. Whether it is
+        // done is the core's setting. The shortcut is this app's.
+        auto typing = AddGroup(L"SettingsTyping");
+        AddSetting(typing, NW_SETTING_AUTOTYPE);
+        AddTypingNotes(typing);
 
         auto app = AddGroup(L"SettingsApp");
         AddSetting(app, NW_SETTING_STATUS_ICON);
@@ -502,6 +509,33 @@ namespace winrt::NativeWarden::implementation
             nw::HelloForgetKey(std::move(*key));
         }
         ShowDeviceUnlock();
+    }
+
+    void SettingsView::AddTypingNotes(StackPanel const& rows)
+    {
+        TextBlock how;
+        how.Text(nw::Word(L"SettingAutotypeNote", nw::TypingShortcut()));
+        how.Style(nw::Styled(L"FieldLabel"));
+        how.TextWrapping(TextWrapping::Wrap);
+        how.Margin(Thickness{ 16, 0, 16, 12 });
+        AutomationProperties::SetAutomationId(how, L"SettingAutotypeNote");
+        rows.Children().Append(how);
+
+        // Windows gives a shortcut to one program at a time. Asked for here as the app
+        // asks for it, which changes nothing where it is listened for already.
+        auto isOn = m_core->Setting(NW_SETTING_AUTOTYPE) != 0;
+        if (isOn && !nw::ListenForTypingShortcut(true))
+        {
+            InfoBar taken;
+            taken.Severity(InfoBarSeverity::Warning);
+            taken.IsClosable(false);
+            taken.Title(nw::Word(L"SettingAutotypeTaken", nw::TypingShortcut()));
+            taken.Message(nw::Word(L"SettingAutotypeTakenNote"));
+            taken.Margin(Thickness{ 16, 0, 16, 12 });
+            taken.IsOpen(true);
+            AutomationProperties::SetAutomationId(taken, L"SettingAutotypeTaken");
+            rows.Children().Append(taken);
+        }
     }
 
     void SettingsView::AddStartup(StackPanel const& rows)

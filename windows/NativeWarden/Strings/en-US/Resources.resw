@@ -992,6 +992,78 @@
   <data name="SettingsApp" xml:space="preserve">
     <value>This app</value>
   </data>
+  <data name="SettingsTyping" xml:space="preserve">
+    <value>Other programs</value>
+  </data>
+  <data name="SettingAutotype" xml:space="preserve">
+    <value>Type a login into the window in front when {0} is pressed</value>
+  </data>
+  <data name="SettingAutotypeNote" xml:space="preserve">
+    <value>Put the cursor where the user name goes, then press {0}. A login is typed at once when it is the only one that has an address beginning with apptitle:// followed by words from the window's title, such as apptitle://Remote Desktop. Otherwise you choose which login to type.</value>
+  </data>
+  <data name="SettingAutotypeTaken" xml:space="preserve">
+    <value>{0} is taken</value>
+  </data>
+  <data name="SettingAutotypeTakenNote" xml:space="preserve">
+    <value>Another program is using this shortcut, so NativeWarden is not told when it is pressed. Close that program, then turn this off and on again.</value>
+  </data>
+  <data name="TypingTitle" xml:space="preserve">
+    <value>Type a login</value>
+  </data>
+  <data name="TypingInto" xml:space="preserve">
+    <value>Into the window “{0}”</value>
+  </data>
+  <data name="TypingSearch" xml:space="preserve">
+    <value>Search logins</value>
+  </data>
+  <data name="TypingLogins" xml:space="preserve">
+    <value>Logins</value>
+  </data>
+  <data name="TypingNoneForWindow" xml:space="preserve">
+    <value>No login is set up for this window. Search for the one to type.</value>
+  </data>
+  <data name="TypingNoneFound" xml:space="preserve">
+    <value>No login found.</value>
+  </data>
+  <data name="TypingCautionBrowser" xml:space="preserve">
+    <value>This is a web browser. NativeWarden cannot tell which website it is showing, so make sure the page is the one you mean.</value>
+  </data>
+  <data name="TypingCautionNoTextField" xml:space="preserve">
+    <value>The cursor does not seem to be in a text field. What is typed goes wherever the keyboard is.</value>
+  </data>
+  <data name="TypingLogin" xml:space="preserve">
+    <value>User name and password</value>
+  </data>
+  <data name="TypingUsername" xml:space="preserve">
+    <value>User name only</value>
+  </data>
+  <data name="TypingPassword" xml:space="preserve">
+    <value>Password only</value>
+  </data>
+  <data name="TypingCancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="TypingClose" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="TypingAsksPassword" xml:space="preserve">
+    <value>“{0}” asks for your master password before it is typed.</value>
+  </data>
+  <data name="TypingMasterPassword" xml:space="preserve">
+    <value>Master password</value>
+  </data>
+  <data name="TypingWrong" xml:space="preserve">
+    <value>That is not the master password.</value>
+  </data>
+  <data name="TypingSubmit" xml:space="preserve">
+    <value>Type</value>
+  </data>
+  <data name="TypingUnreachable" xml:space="preserve">
+    <value>NativeWarden cannot type into this window. It belongs to a program that runs as administrator, and Windows lets a program type only into windows of programs that run as it does.</value>
+  </data>
+  <data name="TypingWaiting" xml:space="preserve">
+    <value>Unlock the vault to type a login into the window “{0}”.</value>
+  </data>
   <data name="StartupSetting" xml:space="preserve">
     <value>Start NativeWarden when I sign in to Windows</value>
   </data>
