@@ -1,0 +1,78 @@
+# Makes the browsers' extension as it is handed out: a zip for the browsers of the Chromium
+# family and one for Firefox, from the same sources. Nothing starts this by itself. A push
+# to master calls it, and so does a release.
+#
+# The extension is made by a script that needs nothing but Python, and what it made is
+# held to what has to be so of it without a browser: see browser/check.py. What it does in
+# a page is tried in a browser by windows/tests/Browser.ps1, which needs a test server and
+# is run by hand.
+#
+# Neither zip is signed or in a browser's store. They are for loading by hand.
+name: Build the browser extension
+
+on:
+  workflow_call:
+    outputs:
+      sha256-chromium:
+        description: The SHA-256 of the zip for the Chromium family that was left as an artifact.
+        value: ${{ jobs.build.outputs.chromium }}
+      sha256-firefox:
+        description: The SHA-256 of the zip for Firefox that was left as an artifact.
+        value: ${{ jobs.build.outputs.firefox }}
+      version:
+        description: The version that was built, which the zips are named by.
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: The browser extension
+    runs-on: ubuntu-latest
+    outputs:
+      chromium: ${{ steps.digests.outputs.chromium }}
+      firefox: ${{ steps.digests.outputs.firefox }}
+      version: ${{ steps.version.outputs.text }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A release is tagged with the version, which is the core's. A tag that says
+      # something else is a mistake, and is caught here and not after a file is named by it.
+      - name: Work out the version
+        id: version
+        run: |
+          version=$(core/version.sh)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, and core/Cargo.toml says the version is $version. A release of it is tagged v$version."
+            exit 1
+          fi
+          echo "text=$version" >> "$GITHUB_OUTPUT"
+          echo "This is version $version."
+
+      - name: Check what the script makes
+        run: python3 browser/check.py
+
+      - name: Make the extension
+        run: python3 browser/build.py
+
+      # What a later job publishes has to be these files and no others.
+      - name: Say what was made
+        id: digests
+        working-directory: browser/dist
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+        run: |
+          for kind in chromium firefox; do
+            zip="nativewarden-$VERSION-$kind.zip"
+            unzip -l "$zip"
+            digest=$(sha256sum "$zip" | cut -d ' ' -f 1)
+            echo "$kind=$digest" >> "$GITHUB_OUTPUT"
+            echo "$zip is $digest."
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-extension
+          path: browser/dist/nativewarden-*.zip
+          if-no-files-found: error

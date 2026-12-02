@@ -61,11 +61,15 @@ jobs:
       runner: ubuntu-24.04-arm
       from-sources-only: true
 
+  # The browsers' extension, for loading by hand: it is in no browser's store.
+  browser:
+    uses: ./.github/workflows/build-browser.yml
+
   # Nothing is published unless the checks passed, Apple accepted the Mac app, the Windows
   # app was built and tried for both kinds of machine, and so was the command line for Linux.
   release:
     name: Publish the release
-    needs: [checks, build, windows-x64, windows-arm64, cli-linux-x86_64, cli-linux-aarch64]
+    needs: [checks, build, windows-x64, windows-arm64, cli-linux-x86_64, cli-linux-aarch64, browser]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -93,6 +97,10 @@ jobs:
         with:
           name: nw-linux-aarch64
           path: cli
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-extension
+          path: browser
 
       # The artifact is fetched by its name, and a name is all that says it is the one the
       # build made. The build job also said what its file's digest is, so the file is held
@@ -162,11 +170,28 @@ jobs:
           $LINUX_AARCH64  nw-$VERSION-linux-aarch64.tar.gz
           EOF
 
+      # And for the browsers' extension, for each kind of browser.
+      - name: Check that these are the extensions the build made
+        env:
+          VERSION: ${{ needs.browser.outputs.version }}
+          CHROMIUM: ${{ needs.browser.outputs.sha256-chromium }}
+          FIREFOX: ${{ needs.browser.outputs.sha256-firefox }}
+        run: |
+          if [ -z "$VERSION" ] || [ -z "$CHROMIUM" ] || [ -z "$FIREFOX" ]; then
+            echo "::error::The build did not say what its extensions are."
+            exit 1
+          fi
+          cd browser
+          sha256sum --check --strict <<EOF
+          $CHROMIUM  nativewarden-$VERSION-chromium.zip
+          $FIREFOX  nativewarden-$VERSION-firefox.zip
+          EOF
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" NativeWarden.dmg windows/*.zip windows/*-setup.exe \
-            cli/nw-*.tar.gz cli/nw-*.zip \
+            cli/nw-*.tar.gz cli/nw-*.zip browser/nativewarden-*.zip \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "NativeWarden ${TAG#v}"

@@ -66,6 +66,11 @@ jobs:
       runner: ubuntu-24.04-arm
       from-sources-only: false
 
+  # The browsers' extension, which is the same for every system.
+  browser:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build-browser.yml
+
   signed-build:
     if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/build.yml
