@@ -26,3 +26,6 @@ xcuserdata/
 *.vcxproj.user
 /windows/ARM64/
 /windows/x64/
+
+# Python, which icons/generate.py is written in, keeps what it has read of a script beside it.
+__pycache__/
