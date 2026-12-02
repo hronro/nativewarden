@@ -1,0 +1,99 @@
+/* The popup is drawn with the browser's own colours and the system's own font, so that it
+   is light where the browser is light and dark where it is dark, and looks like part of
+   whichever browser it is in. Nothing here names a colour of its own. */
+
+:root {
+  color-scheme: light dark;
+  font: menu;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+body {
+  margin: 0;
+  padding: 8px;
+  inline-size: 320px;
+  box-sizing: border-box;
+  background: Canvas;
+  color: CanvasText;
+}
+
+h1 {
+  margin: 4px 8px 6px;
+  font-size: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-block-size: 360px;
+  overflow-y: auto;
+}
+
+li button {
+  display: block;
+  inline-size: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: default;
+}
+
+li button:hover,
+li button:focus-visible {
+  background: color-mix(in srgb, CanvasText 10%, Canvas);
+}
+
+li button:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: -2px;
+}
+
+li button:disabled {
+  color: color-mix(in srgb, CanvasText 55%, Canvas);
+}
+
+.name,
+.username {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font-weight: 600;
+}
+
+/* What a login is for is told by its username as much as by its name, so it is not put
+   in the faintest colour there is. */
+.username {
+  color: color-mix(in srgb, CanvasText 72%, Canvas);
+}
+
+p {
+  margin: 8px;
+  overflow-wrap: anywhere;
+}
+
+p:empty {
+  display: none;
+}
+
+#open {
+  display: block;
+  margin: 8px;
+  padding: 5px 12px;
+  font: inherit;
+}
+
+[hidden] {
+  display: none !important;
+}

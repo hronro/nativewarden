@@ -31,3 +31,6 @@ xcuserdata/
 
 # Python, which icons/generate.py is written in, keeps what it has read of a script beside it.
 __pycache__/
+
+# What browser/build.py makes of the extension.
+/browser/dist/

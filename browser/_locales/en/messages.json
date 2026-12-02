@@ -1,0 +1,88 @@
+{
+  "name": {
+    "message": "NativeWarden",
+    "description": "The extension's name."
+  },
+  "description": {
+    "message": "Fills in the logins you keep in the NativeWarden app. It needs the app on this computer and does nothing without it.",
+    "description": "What the extension is, as a browser lists it."
+  },
+  "action": {
+    "message": "Fill in a login from NativeWarden",
+    "description": "What the button in the toolbar says it does."
+  },
+  "loginsFor": {
+    "message": "Logins for $SITE$",
+    "description": "Above the list of logins: which site they are for.",
+    "placeholders": { "site": { "content": "$1", "example": "example.com" } }
+  },
+  "noLogins": {
+    "message": "NativeWarden has no login for $SITE$.",
+    "description": "Shown where the vault is open and nothing in it is for this site.",
+    "placeholders": { "site": { "content": "$1", "example": "example.com" } }
+  },
+  "noUsername": {
+    "message": "No username",
+    "description": "Under the name of a login that has no username."
+  },
+  "asksAgain": {
+    "message": "Asks for the master password again",
+    "description": "Under the name of a login that is not given to a browser."
+  },
+  "asksAgainSaid": {
+    "message": "This login asks for the master password again, which is not typed into a browser. Copy it from NativeWarden.",
+    "description": "Shown when such a login is chosen all the same."
+  },
+  "notAPage": {
+    "message": "There is nothing to fill in here: this is not a website's page.",
+    "description": "Shown on a page of the browser's own, or a file."
+  },
+  "nothingToFill": {
+    "message": "This page has nothing to fill that login into.",
+    "description": "Shown when a login was chosen and the page has no field for it."
+  },
+  "gone": {
+    "message": "That login is not for this page any more. Try again.",
+    "description": "Shown when the page changed between listing the logins and choosing one."
+  },
+  "notSetUp": {
+    "message": "This browser cannot find NativeWarden. Open the NativeWarden app on this computer and turn on “Browser extension” in its settings.",
+    "description": "Shown when the browser was never told where the app is, or the app is gone."
+  },
+  "notRunning": {
+    "message": "NativeWarden is not running.",
+    "description": "Shown when the app has to be started first."
+  },
+  "off": {
+    "message": "The browser extension is turned off in NativeWarden's settings.",
+    "description": "Shown when the app answers and says that browsers are not answered."
+  },
+  "loggedOut": {
+    "message": "Nobody is logged in to NativeWarden.",
+    "description": "Shown when the app has no account."
+  },
+  "locked": {
+    "message": "NativeWarden is locked.",
+    "description": "Shown when the vault has to be unlocked in the app first."
+  },
+  "open": {
+    "message": "Open NativeWarden",
+    "description": "The button that brings the app forward."
+  },
+  "noApp": {
+    "message": "NativeWarden could not be opened from here. Open it yourself.",
+    "description": "Shown when bringing the app forward did not work."
+  },
+  "updateApp": {
+    "message": "This extension is newer than the NativeWarden app on this computer. Update the app.",
+    "description": "Shown when the app does not understand the extension."
+  },
+  "updateExtension": {
+    "message": "The NativeWarden app on this computer is newer than this extension. Update the extension.",
+    "description": "Shown when the extension does not understand the app."
+  },
+  "updateEither": {
+    "message": "This extension and the NativeWarden app on this computer do not understand each other. Update both.",
+    "description": "Shown when the two are of versions that do not go together, and it is not known which is behind."
+  }
+}

@@ -17,6 +17,9 @@ What differs from one platform to the next is how the drawing is framed, not the
   Start menu of Windows 10, where the icon sits in the middle of a larger square.
 - Linux gets the drawing as it is, at the sizes its icon themes have, and the drawing itself
   for whatever size is wanted.
+- A browser shows its extension's icon small, in its toolbar, with no room of its own, so
+  there the tile fills the canvas. The largest is the one a browser's store shows, which
+  wants the picture to take three quarters of it.
 
 It needs rsvg-convert, which comes with librsvg (`brew install librsvg`, or the package of
 that name on Linux), and nothing else that Python does not come with. What it writes is
@@ -59,6 +62,12 @@ LINUX_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512]
 
 # What the Linux desktop knows the app's icon by: the app's own id.
 LINUX_NAME = "app.nativewarden"
+
+# The sizes a browser asks for its extension's icon in: in the toolbar, among the
+# extensions, and in the store. And how much of the largest the tile takes.
+BROWSER_SIZES = [16, 32, 48, 96, 128]
+BROWSER_STORE_SIZE = 128
+BROWSER_STORE_TILE = 96.0 / 128.0
 
 
 def framed(tile_share):
@@ -241,6 +250,17 @@ def linux():
     shutil.copyfile(SOURCE, scalable)
 
 
+def browser():
+    """The icons the browsers' extension carries, which browser/build.py puts into it."""
+    icons = HERE / "browser"
+    if icons.exists():
+        shutil.rmtree(icons)
+    filling = framed(WINDOWS_TILE)
+    in_a_store = framed(BROWSER_STORE_TILE)
+    for size in BROWSER_SIZES:
+        render(in_a_store if size == BROWSER_STORE_SIZE else filling, size, icons / f"icon-{size}.png")
+
+
 def main():
     if not shutil.which("rsvg-convert"):
         sys.exit("rsvg-convert is needed, which comes with librsvg")
@@ -248,6 +268,7 @@ def main():
     windows()
     package()
     linux()
+    browser()
     made = sorted(str(path.relative_to(HERE)) for path in HERE.rglob("*") if path.is_file() and path != SOURCE)
     print(f"made {len(made) - 1} files from source.svg")
 
