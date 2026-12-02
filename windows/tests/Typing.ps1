@@ -353,8 +353,8 @@ try {
         Assert-True (Test-TargetInFront) 'the other program is still the one in front'
         Assert-True ((Find-InTarget 'user').Current.HasKeyboardFocus) 'and the cursor is where it was'
         Assert-Equal (Get-Typed) '|' 'What was typed by the shortcut alone, which is nothing'
-        Assert-Equal ((0..3 | ForEach-Object { Get-Said "TypingFieldKey$_" }) -join '') '1234' 'The digit each thing is typed with from the keyboard'
-        Assert-True ((Get-Said 'TypingPanelHint') -like '*press Ctrl+Alt and its number*Ctrl+Alt+B puts this away*') "the list says how it is used: $(Get-Said 'TypingPanelHint')"
+        Assert-Equal ((0..3 | ForEach-Object { Get-Said "TypingFieldKey$_" }) -join ', ') 'Ctrl+Alt+1, Ctrl+Alt+2, Ctrl+Alt+3, Ctrl+Alt+4' 'The keys each thing is typed with from the keyboard, written out beside it'
+        Assert-True (-not (Find 'TypingPanelHint')) 'the list says nothing more: how it is used is said in the settings'
         Save-WindowOf 'TypingPanelLogin' 'typing-panel'
 
         Step 'typing one thing at a time, each where the cursor is'
@@ -388,9 +388,11 @@ try {
         Send-CameBack
         Wait-Until 'the app in front' { Test-InFront } 10
         Wait-Until 'the buttons not to be used' { -not (Test-Enabled 'TypingType0') } 10
-        Assert-True ((Get-Said 'TypingPanelHint') -like '*Click into*NW Typing Test - Sign in*') "the list says what to do: $(Get-Said 'TypingPanelHint')"
+        Wait-Until 'the list saying what to do' { (Get-Said 'TypingPanelHint') -like '*Click into*NW Typing Test - Sign in*' } 10
+        Save-WindowOf 'TypingPanelLogin' 'typing-panel-away'
         Set-TargetFocus 'user'
         Wait-Until 'the buttons to be used again' { Test-Enabled 'TypingType0' } 10
+        Wait-Until 'the list saying nothing again' { -not (Find 'TypingPanelHint') } 10
 
         Step 'typing from the keyboard, and putting the list away with it'
         # The keys of the shortcut with the digit of a place: Ctrl, Alt and 1, then 2.
@@ -603,7 +605,7 @@ try {
         Send-Shortcut @(0x11, 0x10, 0x4B)
         Wait-Until 'the list, at the new shortcut' { Test-Listing } 20
         # The places are typed by the new shortcut's keys with their digits.
-        Assert-True ((Get-Said 'TypingPanelHint') -like '*press Ctrl+Shift and its number*Ctrl+Shift+K puts this away*') "the list says how it is used now: $(Get-Said 'TypingPanelHint')"
+        Assert-Equal (Get-Said 'TypingFieldKey0') 'Ctrl+Shift+1' 'The keys the first thing is typed with now'
         Send-Shortcut @(0x11, 0x10, 0x31)
         Wait-Typed 'the user name typed by the new keys' { (Get-Typed) -eq 'one|' } 20
         Invoke-Pressed 'TypingPanelClose'

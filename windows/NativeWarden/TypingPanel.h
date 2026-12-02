@@ -31,7 +31,9 @@ namespace nw
 
     private:
         void Build();
-        void Place();
+        // Puts it beside the window that is typed into, as tall as what it lists
+        // takes. Or only makes it that tall, where it is.
+        void Place(bool isBeside);
         void ShowFields(Snapshot const& snapshot);
         // Looks whether the window that is typed into is the one in front, and still
         // there: the buttons are for use while it is, and the request is over when it
@@ -50,9 +52,6 @@ namespace nw
         winrt::Microsoft::UI::Xaml::Controls::TextBlock m_hint{ nullptr };
         // How remembering the login for the window went, where that was asked for.
         winrt::Microsoft::UI::Xaml::Controls::TextBlock m_remembered{ nullptr };
-        // The shortcut the list was brought by, to say what puts it away again and what
-        // types from it.
-        uint32_t m_shortcut{ 0 };
         std::vector<winrt::Microsoft::UI::Xaml::Controls::Button> m_buttons;
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_watch{ nullptr };
 
@@ -63,6 +62,9 @@ namespace nw
         std::wstring m_targetTitle;
         bool m_isShown{ false };
         bool m_isTargetInFront{ false };
+        // When another window was first seen in front, by the clock that counts from
+        // when Windows started. Zero while the window that is typed into is.
+        uint64_t m_awaySince{ 0 };
         bool m_isGoing{ false };
     };
 }

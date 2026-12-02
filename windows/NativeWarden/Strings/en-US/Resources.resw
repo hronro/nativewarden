@@ -1061,9 +1061,6 @@
   <data name="TypingPanelClose" xml:space="preserve">
     <value>Close</value>
   </data>
-  <data name="TypingPanelHow" xml:space="preserve">
-    <value>Put the cursor in a field, then click Type beside what goes there, or press {0} and its number. {1} puts this away.</value>
-  </data>
   <data name="TypingPanelHint" xml:space="preserve">
     <value>Click into “{0}” to type there.</value>
   </data>

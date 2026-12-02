@@ -24,13 +24,17 @@ namespace nw
     namespace
     {
         // The window's size, in the units a layout is measured in.
-        constexpr int Width = 340;
+        constexpr int Width = 360;
         constexpr int HeaderHeight = 44;
         constexpr int RowHeight = 54;
-        // The space around the rows, and the lines under them that say how it is used.
-        constexpr int Margins = 112;
-        // A line more, where it says how remembering the login for the window went.
+        // The space around the rows.
+        constexpr int Margins = 22;
+        // The lines under them that are there only at times: what to do while another
+        // window is in front, and how remembering the login for the window went.
+        constexpr int HintHeight = 44;
         constexpr int RememberedHeight = 40;
+        // How long another window is in front before the list says so, in milliseconds.
+        constexpr ULONGLONG SaidAfter = 400;
 
         // What stands for something that is not shown.
         constexpr wchar_t Concealed[] = L"••••••••";
@@ -163,10 +167,15 @@ namespace nw
         root.Children().Append(m_rows);
 
         // Why the buttons are not to be used, while the other window is not in front.
+        // Nothing while it is: how the list is used is said in the settings, and each
+        // row says what types it.
         m_hint = TextBlock{};
         m_hint.Style(Styled(L"FieldLabel"));
         m_hint.TextWrapping(TextWrapping::Wrap);
+        m_hint.MaxLines(2);
+        m_hint.TextTrimming(TextTrimming::CharacterEllipsis);
         m_hint.Margin(Thickness{ 0, 8, 4, 0 });
+        m_hint.Visibility(Visibility::Collapsed);
         AutomationProperties::SetAutomationId(m_hint, L"TypingPanelHint");
         Grid::SetRow(m_hint, 2);
         root.Children().Append(m_hint);
@@ -204,11 +213,14 @@ namespace nw
         source.SetRegionRects(Microsoft::UI::Input::NonClientRegionKind::Caption, regions);
     }
 
-    void TypingPanel::Place()
+    void TypingPanel::Place(bool isBeside)
     {
         // Beside the window that is typed into, where there is room on its screen: to
-        // its right, or to its left, and else in the corner of the screen.
-        auto monitor = MonitorFromWindow(m_target && IsWindow(m_target) ? m_target : GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+        // its right, or to its left, and else in the corner of the screen. Or, where
+        // only what it says has changed, as tall as that takes and where it is: its
+        // user may have moved it.
+        auto on = isBeside ? (m_target && IsWindow(m_target) ? m_target : GetForegroundWindow()) : Handle();
+        auto monitor = MonitorFromWindow(on, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO described{};
         described.cbSize = sizeof(described);
         if (!GetMonitorInfoW(monitor, &described))
@@ -221,10 +233,17 @@ namespace nw
         auto rows = static_cast<int>(m_listed.size());
         auto width = MulDiv(Width, static_cast<int>(across), 96);
         auto says = m_remembered && m_remembered.Visibility() == Visibility::Visible ? RememberedHeight : 0;
-        auto height = MulDiv(HeaderHeight + rows * RowHeight + Margins + says, static_cast<int>(down), 96);
+        auto hints = m_hint && m_hint.Visibility() == Visibility::Visible ? HintHeight : 0;
+        auto height = MulDiv(HeaderHeight + rows * RowHeight + Margins + says + hints, static_cast<int>(down), 96);
         auto gap = MulDiv(10, static_cast<int>(across), 96);
         auto const& area = described.rcWork;
         height = (std::min)(height, static_cast<int>(area.bottom - area.top));
+        if (!isBeside)
+        {
+            auto at = m_window.AppWindow().Position();
+            m_window.AppWindow().MoveAndResize(Windows::Graphics::RectInt32{ at.X, at.Y, width, height });
+            return;
+        }
         RECT beside{};
         auto left = area.right - width - gap;
         auto top = area.top + gap;
@@ -295,20 +314,17 @@ namespace nw
                 narrow.Width(GridLengthHelper::Auto());
                 row.ColumnDefinitions().Append(narrow);
             }
-            // The digit of its place, where that types it: said as a key is.
+            // The keys that type it, where Windows gave them: written out in full, as a
+            // menu writes the keys of a command beside it.
             if (at < given.size() && given[at])
             {
-                Border key;
-                key.Style(Styled(L"FieldCard"));
-                key.Padding(Thickness{ 7, 1, 7, 2 });
-                key.VerticalAlignment(VerticalAlignment::Center);
-                TextBlock digit;
-                digit.Text(hstring{ std::wstring(1, static_cast<wchar_t>(shortcuts[at] & 0xFF)) });
-                digit.Style(Styled(L"FieldLabel"));
-                AutomationProperties::SetAutomationId(digit, hstring{ L"TypingFieldKey" + number });
-                key.Child(digit);
-                Grid::SetColumn(key, 1);
-                row.Children().Append(key);
+                TextBlock keys;
+                keys.Text(ShortcutWords(shortcuts[at]));
+                keys.Style(Styled(L"FieldLabel"));
+                keys.VerticalAlignment(VerticalAlignment::Center);
+                AutomationProperties::SetAutomationId(keys, hstring{ L"TypingFieldKey" + number });
+                Grid::SetColumn(keys, 1);
+                row.Children().Append(keys);
             }
             StackPanel texts;
             texts.VerticalAlignment(VerticalAlignment::Center);
@@ -352,7 +368,6 @@ namespace nw
         m_target = target;
         m_targetTitle = snapshot.TypingWindow();
         m_login.Text(Wide(nw_snapshot_typing_login(snapshot.get())));
-        m_shortcut = m_core->TypingShortcut();
         ShowFields(snapshot);
         // How remembering the login for this window went, where it was asked for: the
         // words it is remembered by, or why it could not be. The login is typed either way.
@@ -370,9 +385,15 @@ namespace nw
         }
         auto says = !remembered.empty() || problem != NW_PROBLEM_NONE;
         m_remembered.Visibility(says ? Visibility::Visible : Visibility::Collapsed);
+        if (isAnother)
+        {
+            // A list that is new says nothing yet of a window that is not in front.
+            m_hint.Visibility(Visibility::Collapsed);
+            m_awaySince = 0;
+        }
         if (isAnother || rowsBefore != m_listed.size() || says != saidBefore)
         {
-            Place();
+            Place(isAnother);
         }
         if (!m_isShown)
         {
@@ -422,17 +443,28 @@ namespace nw
         {
             type.IsEnabled(m_isTargetInFront);
         }
+        // While another window is in front, the list says what to do about it, and is
+        // that much taller. Otherwise it says nothing. It is said once it has been so
+        // for a moment: the window is not in front for less than that while another
+        // hands the front back to it, as the one that asks which login is meant does.
+        auto now = GetTickCount64();
         if (m_isTargetInFront)
         {
-            // How it is used, with the pointer and from the keyboard: the keys that are
-            // held for the shortcut with a place's digit, and the shortcut itself.
-            auto shortcut = ShortcutWords(m_shortcut);
-            auto held = shortcut.substr(0, shortcut.rfind(L'+'));
-            m_hint.Text(Word(L"TypingPanelHow", { held, shortcut }));
+            m_awaySince = 0;
         }
-        else
+        else if (m_awaySince == 0)
+        {
+            m_awaySince = now;
+        }
+        auto hints = !m_isTargetInFront && now - m_awaySince >= SaidAfter;
+        if (hints)
         {
             m_hint.Text(Word(L"TypingPanelHint", m_targetTitle));
+        }
+        if (hints != (m_hint.Visibility() == Visibility::Visible))
+        {
+            m_hint.Visibility(hints ? Visibility::Visible : Visibility::Collapsed);
+            Place(false);
         }
     }
 
