@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- Refreshing azure-to-cobalt app icon background -->
+    <linearGradient id="bgGrad" x1="64" y1="48" x2="448" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38B6FF" />
+      <stop offset="52%" stop-color="#2072EB" />
+      <stop offset="100%" stop-color="#154BB8" />
+    </linearGradient>
+
+    <!-- Subtle top-left luminous sheen -->
+    <radialGradient id="topGlow" cx="152" cy="116" r="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22" />
+      <stop offset="60%" stop-color="#FFFFFF" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Subtle inner border highlight -->
+    <linearGradient id="rimGrad" x1="256" y1="32" x2="256" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.38" />
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0B2561" stop-opacity="0.22" />
+    </linearGradient>
+
+    <!-- Crisp white shield gradient (left half) -->
+    <linearGradient id="shieldLeft" x1="148" y1="118" x2="256" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F1F7FF" />
+    </linearGradient>
+
+    <!-- Subtle icy facet gradient (right half) -->
+    <linearGradient id="shieldRight" x1="256" y1="118" x2="372" y2="396" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6F2FF" />
+      <stop offset="100%" stop-color="#CFE4FF" />
+    </linearGradient>
+
+    <!-- Keyhole core gradient -->
+    <linearGradient id="keyholeGrad" x1="256" y1="196" x2="256" y2="314" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E68DF" />
+      <stop offset="100%" stop-color="#1342A3" />
+    </linearGradient>
+
+    <!-- Soft shield drop shadow -->
+    <filter id="shieldShadow" x="108" y="96" width="296" height="344" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#0C2D75" flood-opacity="0.24" />
+    </filter>
+
+    <clipPath id="tileClip">
+      <rect x="32" y="32" width="448" height="448" rx="108" ry="108" />
+    </clipPath>
+  </defs>
+
+  <!-- Rounded-square app icon base (macOS/Windows/Linux friendly proportions) -->
+  <g clip-path="url(#tileClip)">
+    <rect x="32" y="32" width="448" height="448" rx="108" ry="108" fill="url(#bgGrad)" />
+    <rect x="32" y="32" width="448" height="448" rx="108" ry="108" fill="url(#topGlow)" />
+  </g>
+
+  <!-- Crisp inner rim stroke -->
+  <rect x="33.5" y="33.5" width="445" height="445" rx="106.5" ry="106.5" stroke="url(#rimGrad)" stroke-width="3" />
+
+  <!-- Minimalist faceted shield emblem -->
+  <g filter="url(#shieldShadow)">
+    <!-- Full shield base (left tone) -->
+    <path
+      d="M256 114 C290 114 329 125 359 140 C370 145.5 376 156 376 168 L376 246 C376 322 327 375 266 401 C260 403.6 252 403.6 246 401 C185 375 136 322 136 246 L136 168 C136 156 142 145.5 153 140 C183 125 222 114 256 114 Z"
+      fill="url(#shieldLeft)"
+    />
+    <!-- Right half subtle facet -->
+    <path
+      d="M256 114 C290 114 329 125 359 140 C370 145.5 376 156 376 168 L376 246 C376 322 327 375 266 401 C262.8 402.4 259.4 403 256 403 Z"
+      fill="url(#shieldRight)"
+    />
+  </g>
+
+  <!-- Clean geometric keyhole -->
+  <g fill="url(#keyholeGrad)">
+    <circle cx="256" cy="228" r="30" />
+    <rect x="244" y="242" width="24" height="68" rx="12" />
+  </g>
+</svg>

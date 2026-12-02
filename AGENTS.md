@@ -22,6 +22,7 @@ cli/                  the `nw` command
 macos/                the macOS app: Swift + AppKit
 windows/              the Windows app: C++/WinRT + WinUI 3 (not finished: see the README for what it lacks)
 linux/                Vala + GTK4 (not started)
+icons/                the app's icon: source.svg is drawn, everything else there is made from it by generate.py
 ```
 
 ```sh
