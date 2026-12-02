@@ -12,7 +12,9 @@ What differs from one platform to the next is how the drawing is framed, not the
 - macOS has an icon's tile take 824 of a canvas of 1024, with room around it, so that it
   sits level with the icons beside it in the Dock. The drawing is fitted to that.
 - Windows shows an icon small, as small as 16 dots across, and gives it no room of its own:
-  the tile fills the canvas.
+  the tile fills the canvas. A package, as the Microsoft Store has an app, wants the same
+  as loose pictures, by the names and sizes Windows looks for, and one for a tile of the
+  Start menu of Windows 10, where the icon sits in the middle of a larger square.
 - Linux gets the drawing as it is, at the sizes its icon themes have, and the drawing itself
   for whatever size is wanted.
 
@@ -47,6 +49,12 @@ WINDOWS_TILE = 1.0
 # The sizes an icon is asked for in, in dots.
 MAC_SIZES = [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)]
 WINDOWS_SIZES = [16, 20, 24, 32, 40, 48, 64, 256]
+# For a package: how large Windows draws things, in hundredths, and the sizes it asks for
+# an icon in by the dot, where it shows one on the taskbar or in a list.
+PACKAGE_SCALES = [100, 125, 150, 200, 400]
+PACKAGE_TARGET_SIZES = [16, 24, 32, 48, 256]
+# How much of a tile of the Start menu the icon's own tile takes.
+START_TILE = 0.5
 LINUX_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512]
 
 # What the Linux desktop knows the app's icon by: the app's own id.
@@ -199,6 +207,27 @@ def windows():
         write_ico(pictures, HERE / "windows" / "NativeWarden.ico")
 
 
+def package():
+    """The pictures a Windows package carries, named as Windows looks for them: by what
+    they are for, and by the scale or the size they are drawn for."""
+    logos = HERE / "windows" / "package"
+    if logos.exists():
+        shutil.rmtree(logos)
+    filling = framed(WINDOWS_TILE)
+    in_a_tile = framed(START_TILE)
+    for scale in PACKAGE_SCALES:
+        # The app's icon in lists, the logo the Store shows, and the tile.
+        render(filling, round(44 * scale / 100), logos / f"Square44x44Logo.scale-{scale}.png")
+        render(filling, round(50 * scale / 100), logos / f"StoreLogo.scale-{scale}.png")
+        render(in_a_tile, round(150 * scale / 100), logos / f"Square150x150Logo.scale-{scale}.png")
+    for size in PACKAGE_TARGET_SIZES:
+        # The same picture three times over: Windows asks for the icon by size, and for
+        # one that it is to draw without a plate behind it, on a dark taskbar and on a
+        # light one. This icon is its own plate, so they are all it.
+        for form in ("", "_altform-unplated", "_altform-lightunplated"):
+            render(filling, size, logos / f"Square44x44Logo.targetsize-{size}{form}.png")
+
+
 def linux():
     """The icons a Linux desktop looks for, laid out as an icon theme has them."""
     theme = HERE / "linux" / "hicolor"
@@ -217,6 +246,7 @@ def main():
         sys.exit("rsvg-convert is needed, which comes with librsvg")
     mac()
     windows()
+    package()
     linux()
     made = sorted(str(path.relative_to(HERE)) for path in HERE.rglob("*") if path.is_file() and path != SOURCE)
     print(f"made {len(made) - 1} files from source.svg")

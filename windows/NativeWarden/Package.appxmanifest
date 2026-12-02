@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  What the app says of itself to Windows when it is a package, which is how the Microsoft
+  Store has an app. It is used only in a build with -p:NwPackaged=true.
+
+  The name and the publisher here are for a package that is tried on one's own machine.
+  The Store gives an app its name and says who its publisher is, and ..\package.ps1 writes
+  a manifest with those, and with the version, when it is told them. They say whose
+  developer account the app is published from, and are not written down in this
+  repository.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap10 desktop rescap">
+
+  <Identity Name="NativeWarden.Development" Publisher="CN=NativeWarden Development" Version="0.0.0.0" />
+
+  <Properties>
+    <DisplayName>NativeWarden</DisplayName>
+    <PublisherDisplayName>the nativewarden contributors</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <!--
+    Windows 10 of 2020 and later. The app itself runs on older ones, but only from then
+    on does Windows hand a package's program the words it is to be started with, which
+    is how the app knows that it was Windows that started it as its user signed in.
+  -->
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="x-generate" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="$targetentrypoint$">
+      <uap:VisualElements
+        DisplayName="NativeWarden"
+        Description="An unofficial client for Bitwarden and Vaultwarden."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!--
+          Starting with Windows. A package does not enter itself among the programs
+          Windows runs at sign-in: it says here that it can be, and asks Windows at
+          run time, which keeps the answer and shows it in its own settings. Off until
+          the app is asked to. The word at the end is the same one the app that is no
+          package has Windows start it with. See Startup.cpp.
+        -->
+        <desktop:Extension Category="windows.startupTask" Executable="NativeWarden.exe" EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--at-sign-in">
+          <desktop:StartupTask TaskId="NativeWardenAtSignIn" Enabled="false" DisplayName="NativeWarden" />
+        </desktop:Extension>
+        <!--
+          The program by its name, for a command line and for whatever starts programs
+          by name: `NativeWarden.exe` then starts this copy, as part of the package. It
+          is how another copy is told to come forward or to end.
+        -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="NativeWarden.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="NativeWarden.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <!-- An ordinary program of the desktop, with what such a program may do, and no more
+       shut in than the same app in a folder is. -->
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

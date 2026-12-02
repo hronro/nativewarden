@@ -8,8 +8,16 @@
 // programs Windows runs for the user at sign-in. Windows keeps beside that list what the
 // user said of each entry in its own settings, and an entry they turned off there is not
 // run. That is theirs to turn on again, there: the app shows it and does not undo it.
+//
+// An app that is a package, as the Microsoft Store has one, says in its manifest that it
+// can be started and asks Windows to, which comes to the same for whoever uses it: the
+// same switch, the same list in Windows' settings, and the same no of theirs that the app
+// does not undo.
 namespace nw
 {
+    // Whether Windows runs this copy of the app as part of a package.
+    bool IsPackage();
+
     // Whether this copy of the app was started by Windows as its user signed in. Windows
     // does not say so to a program. The command the app gave it to be started by does.
     bool WasStartedAtSignIn();

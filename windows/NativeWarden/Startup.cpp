@@ -1,6 +1,11 @@
 #include "pch.h"
 #include "Startup.h"
 
+#include <appmodel.h>
+#include <future>
+#include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Storage.h>
 #include <winrt/Windows.System.h>
 
 #pragma comment(lib, "advapi32.lib")
@@ -109,6 +114,106 @@ namespace nw
         {
             return std::wstring{ winrt::hresult_error{ HRESULT_FROM_WIN32(static_cast<DWORD>(status)) }.message() };
         }
+
+        // The app as a package, which is how the Microsoft Store has it. A package does
+        // not enter itself among the programs Windows runs at sign-in, and what it wrote
+        // there Windows would keep apart, where nothing reads it. It says in its manifest
+        // that it can be started, and asks Windows, which keeps the answer and shows it
+        // in the same settings.
+        //
+        // Windows keeps one thing for a package where it keeps two for a program: whether
+        // it is started, with the user's no among the answers, and not whether the app
+        // asked. So the app keeps that itself, with what else Windows keeps for the
+        // package, to tell an app that asked and was turned off in Windows' settings
+        // from one that never asked. Its user cannot be said to have turned off what
+        // they never turned on.
+        namespace package
+        {
+            using namespace winrt::Windows::ApplicationModel;
+
+            // The task's name in the manifest, and what the app's asking is kept under.
+            constexpr wchar_t Task[] = L"NativeWardenAtSignIn";
+            constexpr wchar_t Asked[] = L"AskedToStartAtSignIn";
+
+            // Windows' answers are waited for on a thread of their own: the thread that
+            // draws is not one to wait on, and they need nothing of it.
+            template <typename Answer>
+            Answer Waited(std::function<Answer()> ask)
+            {
+                return std::async(std::launch::async, [&ask]
+                {
+                    winrt::init_apartment();
+                    return ask();
+                }).get();
+            }
+
+            bool WasAsked()
+            {
+                auto kept = winrt::Windows::Storage::ApplicationData::Current().LocalSettings().Values().TryLookup(Asked);
+                return kept && winrt::unbox_value_or<bool>(kept, false);
+            }
+
+            StartingWithWindows Stands()
+            {
+                try
+                {
+                    return Waited<StartingWithWindows>([]
+                    {
+                        switch (StartupTask::GetAsync(Task).get().State())
+                        {
+                        case StartupTaskState::Enabled:
+                        case StartupTaskState::EnabledByPolicy:
+                            return StartingWithWindows::On;
+                        case StartupTaskState::Disabled:
+                            return StartingWithWindows::Off;
+                        default:
+                            // Turned off by its user in Windows' settings, or by whoever
+                            // manages the machine: the app cannot turn it on again.
+                            return WasAsked() ? StartingWithWindows::OffInWindows : StartingWithWindows::Off;
+                        }
+                    });
+                }
+                catch (winrt::hresult_error const&)
+                {
+                    return StartingWithWindows::Off;
+                }
+            }
+
+            std::optional<std::wstring> Start(bool start)
+            {
+                try
+                {
+                    return Waited<std::optional<std::wstring>>([start]() -> std::optional<std::wstring>
+                    {
+                        auto task = StartupTask::GetAsync(Task).get();
+                        winrt::Windows::Storage::ApplicationData::Current().LocalSettings().Values().Insert(Asked, winrt::box_value(start));
+                        if (start)
+                        {
+                            // Where its user turned it off in Windows' settings, this
+                            // changes nothing, and the app says where it stands.
+                            task.RequestEnableAsync().get();
+                        }
+                        else
+                        {
+                            task.Disable();
+                        }
+                        return std::nullopt;
+                    });
+                }
+                catch (winrt::hresult_error const& error)
+                {
+                    return std::wstring{ error.message() };
+                }
+            }
+        }
+    }
+
+    bool IsPackage()
+    {
+        // Asked for the package's name with nowhere to put it, Windows says how long the
+        // name is, or that there is no package.
+        UINT32 length = 0;
+        return GetCurrentPackageFullName(&length, nullptr) != APPMODEL_ERROR_NO_PACKAGE;
     }
 
     bool WasStartedAtSignIn()
@@ -118,6 +223,10 @@ namespace nw
 
     StartingWithWindows HowStartingWithWindowsStands()
     {
+        if (IsPackage())
+        {
+            return package::Stands();
+        }
         auto places = Where();
         auto entered = Entered(places);
         // An entry for a copy of the app somewhere else, as one is after the app has been
@@ -131,6 +240,10 @@ namespace nw
 
     std::optional<std::wstring> StartWithWindows(bool start)
     {
+        if (IsPackage())
+        {
+            return package::Start(start);
+        }
         auto places = Where();
         if (start)
         {

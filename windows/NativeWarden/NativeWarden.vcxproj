@@ -38,10 +38,22 @@
     <WinUISDKReferences>false</WinUISDKReferences>
     <!--
       An ordinary program in a folder, with the Windows App SDK beside it: nothing has to be
-      installed for it to run, and it is not a package.
+      installed for it to run, and it is not a package. This is what a zip of it and its
+      installer hand out.
     -->
-    <AppxPackage>false</AppxPackage>
-    <WindowsPackageType>None</WindowsPackageType>
+    <AppxPackage Condition="'$(NwPackaged)'!='true'">false</AppxPackage>
+    <WindowsPackageType Condition="'$(NwPackaged)'!='true'">None</WindowsPackageType>
+    <!--
+      With -p:NwPackaged=true, the same program as a package, which is how the Microsoft
+      Store has an app. The sources are the same and so is what the program does: what
+      differs is what Windows does for a package, and the program asks at run time whether
+      it is one. See ..\package.ps1, which builds this.
+    -->
+    <AppxPackage Condition="'$(NwPackaged)'=='true'">true</AppxPackage>
+    <EnableMsixTooling Condition="'$(NwPackaged)'=='true'">true</EnableMsixTooling>
+    <!-- The oldest Windows the package says it installs on, as its manifest has it and why. -->
+    <WindowsTargetPlatformMinVersion Condition="'$(NwPackaged)'=='true'">10.0.19041.0</WindowsTargetPlatformMinVersion>
+    <!-- Either way the Windows App SDK comes with the app, and is not asked for beside it. -->
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <!-- Where the core is put, built for what is being built here. See ..\build-core.ps1. -->
     <NwCoreDir>$(MSBuildProjectDirectory)\..\build\core\$(Platform)\$(Configuration)\</NwCoreDir>
@@ -108,6 +120,11 @@
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)-standins\$(MSBuildProjectName)\</OutDir>
     <IntDir>$(Platform)\$(Configuration)-standins\</IntDir>
   </PropertyGroup>
+  <!-- The package is built beside the app as a folder too, and never in place of it. -->
+  <PropertyGroup Condition="'$(NwPackaged)'=='true'">
+    <OutDir>$(SolutionDir)$(Platform)\$(Configuration)-packaged\$(MSBuildProjectName)\</OutDir>
+    <IntDir>$(Platform)\$(Configuration)-packaged\</IntDir>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(NwStandIns)'=='true'">
     <ClCompile>
       <PreprocessorDefinitions>NW_STAND_INS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -151,6 +168,21 @@
       <!-- Where write-version.ps1 leaves the version for this build. -->
       <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
+  </ItemGroup>
+  <!--
+    What only a package has: the manifest that says to Windows what the package is, and
+    the app's icon as the loose pictures Windows looks for in one, taken from where
+    icons\generate.py writes them. The manifest here is for a package that is tried on
+    one's own machine; package.ps1 writes one with the version in it, and with the name
+    the Store gave the app where it is told that name.
+  -->
+  <ItemGroup Condition="'$(NwPackaged)'=='true'">
+    <AppxManifest Include="$(NwAppxManifest)" Condition="'$(NwAppxManifest)'!=''" />
+    <AppxManifest Include="Package.appxmanifest" Condition="'$(NwAppxManifest)'==''" />
+    <Image Include="..\..\icons\windows\package\*.png">
+      <Link>Assets\%(Filename)%(Extension)</Link>
+      <DeploymentContent>true</DeploymentContent>
+    </Image>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
