@@ -495,3 +495,158 @@ impl UserSid {
         Ok(string)
     }
 }
+
+/// The person's own part of the registry, as far as this program reads and writes it: the
+/// keys that tell browsers where the command line is. See `crate::browsers`.
+pub(crate) mod registry {
+    use std::{io, ptr};
+
+    use windows_sys::Win32::{
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS},
+        System::Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE,
+            REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegOpenKeyExW, RegQueryValueExW,
+            RegSetValueExW,
+        },
+    };
+
+    /// Text as Windows takes it: in sixteen bits a character, with a nothing at its end.
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(Some(0)).collect()
+    }
+
+    /// A key that is open, and is closed when it is let go of.
+    struct Key(HKEY);
+
+    impl Drop for Key {
+        fn drop(&mut self) {
+            // SAFETY: the key was opened by this module and is closed nowhere else.
+            unsafe { RegCloseKey(self.0) };
+        }
+    }
+
+    fn failed(status: u32) -> io::Error {
+        io::Error::from_raw_os_error(status as i32)
+    }
+
+    fn open(key: &str, rights: u32) -> io::Result<Key> {
+        let name = wide(key);
+        let mut opened: HKEY = ptr::null_mut();
+        // SAFETY: `name` ends with a nothing and lives for the call, as `opened` does.
+        let status =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, name.as_ptr(), 0, rights, &mut opened) };
+        if status == ERROR_SUCCESS {
+            Ok(Key(opened))
+        } else {
+            Err(failed(status))
+        }
+    }
+
+    /// Whether the person has this key.
+    pub(crate) fn has_key(key: &str) -> bool {
+        open(key, KEY_QUERY_VALUE).is_ok()
+    }
+
+    /// Makes the key if it is not there, and has it say `text`: as what a key says when it
+    /// is asked for nothing by name.
+    pub(crate) fn set_text(key: &str, text: &str) -> io::Result<()> {
+        let name = wide(key);
+        let mut opened: HKEY = ptr::null_mut();
+        // SAFETY: `name` ends with a nothing; everything pointed to lives for the call.
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                name.as_ptr(),
+                0,
+                ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                ptr::null(),
+                &mut opened,
+                ptr::null_mut(),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Err(failed(status));
+        }
+        let key = Key(opened);
+        let said = wide(text);
+        // SAFETY: `said` is that many bytes long, the nothing at its end among them.
+        let status = unsafe {
+            RegSetValueExW(
+                key.0,
+                ptr::null(),
+                0,
+                REG_SZ,
+                said.as_ptr().cast::<u8>(),
+                (said.len() * 2) as u32,
+            )
+        };
+        if status == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(failed(status))
+        }
+    }
+
+    /// What the key says when it is asked for nothing by name, if it is there and says
+    /// text.
+    pub(crate) fn text(key: &str) -> Option<String> {
+        let key = open(key, KEY_QUERY_VALUE).ok()?;
+        let mut said = vec![0u16; 1024];
+        loop {
+            let mut kind = 0u32;
+            let mut bytes = (said.len() * 2) as u32;
+            // SAFETY: `said` is `bytes` bytes long, and the rest lives for the call.
+            let status = unsafe {
+                RegQueryValueExW(
+                    key.0,
+                    ptr::null(),
+                    ptr::null(),
+                    &mut kind,
+                    said.as_mut_ptr().cast::<u8>(),
+                    &mut bytes,
+                )
+            };
+            if status == ERROR_MORE_DATA && said.len() < 64 * 1024 {
+                said = vec![0u16; said.len() * 4];
+                continue;
+            }
+            if status != ERROR_SUCCESS || kind != REG_SZ {
+                return None;
+            }
+            let length = (bytes as usize / 2).min(said.len());
+            let end = said[..length]
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(length);
+            return String::from_utf16(&said[..end]).ok();
+        }
+    }
+
+    /// Takes a key away with everything under it, for a test that made keys of its own.
+    #[cfg(test)]
+    pub(crate) fn remove_tree(key: &str) -> io::Result<()> {
+        use windows_sys::Win32::System::Registry::RegDeleteTreeW;
+
+        let name = wide(key);
+        // SAFETY: `name` ends with a nothing and lives for the call.
+        let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, name.as_ptr()) };
+        if status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND {
+            return Err(failed(status));
+        }
+        remove_key(key)
+    }
+
+    /// Takes the key away. One that is not there is as good as taken away.
+    pub(crate) fn remove_key(key: &str) -> io::Result<()> {
+        let name = wide(key);
+        // SAFETY: `name` ends with a nothing and lives for the call.
+        let status = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, name.as_ptr()) };
+        if status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND {
+            Ok(())
+        } else {
+            Err(failed(status))
+        }
+    }
+}

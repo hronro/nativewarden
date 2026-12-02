@@ -9,14 +9,14 @@
 
 use nw_core::{
     Change, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential, FillTarget, Item,
-    ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, SavedAttachment, SendChange, SendView,
-    Settings, SshAgentStatus, SshAsk, Status, TwoFactorProvider,
+    ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, PageField, PageFill, SavedAttachment,
+    SendChange, SendView, Settings, SshAgentStatus, SshAsk, Status, TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 12;
+pub const PROTOCOL: u32 = 13;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -191,6 +191,33 @@ pub enum Request {
         #[serde(default)]
         copy_code: bool,
     },
+    /// The logins to offer at a page that a browser shows, for the browser's extension:
+    /// those for the page's address, and no others. Answered with [`Reply::Candidates`],
+    /// and not at all unless the settings say that browsers are answered. See
+    /// `Core::browser_logins`.
+    BrowserLogins {
+        /// The page's address, as the browser says it.
+        page: String,
+    },
+    /// What the browser's extension puts into a page for the login that was chosen there.
+    /// Answered with [`Reply::PageFills`]: which of the page's fields get what. The login
+    /// has to be one that is offered at that page. See `Core::browser_fill`.
+    BrowserFill {
+        /// The item's id, as a candidate has it.
+        id: String,
+        /// The page's address, as the browser says it.
+        page: String,
+        /// What the page has to type into, as the extension found it.
+        fields: Vec<PageField>,
+    },
+    /// Say how things stand between browsers and this program, after turning the
+    /// answering of browsers on or off if that is given. Answered with [`Reply::Browser`].
+    /// Browsers are told where the command line is, or what they were told is taken back,
+    /// before the answer is given.
+    Browser {
+        /// Whether browsers are to be answered.
+        enabled: Option<bool>,
+    },
     /// Ask whoever holds the vault to unlock it with the device: with a fingerprint, for
     /// one. Answered at once with [`Reply::Status`], which says how the vault stands now
     /// and not what will come of the asking. See `Core::ask_device_unlock`.
@@ -257,6 +284,10 @@ pub enum Reply {
     Candidates(Vec<FillCandidate>),
     /// The login to fill in.
     Credential(FillCredential),
+    /// What goes into which field of a page.
+    PageFills(Vec<PageFill>),
+    /// How things stand between browsers and this program.
+    Browser(BrowserStatus),
     /// The request failed.
     Failure(Failure),
 }
@@ -315,6 +346,10 @@ takers! {
     candidates => Candidates(Vec<FillCandidate>),
     /// The login to fill in.
     credential => Credential(FillCredential),
+    /// What goes into which field of a page.
+    page_fills => PageFills(Vec<PageFill>),
+    /// How things stand between browsers and this program.
+    browser => Browser(BrowserStatus),
 }
 
 impl Reply {
@@ -325,6 +360,21 @@ impl Reply {
             _ => Ok(()),
         }
     }
+}
+
+/// How things stand between browsers and this program: see `nw_core::browser`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserStatus {
+    /// Whether the settings say that browsers are answered.
+    pub enabled: bool,
+    /// Whether whoever holds the vault holds the one a browser's extension reaches: the
+    /// files the command line finds when a browser starts it. Nobody who holds another
+    /// profile tells a browser anything.
+    pub reachable: bool,
+    /// The command line that browsers are told of, where there is one.
+    pub program: Option<String>,
+    /// The browsers that have been told where it is, by name.
+    pub told: Vec<String>,
 }
 
 /// Why a request failed.

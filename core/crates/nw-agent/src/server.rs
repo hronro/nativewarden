@@ -156,6 +156,10 @@ async fn serve_until(
     let _housekeeping = AbortOnDrop(tokio::spawn(nw_core::keep_house(core.clone())));
     // And is its SSH agent, while the settings say so.
     let _ssh_agent = AbortOnDrop(tokio::spawn(serve_ssh_while_wanted(core.clone())));
+    // And tells browsers where the command line is, while the settings say so.
+    let _browsers = AbortOnDrop(tokio::spawn(crate::browsers::keep_browsers_told(
+        core.clone(),
+    )));
     tokio::select! {
         served = platform::serve(core, host) => served?,
         () = ended => {}
@@ -510,6 +514,12 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
                 }
                 Reply::Credential(credential)
             }),
+        Request::BrowserLogins { page } => core.browser_logins(&page).map(Reply::Candidates),
+        Request::BrowserFill { id, page, fields } => core
+            .browser_fill(&id, &page, &fields)
+            .await
+            .map(Reply::PageFills),
+        Request::Browser { enabled } => browser(core, enabled),
         Request::AskDeviceUnlock => core.ask_device_unlock().map(Reply::Status),
         Request::Logout => core.logout().map(|()| Reply::Done),
         Request::Stop => {
@@ -518,6 +528,56 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
         }
     };
     result.unwrap_or_else(|error| Failure::from(error).into())
+}
+
+/// Turns the answering of browsers on or off, if either is asked for, brings what browsers
+/// are told in line with it at once, and says how things then stand. What keeps them in
+/// line for as long as this runs would get to it too; whoever asked is not to be told how
+/// things stood a moment before.
+fn browser(core: &Core, enabled: Option<bool>) -> nw_core::Result<Reply> {
+    use crate::browsers;
+
+    let paths = core.paths();
+    let reachable = browsers::is_what_browsers_reach(paths);
+    let told = |error: io::Error| {
+        nw_core::Error::Storage(format!(
+            "browsers could not be told where the command line is: {error}"
+        ))
+    };
+    if let Some(enabled) = enabled {
+        // Not turned on where no browser could be told: it would be on, and do nothing.
+        if enabled && reachable {
+            browsers::can_tell_browsers(paths).map_err(told)?;
+        }
+        let mut settings = core.settings();
+        settings.browser = enabled;
+        core.set_settings(settings)?;
+    }
+    let enabled = core.settings().browser;
+    let program = browsers::browser_program();
+    // Where no browser can be told, there is nothing to bring in line, and how things
+    // stand is still an answer.
+    if reachable && browsers::can_tell_browsers(paths).is_ok() {
+        let done = match (&program, enabled) {
+            (Some(program), true) => browsers::tell_browsers(paths, program).map(|_| ()),
+            (None, true) => Ok(()),
+            (_, false) => browsers::untell_browsers(paths),
+        };
+        done.map_err(told)?;
+    }
+    Ok(Reply::Browser(crate::protocol::BrowserStatus {
+        enabled,
+        reachable,
+        program: program.map(|program| program.to_string_lossy().into_owned()),
+        told: if reachable {
+            browsers::browsers_told(paths)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        },
+    }))
 }
 
 fn one_send(send: nw_core::SendView) -> Reply {

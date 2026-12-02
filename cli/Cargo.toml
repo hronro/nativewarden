@@ -22,6 +22,8 @@ rpassword = "7"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+# Wipes what a browser's extension was sent, once it has been: it may be a password.
+zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

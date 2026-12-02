@@ -145,6 +145,33 @@ pub(crate) fn print_status(status: &Status) {
     }
 }
 
+/// Says how things stand between browsers and this program.
+pub(crate) fn print_browser(browser: &nw_agent::protocol::BrowserStatus) {
+    if !browser.enabled {
+        println!("The browser extension is not answered. `nw browser on` has it answered.");
+        return;
+    }
+    println!("Browser extension: answered");
+    if !browser.reachable {
+        println!();
+        println!("These are not the files a browser would be answered from, so no browser");
+        println!("was told of them: a browser starts this program without saying where to look.");
+        return;
+    }
+    match &browser.program {
+        Some(program) => println!("Browsers start:    {program}"),
+        None => println!("Browsers start:    nothing: there is no command line here to start"),
+    }
+    if browser.told.is_empty() {
+        println!("Browsers told:     none. One that is there is told once it has been run.");
+    } else {
+        println!("Browsers told:     {}", browser.told.join(", "));
+    }
+    println!();
+    println!("The extension is told the logins for the page it is on while the vault is");
+    println!("open, and is given one of them when you choose it there.");
+}
+
 /// Prints how the SSH agent stands and, where it is on, how to point `ssh` at it.
 pub(crate) fn print_ssh_agent(agent: &nw_core::SshAgentStatus, setup: &nw_core::SshSetup) {
     use nw_core::SshAsk;

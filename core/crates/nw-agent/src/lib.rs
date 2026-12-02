@@ -17,9 +17,15 @@
 //! second socket or pipe, on which `ssh` and `git` ask for the vault's SSH keys to be used.
 //! That speaks SSH's own agent protocol, which is the core's to read (`nw_core::ssh_agent`);
 //! here is only the listening.
+//!
+//! And whoever serves the agent tells browsers where the command line is, for as long as
+//! the settings say that browsers are answered: see [`tell_browsers`]. A browser's
+//! extension reaches the vault by having the browser start the command line, which asks
+//! here as it always does.
 
 #![warn(missing_docs)]
 
+mod browsers;
 mod client;
 mod fill_client;
 mod process;
@@ -35,6 +41,9 @@ mod platform;
 #[path = "windows.rs"]
 mod platform;
 
+pub use browsers::{
+    browser_program, browsers_told, is_what_browsers_reach, tell_browsers, untell_browsers,
+};
 pub use client::Client;
 pub use fill_client::{FillClient, FillState, Unanswered};
 pub use process::keep_memory_out_of_core_files;

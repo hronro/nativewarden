@@ -3,8 +3,12 @@
 //! It is a thin client of the agent in `nw-agent`. Every command except `agent` connects to the
 //! agent, starting one in the background if needed, sends one or two requests and prints the
 //! answer. All vault logic stays in the core; this crate parses arguments, prompts, and formats.
+//!
+//! It is also what a browser starts for its extension, which is then the one doing the
+//! asking: see `browser`.
 
 mod agent;
+mod browser;
 mod send;
 mod terminal;
 
@@ -351,6 +355,19 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Let the browser extension ask for the logins of the page it is on
+    ///
+    /// With no more said, this shows whether browsers are answered and which of them have
+    /// been told where to find this program. The extension has no vault of its own: the
+    /// browser starts this program for it, which asks whoever holds the vault. It is told
+    /// only of the logins for the page it is on, and is given one only for that page.
+    Browser {
+        #[command(subcommand)]
+        action: Option<BrowserAction>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the settings, or change one
     ///
     /// With no more said, this lists every setting by name with what it is set to. They
@@ -474,6 +491,25 @@ enum SettingsAction {
 }
 
 #[derive(Subcommand)]
+enum BrowserAction {
+    /// Answer the browser extension, and tell the browsers that are there where this
+    /// program is
+    On,
+    /// Answer it no longer, and take back what browsers were told
+    Off,
+    /// Print what a browser is told, for one that is not told by itself
+    ///
+    /// A browser made from Chromium looks for this as a file named after what it says its
+    /// name is, with .json after it, in the NativeMessagingHosts folder among what the
+    /// browser keeps for you. On Windows it looks in the registry for where the file is.
+    Manifest {
+        /// What Firefox is told, which differs
+        #[arg(long)]
+        firefox: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum SshAgentAction {
     /// Turn the SSH agent on
     On {
@@ -574,6 +610,20 @@ fn main() -> ExitCode {
     // This process is handed the master password to pass on, and the secrets it prints. A
     // crash is not to leave them in a core file. The agent does the same for itself.
     nw_agent::keep_memory_out_of_core_files();
+    // A browser starts this program for its extension, and says so by what it starts it
+    // with, which nobody types. Then it is the extension that is answered, and not a
+    // command line that is read.
+    let arguments: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    if nw_core::browser_caller(&arguments).is_some() {
+        return browser::run();
+    }
+    if nw_core::looks_like_a_browser(&arguments) {
+        eprintln!("{NAME}: that extension is not nativewarden's, and is answered nothing.");
+        return ExitCode::from(2);
+    }
     #[cfg(unix)]
     end_quietly_when_output_is_closed();
     let cli = Cli::parse();
@@ -714,6 +764,42 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 }))?;
             } else {
                 terminal::print_ssh_agent(&agent, &setup);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Browser {
+            action: Some(BrowserAction::Manifest { firefox }),
+            ..
+        } => {
+            let program = nw_agent::browser_program()
+                .ok_or_else(|| internal("cannot find this program".into()))?;
+            let kind = if firefox {
+                nw_core::BrowserKind::Firefox
+            } else {
+                nw_core::BrowserKind::Chromium
+            };
+            print!(
+                "{}",
+                nw_core::browser_manifest(kind, &program.to_string_lossy())
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Browser { action, json } => {
+            let enabled = match action {
+                None => None,
+                Some(BrowserAction::On) => Some(true),
+                Some(BrowserAction::Off) => Some(false),
+                Some(BrowserAction::Manifest { .. }) => None,
+            };
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
+            // Turning it on or off is changing a setting, which takes the vault being
+            // open. Saying how it stands takes nothing.
+            let browser = call_unlocked(&mut client, prompting, || Request::Browser { enabled })?
+                .browser()?;
+            if json {
+                print_json(&browser)?;
+            } else {
+                terminal::print_browser(&browser);
             }
             Ok(ExitCode::SUCCESS)
         }

@@ -4357,3 +4357,465 @@ async fn this_client_reads_and_changes_what_the_official_client_sends() {
     official.run(&["sync"]);
     assert_eq!(official.json(&["send", "list"]), serde_json::json!([]));
 }
+
+// ---------------------------------------------------------------------------------------------
+// As what a browser starts for its extension
+// ---------------------------------------------------------------------------------------------
+
+/// The extension as a browser of the Chromium family says it is asking.
+const EXTENSION: &str = "chrome-extension://nmpblgficjcbknpbmeepfeicceocbkcj/";
+
+/// Runs `nw` as a browser starts it for its extension, says `messages` to it one after the
+/// other as a browser does, each with its length before it, and gives what it answers.
+fn as_a_browser(profile: &Profile, started_with: &[&str], messages: &[Value]) -> (Run, Vec<Value>) {
+    let mut child = profile
+        .command(started_with)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run nw");
+    {
+        let mut input = child.stdin.take().expect("stdin");
+        for message in messages {
+            let message = serde_json::to_vec(message).unwrap();
+            // One that is refused at the door may be gone before it is said anything.
+            let _ = input.write_all(&(message.len() as u32).to_ne_bytes());
+            let _ = input.write_all(&message);
+        }
+        // Dropped here: the browser has no more to ask.
+    }
+    let output = child.wait_with_output().expect("wait for nw");
+    let mut answers = Vec::new();
+    let mut rest = &output.stdout[..];
+    while rest.len() >= 4 {
+        let length = u32::from_ne_bytes(rest[..4].try_into().unwrap()) as usize;
+        answers.push(serde_json::from_slice(&rest[4..4 + length]).expect("an answer in JSON"));
+        rest = &rest[4 + length..];
+    }
+    assert!(rest.is_empty(), "nothing but answers on standard output");
+    (
+        Run {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::new(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        },
+        answers,
+    )
+}
+
+/// What a login page has to type into, as the extension says it.
+fn login_fields() -> Value {
+    serde_json::json!([
+        { "field": 0, "kind": "search", "name": "q", "shown": true, "editable": true },
+        { "field": 1, "kind": "text", "name": "login", "autocomplete": "username",
+          "form": 0, "shown": true, "editable": true },
+        { "field": 2, "kind": "password", "name": "password", "autocomplete": "current-password",
+          "form": 0, "shown": true, "editable": true, "focused": true },
+        { "field": 3, "kind": "hidden", "name": "authenticity_token", "form": 0 }
+    ])
+}
+
+#[test]
+fn a_browser_is_told_when_nothing_holds_the_vault_and_nothing_is_started_for_it() {
+    let profile = Profile::new();
+    let logins = serde_json::json!({
+        "protocol": 1, "ask": "logins", "page": "https://github.com/login"
+    });
+
+    // With no agent running, that is the answer, and none was started to give another.
+    let (run, answers) = as_a_browser(&profile, &[EXTENSION], std::slice::from_ref(&logins));
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0]["state"], "not_running");
+    assert_eq!(answers[0]["protocol"], 1);
+    assert_eq!(answers[0]["version"], env!("CARGO_PKG_VERSION"));
+    assert!(answers[0].get("logins").is_none());
+    assert!(
+        !profile.dir.path().join("agent.lock").exists(),
+        "a browser's question starts no agent"
+    );
+
+    // With one, and nobody logged in, that. Several questions are each answered, as
+    // Windows' browsers add which window asked.
+    profile.nw(&["status"]).ok();
+    let (run, answers) = as_a_browser(
+        &profile,
+        &[EXTENSION, "--parent-window=0"],
+        &[logins.clone(), logins.clone()],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(answers.len(), 2);
+    assert!(answers.iter().all(|answer| answer["state"] == "logged_out"));
+
+    // Firefox says who asks in its own way.
+    let (_, answers) = as_a_browser(
+        &profile,
+        &[
+            "/somewhere/NativeMessagingHosts/app.nativewarden.json",
+            "browser@nativewarden.app",
+        ],
+        std::slice::from_ref(&logins),
+    );
+    assert_eq!(answers[0]["state"], "logged_out");
+
+    // An extension that speaks other messages is told which of the two is behind, and
+    // what cannot be read at all is taken for messages from after this.
+    let (_, answers) = as_a_browser(
+        &profile,
+        &[EXTENSION],
+        &[
+            serde_json::json!({ "protocol": 2, "ask": "logins", "page": "https://github.com/" }),
+            serde_json::json!({ "protocol": 0, "ask": "logins", "page": "https://github.com/" }),
+            serde_json::json!({ "protocol": 1, "ask": "everything" }),
+        ],
+    );
+    assert_eq!(
+        answers
+            .iter()
+            .map(|answer| (
+                answer["state"].as_str().unwrap(),
+                answer["update"].as_str().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("incompatible", "app"),
+            ("incompatible", "extension"),
+            ("incompatible", "app")
+        ]
+    );
+
+    // Another extension is not this app's. It is answered nothing, and is not taken for a
+    // command either.
+    let (run, answers) = as_a_browser(
+        &profile,
+        &["chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"],
+        std::slice::from_ref(&logins),
+    );
+    assert_eq!(run.code, 2);
+    assert!(answers.is_empty());
+    assert!(run.stderr.contains("not nativewarden's"), "{}", run.stderr);
+
+    // What a browser is told names this program and that extension.
+    let told = profile.nw(&["browser", "manifest"]).ok().json();
+    assert_eq!(told["name"], "app.nativewarden");
+    assert_eq!(told["path"], env!("CARGO_BIN_EXE_nw"));
+    assert_eq!(told["allowed_origins"][0], EXTENSION);
+    let told = profile
+        .nw(&["browser", "manifest", "--firefox"])
+        .ok()
+        .json();
+    assert_eq!(told["allowed_extensions"][0], "browser@nativewarden.app");
+}
+
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_into_it() {
+    let account = account_with_github().await;
+    let profile = Profile::new();
+    profile.login(&account).ok();
+    let ask = |message: Value| -> Value {
+        let (run, mut answers) = as_a_browser(&profile, &[EXTENSION], &[message]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert_eq!(answers.len(), 1);
+        answers.remove(0)
+    };
+    let logins =
+        |page: &str| ask(serde_json::json!({ "protocol": 1, "ask": "logins", "page": page }));
+    let fill = |id: &str, page: &str| {
+        ask(serde_json::json!({
+            "protocol": 1, "ask": "fill", "id": id, "page": page, "fields": login_fields()
+        }))
+    };
+    const PAGE: &str = "https://github.com/login?return_to=%2F";
+
+    // Browsers are not answered until the settings say so.
+    let answered = logins(PAGE);
+    assert_eq!(answered["state"], "off");
+    assert!(answered.get("logins").is_none());
+    let stands = profile.nw(&["browser", "--json"]).ok().json();
+    assert_eq!(stands["enabled"], false);
+
+    // Turned on. These are a test's files and not the ones a browser would be answered
+    // from, so no browser is told of them: nothing is written among what a browser keeps.
+    let on = profile.nw(&["browser", "on"]).ok().stdout;
+    assert!(on.contains("answered"), "{on}");
+    let stands = profile.nw(&["browser", "--json"]).ok().json();
+    assert_eq!(stands["enabled"], true);
+    assert_eq!(stands["reachable"], false);
+    assert_eq!(stands["told"], serde_json::json!([]));
+    let said = profile.nw(&["browser"]).ok().stdout;
+    assert!(
+        said.contains("answered") && said.contains("no browser"),
+        "{said}"
+    );
+    assert_eq!(
+        profile
+            .nw(&["settings"])
+            .ok()
+            .stdout
+            .lines()
+            .filter(|line| *line == "browser = true")
+            .count(),
+        1
+    );
+
+    // The logins for the page, and nothing secret about them.
+    let answered = logins(PAGE);
+    assert_eq!(answered["state"], "unlocked");
+    let offered = answered["logins"].as_array().unwrap();
+    assert_eq!(offered.len(), 1, "{answered}");
+    assert_eq!(offered[0]["name"], "GitHub");
+    assert_eq!(offered[0]["username"], "octocat");
+    assert_eq!(offered[0]["reprompt"], false);
+    assert!(!answered.to_string().contains("p@ss word"));
+    let id = offered[0]["id"].as_str().unwrap().to_owned();
+    // None for a page that is somebody else's, and none for what is not a page.
+    assert_eq!(
+        logins("https://github.com.example.org/login")["logins"],
+        serde_json::json!([])
+    );
+    let refused = logins("chrome://settings/");
+    assert_eq!(refused["problem"]["code"], "invalid_input");
+    assert!(refused.get("logins").is_none());
+
+    // What goes into the page: the name and the password, each into its own field.
+    let answered = fill(&id, PAGE);
+    assert_eq!(answered["state"], "unlocked");
+    assert_eq!(
+        answered["fills"],
+        serde_json::json!([
+            { "field": 1, "value": "octocat" },
+            { "field": 2, "value": "p@ss word'\"$HOME" }
+        ])
+    );
+    // The login is given at its own page only: named at another, it is not there.
+    let refused = fill(&id, "https://github.com.example.org/login");
+    assert_eq!(refused["problem"]["code"], "not_found");
+    assert!(refused.get("fills").is_none());
+    assert!(!refused.to_string().contains("p@ss word"));
+
+    // A locked vault says so, and gives nothing.
+    profile.nw(&["lock"]).ok();
+    assert_eq!(logins(PAGE)["state"], "locked");
+    let refused = fill(&id, PAGE);
+    assert_eq!(refused["state"], "locked");
+    assert!(refused.get("fills").is_none());
+
+    // Turned off again, which takes the vault being open as any setting does.
+    profile
+        .nw_with_input(
+            &["unlock", "--password-stdin"],
+            &format!("{}\n", account.password),
+        )
+        .ok();
+    let off = profile.nw(&["browser", "off"]).ok().stdout;
+    assert!(off.contains("not answered"), "{off}");
+    assert_eq!(
+        profile.nw(&["browser", "--json"]).ok().json()["enabled"],
+        false
+    );
+    assert_eq!(logins(PAGE)["state"], "off");
+    assert_eq!(fill(&id, PAGE)["state"], "off");
+}
+
+/// A person's own folder that is a test's: `nw` is run with it as the home, and told of no
+/// other place for its files, so that it keeps them where it does when a browser starts
+/// it, and tells the browsers it finds under that home. Nothing of whoever runs the test
+/// is touched.
+#[cfg(unix)]
+struct Home {
+    dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Home {
+    fn new() -> Self {
+        // The agent's socket is under it, and a socket's path may not be long.
+        let dir = tempfile::Builder::new()
+            .prefix("nw")
+            .tempdir_in("/tmp")
+            .or_else(|_| tempfile::tempdir())
+            .expect("temporary directory");
+        Self { dir }
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_nw"));
+        command
+            .args(args)
+            .env("HOME", self.dir.path())
+            .env_remove("NW_DATA_DIR")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_RUNTIME_DIR")
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn nw(&self, args: &[&str]) -> Run {
+        let mut all = vec!["--no-prompt"];
+        all.extend_from_slice(args);
+        Run::from(self.command(&all).output().expect("run nw"))
+    }
+
+    fn nw_with_input(&self, args: &[&str], input: &str) -> Run {
+        let mut child = self
+            .command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run nw");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(input.as_bytes())
+            .expect("write stdin");
+        Run::from(child.wait_with_output().expect("wait for nw"))
+    }
+
+    /// Where a browser of this name keeps what is its own, and where it looks for what it
+    /// is told, under this home.
+    fn browser(&self, its_own: &str, looks_in: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        (
+            self.dir.path().join(its_own),
+            self.dir.path().join(looks_in).join("app.nativewarden.json"),
+        )
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = self.command(&["agent", "stop"]).output();
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn the_browsers_that_are_there_are_told_where_nw_is_while_browsers_are_answered() {
+    let account = account_with_github().await;
+    let home = Home::new();
+    // Two browsers that have been run under this home, and one that has not.
+    let (chromium, firefox, chrome) = if cfg!(target_os = "macos") {
+        (
+            home.browser(
+                "Library/Application Support/Chromium",
+                "Library/Application Support/Chromium/NativeMessagingHosts",
+            ),
+            home.browser(
+                "Library/Application Support/Firefox",
+                "Library/Application Support/Mozilla/NativeMessagingHosts",
+            ),
+            home.browser(
+                "Library/Application Support/Google/Chrome",
+                "Library/Application Support/Google/Chrome/NativeMessagingHosts",
+            ),
+        )
+    } else {
+        (
+            home.browser(".config/chromium", ".config/chromium/NativeMessagingHosts"),
+            home.browser(".mozilla", ".mozilla/native-messaging-hosts"),
+            home.browser(
+                ".config/google-chrome",
+                ".config/google-chrome/NativeMessagingHosts",
+            ),
+        )
+    };
+    std::fs::create_dir_all(&chromium.0).unwrap();
+    std::fs::create_dir_all(&firefox.0).unwrap();
+
+    home.nw_with_input(
+        &[
+            "login",
+            "--server",
+            &account.server,
+            "--email",
+            &account.email,
+            "--password-stdin",
+            "--allow-unencrypted",
+        ],
+        &format!("{}\n", account.password),
+    )
+    .ok();
+    // Nothing is told until browsers are answered.
+    let stands = home.nw(&["browser", "--json"]).ok().json();
+    assert_eq!(stands["enabled"], false);
+    assert!(!chromium.1.exists() && !firefox.1.exists());
+
+    // Turned on, the browsers that are there are told, each in its own way, of this very
+    // program. The one that has never been run is not, and nothing is made for it.
+    let on = home.nw(&["browser", "on"]).ok().stdout;
+    assert!(on.contains("Chromium") && on.contains("Firefox"), "{on}");
+    let stands = home.nw(&["browser", "--json"]).ok().json();
+    assert_eq!(stands["enabled"], true);
+    assert_eq!(stands["reachable"], true);
+    assert_eq!(stands["told"], serde_json::json!(["Chromium", "Firefox"]));
+    assert_eq!(stands["program"], env!("CARGO_BIN_EXE_nw"));
+    let told: Value = serde_json::from_str(&std::fs::read_to_string(&chromium.1).unwrap()).unwrap();
+    assert_eq!(told["name"], "app.nativewarden");
+    assert_eq!(told["path"], env!("CARGO_BIN_EXE_nw"));
+    assert_eq!(told["allowed_origins"][0], EXTENSION);
+    let told: Value = serde_json::from_str(&std::fs::read_to_string(&firefox.1).unwrap()).unwrap();
+    assert_eq!(told["path"], env!("CARGO_BIN_EXE_nw"));
+    assert_eq!(told["allowed_extensions"][0], "browser@nativewarden.app");
+    assert!(!chrome.0.exists() && !chrome.1.exists());
+
+    // And a browser that starts the program it was told of, which is told nothing of
+    // where the files are, is answered from these.
+    let mut child = home
+        .command(&[EXTENSION])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("run nw");
+    let message = serde_json::to_vec(&serde_json::json!({
+        "protocol": 1, "ask": "logins", "page": "https://github.com/login"
+    }))
+    .unwrap();
+    {
+        let mut input = child.stdin.take().expect("stdin");
+        input
+            .write_all(&(message.len() as u32).to_ne_bytes())
+            .unwrap();
+        input.write_all(&message).unwrap();
+    }
+    let output = child.wait_with_output().expect("wait for nw");
+    let answer: Value = serde_json::from_slice(&output.stdout[4..]).expect("an answer in JSON");
+    assert_eq!(answer["state"], "unlocked");
+    assert_eq!(answer["logins"][0]["name"], "GitHub");
+
+    // A browser that turns up later is told the next time anything looks: here, when it
+    // is asked how things stand.
+    std::fs::create_dir_all(&chrome.0).unwrap();
+    let stands = home.nw(&["browser", "--json"]).ok().json();
+    assert_eq!(
+        stands["told"],
+        serde_json::json!(["Chrome", "Chromium", "Firefox"])
+    );
+    assert!(chrome.1.is_file());
+
+    // Whoever holds the vault keeps this in line with the settings by itself as well: a
+    // setting that is changed as any other is, is followed.
+    home.nw(&["settings", "set", "browser", "false"]).ok();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while chromium.1.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!chromium.1.exists() && !firefox.1.exists() && !chrome.1.exists());
+    // What the browsers keep is theirs, and is still there.
+    assert!(chromium.0.is_dir() && firefox.0.is_dir());
+    home.nw(&["settings", "set", "browser", "true"]).ok();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !chromium.1.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(chromium.1.is_file() && firefox.1.is_file());
+
+    // Turned off, what they were told is taken back.
+    let off = home.nw(&["browser", "off"]).ok().stdout;
+    assert!(off.contains("not answered"), "{off}");
+    assert!(!chromium.1.exists() && !firefox.1.exists() && !chrome.1.exists());
+}
