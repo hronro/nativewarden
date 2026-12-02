@@ -1,15 +1,14 @@
 #include "pch.h"
 #include "Tray.h"
 
+#include "Desktop.h"
 #include "Startup.h"
 
 #include <shellapi.h>
 #include <windowsx.h>
 
-#pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
-#pragma comment(lib, "advapi32.lib")
 
 namespace nw
 {
@@ -48,76 +47,6 @@ namespace nw
             return L"NativeWarden." + std::to_wstring(hash);
         }
 
-        // Whether the taskbar is light, where a dark picture shows, or dark.
-        bool IsTaskbarLight()
-        {
-            DWORD light = 0;
-            DWORD size = sizeof(light);
-            RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                         L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
-            return light != 0;
-        }
-
-        // The app's picture for the notification area: the lock of the system's icon font,
-        // in the colour that shows on the taskbar. Drawn here, as the app has no icon of
-        // its own yet.
-        HICON MakeIcon()
-        {
-            auto side = GetSystemMetrics(SM_CXSMICON);
-            BITMAPV5HEADER header{};
-            header.bV5Size = sizeof(header);
-            header.bV5Width = side;
-            header.bV5Height = -side;
-            header.bV5Planes = 1;
-            header.bV5BitCount = 32;
-            header.bV5Compression = BI_BITFIELDS;
-            header.bV5RedMask = 0x00FF0000;
-            header.bV5GreenMask = 0x0000FF00;
-            header.bV5BlueMask = 0x000000FF;
-            header.bV5AlphaMask = 0xFF000000;
-
-            auto screen = GetDC(nullptr);
-            void* bits = nullptr;
-            auto picture = CreateDIBSection(screen, reinterpret_cast<BITMAPINFO*>(&header), DIB_RGB_COLORS, &bits, nullptr, 0);
-            auto canvas = CreateCompatibleDC(screen);
-            ReleaseDC(nullptr, screen);
-            if (!picture || !canvas || !bits)
-            {
-                return nullptr;
-            }
-            auto before = SelectObject(canvas, picture);
-            auto font = CreateFontW(-side, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                    CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe MDL2 Assets");
-            auto fontBefore = SelectObject(canvas, font);
-            SetBkMode(canvas, TRANSPARENT);
-            SetTextColor(canvas, RGB(255, 255, 255));
-            RECT all{ 0, 0, side, side };
-            wchar_t lock = L'';
-            DrawTextW(canvas, &lock, 1, &all, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
-            GdiFlush();
-            // What was drawn is white on nothing, without a say in how much shows through:
-            // how bright each dot came out is how much of it there is.
-            auto shade = IsTaskbarLight() ? 0u : 255u;
-            auto dots = static_cast<uint32_t*>(bits);
-            for (int at = 0; at < side * side; ++at)
-            {
-                auto much = (dots[at] >> 16) & 0xFF;
-                auto part = shade * much / 255;
-                dots[at] = (much << 24) | (part << 16) | (part << 8) | part;
-            }
-            SelectObject(canvas, fontBefore);
-            SelectObject(canvas, before);
-            DeleteObject(font);
-            DeleteDC(canvas);
-
-            auto mask = CreateBitmap(side, side, 1, 1, nullptr);
-            ICONINFO parts{ TRUE, 0, 0, mask, picture };
-            auto icon = CreateIconIndirect(&parts);
-            DeleteObject(mask);
-            DeleteObject(picture);
-            return icon;
-        }
-
         NOTIFYICONDATAW Described()
         {
             NOTIFYICONDATAW data{};
@@ -140,7 +69,8 @@ namespace nw
             }
             if (!s_icon)
             {
-                s_icon = MakeIcon();
+                // The app's own icon, at the size the notification area has its icons.
+                s_icon = SmallAppIcon();
             }
             auto data = Described();
             if (!Shell_NotifyIconW(NIM_ADD, &data))

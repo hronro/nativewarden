@@ -1043,10 +1043,39 @@ macos/                Swift + AppKit: an Xcode project, and a script that builds
 windows/              C++/WinRT + WinUI 3: a Visual Studio solution, and a script that builds the core
 linux/                Vala + GTK4 (not started)
 cli/                  the `nw` command, a member of the core/ workspace
+icons/                the app's icon: one drawing, and every platform's icon made from it
 ```
 
 There is deliberately no `Cargo.toml` at the root. Each shell is a plain project in its own
 toolchain, and the only thing it takes from `core/` is a static library and a header.
+
+## The icon
+
+The app's icon is one drawing, `icons/source.svg`, and it is the only thing of the icon that
+is edited by hand. `icons/generate.py` makes every platform's icon from it, and what it
+makes is committed beside it, so that building an app needs nothing but the repository:
+
+```sh
+python3 icons/generate.py     # needs rsvg-convert, which comes with librsvg
+```
+
+What differs between platforms is how the drawing is framed, never the drawing:
+
+- **macOS** has an icon's tile take 824 of a canvas of 1024, with room around it, which is
+  how an icon comes to sit level with the ones beside it in the Dock. The drawing is fitted
+  to that, in an asset catalog, `icons/macos/Assets.xcassets`, which the Xcode project takes
+  from where it is.
+- **Windows** shows an icon as small as 16 dots across and gives it no room of its own, so
+  the tile fills the canvas. `icons/windows/NativeWarden.ico` has every size Windows asks
+  for, and the program carries it: Windows shows it for the program, the app's window says
+  that it is its icon too, its title bar draws it before the app's name, and it is the icon
+  in the notification area.
+- **Linux** gets the drawing as it is, at the sizes an icon theme has and as the drawing
+  itself, laid out as a theme lays them out under `icons/linux/hicolor`, by the app's id.
+  Nothing uses them yet.
+
+After changing the drawing, run the script and commit what it changed. Nothing checks the
+icons against the drawing by itself: another version of librsvg may round a dot otherwise.
 
 ## How the pieces fit
 
@@ -1472,8 +1501,7 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   to, and types a login into another program's window. For what that lacks on both
   systems, see the next point. On Windows, what it says of a program that runs as
   administrator could not be tried: the machine it was tested on runs every program with
-  those rights, so that nothing there is out of the app's reach. It has no icon of
-  its own, and draws the one in the notification area from the system's icon font. It is
+  those rights, so that nothing there is out of the app's reach. It is
   not packaged or signed: a build is a folder that runs where it is put. The icon in the
   notification area was looked at by hand, and its menu was not tried; locking when the PC
   is left was tried by telling the app what the system tells it, not by locking the screen

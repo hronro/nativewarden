@@ -147,10 +147,14 @@
     <Manifest Include="app.manifest" />
   </ItemGroup>
   <ItemGroup>
+    <ResourceCompile Include="NativeWarden.rc" />
+  </ItemGroup>
+  <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="Clipboard.h" />
     <ClInclude Include="Core.h" />
     <ClInclude Include="Desktop.h" />
+    <ClInclude Include="Resource.h" />
     <ClInclude Include="Hello.h" />
     <ClInclude Include="AutoType.h" />
     <ClInclude Include="Startup.h" />

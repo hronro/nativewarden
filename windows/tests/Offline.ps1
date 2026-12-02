@@ -18,6 +18,16 @@ Invoke-Test $Platform $Configuration {
     Assert-True (-not (Test-Shown 'Code')) 'nothing asks for a code before there is a login to ask it for'
     Assert-True (-not (Test-Shown 'Cancel')) 'there is nothing to cancel yet'
     Assert-True (-not (Test-Shown 'AllowUnencrypted')) 'an encrypted address is not warned about'
+    # The program carries the app's icon, which is what Windows shows for the program, and
+    # its window says that it is the window's too, which is what the taskbar shows: a
+    # window that says nothing is given the picture of any program. Asked for how many
+    # icons a file has, Windows counts them, and asked for a window's icon, it hands over
+    # the one the window was given, the large one or the small.
+    Assert-True ([NwWindow]::ExtractIconEx($script:AppPath, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ge 1) 'the program carries an icon'
+    $getIcon = 0x007F
+    foreach ($which in 1, 0) {
+        Assert-True ([NwWindow]::SendMessage([IntPtr]$script:App.MainWindowHandle, $getIcon, [IntPtr]$which, [IntPtr]::Zero) -ne [IntPtr]::Zero) "the window has an icon of its own, at size $which"
+    }
     Save-Picture 'login'
 
     Step 'naming a server over plain HTTP'

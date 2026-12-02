@@ -10,6 +10,20 @@ namespace nw
     // Says which window is the app's, for whatever has to be told which window it belongs to.
     void MainWindowIs(winrt::Microsoft::UI::Xaml::Window const& window);
     HWND MainWindowHandle();
+
+    // The app's own icon, which the program carries: made from the drawing in icons/.
+    //
+    // Windows shows the program's icon for the program by itself. For a window it shows
+    // what the window says is its icon, and a window of this toolkit says nothing unless
+    // it is told to: this tells it, for the taskbar and wherever windows are listed.
+    void GiveAppIcon(HWND window);
+    // The icon at the size of the small ones, as the notification area has them. It is
+    // the caller's to destroy. Null if the program could not be asked.
+    HICON SmallAppIcon();
+    // The icon as a picture to draw, `side` across in the units a layout is measured
+    // in: its largest picture, brought down to that by the system's decoder for the
+    // scale the screen is at. Nothing if it could not be read.
+    winrt::Microsoft::UI::Xaml::Media::ImageSource AppIconPicture(int side);
     // Brings the app's window to the front, as far as the system lets a program do that
     // for itself: where it does not, the window's button on the taskbar asks for attention.
     void ComeForward();

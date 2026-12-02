@@ -11,6 +11,7 @@
 #include <wtsapi32.h>
 
 #include "Core.h"
+#include "Resource.h"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shcore.lib")
@@ -110,11 +111,89 @@ namespace nw
         {
             native->get_WindowHandle(&s_window);
         }
+        GiveAppIcon(s_window);
     }
 
     HWND MainWindowHandle()
     {
         return s_window;
+    }
+
+    namespace
+    {
+        // The program's icon at a size, from what the program carries. Shared icons are
+        // the system's to keep and to let go of; one that is not is its asker's.
+        HICON AppIcon(int across, int down, bool isShared)
+        {
+            return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(NW_APP_ICON), IMAGE_ICON,
+                                                 across, down, LR_DEFAULTCOLOR | (isShared ? LR_SHARED : 0)));
+        }
+    }
+
+    void GiveAppIcon(HWND window)
+    {
+        if (!window)
+        {
+            return;
+        }
+        // The two sizes a window is asked for: the one of the taskbar and of the list of
+        // windows, and the small one.
+        if (auto larger = AppIcon(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), true))
+        {
+            SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(larger));
+        }
+        if (auto smaller = AppIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), true))
+        {
+            SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(smaller));
+        }
+    }
+
+    HICON SmallAppIcon()
+    {
+        return AppIcon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), false);
+    }
+
+    winrt::Microsoft::UI::Xaml::Media::ImageSource AppIconPicture(int side)
+    {
+        // An icon is several pictures, and the program carries each by itself, with a
+        // list of them. The largest is a PNG, which is a picture the decoder reads.
+        auto module = GetModuleHandleW(nullptr);
+        auto listed = FindResourceW(module, MAKEINTRESOURCEW(NW_APP_ICON), RT_GROUP_ICON);
+        auto list = listed ? LoadResource(module, listed) : nullptr;
+        auto pictures = list ? static_cast<PBYTE>(LockResource(list)) : nullptr;
+        if (!pictures)
+        {
+            return nullptr;
+        }
+        auto largest = LookupIconIdFromDirectoryEx(pictures, TRUE, 256, 256, LR_DEFAULTCOLOR);
+        auto found = largest ? FindResourceW(module, MAKEINTRESOURCEW(largest), RT_ICON) : nullptr;
+        auto loaded = found ? LoadResource(module, found) : nullptr;
+        auto bytes = loaded ? static_cast<uint8_t const*>(LockResource(loaded)) : nullptr;
+        auto size = found ? SizeofResource(module, found) : 0;
+        if (!bytes || size == 0)
+        {
+            return nullptr;
+        }
+        winrt::com_ptr<IStream> memory;
+        memory.attach(SHCreateMemStream(bytes, size));
+        winrt::Windows::Storage::Streams::IRandomAccessStream stream{ nullptr };
+        if (!memory || FAILED(CreateRandomAccessStreamOverStream(memory.get(), BSOS_DEFAULT, winrt::guid_of<winrt::Windows::Storage::Streams::IRandomAccessStream>(), winrt::put_abi(stream))))
+        {
+            return nullptr;
+        }
+        try
+        {
+            winrt::Microsoft::UI::Xaml::Media::Imaging::BitmapImage picture;
+            picture.DecodePixelType(winrt::Microsoft::UI::Xaml::Media::Imaging::DecodePixelType::Logical);
+            picture.DecodePixelWidth(side);
+            picture.DecodePixelHeight(side);
+            picture.SetSource(stream);
+            return picture;
+        }
+        catch (winrt::hresult_error const&)
+        {
+            return nullptr;
+        }
     }
 
     uint32_t WhenComeBackTo(std::function<void()> then)

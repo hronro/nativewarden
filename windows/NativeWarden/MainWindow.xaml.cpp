@@ -34,6 +34,13 @@ namespace winrt::NativeWarden::implementation
         // The window's own title bar, in the window's material, in place of the system's.
         ExtendsContentIntoTitleBar(true);
         SetTitleBar(AppTitleBar());
+        // With the app's icon before its name, as a title bar of Windows has it.
+        if (auto picture = nw::AppIconPicture(16))
+        {
+            ImageIconSource icon;
+            icon.ImageSource(picture);
+            AppTitleBar().IconSource(icon);
+        }
     }
 
     void MainWindow::Follow(std::shared_ptr<nw::Core> core)

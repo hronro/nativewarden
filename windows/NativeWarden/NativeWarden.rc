@@ -1,0 +1,5 @@
+#include "Resource.h"
+
+// The app's icon, with every size Windows asks for. It is made from the one drawing in
+// icons/ by icons/generate.py, and taken from where that writes it.
+NW_APP_ICON ICON "..\\..\\icons\\windows\\NativeWarden.ico"
