@@ -429,6 +429,14 @@ try {
             Set-NotepadFocus
             Send-Shortcut
             Wait-Until 'what the login for the file has, listed' { (Test-Listing) -and (Get-Said 'TypingPanelLogin') -eq 'Typing notes' } 20
+            # The shortcut has Alt in it, and its last key never reaches Notepad: Windows
+            # hands it to the app. Notepad is left having seen Alt go down and come up
+            # with nothing between, which by itself puts the keyboard in its menu bar,
+            # and it does that with Ctrl held too when Alt is let go of first, as it is
+            # here. What was typed next then went to the menu, where a letter is a
+            # command. The app sees to it that the keyboard stays in the text.
+            Start-Sleep -Milliseconds 500
+            Assert-True $script:NotepadBox.Current.HasKeyboardFocus 'the keyboard is still in the text, and not in Notepad''s menu, after the shortcut'
             Invoke-Type 0
             Wait-NotepadText 'the address typed into Notepad, every character as itself' 'test@example.com'
             Invoke-Type 1
@@ -446,6 +454,24 @@ try {
                 Invoke-Type 0
                 Wait-NotepadText "the address typed after it, at try $round" 'boom.com moon S3cret!test@example.com'
             }
+            # The keys of a row have Alt in them as well, and are let go of the same way.
+            Set-NotepadFocus
+            Send-Shortcut ([byte[]]@(0x11, 0x41))
+            Send-Shortcut ([byte[]]@(0x2E))
+            Start-Sleep -Milliseconds 300
+            Send-Shortcut @(0x11, 0x12, 0x31)
+            Wait-NotepadText 'the address typed by the keys of its row' 'test@example.com'
+            Assert-True $script:NotepadBox.Current.HasKeyboardFocus 'the keyboard is still in the text after the keys of a row'
+            # And where a menu does have the keyboard, nothing is typed into it: Alt by
+            # itself hands Notepad's menu bar the keyboard, as anyone may have done.
+            Send-Shortcut ([byte[]]@(0x12))
+            Wait-Until 'the keyboard in Notepad''s menu bar' { -not $script:NotepadBox.Current.HasKeyboardFocus } 10
+            Invoke-Type 1
+            Start-Sleep -Seconds 2
+            Assert-Equal (Get-NotepadText) 'test@example.com' 'What is in Notepad after a menu was typed at, which is what was there'
+            Assert-True (-not $script:NotepadBox.Current.HasKeyboardFocus) 'the menu still has the keyboard: nothing went to it'
+            Send-Shortcut ([byte[]]@(0x1B))
+            Wait-Until 'the keyboard back in the text' { $script:NotepadBox.Current.HasKeyboardFocus } 10
             Invoke-Pressed 'TypingPanelClose'
             Wait-Until 'the list to go' { -not (Test-Listing) } 10
             Stop-Notepad

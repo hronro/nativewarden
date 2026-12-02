@@ -878,6 +878,19 @@ screen reader: that its text has changed. Only that something changed is listene
 never what to. A field that does not say, as a field for a password often does not, is
 typed into by the clock, a character every 45 ms.
 
+A shortcut with Alt in it could hand the other program's menu the keyboard. Windows gives
+a shortcut's last key to the app and not to the program in front, which is left having seen
+Alt go down and, when the hand lets go, come up with nothing between: and Alt by itself is
+what puts the keyboard in a window's menu bar. What was typed next then went to the menu,
+where every letter is a command. The Notepad of Windows 11 does this even while Ctrl is
+held, when Alt is let go of first, and it made `mple.com` of an address: the first eight
+characters were taken by its menus. So the moment a shortcut is heard, while its keys are
+still held, the app has the program in front see a key between the two: one that is no
+key, which no keyboard has and no program does anything at, with Ctrl lifted for that
+instant so that it counts. The same is done for the keys of a row. And where a menu has the
+keyboard all the same, as when Alt was pressed by itself, nothing is typed: the app asks
+what has the keyboard, and does not type into a menu.
+
 It starts with Windows, if you turn that on in the settings: Windows then starts it when
 you sign in. The app asks for that the way a program that is not installed as a package
 does, by entering itself among the programs Windows runs for you at sign-in. So it is in
@@ -1532,7 +1545,11 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   Windows, a field that does not say when it has
   taken a character in is typed into by the clock, and a program that is slower than the
   clock allows, in a field of that kind, could still take one character for another:
-  none was found that does, and Notepad, which did it in its text, says when. **On a Mac
+  none was found that does, and Notepad, which did it in its text, says when. That a
+  shortcut with Alt in it leaves the keyboard in the text, and not in a menu, was tried in
+  Notepad and in no other program; one that takes the keyboard to its menu some other way
+  is not typed into while it has it there, if it says what has the keyboard as Notepad
+  does. **On a Mac
   its tests stand in for the system**, because they may not press keys on the machine they
   run on or ask for its permissions. The maintainer has tried it by hand on a Mac, with a
   signed build, and it works there: the shortcut, the panel beside the window, the typing.

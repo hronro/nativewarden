@@ -62,8 +62,78 @@ namespace nw
             return modifiers;
         }
 
+        bool IsHeld(int key)
+        {
+            return (GetAsyncKeyState(key) & 0x8000) != 0;
+        }
+
+        INPUT KeyEvent(WORD key, bool isLetGo, bool isOnTheRight = false)
+        {
+            INPUT input{};
+            input.type = INPUT_KEYBOARD;
+            input.ki.wVk = key;
+            input.ki.dwFlags = (isLetGo ? KEYEVENTF_KEYUP : 0) | (isOnTheRight ? KEYEVENTF_EXTENDEDKEY : 0);
+            return input;
+        }
+
+        // A key that is no key: nothing is printed on any keyboard for it, and no
+        // program does anything at it. What it is for is being a key that was pressed.
+        constexpr WORD NoKey = 0xE8;
+
+        // Keeps the other program's menu from taking the keyboard when the keys of a
+        // shortcut are let go of.
+        //
+        // Windows hands a shortcut's last key to this app and not to the program in
+        // front, which is left having seen Alt go down and, when the hand lets go, come
+        // up, with nothing between: and Alt by itself is what puts the keyboard in a
+        // window's menu bar. What is typed next would then go to the menu, where each
+        // letter is a command. The Notepad of Windows 11 takes the keyboard to its menu
+        // this way even while Ctrl is held, if Alt is let go of first.
+        //
+        // So the program is shown a key between the two, while the shortcut's keys are
+        // still held: the key that is no key. A program that goes by Alt alone does not
+        // count a key that is pressed with Ctrl held as well, so Ctrl is lifted for
+        // that moment and put back, which the hand that holds it does not notice. The
+        // same key keeps the Start menu from opening for a shortcut with the Windows
+        // key. All of it goes in as one piece, with nothing of anyone's between.
+        void KeepMenuFromTheKeyboard()
+        {
+            auto altIsHeld = IsHeld(VK_MENU);
+            if (!altIsHeld && !IsHeld(VK_LWIN) && !IsHeld(VK_RWIN))
+            {
+                return;
+            }
+            std::vector<INPUT> keys;
+            auto leftCtrl = altIsHeld && IsHeld(VK_LCONTROL);
+            auto rightCtrl = altIsHeld && IsHeld(VK_RCONTROL);
+            if (leftCtrl)
+            {
+                keys.push_back(KeyEvent(VK_LCONTROL, true));
+            }
+            if (rightCtrl)
+            {
+                keys.push_back(KeyEvent(VK_RCONTROL, true, true));
+            }
+            keys.push_back(KeyEvent(NoKey, false));
+            keys.push_back(KeyEvent(NoKey, true));
+            if (leftCtrl)
+            {
+                keys.push_back(KeyEvent(VK_LCONTROL, false));
+            }
+            if (rightCtrl)
+            {
+                keys.push_back(KeyEvent(VK_RCONTROL, false, true));
+            }
+            SendInput(static_cast<UINT>(keys.size()), keys.data(), sizeof(INPUT));
+        }
+
         LRESULT CALLBACK Hear(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
         {
+            if (message == WM_HOTKEY)
+            {
+                // Before anything else, while the keys are still held.
+                KeepMenuFromTheKeyboard();
+            }
             if (message == WM_HOTKEY && wparam == ShortcutId)
             {
                 if (s_pressed)
@@ -144,11 +214,6 @@ namespace nw
             CloseHandle(process);
         }
 
-        bool IsDown(int key)
-        {
-            return (GetAsyncKeyState(key) & 0x8000) != 0;
-        }
-
         constexpr int Modifiers[] = { VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN };
 
         // Waits for the keys of the shortcut to be let go of, so that what is typed is
@@ -161,7 +226,7 @@ namespace nw
                 auto anyDown = false;
                 for (auto key : Modifiers)
                 {
-                    anyDown = anyDown || IsDown(key);
+                    anyDown = anyDown || IsHeld(key);
                 }
                 if (!anyDown)
                 {
@@ -169,17 +234,22 @@ namespace nw
                 }
                 Sleep(20);
             }
+            // Alt last, and not by itself: Alt let go of with nothing pressed since it
+            // went down hands the keyboard to the window's menu. See
+            // KeepMenuFromTheKeyboard.
             std::vector<INPUT> released;
             for (auto key : Modifiers)
             {
-                if (IsDown(key))
+                if (key != VK_MENU && IsHeld(key))
                 {
-                    INPUT up{};
-                    up.type = INPUT_KEYBOARD;
-                    up.ki.wVk = static_cast<WORD>(key);
-                    up.ki.dwFlags = KEYEVENTF_KEYUP;
-                    released.push_back(up);
+                    released.push_back(KeyEvent(static_cast<WORD>(key), true));
                 }
+            }
+            if (IsHeld(VK_MENU))
+            {
+                released.push_back(KeyEvent(NoKey, false));
+                released.push_back(KeyEvent(NoKey, true));
+                released.push_back(KeyEvent(VK_MENU, true));
             }
             if (!released.empty())
             {
@@ -262,6 +332,15 @@ namespace nw
                 {
                     return;
                 }
+                CONTROLTYPEID kind = 0;
+                if (SUCCEEDED(field->get_CurrentControlType(&kind)))
+                {
+                    m_isInMenu = kind == UIA_MenuBarControlTypeId || kind == UIA_MenuControlTypeId || kind == UIA_MenuItemControlTypeId;
+                }
+                if (m_isInMenu)
+                {
+                    return;
+                }
                 auto told = winrt::make_self<Told>();
                 if (!told->heard)
                 {
@@ -294,6 +373,9 @@ namespace nw
             Listening& operator=(Listening const&) = delete;
 
             bool IsListening() const noexcept { return m_told != nullptr; }
+            // Whether the keyboard is in a menu of the window's, and not in a field: a
+            // menu takes each letter for a command, so nothing is typed into one.
+            bool IsInMenu() const noexcept { return m_isInMenu; }
             // Waits for the field to have told this many times since it was listened
             // to, and says whether it has.
             bool WasTold(long times, DWORD within) noexcept
@@ -312,6 +394,7 @@ namespace nw
 
         private:
             bool m_isSetUp{ false };
+            bool m_isInMenu{ false };
             winrt::com_ptr<IUIAutomation2> m_automation;
             winrt::com_ptr<IUIAutomationElement> m_field;
             winrt::com_ptr<Told> m_told;
@@ -480,8 +563,17 @@ namespace nw
                 auto tells = field.IsListening();
                 auto silences = 0;
                 long typed = 0;
+                if (field.IsInMenu())
+                {
+                    // Where the keyboard is, letters are commands. Nothing is typed.
+                    typedAll = false;
+                }
                 for (auto character : text.text)
                 {
+                    if (!typedAll)
+                    {
+                        break;
+                    }
                     // Looked at before each character: once another window has come in
                     // front, nothing more is typed.
                     if (GetForegroundWindow() != window)
