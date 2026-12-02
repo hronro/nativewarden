@@ -1580,7 +1580,13 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   made to trust whoever signed it. The app is not in the Store, and has no name there yet.
   The Store takes no package whose version begins with 0, which this app's does. That
   Windows starts the package at sign-in, and with the word that tells the app so, has not
-  been tried: it takes signing out of the machine and in again. The icon in the
+  been tried: it takes signing out of the machine and in again. The installer has been
+  compiled and tried on GitHub's runners only, of both kinds, by the test that sets the app
+  up and takes it away: nobody has yet gone through it by hand, with its pages on the
+  screen. The package was tried the same way there, and in the virtual machine the app is
+  developed in, where starting with Windows was gone through in it as well. No release has
+  been tagged, so the part of the release that publishes the Windows files has not run. The
+  icon in the
   notification area was looked at by hand, and its menu was not tried; locking when the PC
   is left was tried by telling the app what the system tells it, not by locking the screen
   of the machine it was tested on. Windows Hello's tests answer for Hello with a stand-in.
