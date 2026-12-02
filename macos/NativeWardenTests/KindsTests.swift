@@ -522,6 +522,17 @@ final class KindsTests: XCTestCase {
         _ = lock.sendAction(lock.action, to: lock.target)
         XCTAssertEqual(core.setting(.lockTimeout).value, 300)
 
+        // Whether the browsers' extension is answered is a setting like any other, and
+        // off until it is turned on. These are a test's files, which no browser would be
+        // answered from, so no browser is told anything of them.
+        let browser = try XCTUnwrap(find("settings.browser", as: NSButton.self))
+        XCTAssertEqual(browser.state, .off)
+        browser.performClick(nil)
+        XCTAssertEqual(core.setting(.browser).value, 1)
+        browser.performClick(nil)
+        XCTAssertEqual(core.setting(.browser).value, 0)
+        XCTAssertEqual(browser.state, .off)
+
         // Without icons, no item names a site to ask about.
         icons.performClick(nil)
         XCTAssertEqual(core.setting(.websiteIcons).value, 0)
@@ -557,7 +568,7 @@ final class KindsTests: XCTestCase {
         }
         for name in [
             "settings.websiteIcons", "settings.lockWhenAway", "settings.statusIcon",
-            "settings.sshAgent", "settings.openAtLogin",
+            "settings.sshAgent", "settings.openAtLogin", "settings.browser",
         ] {
             XCTAssertEqual(find(name, as: NSButton.self)?.isEnabled, false, name)
         }

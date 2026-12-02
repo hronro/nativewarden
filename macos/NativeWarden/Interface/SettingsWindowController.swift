@@ -53,6 +53,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private let autoFillStatus = NSTextField(labelWithString: "")
     private let autoFillNote = NSTextField.paragraph()
     private let autoFillButton = NSButton()
+    private let browserBox = NSButton()
     private var popUps: [Setting: NSPopUpButton] = [:]
     private let iconsBox = NSButton()
     private let statusBox = NSButton()
@@ -165,8 +166,18 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             autoFillButton,
         ])
         autoFillLine.alignment = .centerY
+        // Safari is filled in by the system. The other browsers have an extension of
+        // their own for this app, which asks the app. Whether it is answered is a setting
+        // the core keeps, and telling the browsers where the app is, is the core's too.
+        box(browserBox, for: .browser, action: #selector(browserToggled))
+        let browserNote = note(
+            String(
+                localized:
+                    "Chrome, Edge, Firefox and their relatives have a NativeWarden extension. With this on, the browsers on this Mac are told where NativeWarden is, and the extension is given the logins for the page you call it at, while the vault is open. Safari needs none of it: AutoFill fills in there."
+            ))
         let filling = CardView(rows: [
-            Self.padded(column([autoFillLine, autoFillNote], spacing: 6))
+            Self.padded(column([autoFillLine, autoFillNote], spacing: 6)),
+            Self.padded(column([browserBox, browserNote], spacing: 6)),
         ])
 
         // Typing a login into another app, where nothing fills it in. Whether it is done,
@@ -429,7 +440,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         }
         shownRevision = snapshot.settingsRevision
         shownCanChange = canChange
-        for box in [iconsBox, statusBox, awayBox, sshBox] {
+        for box in [iconsBox, statusBox, awayBox, sshBox, browserBox] {
             box.isEnabled = canChange
         }
 
@@ -444,6 +455,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             popUp.isEnabled = canChange
         }
         iconsBox.state = core.setting(.websiteIcons).value != 0 ? .on : .off
+        browserBox.state = core.setting(.browser).value != 0 ? .on : .off
         awayBox.state = core.setting(.lockWhenAway).value != 0 ? .on : .off
         let hasStatusIcon = core.setting(.statusIcon).value != 0
         statusBox.state = hasStatusIcon ? .on : .off
@@ -617,6 +629,10 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 
     @objc private func iconsToggled() {
         core.set(.websiteIcons, to: iconsBox.state == .on ? 1 : 0)
+    }
+
+    @objc private func browserToggled() {
+        core.set(.browser, to: browserBox.state == .on ? 1 : 0)
     }
 
     @objc private func statusToggled() {

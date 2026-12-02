@@ -1340,6 +1340,7 @@ extension Setting {
             case .generatorAvoidAmbiguous: NW_SETTING_GENERATOR_AVOID_AMBIGUOUS
             case .statusIcon: NW_SETTING_STATUS_ICON
             case .autotype: NW_SETTING_AUTOTYPE
+            case .browser: NW_SETTING_BROWSER
             }
         return setting.rawValue
     }

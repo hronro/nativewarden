@@ -578,6 +578,7 @@ namespace nw
         case NW_SETTING_STATUS_ICON: return Word(L"SettingStatusIcon");
         case NW_SETTING_LOCK_WHEN_AWAY: return Word(L"SettingLockWhenAway");
         case NW_SETTING_AUTOTYPE: return Word(L"SettingAutotype");
+        case NW_SETTING_BROWSER: return Word(L"SettingBrowser");
         }
         return {};
     }

@@ -90,6 +90,20 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdi
 [Icons]
 Name: "{autoprograms}\NativeWarden"; Filename: "{app}\NativeWarden.exe"
 
+[Registry]
+; What the browsers were told, if the app was set to answer their extension: where the
+; command line of this copy is. The app writes these, for the browsers that are there:
+; see core\crates\nw-agent\src\browsers.rs, which names the same keys. Setup makes none
+; of them. They are taken away with the app, which would otherwise leave each browser an
+; entry for a program that is gone. Another copy of the app that is still there tells
+; the browsers again the next time it is started.
+Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\app.nativewarden"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Chromium\NativeMessagingHosts\app.nativewarden"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\app.nativewarden"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\app.nativewarden"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Vivaldi\NativeMessagingHosts\app.nativewarden"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Mozilla\NativeMessagingHosts\app.nativewarden"; Flags: dontcreatekey uninsdeletekey
+
 [Run]
 Filename: "{app}\NativeWarden.exe"; Description: "{cm:LaunchProgram,NativeWarden}"; Flags: nowait postinstall skipifsilent
 

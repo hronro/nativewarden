@@ -64,6 +64,9 @@ enum Setting: CaseIterable, Sendable {
     /// Whether the app types a login into another app's window when its shortcut is
     /// pressed there. Which shortcut that is, is `Core.typingShortcut`.
     case autotype
+    /// Whether browsers are told where the app's command line is, and their extension is
+    /// given the logins for the page it is called at. The telling is the core's to do.
+    case browser
 }
 
 /// When the SSH agent asks before it uses a key.

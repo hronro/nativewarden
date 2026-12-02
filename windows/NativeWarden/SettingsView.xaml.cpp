@@ -134,6 +134,23 @@ namespace winrt::NativeWarden::implementation
         AddTypingShortcut(typing);
         AddTypingNotes(typing);
 
+        // Browsers have an extension for this app, which asks the app for the logins of
+        // the page it is called at. Whether it is answered is the core's setting, and
+        // telling the browsers where the app is, is the core's to do as well. A copy of
+        // the app that is a package cannot tell them yet, and says so.
+        auto browsers = AddGroup(L"SettingsBrowsers");
+        if (!nw::IsPackage())
+        {
+            AddSetting(browsers, NW_SETTING_BROWSER);
+        }
+        TextBlock browsersNote;
+        browsersNote.Text(nw::Word(nw::IsPackage() ? L"SettingBrowserPackaged" : L"SettingBrowserNote"));
+        browsersNote.Style(nw::Styled(L"FieldLabel"));
+        browsersNote.TextWrapping(TextWrapping::Wrap);
+        browsersNote.Margin(nw::IsPackage() ? Thickness{ 16, 12, 16, 12 } : Thickness{ 16, 0, 16, 12 });
+        AutomationProperties::SetAutomationId(browsersNote, L"SettingBrowserNote");
+        browsers.Children().Append(browsersNote);
+
         auto app = AddGroup(L"SettingsApp");
         AddSetting(app, NW_SETTING_STATUS_ICON);
         AddStartup(app);

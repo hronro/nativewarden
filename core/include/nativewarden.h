@@ -1033,6 +1033,13 @@ typedef enum NwSetting {
    * shell's: see `nw_app_type_into`. Which shortcut it is, is `nw_app_typing_shortcut`.
    */
   NW_SETTING_AUTOTYPE = 14,
+  /**
+   * Whether browsers are told where to find the command line that came with the app,
+   * and their extension is given the logins for the page it asks about: one or zero.
+   * The telling is the library's, for as long as the app holds the vault: a shell only
+   * shows the setting. See "The browser extension" in the README.
+   */
+  NW_SETTING_BROWSER = 15,
 } NwSetting;
 
 /**
