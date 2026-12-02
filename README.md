@@ -950,7 +950,7 @@ line, inside it:
   so the package is built unsigned, and under the name the Store gave the app and the
   publisher it knows, where `package.ps1` is told them. Without them it is a package for
   trying, which the Store would not take. It starts `nw` by its name, as part of the
-  package. Its version is numbers only: see [the version](#the-version).
+  package. Its version is the app's three numbers and a 0: see [the version](#the-version).
 
 The same script makes a fourth thing, which is not the app: **`nw` by itself**, in a zip.
 
@@ -1494,23 +1494,19 @@ and the Windows program's resources by `windows/write-version.ps1`. The apps ask
 which version it is where they say so, and a test on each system holds what was built to
 what the core says.
 
-A version is three numbers, and a pre-release has more after them: `1.2.0-beta.1`. Some
-things count a version in numbers only, and each is given what it can take:
+A version is three numbers and nothing more: `1.2.0`. There are no pre-releases. What is
+not ready is given no version of its own and no tag, and the only tags that say a version
+are those of releases, as `v1.2.0`. `core/version.sh` refuses anything else that is written
+there. So everything that counts a version in numbers says exactly what the core says:
 
-- **A Mac app's bundle** has the three numbers. The app says the whole of it in its About
-  panel.
-- **A Windows program** has the three numbers where Windows lists it, and the whole of it
-  beside them.
-- **A Windows package** has four numbers. The first three are the version's own. The
-  fourth says how far along it is, since a pre-release and the release it comes before
-  have the same three: a release is 9999, and before it come `-alpha.N` as N, `-beta.N` as
-  100 and N, and `-rc.N` as 1000 and N. So `1.2.3-alpha.1` is 1.2.3.1, `1.2.3-rc.2` is
-  1.2.3.1002 and `1.5.10` is 1.5.10.9999: each higher than the one before, as the versions
-  are. **The Microsoft Store takes no package numbered this way.** It keeps the fourth
-  number for itself and refuses a package whose fourth is not 0, and its first may not be 0
-  either. The Store has no pre-releases of its own to name: what it has for them is a group
-  of people who are handed another package than everyone else, and a package is numbers. A
-  package numbered as here installs anywhere but from the Store.
+- **A Mac app's bundle** and **a Windows program** have the three numbers.
+- **A Windows package** has four: the three, and a 0, so that `1.2.0` is 1.2.0.0. The
+  Microsoft Store keeps the fourth number for itself and refuses a package whose fourth is
+  not 0.
+
+**The version is `0.0.0` for now**, which is to say that there is no first version yet. It
+becomes `1.0.0` when the apps are ready to be brought out. Until then no package can be
+handed to the Store, which takes none whose version begins with 0.
 
 ## Building and testing
 
@@ -1577,10 +1573,10 @@ out: the Mac app, the Windows app, and `nw` for Linux.
   but the sources, the Mac's signed with a Developer ID certificate and notarised by Apple,
   and the Mac's disk image, the Windows zips and installers, and `nw` by itself for each
   system published as a GitHub release, each held first against the digest its build gave
-  for it. A tag with more after
-  its three numbers, such as `v1.2.0-beta.1`, is published as a pre-release. The tag has to
+  for it. The tag has to
   say the version that `core/Cargo.toml` says, which is the one `nw --version` and the apps
-  report. The package for the Store is not published there: it is left with the run, to be
+  report, and a tag with anything after its three numbers starts nothing: there are no
+  pre-releases. The package for the Store is not published there: it is left with the run, to be
   handed to the Store, and is made under the Store's name for the app only where three
   secrets say what that is: `STORE_PACKAGE_NAME`, `STORE_PUBLISHER` and
   `STORE_PUBLISHER_DISPLAY_NAME`, from the app's page in Partner Center under "Product
@@ -1656,9 +1652,8 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   that is handed out is signed: Windows asks before it runs an installer it does not know,
   and a package installs only from the Store, which signs it, or where a machine has been
   made to trust whoever signed it. The app is not in the Store, and has no name there yet.
-  The Store refuses a package whose fourth number is not 0, and every package is numbered
-  with one that is not, as [the version](#the-version) says: as things stand, none of them
-  can be handed to the Store. That
+  Nor has it a first version: it is 0.0.0, and the Store takes no package whose version
+  begins with 0, as [the version](#the-version) says. That
   Windows starts the package at sign-in, and with the word that tells the app so, has not
   been tried: it takes signing out of the machine and in again. The installer has been
   compiled and tried on GitHub's runners only, of both kinds, by the test that sets the app

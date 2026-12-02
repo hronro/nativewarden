@@ -10,7 +10,7 @@ enum MainMenu {
         let app = submenu(of: main, titled: name)
         app.addItem(
             withTitle: String(localized: "About \(name)"),
-            action: #selector(AppDelegate.showAbout(_:)), keyEquivalent: "")
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(
             withTitle: String(localized: "Settings…"),

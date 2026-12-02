@@ -1,8 +1,5 @@
 #!/bin/sh
-# Says which version this is.
-#
-#   core/version.sh            1.2.0-beta.1
-#   core/version.sh numbers    1.2.0
+# Says which version this is: 1.2.0.
 #
 # The version is written in one place, Cargo.toml here, as the version of the workspace's
 # packages. The core is built with it, and so is `nw`, which is what `nw --version` and the
@@ -10,9 +7,16 @@
 # windows/, which reads the same line: an app's project, an installer, a package, a release.
 # Nothing else in the repository says which version it is.
 #
-# A version is three numbers, and a pre-release has more after them. Some things count a
-# version in numbers only, a Mac app's bundle among them, and are given the three.
+# A version is three numbers and nothing more. There are no pre-releases: what is not ready
+# is not given a version of its own, and a release is tagged with exactly what this says. A
+# Mac app's bundle, a Windows program and a Windows package all count a version in numbers,
+# and with nothing after the numbers each of them says the same as the core.
 set -eu
+
+if [ "$#" -ne 0 ]; then
+  echo "usage: version.sh" >&2
+  exit 2
+fi
 
 here=$(cd "$(dirname "$0")" && pwd)
 version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$here/Cargo.toml")
@@ -20,22 +24,13 @@ if [ -z "$version" ]; then
   echo "error: core/Cargo.toml does not say what the version is." >&2
   exit 1
 fi
-numbers=${version%%[-+]*}
-case "$numbers" in
-  *[!0-9.]* | *.*.*.* | .* | *. | *..*) numbers= ;;
-  *.*.*) ;;
-  *) numbers= ;;
+case "$version" in
+  *[!0-9.]* | *.*.*.* | .* | *. | *..*) wrong=yes ;;
+  *.*.*) wrong=no ;;
+  *) wrong=yes ;;
 esac
-if [ -z "$numbers" ]; then
-  echo "error: core/Cargo.toml says the version is '$version', which does not begin with three numbers." >&2
+if [ "$wrong" = yes ]; then
+  echo "error: core/Cargo.toml says the version is '$version'. A version is three numbers and nothing more, as in 1.2.0." >&2
   exit 1
 fi
-
-case "${1:-}" in
-  "") echo "$version" ;;
-  numbers) echo "$numbers" ;;
-  *)
-    echo "usage: version.sh [numbers]" >&2
-    exit 2
-    ;;
-esac
+echo "$version"

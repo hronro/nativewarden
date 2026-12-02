@@ -78,9 +78,7 @@ jobs:
             echo "::error::The tag is $GITHUB_REF_NAME, and core/Cargo.toml says the version is $version. A release of it is tagged v$version."
             exit 1
           fi
-          # An app's version is three numbers. A pre-release has more after them.
           echo "text=$version" >> "$GITHUB_OUTPUT"
-          echo "numbers=$(core/version.sh numbers)" >> "$GITHUB_OUTPUT"
           echo "This is version $version."
 
       # A build that is handed out under a signature is made from nothing but the sources.
@@ -251,7 +249,7 @@ jobs:
         if: ${{ !inputs.sign }}
         working-directory: macos
         env:
-          VERSION: ${{ steps.version.outputs.numbers }}
+          VERSION: ${{ steps.version.outputs.text }}
         run: |
           xcodebuild -version
           xcodebuild archive \
@@ -274,7 +272,7 @@ jobs:
         if: ${{ inputs.sign }}
         working-directory: macos
         env:
-          VERSION: ${{ steps.version.outputs.numbers }}
+          VERSION: ${{ steps.version.outputs.text }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           xcodebuild -version

@@ -1,9 +1,11 @@
 name: Release
 
+# A release is a tag that says a version, which is three numbers and nothing more: v1.2.0.
+# There are no pre-releases, and a tag with anything after its numbers starts nothing here.
 on:
   push:
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
 
 permissions:
   contents: read
@@ -160,15 +162,11 @@ jobs:
           $LINUX_AARCH64  nw-$VERSION-linux-aarch64.tar.gz
           EOF
 
-      # A tag with something after its three numbers, such as v1.2.0-beta.1, is a pre-release.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          flags=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "NativeWarden ${TAG#v}")
-          case "$TAG" in
-            *-*) flags+=(--prerelease) ;;
-          esac
           gh release create "$TAG" NativeWarden.dmg windows/*.zip windows/*-setup.exe \
-            cli/nw-*.tar.gz cli/nw-*.zip "${flags[@]}"
+            cli/nw-*.tar.gz cli/nw-*.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "NativeWarden ${TAG#v}"

@@ -265,7 +265,7 @@ function Test-Package {
         if ($runtime) { Add-AppxPackage -Path $signed -DependencyPath $runtime } else { Add-AppxPackage -Path $signed }
         $installed = Get-AppxPackage -Name 'NativeWarden.Development'
         Assert-True $installed 'Windows has the package'
-        Assert-Equal $installed.Version $version.Package 'The version of the package, which is numbers only: see version.ps1'
+        Assert-Equal $installed.Version $version.Package 'The version of the package, which is the version''s three numbers and a 0'
         Assert-Equal $installed.Architecture.ToString().ToLowerInvariant() $arch 'What kind of machine the package is for'
         $asksFor = @($installed.Dependencies | ForEach-Object { $_.Name })
         Assert-Equal ($asksFor -join ', ') 'Microsoft.VCLibs.140.00.UWPDesktop' 'What the package asks for beside itself'

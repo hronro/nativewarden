@@ -136,7 +136,7 @@ if ($Make -contains 'Installer') {
     if (-not $compiler) {
         throw 'Inno Setup 6 was not found, which makes the installer. Install it from https://jrsoftware.org/isinfo.php, or leave the installer out with -Make Zip, Package.'
     }
-    & $compiler /Qp "/DAppVersion=$($version.Text)" "/DAppNumbers=$($version.Numbers)" "/DArch=$arch" `
+    & $compiler /Qp "/DAppVersion=$($version.Text)" "/DArch=$arch" `
         "/DSourceDir=$folder" "/DOutputDir=$OutDir" "/DOutputName=$name-setup" `
         (Join-Path $PSScriptRoot 'installer\NativeWarden.iss')
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup could not make the installer (exit code $LASTEXITCODE)." }
@@ -145,12 +145,10 @@ if ($Make -contains 'Installer') {
 
 if ($Make -contains 'Package') {
     # The manifest, with what this package is: its name and its publisher, and its version.
-    # A package's version is four numbers, and the Store keeps the fourth for itself.
+    # A package's version is four numbers: the version's three, and a 0, since the Store
+    # keeps the fourth for itself.
     $manifest = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'NativeWarden\Package.appxmanifest'))
     $escape = { param($text) [Security.SecurityElement]::Escape($text) }
-    if (-not $version.Package) {
-        throw "No package can be numbered for version $($version.Text). A package's version is numbers only, and a pre-release has one only where it is named -alpha.N, -beta.N or -rc.N: see version.ps1."
-    }
     $identity = '<Identity Name="{0}" Publisher="{1}" Version="{2}" />' -f (& $escape $PackageName), (& $escape $Publisher), $version.Package
     $written = [regex]::Replace($manifest, '<Identity [^>]*/>', { $identity }, 'Singleline')
     $written = [regex]::Replace($written, '<PublisherDisplayName>[^<]*</PublisherDisplayName>',
@@ -189,8 +187,9 @@ if ($Make -contains 'Package') {
     $package = Join-Path $OutDir "$name.msix"
     Copy-Item -LiteralPath $built[0].FullName -Destination $package -Force
     $made += $package
-    # Said every time, since it is so every time, as packages are numbered: see version.ps1.
-    Write-Warning "The Microsoft Store refuses a package whose fourth number is not 0, and this one is $($version.Package). It installs anywhere else."
+    if ($version.Major -eq 0) {
+        Write-Warning "The Microsoft Store takes no package whose version begins with 0, and this one is $($version.Package). It installs anywhere else."
+    }
 }
 
 foreach ($file in $made) {

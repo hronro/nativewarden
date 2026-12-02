@@ -331,17 +331,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         show(mainWindow)
     }
 
-    /// The system's own panel about the app, with the version as the core says it. The
-    /// bundle counts its version in numbers only, which is what the panel would otherwise
-    /// show: a pre-release would then be told from the release it comes before by nothing.
-    @objc func showAbout(_ sender: Any?) {
-        NSApp.orderFrontStandardAboutPanel(options: Self.aboutOptions)
-    }
-
-    static var aboutOptions: [NSApplication.AboutPanelOptionKey: Any] {
-        [.applicationVersion: Core.version]
-    }
-
     @objc func showSettings(_ sender: Any?) {
         guard let core, let clipboard, core.snapshot.can.contains(.changeSettings) else {
             return

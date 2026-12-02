@@ -23,17 +23,15 @@ final class IconTests: XCTestCase {
     }
 
     /// The app has no version of its own. The one it says is the core's, which is written
-    /// in one place: the project reads it there before each build, and the bundle has its
-    /// three numbers, which is all a bundle's version may be.
+    /// in one place and is three numbers: the project reads it there before each build,
+    /// and the bundle says exactly that.
     func testTheAppsVersionIsTheCoresAndNoOther() throws {
         let cores = Core.version
-        XCTAssertFalse(cores.isEmpty)
-        let numbers = String(cores.prefix { $0.isNumber || $0 == "." })
-        XCTAssertEqual(numbers.split(separator: ".").count, 3, "a version begins with three numbers: \(cores)")
+        let numbers = cores.split(separator: ".", omittingEmptySubsequences: false)
+        XCTAssertEqual(numbers.count, 3, "a version is three numbers: \(cores)")
+        XCTAssertTrue(numbers.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }, "and nothing more: \(cores)")
         let app = Bundle(for: AppDelegate.self)
-        XCTAssertEqual(app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, numbers)
-        // Where the app says which version it is, it says the whole of it.
-        XCTAssertEqual(AppDelegate.aboutOptions[.applicationVersion] as? String, cores)
+        XCTAssertEqual(app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, cores)
     }
 
     func testTheIconHasRoomAroundItAsAMacsIconsDo() throws {

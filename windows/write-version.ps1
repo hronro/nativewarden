@@ -1,6 +1,6 @@
-# Writes the app's version where the app's resources are compiled from: a header with the
-# numbers and the text. MSBuild runs this before it compiles them; it is not meant to be run
-# by hand.
+# Writes the app's version where the app's resources are compiled from: a header with its
+# three numbers, and with the whole of it as text. MSBuild runs this before it compiles
+# them; it is not meant to be run by hand.
 #
 # The version is the core's, which is also what `nw --version` says and what a release is
 # tagged with. It is written in one place, core/Cargo.toml, and read from there.

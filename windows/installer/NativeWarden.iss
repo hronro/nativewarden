@@ -2,7 +2,7 @@
 ; tells it the version, which kind of machine it is for, where the app's folder is, and
 ; what to call what it makes:
 ;
-;   ISCC /DAppVersion=1.2.0 /DAppNumbers=1.2.0 /DArch=x64 /DSourceDir=... /DOutputDir=... /DOutputName=... NativeWarden.iss
+;   ISCC /DAppVersion=1.2.0 /DArch=x64 /DSourceDir=... /DOutputDir=... /DOutputName=... NativeWarden.iss
 ;
 ; It sets the app up for the user who runs it, in that user's own folder for programs, and
 ; asks for no rights it does not have: nothing of the machine's is changed. What the app
@@ -12,9 +12,6 @@
 
 #ifndef AppVersion
   #error AppVersion is not said. This is compiled by ..\package.ps1.
-#endif
-#ifndef AppNumbers
-  #define AppNumbers AppVersion
 #endif
 #ifndef Arch
   #error Arch is not said: x64 or arm64.
@@ -40,7 +37,7 @@ AppPublisherURL=https://github.com/hronro/nativewarden
 AppSupportURL=https://github.com/hronro/nativewarden/issues
 AppUpdatesURL=https://github.com/hronro/nativewarden/releases
 AppCopyright=Copyright (C) 2026 the nativewarden contributors
-VersionInfoVersion={#AppNumbers}.0
+VersionInfoVersion={#AppVersion}.0
 VersionInfoDescription=NativeWarden Setup
 VersionInfoProductName=NativeWarden
 VersionInfoProductTextVersion={#AppVersion}
