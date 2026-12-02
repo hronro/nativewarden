@@ -10,7 +10,9 @@ can log in, sync, read a vault, make changes to it and share by Send. The macOS 
 vault by kind and by folder, makes and edits items of every kind, and shares by Send. The
 [Windows app](#the-windows-app) has been started: it logs in, locks and unlocks, and shows a
 vault and what its items hold, and does not change one yet. The Linux app has not been
-started. See [what is missing](#what-is-missing).
+started. Browsers other than Safari have [an extension](#the-browser-extension), which
+fills in the logins the app holds and has nothing of its own. See
+[what is missing](#what-is-missing).
 
 ## The command line
 
@@ -29,6 +31,7 @@ nw add Mail --username me@example.com --generate --uri https://mail.example
 nw add Visa --type card --set cardholder="A. Holder" --set exp-year=2031 --number-stdin
 nw add Server --type ssh-key   # with a new key; --private-key-stdin takes one you have
 nw ssh-agent on                # let ssh and git use the vault's SSH keys; see below
+nw browser on                  # answer the browser extension; see "The browser extension"
 nw edit Mail --password-stdin --add-uri https://webmail.example
 nw rm Mail                     # to the trash; `nw restore Mail` brings it back
 nw attachment Papers           # lists an item's files; add a file name to save one
@@ -1108,6 +1111,17 @@ and the keys of the panel's rows for real, clicks into fields and on the panel's
 for real, has a login remembered for a window and asks for it there again, and reads what
 the app typed. So while it runs it has the keyboard and the mouse of the machine it runs on.
 
+The browser extension is tested in a browser by `tests\Browser.ps1`, which is run by
+itself and needs an account on the test server as the others do. It starts Edge, which
+every Windows has, without a window and on a profile of its own with the extension in it,
+serves a page with a login form, and has the extension called there. What it shows is the
+whole way: Edge starts `nw`, `nw` asks the agent, and what the core gives is in the page's
+fields. A test cannot open an extension's popup, so the same page is opened in a tab and
+told which tab to act on, and the copy of the extension that is made for testing is let
+into this machine's own pages without being called there. Edge finds `nw` by a key in the
+registry that is the same for every profile of Edge: the test points it at its own `nw`
+and puts it back as it was.
+
 Starting with Windows is tested in that second build too, by `tests\Startup.ps1`: a test
 that entered the app where Windows looks would have it started on the machine it ran on,
 the next time someone signed in. In that build the app keeps its entry, and what Windows'
@@ -1118,6 +1132,119 @@ server.
 With `NW_RENDER_DIR` set to a directory, each of them saves a picture of every screen it
 visits. Like `nw`, the app keeps its files in `%LOCALAPPDATA%\nativewarden` unless
 `NW_DATA_DIR` names another directory.
+
+## The browser extension
+
+Chrome, Chromium, Edge and the browsers made from them, and Firefox, have an extension for
+this app. It is in `browser/`. Safari has none and needs none: there the system's
+[AutoFill](#autofill) fills in.
+
+The extension does nothing by itself. It has no vault, no keys, no login of its own, and
+nothing is kept in it. It needs the app on the same machine, and is one more thing that
+shows what the core says: it tells the app which page it was called at, lists the logins
+the app says are for that page, and puts the one you choose into the page.
+
+**Using it.** Call it at a page that asks you to log in, by its button in the browser's
+toolbar or by its shortcut, Ctrl+Shift+L unless the browser has that for something else
+(on a Mac, Command-Shift-L). It lists the logins for the page, by name and username, with
+the first of them under the keyboard. Choose one and it is filled in, the popup goes, and
+the cursor is left in the password's field. Where the vault is locked, or the app is not
+running, it says so and offers to open the app, which is where a vault is unlocked.
+
+**It is turned on in the app**, under Settings, and is off until then. Turned on, the app
+tells the browsers on the machine where it is, and answers the extension. Turned off, it
+takes that back and answers nothing. `nw browser` says how it stands and which browsers
+were told, and `nw browser on` and `nw browser off` do the same from the command line.
+
+**What it is given, and what not.** These are the core's rules, and the core holds to
+them whatever the extension asks:
+
+- It is told only of the logins for the page it is on, by the same rules as anything else
+  that fills logins in: see [AutoFill](#autofill). It cannot look for a login by name, and
+  it cannot list the vault.
+- It is given a login only at a page the login is for. The page it names when it asks is
+  the page the browser says it is on at that moment, and a login named at another page is
+  not found.
+- A login that asks for the master password again is listed and not given. The master
+  password is never typed into a browser.
+- Nothing is filled in without your choosing it. The extension does nothing at a page
+  until it is called there.
+- Which field of the page gets what is the core's to say as well. The extension says what
+  the page has to type into, and is told which field is for the username, which for the
+  password, and which for a code. A field the page says is for a new password is never
+  given the old one, and a one-time code goes only into a field the page says is for one.
+
+**What it asks of the browser** is to act on the tab it is called at, when it is called
+(`activeTab` and `scripting`), and to talk to the app (`nativeMessaging`). It does not ask
+to read every page, runs nothing in a page until it is called there, and has nothing
+running in the background. A browser that is not asked to fill anything in is not slowed
+by it at all.
+
+### How it reaches the app
+
+A browser gives its extension one way to reach a program on the machine. The extension
+names a program by a name the browser was told, here `app.nativewarden`. The browser
+starts that program, hands it what the extension says on its standard input, and gives
+the extension what the program answers on its standard output.
+
+The program is `nw`, the command line that comes with the app. Started by a browser, it
+is not a command line: it answers the extension's three questions and nothing else, which
+logins there are for a page, what goes into the page for the one that was chosen, and to
+bring the app forward. It asks whoever holds the vault as it does for any command, and
+starts nothing: with no app running, it says so. It answers only this app's extension,
+which a browser names when it starts the program.
+
+A browser starts only a program it has been told of, in a small file that names the
+program and the extension that may have it started. On a Mac and on Linux each browser
+looks for that file in a folder among what it keeps for its user. On Windows it looks in
+the registry for where the file is. Whoever holds the vault writes these for the browsers
+that are there, for as long as the setting is on: Chrome, Chromium, Edge, Brave, Vivaldi
+and Firefox. A browser that has never been run is told the next time the app starts. For
+one that is not among them, `nw browser manifest` prints the file, and
+`nw browser manifest --firefox` the one Firefox takes.
+
+Only the files a browser's `nw` would find are told of: a test's own profile, or one that
+`NW_DATA_DIR` names, tells no browser anything.
+
+The extension and `nw` speak a few messages with a number of their own, which is neither
+the version nor the agent's. The extension comes from a browser's store and the app from
+elsewhere, so the two are seldom of one version. Where one of them speaks messages the
+other does not know, the extension says which of the two to update.
+
+### Making it
+
+```sh
+python3 browser/build.py      # makes browser/dist/chromium and browser/dist/firefox, and a zip of each
+python3 browser/check.py      # holds what that makes to what has to be so of it, without a browser
+```
+
+Each folder is the extension as that kind of browser loads it: in Chrome or Edge, under
+Extensions, with Developer mode on, by **Load unpacked**; in Firefox, as a temporary
+add-on from `about:debugging`. The sources are the same for both. What differs is the
+manifest, which the script writes, with [the version](#the-version) the core has and the
+icons that [`icons/generate.py`](#the-icon) made.
+
+The app answers the extension by its id. A copy loaded from `browser/dist/chromium` has
+the id that the key in its manifest gives it, and Firefox's has the id its manifest says.
+A copy from a browser's store has the id the store gives it, which has to be added to the
+ones the core lets ask (`nw_core::browser`) when there is one.
+
+### The stores
+
+Neither the Mac App Store nor the Microsoft Store lets an app do what this takes without
+being asked, and nothing here has been tried in a copy from either.
+
+- **The Mac App Store** has an app run in a sandbox, where it may write only into its own
+  folders. The browsers' folders are not among them, so telling a browser takes an
+  exception for each folder, which Apple reviews. `nw` would have to be sandboxed as well,
+  and reach the app through the folder the two share.
+- **The Microsoft Store** has an app run as a package, and what a package writes into the
+  registry Windows keeps apart, where no browser sees it. Writing the keys for everyone to
+  see takes a capability that Microsoft has to allow. Until then a copy of the app that is
+  a package tells no browser anything, and says so in its settings. A browser starts a
+  packaged program by its alias, which the package already has for `nw`.
+
+Bitwarden's own app does both, which is how it is known that they can be done.
 
 ## Layout
 
@@ -1136,6 +1263,7 @@ macos/                Swift + AppKit: an Xcode project, and a script that builds
 windows/              C++/WinRT + WinUI 3: a Visual Studio solution, and a script that builds the core
 linux/                Vala + GTK4 (not started)
 cli/                  the `nw` command, a member of the core/ workspace
+browser/              the extension for Chrome, Firefox and their relatives, and what makes it
 icons/                the app's icon: one drawing, and every platform's icon made from it
 ```
 
@@ -1166,6 +1294,10 @@ What differs between platforms is how the drawing is framed, never the drawing:
 - **Linux** gets the drawing as it is, at the sizes an icon theme has and as the drawing
   itself, laid out as a theme lays them out under `icons/linux/hicolor`, by the app's id.
   Nothing uses them yet.
+- **A browser** shows its extension's icon small, in its toolbar, with no room of its own,
+  so there the tile fills the canvas too. They are in `icons/browser`, and the largest of
+  them is the one a browser's store shows, which wants the picture to take three quarters
+  of it. `browser/build.py` puts them into the extension.
 
 After changing the drawing, run the script and commit what it changed. Nothing checks the
 icons against the drawing by itself: another version of librsvg may round a dot otherwise.
@@ -1503,6 +1635,10 @@ there. So everything that counts a version in numbers says exactly what the core
 - **A Windows package** has four: the three, and a 0, so that `1.2.0` is 1.2.0.0. The
   Microsoft Store keeps the fourth number for itself and refuses a package whose fourth is
   not 0.
+- **The browser extension** has the three numbers, which `browser/build.py` reads from
+  the same line. A browser of the Chromium family takes no version that is all zeros, so
+  while the version is 0.0.0 the extension is numbered 0.0.0.1 there, and says by name
+  that it is 0.0.0.
 
 **The version is `0.0.0` for now**, which is to say that there is no first version yet. It
 becomes `1.0.0` when the apps are ready to be brought out. Until then no package can be
@@ -1551,8 +1687,8 @@ If Bitwarden's own command-line client, `bw`, is installed, two of those tests u
 independent check on what this client writes. They are skipped when it is not. It is run with
 a data directory of its own, so it does not touch whatever you use `bw` for.
 
-On GitHub there are five workflows, and three more that those call to build what is handed
-out: the Mac app, the Windows app, and `nw` for Linux.
+On GitHub there are five workflows, and four more that those call to build what is handed
+out: the Mac app, the Windows app, `nw` for Linux, and the browser extension.
 
 - **A pull request is checked**: the formatter, the linter and the tests on Linux, macOS and
   Windows, the server-backed tests on Linux, the macOS app's own tests that need no server,
@@ -1568,12 +1704,14 @@ out: the Mac app, the Windows app, and `nw` for Linux.
   each of which is then tried on that runner, and all of which are kept with the run. And
   `nw` by itself, for every system it is handed out for: the Mac's taken out of the Mac app
   as it was signed there, the Windows ones built with the Windows app, and the ones for
-  Linux built and run on runners of their own.
+  Linux built and run on runners of their own. And the browser extension, as a zip for
+  each kind of browser, held to what `browser/check.py` says has to be so of it. No
+  browser is started there.
 - **A tag such as `v1.2.0`** makes a release: the checks again, the apps built from nothing
   but the sources, the Mac's signed with a Developer ID certificate and notarised by Apple,
-  and the Mac's disk image, the Windows zips and installers, and `nw` by itself for each
-  system published as a GitHub release, each held first against the digest its build gave
-  for it. The tag has to
+  and the Mac's disk image, the Windows zips and installers, `nw` by itself for each
+  system and the browser extension for each kind of browser published as a GitHub release,
+  each held first against the digest its build gave for it. The tag has to
   say the version that `core/Cargo.toml` says, which is the one `nw --version` and the apps
   report, and a tag with anything after its three numbers starts nothing: there are no
   pre-releases. The package for the Store is not published there: it is left with the run, to be
@@ -1633,9 +1771,28 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   build for the usual C library and not this one. Nothing for Windows is signed, as said
   below. And there is no way yet to put `nw` on the PATH from inside the Mac app: it is
   linked by hand.
-- **Of AutoFill:** passkeys, and browsers that do not use the system's AutoFill. A copy of
-  the app has it only if it was signed with the provisioning profiles for it. See
-  [AutoFill](#autofill).
+- **Of AutoFill:** passkeys. A copy of the app has it only if it was signed with the
+  provisioning profiles for it. See [AutoFill](#autofill). Browsers that do not use the
+  system's AutoFill have the extension.
+- **Of the browser extension:** it is in no browser's store, so it is loaded by hand, and
+  the ids the app answers are those of a copy loaded so. It was tried in one browser:
+  Edge on Windows on ARM64, by `windows/tests/Browser.ps1`, against Vaultwarden. **It has
+  not been tried in Firefox at all**, nor in any browser on a Mac or on Linux: there, what
+  ran is the tests of `nw` as the program a browser starts and of the files a browser is
+  told with. Of the browsers that are told, Chrome, Brave and Vivaldi were not tried
+  either, and where the last two look is taken from what other programs do. Nothing in it
+  talks to a server, so there is nothing of it to try against Bitwarden's own. It fills in
+  the page itself and not a frame inside it, nor a field inside a part of the page that
+  is closed off from the rest, as some sites build their forms. It does not offer to save
+  a login, has no passkeys, cards or identities, and shows nothing in a page's fields. A
+  locked vault is unlocked in the app and not from the browser: anything on the machine
+  can start `nw` and say it is a browser, and a question put to you in the app's name is
+  not for anything to raise. A login that asks for the master password again is not
+  filled in at all. A copy of the app from the Mac App Store or the Microsoft Store could
+  not tell browsers where it is, and neither exists: see [the stores](#the-stores). The
+  app's settings turn it on and do not say which browsers were told, which `nw browser`
+  does. That `nw` brings the app forward when the extension asks was tried on Windows,
+  and not on a Mac.
 - **Of the SSH agent:** ECDSA keys and keys with a passphrase, which a vault does not take
   here either; choosing which keys are offered, short of `IdentityFile`; and listing keys
   before the vault has been unlocked once. Managing keys with `ssh-add` is not missing: see

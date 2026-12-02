@@ -19,6 +19,7 @@ core/                 the Rust workspace. Run cargo from here: there is no Cargo
   crates/nw-testkit/  test support: accounts and items on a test server
   include/            nativewarden.h, generated from nw-ffi and committed
 cli/                  the `nw` command
+browser/              the extension for Chrome, Firefox and their relatives: it has no vault, and asks the app through `nw`
 macos/                the macOS app: Swift + AppKit
 windows/              the Windows app: C++/WinRT + WinUI 3 (not finished: see the README for what it lacks)
 linux/                Vala + GTK4 (not started)
@@ -60,6 +61,9 @@ and no rule of its own.
   before it does something, the core's command also refuses when it was not asked. A client
   that forgets must fail safe.
 - **The command line is a client too.** `nw` is a thin client of the agent.
+- **So is the browser extension**, and the thinnest: it says which page it is at and what
+  the page has to type into, and the core says which logins are for the page and which
+  field gets what. It keeps nothing and is given a login only for the page it is on.
 
 Before adding logic to a client, look for it in the core first. If it is not there, add it
 there.
