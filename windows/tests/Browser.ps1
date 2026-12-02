@@ -1,0 +1,410 @@
+# The test of the browsers' extension in a browser: Edge, which every Windows has, started
+# without a window and on a profile of its own, with the extension in it.
+#
+# What is tried is the whole way from a page to the vault and back: the extension is called
+# at a page with a login form, Edge starts `nw` for it, `nw` asks the agent, and what the
+# core gives is put into the page. The page is served from here, and the login for it is
+# made in an account on a test server.
+#
+#   $env:NW_TEST_SERVER = 'http://192.168.64.1:8181'
+#   $env:NW_TEST_PLAIN_EMAIL, $env:NW_TEST_PLAIN_PASSWORD   # an account there, as
+#       `cargo run --package nw-testkit --example seed` makes one and prints it
+#   .\tests\Browser.ps1 -Platform ARM64
+#
+# Build the app first: `nw` is the one that came with it. The extension is made here, for
+# testing, by browser\build.py, unless -Extension says where one is that was made so.
+#
+# Nothing of the person's own is used. The vault's files are a folder that is made here
+# and taken away, and so is Edge's. One thing is not: Edge finds `nw` by a key in the
+# person's part of the registry, which is the same key for every profile of Edge. It is
+# pointed at this test's `nw` for as long as the test takes, and put back as it was.
+#
+# The extension's own window, the popup, cannot be opened by a test: a browser opens it
+# when its user calls the extension. The same page is opened in a tab instead and told
+# which tab to act on, and the copy of the extension that is made for testing is let into
+# this machine's own pages without being called there. Everything after that is as it is
+# for anybody.
+param(
+    [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'x64')][string]$Platform,
+    [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
+    [string]$Extension
+)
+$ErrorActionPreference = 'Stop'
+
+foreach ($name in 'NW_TEST_SERVER', 'NW_TEST_PLAIN_EMAIL', 'NW_TEST_PLAIN_PASSWORD') {
+    if (-not (Get-Item "env:$name" -ErrorAction SilentlyContinue)) {
+        Write-Host "::error::$name is not set. See the top of this script."
+        exit 1
+    }
+}
+
+# The id a browser works out for the extension from the key in its manifest, which is the
+# one `nw` answers.
+$extensionId = 'nmpblgficjcbknpbmeepfeicceocbkcj'
+$hostKey = 'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\app.nativewarden'
+
+$script:Step = 'starting'
+function Step([string]$Name) {
+    $script:Step = $Name
+    Write-Host "- $Name"
+}
+function Assert-Equal($Actual, $Expected, [string]$What) {
+    if ("$Actual" -ne "$Expected") { throw "$What is '$Actual', and should be '$Expected'." }
+}
+function Assert-True($Condition, [string]$What) {
+    if (-not $Condition) { throw "Not so: $What." }
+}
+function Wait-Until([string]$What, [scriptblock]$Is, [int]$Seconds = 30) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        if (& $Is) { return }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "Waited $Seconds s for $What, and it did not come."
+}
+
+# Runs `nw` on the test's own files, and gives what it printed. With -Input, that is what
+# it reads.
+function Invoke-Nw([string[]]$Arguments, [string]$Typed = $null, [switch]$MayFail) {
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $script:Nw
+    $start.Arguments = (@('--no-prompt') + $Arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.CreateNoWindow = $true
+    $start.EnvironmentVariables['NW_DATA_DIR'] = $script:Profile
+    $process = [Diagnostics.Process]::Start($start)
+    if ($null -ne $Typed) { $process.StandardInput.WriteLine($Typed) }
+    $process.StandardInput.Close()
+    $said = $process.StandardOutput.ReadToEnd()
+    $wrong = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0 -and -not $MayFail) {
+        throw "nw $($Arguments -join ' ') ended with $($process.ExitCode): $wrong"
+    }
+    $said
+}
+
+# How long the browser is given to answer one thing, in thousandths of a second.
+$answersWithin = 20000
+
+# Waits for something the browser was asked, and gives what came of it. Nothing here waits
+# for ever: a browser that has gone, or a page that has closed, never answers.
+function Wait-Asked($Task, [string]$What) {
+    try {
+        $answered = $Task.Wait($answersWithin)
+    } catch {
+        # What went wrong is inside what says that something did.
+        $why = $_.Exception
+        while ($why.InnerException) { $why = $why.InnerException }
+        throw "$What failed: $($why.Message)"
+    }
+    if (-not $answered) { throw "The browser did not answer within $($answersWithin / 1000) s: $What." }
+    $Task.Result
+}
+
+# One message to a page of the browser's, and its answer: what the browser's own tools
+# speak with it, over a socket.
+$script:Asked = 0
+function Send-Page($Socket, [string]$Method, [hashtable]$With = @{}) {
+    $script:Asked++
+    $id = $script:Asked
+    $text = @{ id = $id; method = $Method; params = $With } | ConvertTo-Json -Depth 8 -Compress
+    $bytes = [Text.Encoding]::UTF8.GetBytes($text)
+    $none = [Threading.CancellationToken]::None
+    $kind = [Net.WebSockets.WebSocketMessageType]::Text
+    [void](Wait-Asked $Socket.SendAsync((New-Object 'ArraySegment[byte]' (, $bytes)), $kind, $true, $none) "sending $Method")
+    $buffer = New-Object byte[] 65536
+    while ($true) {
+        $whole = New-Object IO.MemoryStream
+        do {
+            $got = Wait-Asked $Socket.ReceiveAsync((New-Object 'ArraySegment[byte]' (, $buffer)), $none) "the answer to $Method"
+            if ($got.MessageType -eq [Net.WebSockets.WebSocketMessageType]::Close) { throw "The page closed before it answered $Method." }
+            $whole.Write($buffer, 0, $got.Count)
+        } until ($got.EndOfMessage)
+        $answer = [Text.Encoding]::UTF8.GetString($whole.ToArray()) | ConvertFrom-Json
+        # What the page says by itself in between is not the answer.
+        if ($answer.id -eq $id) {
+            if ($answer.error) { throw "$Method was refused: $($answer.error.message)" }
+            return $answer.result
+        }
+    }
+}
+function Connect-Page([string]$Address) {
+    $socket = New-Object Net.WebSockets.ClientWebSocket
+    [void](Wait-Asked $socket.ConnectAsync([Uri]$Address, [Threading.CancellationToken]::None) "connecting to $Address")
+    $socket
+}
+# Works something out in a page, and gives what came of it. A promise is waited for.
+function Get-InPage($Socket, [string]$Script) {
+    $got = Send-Page $Socket 'Runtime.evaluate' @{ expression = $Script; awaitPromise = $true; returnByValue = $true }
+    if ($got.exceptionDetails) { throw "The page could not work out '$Script': $($got.exceptionDetails.text) $($got.exceptionDetails.exception.description)" }
+    $got.result.value
+}
+# Asks the browser's tools something over HTTP, as they are asked which pages there are.
+function Get-FromTools([string]$What, [string]$Method = 'GET') {
+    $request = [Net.WebRequest]::Create("http://127.0.0.1:$($script:ToolsPort)/json/$What")
+    $request.Method = $Method
+    $request.Timeout = $answersWithin
+    $request.Proxy = $null
+    $response = $request.GetResponse()
+    try {
+        (New-Object IO.StreamReader ($response.GetResponseStream())).ReadToEnd() | ConvertFrom-Json
+    } finally { $response.Close() }
+}
+# The pages the browser has, one after the other: what reads the answer gives the list as
+# one thing, and what looks through it wants them singly.
+function Get-Targets {
+    $all = Get-FromTools 'list'
+    foreach ($one in $all) { $one }
+}
+# Opens an address in a new tab and gives the socket to it.
+function Open-Tab([string]$Address) {
+    $made = Get-FromTools "new?$([Uri]::EscapeDataString($Address))" 'PUT'
+    Connect-Page $made.webSocketDebuggerUrl
+}
+# The extension's own page, opened for a tab, and what it shows once it has asked: the
+# logins it lists, or what it says.
+function Open-Extension([int]$Tab) {
+    $popup = Open-Tab "chrome-extension://$extensionId/popup.html?tab=$Tab"
+    Wait-Until 'the extension to say or list something' {
+        # The page may not be there yet at all.
+        (Get-InPage $popup 'document.querySelectorAll("#logins button").length > 0 || (document.getElementById("said")?.textContent ?? "") !== ""')
+    } 30
+    $popup
+}
+function Get-Listed($Popup) {
+    @(Get-InPage $Popup 'Array.from(document.querySelectorAll("#logins button")).map((it) => it.querySelector(".name").textContent + " / " + it.querySelector(".username").textContent)')
+}
+function Get-Said($Popup) { Get-InPage $Popup 'document.getElementById("said").textContent' }
+function Test-OffersToOpen($Popup) { -not (Get-InPage $Popup 'document.getElementById("open").hidden') }
+
+$repository = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$script:App = Join-Path $repository "windows\$Platform\$Configuration\NativeWarden\NativeWarden.exe"
+$script:Nw = Join-Path $repository "windows\$Platform\$Configuration\NativeWarden\bin\nw.exe"
+if (-not (Test-Path $script:Nw)) {
+    Write-Host "::error::$($script:Nw) is not there. Build the app first."
+    exit 1
+}
+$edge = @(
+    (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+    (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe')
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $edge) {
+    Write-Host '::error::Edge was not found on this machine.'
+    exit 1
+}
+
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ("nw-browser-" + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force $scratch | Out-Null
+$script:Profile = Join-Path $scratch 'profile'
+New-Item -ItemType Directory -Force $script:Profile | Out-Null
+
+$keyBefore = $null
+$hadKey = Test-Path $hostKey
+if ($hadKey) { $keyBefore = (Get-Item $hostKey).GetValue('') }
+$browser = $null
+$started = $null
+$server = $null
+$serving = $null
+$failure = $null
+try {
+    Step 'making the extension as a test has it'
+    if (-not $Extension) {
+        $python = @('python', 'python3', 'py') | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
+        if (-not $python) { throw 'Python was not found, which browser\build.py is written in. Or say where an extension made for testing is, with -Extension' }
+        & $python (Join-Path $repository 'browser\build.py') --testing --out (Join-Path $scratch 'extension') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "browser\build.py ended with $LASTEXITCODE" }
+        $Extension = Join-Path $scratch 'extension\chromium'
+    }
+    Assert-True (Test-Path (Join-Path $Extension 'manifest.json')) "there is an extension at $Extension"
+
+    Step 'serving a page with a login form'
+    # Answers every request with the one page, until it is told to stop. It says what it
+    # is called by a name and an id each, and counts what it is told was typed, as a page
+    # does that keeps what its fields hold somewhere of its own.
+    $page = @'
+<!doctype html>
+<html><head><meta charset="utf-8"><title>A login</title></head>
+<body>
+  <input type="search" name="q" id="search" placeholder="Search">
+  <form action="/login" method="post">
+    <input type="hidden" name="token" value="abc">
+    <input type="text" name="login" id="login" autocomplete="username">
+    <input type="password" name="password" id="password" autocomplete="current-password">
+    <input type="text" name="unseen" id="unseen" style="display: none">
+    <button type="submit">Log in</button>
+  </form>
+  <script>
+    window.heard = [];
+    document.addEventListener("input", (event) => window.heard.push(event.target.id + ":input"));
+    document.addEventListener("change", (event) => window.heard.push(event.target.id + ":change"));
+  </script>
+</body></html>
+'@
+    $server = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0)
+    $server.Start()
+    $pagePort = $server.LocalEndpoint.Port
+    $serving = [PowerShell]::Create()
+    [void]$serving.AddScript({
+        param($server, $page)
+        $body = [Text.Encoding]::UTF8.GetBytes($page)
+        $head = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: text/html; charset=utf-8`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n")
+        while ($true) {
+            try { $client = $server.AcceptTcpClient() } catch { return }
+            try {
+                $stream = $client.GetStream()
+                # A browser opens connections ahead of needing them, and says nothing on
+                # some. Those are not waited on for long: the next one may be the page.
+                $stream.ReadTimeout = 300
+                $asked = New-Object byte[] 8192
+                [void]$stream.Read($asked, 0, $asked.Length)
+                $stream.Write($head, 0, $head.Length)
+                $stream.Write($body, 0, $body.Length)
+                $stream.Flush()
+            } catch {} finally { $client.Close() }
+        }
+    }).AddArgument($server).AddArgument($page)
+    [void]$serving.BeginInvoke()
+    $pageAddress = "http://127.0.0.1:$pagePort/login"
+
+    Step 'logging in, and making a login for that page'
+    Invoke-Nw @('login', '--server', $env:NW_TEST_SERVER, '--email', $env:NW_TEST_PLAIN_EMAIL, '--password-stdin', '--allow-unencrypted') $env:NW_TEST_PLAIN_PASSWORD | Out-Null
+    Invoke-Nw @('add', 'Browser test', '--username', 'somebody@example.com', '--password-stdin', '--uri', $pageAddress) 'a password, for the page' | Out-Null
+    # One for another site, which is not to be offered here.
+    Invoke-Nw @('add', 'Elsewhere', '--username', 'elsewhere', '--password-stdin', '--uri', 'https://elsewhere.example/') 'not for this page' | Out-Null
+    # And one for this page that asks for the master password again.
+    Invoke-Nw @('add', 'Guarded here', '--username', 'guarded', '--password-stdin', '--ask-again', '--uri', $pageAddress) 'guarded' | Out-Null
+
+    Step 'telling Edge where nw is, for as long as this takes'
+    $told = Join-Path $scratch 'app.nativewarden.json'
+    [IO.File]::WriteAllText($told, (Invoke-Nw @('browser', 'manifest')), (New-Object Text.UTF8Encoding $false))
+    Assert-Equal ((Get-Content $told -Raw | ConvertFrom-Json).path) $script:Nw 'The program Edge is told of'
+    New-Item -Path $hostKey -Force | Out-Null
+    Set-Item -Path $hostKey -Value $told
+
+    Step 'starting Edge without a window, with the extension in it'
+    $env:NW_DATA_DIR = $script:Profile
+    $edgeFiles = Join-Path $scratch 'edge'
+    $browser = Start-Process -FilePath $edge -PassThru -ArgumentList @(
+        '--headless=new', "--user-data-dir=`"$edgeFiles`"", '--remote-debugging-port=0',
+        # Its tools answer whoever asks from this machine, whatever page it says it is.
+        '--remote-allow-origins=*',
+        "--load-extension=`"$Extension`"", '--disable-features=DisableLoadExtensionCommandLineSwitch',
+        '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', $pageAddress)
+    Remove-Item env:NW_DATA_DIR
+    # Edge writes down which port its tools answer at.
+    $portFile = Join-Path $edgeFiles 'DevToolsActivePort'
+    Wait-Until 'Edge to say where its tools answer' { Test-Path $portFile } 60
+    $script:ToolsPort = [int](Get-Content $portFile -TotalCount 1)
+    Wait-Until 'the page to be open' { @(Get-Targets | Where-Object { $_.type -eq 'page' -and $_.url -eq $pageAddress }).Count -eq 1 } 60
+    $pageTarget = Get-Targets | Where-Object { $_.type -eq 'page' -and $_.url -eq $pageAddress } | Select-Object -First 1
+    $inPage = Connect-Page $pageTarget.webSocketDebuggerUrl
+    Wait-Until 'the page to have loaded' { (Get-InPage $inPage 'document.readyState') -eq 'complete' } 60
+
+    Step 'finding which tab the page is, as the extension knows tabs'
+    $own = Open-Tab "chrome-extension://$extensionId/popup.html"
+    Wait-Until 'the extension to be there' { (Get-InPage $own 'typeof chrome !== "undefined" && !!chrome.tabs') } 30
+    # A tab has an address, as the extension is told it, once its page has come.
+    $tab = 0
+    Wait-Until 'the extension to see the tab the page is in' {
+        $script:Found = Get-InPage $own "chrome.tabs.query({}).then((tabs) => (tabs.find((tab) => tab.url === '$pageAddress') || {}).id || 0)"
+        [int]$script:Found -gt 0
+    } 30
+    $tab = [int]$script:Found
+    [void](Send-Page $own 'Page.close')
+
+    Step 'calling the extension while browsers are not answered'
+    $popup = Open-Extension $tab
+    Assert-True ((Get-Said $popup) -like '*turned off in NativeWarden*') "it says that it is turned off: $(Get-Said $popup)"
+    Assert-Equal (Get-Listed $popup).Count 0 'How many logins are listed while it is off'
+    Assert-True (Test-OffersToOpen $popup) 'it offers to open the app, where the setting is'
+    [void](Send-Page $popup 'Page.close')
+
+    Step 'having browsers answered, which tells no browser of a test''s files'
+    $stands = Invoke-Nw @('browser', 'on')
+    Assert-True ($stands -like '*answered*') "nw says browsers are answered: $stands"
+    $stands = Invoke-Nw @('browser', '--json') | ConvertFrom-Json
+    Assert-Equal $stands.enabled $true 'Whether browsers are answered'
+    Assert-Equal $stands.reachable $false 'Whether a test''s files are ones a browser is told of'
+    Assert-Equal @($stands.told).Count 0 'How many browsers were told of a test''s files'
+    Assert-Equal ((Get-Item $hostKey).GetValue('')) $told 'What Edge is told, which is still what this test told it'
+
+    Step 'calling the extension at the page, which lists the logins for it and no others'
+    $popup = Open-Extension $tab
+    $listed = Get-Listed $popup
+    Assert-Equal ($listed -join '; ') 'Browser test / somebody@example.com; Guarded here / Asks for the master password again' 'The logins that are listed'
+    Assert-True ((Get-InPage $popup 'document.getElementById("heading").textContent') -like "*127.0.0.1:$pagePort*") 'it says which site the logins are for'
+    Assert-True ((Get-InPage $popup 'document.activeElement === document.querySelector("#logins button")')) 'the first login is where the keyboard is'
+
+    Step 'choosing the one that asks for the master password again, which a browser is not given'
+    [void](Get-InPage $popup 'document.querySelectorAll("#logins button")[1].click()')
+    Wait-Until 'the extension to say why not' { (Get-Said $popup) -ne '' } 20
+    Assert-True ((Get-Said $popup) -like '*master password again*') "it says why: $(Get-Said $popup)"
+    Assert-Equal (Get-Listed $popup).Count 2 'How many logins are still listed'
+    Assert-Equal (Get-InPage $inPage 'document.getElementById("password").value') '' 'What the page''s password field holds'
+
+    Step 'choosing the login, which is put into the page'
+    [void](Get-InPage $popup 'document.querySelectorAll("#logins button")[0].click()')
+    Wait-Until 'the password to be in the page' { (Get-InPage $inPage 'document.getElementById("password").value') -ne '' } 20
+    Assert-Equal (Get-InPage $inPage 'document.getElementById("login").value') 'somebody@example.com' 'What the field for the username holds'
+    Assert-Equal (Get-InPage $inPage 'document.getElementById("password").value') 'a password, for the page' 'What the field for the password holds'
+    Assert-Equal (Get-InPage $inPage 'document.getElementById("search").value') '' 'What the field for searching holds'
+    Assert-Equal (Get-InPage $inPage 'document.getElementById("unseen").value') '' 'What the field that cannot be seen holds'
+    Assert-Equal (Get-InPage $inPage 'window.heard.join(" ")') 'login:input login:change password:input password:change' 'What the page heard was typed'
+    Assert-Equal (Get-InPage $inPage 'document.activeElement.id') 'password' 'Where the cursor is left'
+    # The extension's own page closes once it has filled in, as its popup does.
+    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
+
+    Step 'calling it with the vault locked, which gives nothing'
+    Invoke-Nw @('lock') | Out-Null
+    $popup = Open-Extension $tab
+    Assert-True ((Get-Said $popup) -like '*NativeWarden is locked*') "it says the vault is locked: $(Get-Said $popup)"
+    Assert-Equal (Get-Listed $popup).Count 0 'How many logins are listed while the vault is locked'
+    Assert-True (Test-OffersToOpen $popup) 'it offers to open the app'
+
+    Step 'having it open the app, which is the one nw came with, and stays when the browser lets go of nw'
+    $appsBefore = @(Get-Process NativeWarden -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    [void](Get-InPage $popup 'document.getElementById("open").click()')
+    Wait-Until 'the app to be started' { @(Get-Process NativeWarden -ErrorAction SilentlyContinue | Where-Object { $appsBefore -notcontains $_.Id }).Count -ge 1 } 30
+    $started = Get-Process NativeWarden | Where-Object { $appsBefore -notcontains $_.Id } | Select-Object -First 1
+    Assert-Equal $started.Path $script:App 'The app that was started'
+    # The extension's page goes once the app was asked for, as its popup does. The browser
+    # has let go of nw by then, and the app is none of the browser's to end with it.
+    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
+    Start-Sleep -Seconds 3
+    Assert-True (-not $started.HasExited) 'the app is still running after the browser let go of nw'
+} catch {
+    $failure = "While $($script:Step): $($_.Exception.Message)"
+    Write-Host "::error::$failure"
+} finally {
+    if ($browser -and -not $browser.HasExited) {
+        # Edge is ended with everything it started, the copies of itself above all.
+        try { & taskkill.exe /PID $browser.Id /T /F 2>&1 | Out-Null } catch {}
+    }
+    Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like "*$scratch*" } |
+        ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
+    # What serves the page ends when what it listens on is closed. It is not waited for.
+    if ($server) { try { $server.Stop() } catch {} }
+    if ($serving) { try { [void]$serving.BeginStop($null, $null) } catch {} }
+    # The app that the extension had opened is told to end, as its user would end it.
+    if ($started -and -not $started.HasExited) {
+        try {
+            $env:NW_DATA_DIR = $script:Profile
+            & $script:App --quit | Out-Null
+            Remove-Item env:NW_DATA_DIR
+            [void]$started.WaitForExit(15000)
+        } catch {}
+    }
+    # What Edge is told is put back as it was.
+    if ($hadKey) { Set-Item -Path $hostKey -Value $keyBefore } else { Remove-Item -Path $hostKey -ErrorAction SilentlyContinue }
+    try { Invoke-Nw @('agent', 'stop') -MayFail | Out-Null } catch {}
+    for ($tries = 0; $tries -lt 20 -and (Test-Path $scratch); $tries++) {
+        try { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction Stop } catch { Start-Sleep -Milliseconds 300 }
+    }
+}
+if ($failure) { exit 1 }
+Write-Host 'The extension, called at a page in Edge, lists the logins for the page and no others, puts the one that is chosen into the page, gives nothing while browsers are not answered or the vault is locked, and opens the app when asked.'
