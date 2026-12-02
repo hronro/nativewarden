@@ -514,8 +514,8 @@ DEVELOPMENT_TEAM = ABCDE12345
 A build machine says the same in the environment, as `NW_SIGNING_TEAM`. Run by hand, the script
 says what it decided and why. `macos/Signing.xcconfig` has the details.
 
-Not there yet: an icon, and a first release to download. The workflow that signs and
-notarises one is there, and no version has been tagged yet.
+Not there yet: a first release to download. The workflow that signs and notarises one is
+there, and no version has been tagged yet.
 
 Not yet tried on a real screen: the icon in the menu bar, leaving the Dock and coming back to
 it, and opening at login. Their tests go as far as the menu, the settings and the rule that
