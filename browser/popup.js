@@ -37,9 +37,12 @@ async function ask(message) {
 
 /** The tab the extension was called at. */
 async function calledAt() {
-  // A test opens this page in a tab of its own and says which tab it is to act on.
+  // A test cannot open the popup. It opens this page in a tab of its own and says which
+  // tab it is to act on, and only the copy of the extension that is made for testing
+  // listens to that: the one that is let into a test's pages without being called there.
+  const isForTesting = (api.runtime.getManifest().host_permissions ?? []).length > 0;
   const named = Number(new URLSearchParams(location.search).get("tab"));
-  if (Number.isInteger(named) && named > 0) return api.tabs.get(named);
+  if (isForTesting && Number.isInteger(named) && named > 0) return api.tabs.get(named);
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   return tab;
 }
