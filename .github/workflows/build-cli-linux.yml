@@ -1,0 +1,132 @@
+# Builds `nw`, the command line, for Linux, as it is handed out by itself: one program that
+# needs nothing of the system it is put on, in an archive with the licence. Nothing starts
+# this by itself. A push to master calls it, and so does a release.
+#
+# It is built against musl and not the C library a distribution comes with, which is linked
+# into the program: a program built against the usual library runs only where that library
+# is as new as the one it was built with. It is built on a runner of the kind of machine it
+# is for, so that what was built is also run there.
+name: Build the command line for Linux
+
+on:
+  workflow_call:
+    inputs:
+      arch:
+        description: The kind of machine to build for, as Linux names it. x86_64 or aarch64.
+        type: string
+        required: true
+      runner:
+        description: The runner that builds it, which is one of that kind.
+        type: string
+        required: true
+      from-sources-only:
+        description: Start from nothing but the sources, as a build that is published does, and not from what the last build left.
+        type: boolean
+        required: true
+    outputs:
+      sha256:
+        description: The SHA-256 of the archive that was left as an artifact.
+        value: ${{ jobs.build.outputs.sha256 }}
+      version:
+        description: The version that was built, which the archive is named by.
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: nw for Linux on ${{ inputs.arch }}
+    runs-on: ${{ inputs.runner }}
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+      version: ${{ steps.version.outputs.text }}
+    env:
+      TARGET: ${{ inputs.arch }}-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A release is tagged with the version, which is the core's. A tag that says
+      # something else is a mistake, and is caught here and not after a file is named by it.
+      - name: Work out the version
+        id: version
+        run: |
+          version=$(core/version.sh)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, and core/Cargo.toml says the version is $version. A release of it is tagged v$version."
+            exit 1
+          fi
+          echo "text=$version" >> "$GITHUB_OUTPUT"
+          echo "This is version $version."
+
+      # The C compiler that builds against musl, for the one dependency that has C in it.
+      - name: Install what builds against musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+
+      - uses: ./.github/actions/rust
+        with:
+          targets: ${{ env.TARGET }}
+          cache: ${{ !inputs.from-sources-only && format('cli-linux-{0}', inputs.arch) || '' }}
+
+      - name: Build
+        working-directory: core
+        run: cargo build --package nw-cli --bin nw --locked --release --target "$TARGET"
+
+      # What was built, run where it was built: that it is the version this is, that it
+      # asks nothing of the system's libraries, and that it does what a command line does
+      # with nobody logged in, which is to start its agent, ask it, and say so.
+      - name: Try what was built
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+        run: |
+          nw="core/target/$TARGET/release/nw"
+          said=$("$nw" --version)
+          if [ "$said" != "nw $VERSION" ]; then
+            echo "::error::The command line says it is \"$said\", and this is version $VERSION."
+            exit 1
+          fi
+          file "$nw"
+          # Asked what it needs of the system's libraries, the answer for a program that
+          # needs none is that it is not one that asks.
+          if needs=$(ldd "$nw" 2>&1) && ! printf '%s' "$needs" | grep -Eq 'statically linked|not a dynamic executable'; then
+            echo "::error::The command line needs libraries of the system it runs on: $needs"
+            exit 1
+          fi
+          profile=$(mktemp -d)
+          status=$(NW_DATA_DIR="$profile" "$nw" status --no-prompt)
+          NW_DATA_DIR="$profile" "$nw" agent stop --no-prompt
+          rm -r "$profile"
+          echo "$status"
+          case "$status" in
+            *"not logged in"*) ;;
+            *) echo "::error::With nobody logged in, the command line did not say so."; exit 1 ;;
+          esac
+          echo "The command line is $said, needs no library of the system's, and runs."
+
+      - name: Make the archive
+        id: digest
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+          ARCH: ${{ inputs.arch }}
+        run: |
+          mkdir "$RUNNER_TEMP/cli"
+          cp "core/target/$TARGET/release/nw" LICENSE "$RUNNER_TEMP/cli/"
+          archive="nw-$VERSION-linux-$ARCH.tar.gz"
+          tar -czf "$archive" -C "$RUNNER_TEMP/cli" nw LICENSE
+          tar -tzf "$archive"
+          # What a later job publishes has to be this file and no other.
+          sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "$archive is $sha256."
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nw-linux-${{ inputs.arch }}
+          path: nw-*-linux-*.tar.gz
+          if-no-files-found: error

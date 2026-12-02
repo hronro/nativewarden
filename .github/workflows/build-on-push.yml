@@ -48,6 +48,24 @@ jobs:
       runner: windows-11-arm
       from-sources-only: false
 
+  # `nw` by itself for Linux, for both kinds of machine. The Mac's and the Windows ones come
+  # out of the builds of the apps, which have it inside them.
+  cli-linux-x86_64:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build-cli-linux.yml
+    with:
+      arch: x86_64
+      runner: ubuntu-latest
+      from-sources-only: false
+
+  cli-linux-aarch64:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build-cli-linux.yml
+    with:
+      arch: aarch64
+      runner: ubuntu-24.04-arm
+      from-sources-only: false
+
   signed-build:
     if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/build.yml

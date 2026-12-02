@@ -43,11 +43,27 @@ jobs:
       STORE_PUBLISHER: ${{ secrets.STORE_PUBLISHER }}
       STORE_PUBLISHER_DISPLAY_NAME: ${{ secrets.STORE_PUBLISHER_DISPLAY_NAME }}
 
-  # Nothing is published unless the checks passed, Apple accepted the Mac app, and the
-  # Windows app was built and tried for both kinds of machine.
+  # `nw` by itself for Linux. For the Mac and for Windows it comes out of the builds above,
+  # which have it inside the apps.
+  cli-linux-x86_64:
+    uses: ./.github/workflows/build-cli-linux.yml
+    with:
+      arch: x86_64
+      runner: ubuntu-latest
+      from-sources-only: true
+
+  cli-linux-aarch64:
+    uses: ./.github/workflows/build-cli-linux.yml
+    with:
+      arch: aarch64
+      runner: ubuntu-24.04-arm
+      from-sources-only: true
+
+  # Nothing is published unless the checks passed, Apple accepted the Mac app, the Windows
+  # app was built and tried for both kinds of machine, and so was the command line for Linux.
   release:
     name: Publish the release
-    needs: [checks, build, windows-x64, windows-arm64]
+    needs: [checks, build, windows-x64, windows-arm64, cli-linux-x86_64, cli-linux-aarch64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -63,6 +79,18 @@ jobs:
         with:
           name: NativeWarden-windows-arm64
           path: windows-arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nw-macos
+          path: cli
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nw-linux-x86_64
+          path: cli
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nw-linux-aarch64
+          path: cli
 
       # The artifact is fetched by its name, and a name is all that says it is the one the
       # build made. The build job also said what its file's digest is, so the file is held
@@ -104,6 +132,34 @@ jobs:
           $ARM64_INSTALLER  NativeWarden-$VERSION-windows-arm64-setup.exe
           EOF
 
+      # And for `nw` by itself, for each system and each kind of machine: the Mac's out of
+      # the build of the Mac app, the Windows ones out of the builds of the Windows app, and
+      # the ones for Linux from builds of their own.
+      - name: Check that these are the command lines the builds made
+        env:
+          VERSION: ${{ needs.windows-x64.outputs.version }}
+          MACOS: ${{ needs.build.outputs.sha256-cli }}
+          WINDOWS_X64: ${{ needs.windows-x64.outputs.sha256-cli }}
+          WINDOWS_ARM64: ${{ needs.windows-arm64.outputs.sha256-cli }}
+          LINUX_X86_64: ${{ needs.cli-linux-x86_64.outputs.sha256 }}
+          LINUX_AARCH64: ${{ needs.cli-linux-aarch64.outputs.sha256 }}
+        run: |
+          if [ -z "$MACOS" ] || [ -z "$WINDOWS_X64" ] || [ -z "$WINDOWS_ARM64" ] || [ -z "$LINUX_X86_64" ] || [ -z "$LINUX_AARCH64" ]; then
+            echo "::error::A build did not say what its command line is."
+            exit 1
+          fi
+          for arch in x64 arm64; do
+            mv "windows-$arch/nw-$VERSION-windows-$arch.zip" cli/
+          done
+          cd cli
+          sha256sum --check --strict <<EOF
+          $MACOS  nw-$VERSION-macos-universal.tar.gz
+          $WINDOWS_X64  nw-$VERSION-windows-x64.zip
+          $WINDOWS_ARM64  nw-$VERSION-windows-arm64.zip
+          $LINUX_X86_64  nw-$VERSION-linux-x86_64.tar.gz
+          $LINUX_AARCH64  nw-$VERSION-linux-aarch64.tar.gz
+          EOF
+
       # A tag with something after its three numbers, such as v1.2.0-beta.1, is a pre-release.
       - name: Publish
         env:
@@ -114,4 +170,5 @@ jobs:
           case "$TAG" in
             *-*) flags+=(--prerelease) ;;
           esac
-          gh release create "$TAG" NativeWarden.dmg windows/*.zip windows/*-setup.exe "${flags[@]}"
+          gh release create "$TAG" NativeWarden.dmg windows/*.zip windows/*-setup.exe \
+            cli/nw-*.tar.gz cli/nw-*.zip "${flags[@]}"

@@ -2,6 +2,11 @@
 # Nothing starts this by itself. A push to master calls it for a build that is signed ad hoc,
 # and a release calls it with `sign`, which signs the app with the Developer ID certificate
 # and has Apple notarise it. The disk image is left as an artifact named NativeWarden.
+#
+# The app has `nw`, the command line, inside it. The same program is also left by itself, in
+# an archive, as an artifact named nw-macos: for whoever wants the command line and not the
+# app. It is taken out of the app as it was signed, so what Apple says of the one it says of
+# the other.
 name: Build the macOS app
 
 on:
@@ -15,6 +20,12 @@ on:
       sha256:
         description: The SHA-256 of the disk image that was left as an artifact.
         value: ${{ jobs.build.outputs.sha256 }}
+      sha256-cli:
+        description: The SHA-256 of the archive of the command line that was left as an artifact.
+        value: ${{ jobs.build.outputs.sha256-cli }}
+      version:
+        description: The version that was built, which the command line's archive is named by.
+        value: ${{ jobs.build.outputs.version }}
     # Only a signed build needs these, and it says which are missing. The team is a secret
     # too: the repository names none.
     secrets:
@@ -51,6 +62,8 @@ jobs:
     runs-on: xcode-27
     outputs:
       sha256: ${{ steps.digest.outputs.sha256 }}
+      sha256-cli: ${{ steps.digest.outputs.cli }}
+      version: ${{ steps.version.outputs.text }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -523,18 +536,47 @@ jobs:
               "$HOME/Library/MobileDevice/Provisioning Profiles/$uuid.provisionprofile"
           done
 
-      # What a later job publishes has to be this file and no other. Its digest goes out as
-      # an output of this job, which only this job can set, for that job to hold the file
-      # it downloads against.
-      - name: Say what the disk image is
+      # The command line by itself: the program that is inside the app, as it was signed
+      # there, with the licence beside it. In a signed build Apple has by now notarised the
+      # disk image and with it every program in it, this one among them, by what it is and
+      # not by where it lies: the copy that is handed out by itself is that program, and
+      # is known to Apple as the one in the app is. It cannot carry the notary's word with
+      # it as the disk image does, so a Mac that has not seen it asks Apple.
+      - name: Make the archive of the command line
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+        run: |
+          mkdir "$RUNNER_TEMP/cli"
+          cp "$RUNNER_TEMP/export/NativeWarden.app/Contents/MacOS/nw" "$RUNNER_TEMP/cli/nw"
+          cp LICENSE "$RUNNER_TEMP/cli/LICENSE"
+          cmp "$RUNNER_TEMP/cli/nw" "$RUNNER_TEMP/export/NativeWarden.app/Contents/MacOS/nw"
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/cli/nw"
+          tar -czf "nw-$VERSION-macos-universal.tar.gz" -C "$RUNNER_TEMP/cli" nw LICENSE
+          tar -tzf "nw-$VERSION-macos-universal.tar.gz"
+
+      # What a later job publishes has to be these files and no others. Their digests go
+      # out as outputs of this job, which only this job can set, for that job to hold the
+      # files it downloads against.
+      - name: Say what the disk image and the archive are
         id: digest
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
         run: |
           sha256=$(shasum -a 256 NativeWarden.dmg | cut -d ' ' -f 1)
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
           echo "NativeWarden.dmg is $sha256."
+          cli=$(shasum -a 256 "nw-$VERSION-macos-universal.tar.gz" | cut -d ' ' -f 1)
+          echo "cli=$cli" >> "$GITHUB_OUTPUT"
+          echo "nw-$VERSION-macos-universal.tar.gz is $cli."
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: NativeWarden
           path: NativeWarden.dmg
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nw-macos
+          path: nw-*-macos-universal.tar.gz
           if-no-files-found: error

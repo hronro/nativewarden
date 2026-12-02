@@ -69,6 +69,27 @@ export GITHUB_TOKEN=$(nw get "GitHub token")
 
 `nw --help` lists every command and option.
 
+### Where to get it
+
+`nw` comes with the apps, and is handed out by itself as well.
+
+- **With the macOS app**, inside it: `NativeWarden.app/Contents/MacOS/nw`. To have it by
+  name, link it from somewhere your command lines look, for instance
+  `ln -s /Applications/NativeWarden.app/Contents/MacOS/nw /usr/local/bin/nw`.
+- **With the Windows app**, in a folder of its own inside the app's, `bin\nw.exe`. The
+  installer adds that folder to the PATH if you leave its box ticked, and the package from
+  the Microsoft Store starts it by its name without that.
+- **By itself**, from a release: one program in an archive, for macOS (both kinds of Mac in
+  one), for Windows on x64 and on ARM64, and for Linux on x86_64 and on aarch64. The one
+  for Linux needs nothing of the system it is put on. The one for Windows needs no runtime
+  beside it.
+
+Whichever it is, it is the same `nw`, of the version the app is, and it shares the app's
+profile: logged in through one, the other is too, and while the app is running `nw` asks the
+app. The one exception is the Windows app as a package, which keeps its files where Windows
+gives a package a folder: the `nw` that comes with the package shares that, and an `nw` from
+anywhere else does not.
+
 ### Changing the vault
 
 `nw add` creates an item, `nw edit` changes one, and `nw rm` moves one to the trash.
@@ -912,20 +933,26 @@ does not undo.
 
 ### How the Windows app is handed out
 
-Three ways, made from the same sources by `windows/package.ps1`:
+Three ways, made from the same sources by `windows/package.ps1`, each with `nw`, the command
+line, inside it:
 
 - **A zip** of the app's folder, which runs where it is unpacked.
 - **An installer**, made with [Inno Setup](https://jrsoftware.org/isinfo.php). It sets the
   app up for the user who runs it, in that user's own folder for programs, puts it on the
   Start menu, and asks for no rights the user does not have. Set up again over a copy that
-  is running, it first tells that copy to end, the way anything tells it. Taking the app
-  away takes away what it had Windows start at sign-in, if that was this copy. What the app
-  keeps is left: the account that is logged in and the settings are the user's, and logging
-  out in the app is what removes them.
+  is running, it first tells that copy to end, the way anything tells it. It adds the
+  folder `nw` is in to the PATH of that user's command lines, unless told not to, and only
+  that folder: the app's own has what is the app's business alone. Taking the app away
+  takes away what it had Windows start at sign-in, if that was this copy, and takes the
+  folder off the PATH. What the app keeps is left: the account that is logged in and the
+  settings are the user's, and logging out in the app is what removes them.
 - **A package**, which is what the Microsoft Store takes. The Store signs what it hands out,
   so the package is built unsigned, and under the name the Store gave the app and the
   publisher it knows, where `package.ps1` is told them. Without them it is a package for
-  trying, which the Store would not take.
+  trying, which the Store would not take. It starts `nw` by its name, as part of the
+  package. Its version is numbers only: see [the version](#the-version).
+
+The same script makes a fourth thing, which is not the app: **`nw` by itself**, in a zip.
 
 All three are the same app. What differs is what Windows does for a package, and the app
 asks Windows at run time whether it is one:
@@ -939,12 +966,15 @@ asks Windows at run time whether it is one:
 - **Starting with Windows**, as above.
 - **Visual C++'s runtime**, which the program does not start without. A folder has it beside
   the program. A package says that it needs it, and the Store installs it with the app.
+  `nw` has it inside itself, and needs none: a command line is one file, put wherever its
+  user keeps such things.
 
 `windows/tests/Packaging.ps1` tries the installer and the package for real: it sets the app
-up, holds the copy that was set up to the app's own tests that need no server, and takes it
-away again, and then the same with the package, which it signs for the purpose with a
-certificate it makes, has the machine trust for as long, and throws away. It does nothing
-on a machine where the app is installed already.
+up, holds the copy that was set up to the app's own tests that need no server, runs the `nw`
+that came with it, looks that command lines are told where it is, and takes it all away
+again; and then the same with the package, which it signs for the purpose with a
+certificate it makes, has the machine trust for as long, and throws away. `nw` by itself it
+unpacks and runs. It does nothing on a machine where the app is installed already.
 
 The settings are a page of the navigation pane, where Windows apps have them: when the vault
 locks, how long a copied secret stays on the clipboard, how often the vault is fetched
@@ -1031,12 +1061,12 @@ cd windows
 msbuild NativeWarden.slnx -t:Restore -p:RestorePackagesConfig=true
 msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=x64
 .\tests\Offline.ps1 -Platform x64
-.\package.ps1 -Platform x64                       # the zip, the installer and the package, into .\dist
+.\package.ps1 -Platform x64                       # the zip, the installer, the package and nw by itself, into .\dist
 .\tests\Packaging.ps1 -Platform x64 -Dist dist    # installs each, tries it, and takes it away
 ```
 
-The installer takes Inno Setup 6, and `-Make Zip, Package` leaves it out. The version is the
-core's, from `core/Cargo.toml`: the program says it to Windows, and the files are named by it.
+The installer takes Inno Setup 6, and `-Make Zip, Package, Cli` leaves it out. The version
+is the core's: see [the version](#the-version).
 
 The last line runs the app's tests that need no server. The tests start what was built, on a
 profile of its own, and read and use its window through UI Automation, the way a screen
@@ -1525,8 +1555,8 @@ If Bitwarden's own command-line client, `bw`, is installed, two of those tests u
 independent check on what this client writes. They are skipped when it is not. It is run with
 a data directory of its own, so it does not touch whatever you use `bw` for.
 
-On GitHub there are five workflows, and two more that those call to build an app as it is
-handed out:
+On GitHub there are five workflows, and three more that those call to build what is handed
+out: the Mac app, the Windows app, and `nw` for Linux.
 
 - **A pull request is checked**: the formatter, the linter and the tests on Linux, macOS and
   Windows, the server-backed tests on Linux, the macOS app's own tests that need no server,
@@ -1539,11 +1569,15 @@ handed out:
   kept with the run. It is signed ad hoc. Started by hand, the same workflow signs and
   notarises instead, which is how to try that without releasing anything. The Windows app:
   for x64 and for ARM64, each on a runner of its kind, as a zip, an installer and a package,
-  each of which is then tried on that runner, and all of which are kept with the run.
+  each of which is then tried on that runner, and all of which are kept with the run. And
+  `nw` by itself, for every system it is handed out for: the Mac's taken out of the Mac app
+  as it was signed there, the Windows ones built with the Windows app, and the ones for
+  Linux built and run on runners of their own.
 - **A tag such as `v1.2.0`** makes a release: the checks again, the apps built from nothing
   but the sources, the Mac's signed with a Developer ID certificate and notarised by Apple,
-  and the Mac's disk image and the Windows zips and installers published as a GitHub
-  release, each held first against the digest its build gave for it. A tag with more after
+  and the Mac's disk image, the Windows zips and installers, and `nw` by itself for each
+  system published as a GitHub release, each held first against the digest its build gave
+  for it. A tag with more after
   its three numbers, such as `v1.2.0-beta.1`, is published as a pre-release. The tag has to
   say the version that `core/Cargo.toml` says, which is the one `nw --version` and the apps
   report. The package for the Store is not published there: it is left with the run, to be
@@ -1591,6 +1625,18 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 
 ## What is missing
 
+- **Of handing things out:** no release has been tagged, so nothing has been published, and
+  the part of the workflow that publishes has not run. What a release is made of has been
+  built and tried by the workflows that a push runs, with these gaps. The Mac's `nw`, inside
+  the app and by itself, has only been signed ad hoc: that the Developer ID signs it, and
+  that Apple notarises it with the app, shows when a signed build is next made, which checks
+  for both. A Mac that has not seen the `nw` that is handed out by itself has to ask Apple
+  about it, since one program cannot carry the notary's word with it as a disk image does.
+  `nw` for Linux is built against musl and run where it was built, where it says its
+  version and answers with nobody logged in: the tests of the command line run against the
+  build for the usual C library and not this one. Nothing for Windows is signed, as said
+  below. And there is no way yet to put `nw` on the PATH from inside the Mac app: it is
+  linked by hand.
 - **Of AutoFill:** passkeys, and browsers that do not use the system's AutoFill. A copy of
   the app has it only if it was signed with the provisioning profiles for it. See
   [AutoFill](#autofill).
