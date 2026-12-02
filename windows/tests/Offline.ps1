@@ -9,6 +9,7 @@ param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release'
 )
 . (Join-Path $PSScriptRoot 'Ui.ps1')
+. (Join-Path $PSScriptRoot '..\version.ps1')
 
 Invoke-Test $Platform $Configuration {
     Step 'looking at the login form'
@@ -23,7 +24,22 @@ Invoke-Test $Platform $Configuration {
     # window that says nothing is given the picture of any program. Asked for how many
     # icons a file has, Windows counts them, and asked for a window's icon, it hands over
     # the one the window was given, the large one or the small.
-    Assert-True ([NwWindow]::ExtractIconEx($script:AppPath, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ge 1) 'the program carries an icon'
+    # Asked of the file the app runs from, which for a package is not where it is started by name.
+    $program = $script:App.Path
+    Assert-True ([NwWindow]::ExtractIconEx($program, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ge 1) 'the program carries an icon'
+    # And it says which version it is, the core's: what Windows shows of a program, and
+    # what an installer and a package are named and numbered by.
+    $says = (Get-Item -LiteralPath $program).VersionInfo
+    Assert-Equal $says.ProductVersion (Get-NwVersion).Text 'The version the program says it is'
+    Assert-Equal $says.FileDescription 'NativeWarden' 'What the program says it is'
+    # The program asks Windows to load Visual C++'s runtime with it. A machine it is built
+    # on has that, and one it is handed to may not, so a copy that is a folder brings it.
+    # A package says that it needs it, and Windows sees to it.
+    if ($program -notlike '*\WindowsApps\*') {
+        foreach ($needed in 'vcruntime140.dll', 'msvcp140.dll') {
+            Assert-True (Test-Path (Join-Path (Split-Path -Parent $program) $needed)) "the app's folder has $needed, which the program does not start without"
+        }
+    }
     $getIcon = 0x007F
     foreach ($which in 1, 0) {
         Assert-True ([NwWindow]::SendMessage([IntPtr]$script:App.MainWindowHandle, $getIcon, [IntPtr]$which, [IntPtr]::Zero) -ne [IntPtr]::Zero) "the window has an icon of its own, at size $which"

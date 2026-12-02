@@ -147,7 +147,10 @@
     <Manifest Include="app.manifest" />
   </ItemGroup>
   <ItemGroup>
-    <ResourceCompile Include="NativeWarden.rc" />
+    <ResourceCompile Include="NativeWarden.rc">
+      <!-- Where write-version.ps1 leaves the version for this build. -->
+      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -285,6 +288,27 @@
     platform and configuration being built, and leaves the library where the linker is told
     to look.
   -->
+  <!--
+    The version is the core's, read from where it is written and left as a header for the
+    app's resources, which say it to Windows.
+  -->
+  <Target Name="NwWriteVersion" BeforeTargets="ResourceCompile">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\write-version.ps1&quot; -OutFile &quot;$(MSBuildProjectDirectory)\$(IntDir)NwVersion.h&quot;" />
+  </Target>
+  <!--
+    The program asks Windows to load Visual C++'s runtime with it, which a machine has
+    only if something put it there, and a machine the app was never built on may not. So
+    an app that is handed out as a folder has the runtime beside it, from the Visual
+    Studio that built it. A package does not: it says that it needs the runtime, and the
+    Store sees that the machine has it.
+  -->
+  <Target Name="NwCopyRuntime" AfterTargets="Build" Condition="'$(NwPackaged)'!='true'">
+    <ItemGroup>
+      <NwRuntime Include="$(VCToolsRedistInstallDir)$(Platform.ToLower())\Microsoft.VC*.CRT\*.dll" />
+    </ItemGroup>
+    <Error Condition="'@(NwRuntime)'==''" Text="Visual C++'s runtime for $(Platform) was not found under '$(VCToolsRedistInstallDir)', where this Visual Studio keeps it to be handed out. The app would not start on a machine without it." />
+    <Copy SourceFiles="@(NwRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
   <Target Name="NwBuildCore" BeforeTargets="ClCompile">
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\build-core.ps1&quot; -Platform $(Platform) -Configuration $(Configuration) -OutDir &quot;$(NwCoreDir.TrimEnd('\'))&quot; -Linked &quot;$(NwCoreSystemLibs)&quot;" />
   </Target>

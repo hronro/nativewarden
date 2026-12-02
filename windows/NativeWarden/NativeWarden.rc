@@ -1,5 +1,43 @@
+#pragma code_page(65001)
+
+#include <winver.h>
+
 #include "Resource.h"
+// The version, as write-version.ps1 wrote it from core/Cargo.toml for this build.
+#include "NwVersion.h"
 
 // The app's icon, with every size Windows asks for. It is made from the one drawing in
 // icons/ by icons/generate.py, and taken from where that writes it.
 NW_APP_ICON ICON "..\\..\\icons\\windows\\NativeWarden.ico"
+
+// What Windows says of the program where it lists programs and files: in Task Manager, in
+// a file's properties, and where it asks before it starts something it does not know.
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION NW_VERSION_MAJOR, NW_VERSION_MINOR, NW_VERSION_PATCH, 0
+PRODUCTVERSION NW_VERSION_MAJOR, NW_VERSION_MINOR, NW_VERSION_PATCH, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        // English, in Unicode.
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "the nativewarden contributors"
+            VALUE "FileDescription", "NativeWarden"
+            VALUE "FileVersion", NW_VERSION_TEXT
+            VALUE "InternalName", "NativeWarden"
+            VALUE "LegalCopyright", "Copyright © 2026 the nativewarden contributors. Licensed under the GNU General Public License, version 3 or later."
+            VALUE "OriginalFilename", "NativeWarden.exe"
+            VALUE "ProductName", "NativeWarden"
+            VALUE "ProductVersion", NW_VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
