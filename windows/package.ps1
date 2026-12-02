@@ -149,7 +149,7 @@ if ($Make -contains 'Package') {
     $manifest = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'NativeWarden\Package.appxmanifest'))
     $escape = { param($text) [Security.SecurityElement]::Escape($text) }
     if (-not $version.Package) {
-        throw "No package can be numbered for version $($version.Text). A package's version is numbers only, of which the first may not be 0, and a pre-release has one only where it is named -alpha.N, -beta.N or -rc.N with N from 1 to 29: see version.ps1."
+        throw "No package can be numbered for version $($version.Text). A package's version is numbers only, and a pre-release has one only where it is named -alpha.N, -beta.N or -rc.N: see version.ps1."
     }
     $identity = '<Identity Name="{0}" Publisher="{1}" Version="{2}" />' -f (& $escape $PackageName), (& $escape $Publisher), $version.Package
     $written = [regex]::Replace($manifest, '<Identity [^>]*/>', { $identity }, 'Singleline')
@@ -189,6 +189,8 @@ if ($Make -contains 'Package') {
     $package = Join-Path $OutDir "$name.msix"
     Copy-Item -LiteralPath $built[0].FullName -Destination $package -Force
     $made += $package
+    # Said every time, since it is so every time, as packages are numbered: see version.ps1.
+    Write-Warning "The Microsoft Store refuses a package whose fourth number is not 0, and this one is $($version.Package). It installs anywhere else."
 }
 
 foreach ($file in $made) {

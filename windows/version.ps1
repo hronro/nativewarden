@@ -9,15 +9,18 @@
 # Windows counts in numbers only, in two places:
 #
 # - A program's version, which Windows lists it by: the three numbers.
-# - A package's, which the Store goes by. It is four numbers, of which the Store keeps the
-#   last for itself and the first may not be 0, and no two packages it is handed may have
-#   the same, while whoever has the app is given the highest. A pre-release and the release
-#   it comes before have the same three numbers, so the third is made of two things: the
-#   third number of the version, times a hundred, and how far along this is. A release is 99.
-#   Before it come -alpha.N as N, -beta.N as 30 and N, and -rc.N as 60 and N, with N from 1
-#   to 29. So 1.2.0-beta.1 is 1.2.31.0, 1.2.0-rc.2 is 1.2.62.0, 1.2.0 is 1.2.99.0, and
-#   1.2.1 is 1.2.199.0: each higher than the one before, as the versions are. A pre-release
-#   that is named some other way has no such number, and no package can be made of it.
+# - A package's, which is four numbers. The first three are the version's own. The fourth
+#   says how far along it is, since a pre-release and the release it comes before have the
+#   same three: a release is 9999, and before it come -alpha.N as N, -beta.N as 100 and N,
+#   and -rc.N as 1000 and N. So 1.2.3-alpha.1 is 1.2.3.1, 1.2.3-beta.4 is 1.2.3.104,
+#   1.2.3-rc.2 is 1.2.3.1002, and 1.5.10 is 1.5.10.9999: each higher than the one before,
+#   as the versions are. N is at most 99 for an alpha, 899 for a beta and 8998 for an rc, so
+#   that none runs into the next. A pre-release that is named some other way has no such
+#   number, and no package can be made of it.
+#
+#   The Microsoft Store takes no package numbered this way. It keeps the fourth number for
+#   itself, and refuses one whose fourth is not 0: "Apps are not allowed to have a Version
+#   with a revision number other than zero". A package numbered so installs anywhere else.
 function Get-NwVersion {
     $manifest = Join-Path $PSScriptRoot '..\core\Cargo.toml'
     $inPackage = $false
@@ -36,13 +39,18 @@ function Get-NwVersion {
             # How far along it is, where that can be counted.
             $along = $null
             if (-not $before) {
-                $along = 99
-            } elseif ($before -match '^(alpha|beta|rc)\.(\d+)$' -and [int]$Matches[2] -ge 1 -and [int]$Matches[2] -le 29) {
-                $along = @{ alpha = 0; beta = 30; rc = 60 }[$Matches[1]] + [int]$Matches[2]
+                $along = 9999
+            } elseif ($before -match '^(alpha|beta|rc)\.(\d+)$') {
+                $stage = $Matches[1]
+                $n = [long]$Matches[2]
+                $most = @{ alpha = 99; beta = 899; rc = 8998 }[$stage]
+                if ($n -ge 1 -and $n -le $most) {
+                    $along = @{ alpha = 0; beta = 100; rc = 1000 }[$stage] + [int]$n
+                }
             }
             $package = $null
-            if ($null -ne $along -and $major -ge 1 -and $major -le 65535 -and $minor -le 65535 -and $patch -le 654) {
-                $package = "$major.$minor.$($patch * 100 + $along).0"
+            if ($null -ne $along -and $major -le 65535 -and $minor -le 65535 -and $patch -le 65535) {
+                $package = "$major.$minor.$patch.$along"
             }
             return [pscustomobject]@{
                 Text    = $text

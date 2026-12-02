@@ -1501,16 +1501,16 @@ things count a version in numbers only, and each is given what it can take:
   panel.
 - **A Windows program** has the three numbers where Windows lists it, and the whole of it
   beside them.
-- **A Windows package**, which the Store goes by, has four numbers, of which the Store keeps
-  the last for itself and the first may not be 0. No two packages it is handed may have the
-  same, and whoever has the app is given the highest. A pre-release and the release it
-  comes before have the same three numbers, so the third is made of two things: the
-  version's third number times a hundred, and how far along this is. A release is 99, and
-  before it come `-alpha.N` as N, `-beta.N` as 30 and N, and `-rc.N` as 60 and N, with N from
-  1 to 29. So `1.2.0-beta.1` is 1.2.31.0, `1.2.0-rc.2` is 1.2.62.0, `1.2.0` is 1.2.99.0 and
-  `1.2.1` is 1.2.199.0: each higher than the one before, as the versions are. The Store has
-  no pre-releases of its own to name. What it has for them is a group of people who are
-  handed another package than everyone else, and a package is numbers.
+- **A Windows package** has four numbers. The first three are the version's own. The
+  fourth says how far along it is, since a pre-release and the release it comes before
+  have the same three: a release is 9999, and before it come `-alpha.N` as N, `-beta.N` as
+  100 and N, and `-rc.N` as 1000 and N. So `1.2.3-alpha.1` is 1.2.3.1, `1.2.3-rc.2` is
+  1.2.3.1002 and `1.5.10` is 1.5.10.9999: each higher than the one before, as the versions
+  are. **The Microsoft Store takes no package numbered this way.** It keeps the fourth
+  number for itself and refuses a package whose fourth is not 0, and its first may not be 0
+  either. The Store has no pre-releases of its own to name: what it has for them is a group
+  of people who are handed another package than everyone else, and a package is numbers. A
+  package numbered as here installs anywhere but from the Store.
 
 ## Building and testing
 
@@ -1656,7 +1656,9 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   that is handed out is signed: Windows asks before it runs an installer it does not know,
   and a package installs only from the Store, which signs it, or where a machine has been
   made to trust whoever signed it. The app is not in the Store, and has no name there yet.
-  The Store takes no package whose version begins with 0, which this app's does. That
+  The Store refuses a package whose fourth number is not 0, and every package is numbered
+  with one that is not, as [the version](#the-version) says: as things stand, none of them
+  can be handed to the Store. That
   Windows starts the package at sign-in, and with the word that tells the app so, has not
   been tried: it takes signing out of the machine and in again. The installer has been
   compiled and tried on GitHub's runners only, of both kinds, by the test that sets the app
