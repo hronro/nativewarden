@@ -56,6 +56,14 @@ impl Paths {
         if let Some(dir) = env::var_os(DATA_DIR_VARIABLE).filter(|dir| !dir.is_empty()) {
             return Ok(Self::in_dir(dir));
         }
+        Self::usual_as(package)
+    }
+
+    /// The platform's conventional locations, whatever [`DATA_DIR_VARIABLE`] says: where a
+    /// program finds the files that is started by something that tells it nothing, as a
+    /// browser starts the command line for its extension. `package` is as for
+    /// [`Paths::from_env_as`].
+    pub fn usual_as(package: Option<&str>) -> Result<Self> {
         let home =
             || home_dir().ok_or_else(|| Error::Storage("cannot find the home directory".into()));
         let set = |name: &str| {

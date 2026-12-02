@@ -48,6 +48,9 @@ pub enum Setting {
     /// Whether the app types a login into the window of another program when its shortcut
     /// is pressed there: one or zero.
     Autotype,
+    /// Whether browsers are told where to find this program, and their extension is given
+    /// the logins for the page it asks about: one or zero.
+    Browser,
 }
 
 /// What the number that a [`Setting`] is stands for, which says how a shell words it and
@@ -81,7 +84,8 @@ impl Setting {
             | Setting::GeneratorSymbols
             | Setting::GeneratorAvoidAmbiguous
             | Setting::StatusIcon
-            | Setting::Autotype => SettingKind::YesOrNo,
+            | Setting::Autotype
+            | Setting::Browser => SettingKind::YesOrNo,
             Setting::SshAgentAsk => SettingKind::SshAsk,
             Setting::GeneratorLength => SettingKind::Count,
         }
@@ -102,7 +106,8 @@ impl Setting {
             | Setting::GeneratorSymbols
             | Setting::GeneratorAvoidAmbiguous
             | Setting::StatusIcon
-            | Setting::Autotype => &[0, 1],
+            | Setting::Autotype
+            | Setting::Browser => &[0, 1],
             Setting::SshAgentAsk => &[0, 1, 2],
             Setting::GeneratorLength => &[8, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 96, 128],
         }
@@ -125,6 +130,7 @@ impl Setting {
             Setting::GeneratorAvoidAmbiguous => u64::from(settings.generator.avoid_ambiguous),
             Setting::StatusIcon => u64::from(settings.status_icon),
             Setting::Autotype => u64::from(settings.autotype),
+            Setting::Browser => u64::from(settings.browser),
         }
     }
 
@@ -150,6 +156,7 @@ impl Setting {
             Setting::GeneratorAvoidAmbiguous => settings.generator.avoid_ambiguous = value != 0,
             Setting::StatusIcon => settings.status_icon = value != 0,
             Setting::Autotype => settings.autotype = value != 0,
+            Setting::Browser => settings.browser = value != 0,
         }
     }
 }

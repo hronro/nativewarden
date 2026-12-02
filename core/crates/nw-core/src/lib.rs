@@ -33,6 +33,7 @@ mod api;
 mod app;
 mod autofill;
 mod autotype;
+mod browser;
 mod crypto;
 mod error;
 mod generator;
@@ -61,6 +62,10 @@ pub use app::{
 };
 pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget};
 pub use autotype::{Shortcut, TypeCaution, TypeTarget, TypedField, TypedFieldKind, is_browser};
+pub use browser::{
+    BROWSER_HOST, BrowserKind, CHROMIUM_EXTENSIONS, FIREFOX_EXTENSIONS, PageField, PageFill,
+    browser_caller, browser_manifest, looks_like_a_browser,
+};
 pub use crypto::{generate_ssh_key, read_ssh_key};
 pub use error::{Error, ErrorCode, Result};
 pub use generator::{
@@ -74,7 +79,7 @@ pub use model::{
     Item, ItemKind, ItemQuery, ItemSummary, LoginView, PastPasswordView, SshKeyView,
     TwoFactorAnswer, TwoFactorProvider, UriMatch,
 };
-pub use paths::{DATA_DIR_VARIABLE, OPENSSH_PIPE, Paths, create_private_dir};
+pub use paths::{DATA_DIR_VARIABLE, OPENSSH_PIPE, Paths, create_private_dir, home_dir};
 pub use send::{
     DEFAULT_SEND_LIFETIME_SECS, MAX_SEND_FILE_BYTES, MAX_SEND_LIFETIME_SECS, NewSend, SendChange,
     SendContent, SendKind, SendView, check_send_times,

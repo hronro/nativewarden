@@ -96,13 +96,17 @@ pub struct Settings {
     pub autotype: bool,
     /// That shortcut, as it is written: `ctrl+alt+b`. See [`crate::Shortcut`].
     pub autotype_shortcut: String,
+    /// Whether browsers are told where to find this program, and their extension is
+    /// answered: which logins there are for the page it asks about, and the one that was
+    /// chosen there. See [`crate::browser`].
+    pub browser: bool,
 }
 
 impl Settings {
     /// The settings as far as the file at `paths` is taken on trust, which is whether the
-    /// SSH agent is on, whether an app keeps its icon, and whether it listens for the
-    /// shortcut that types a login, and for which: nothing here says that the file is as
-    /// it was written. Everything else is as it starts out. For a program that only
+    /// SSH agent is on, whether an app keeps its icon, whether it listens for the
+    /// shortcut that types a login, and for which, and whether browsers are told where
+    /// this program is: nothing here says that the file is as it was written. Everything else is as it starts out. For a program that only
     /// wants to know whether something is listening. Whatever holds the vault has its own
     /// copy, which it has held against the file's signature, and is where they are had in
     /// full and changed.
@@ -131,6 +135,7 @@ impl Default for Settings {
             status_icon: true,
             autotype: false,
             autotype_shortcut: crate::Shortcut::USUAL_TEXT.to_owned(),
+            browser: false,
         }
     }
 }
@@ -312,7 +317,8 @@ const SIGNATURE_KIND: &str = "v1.";
 /// listens, which has no keys to list before the vault has been open; and whether an app
 /// listens for the shortcut that types a login, and which shortcut that is, which types
 /// nothing until the vault has been opened, and that is when the file is held against its
-/// signature. Everything else is
+/// signature; and whether browsers are told where this program is, which gives their
+/// extension nothing either until the vault is open. Everything else is
 /// as it starts out until the file has been held against its signature: how the vault
 /// locks, when the SSH agent asks and what a password is made of are not taken from a
 /// file that anything could have written. A file that cannot be read is as good as none
@@ -332,6 +338,7 @@ pub(crate) fn load_settings(paths: &Paths) -> Settings {
             |_| crate::Shortcut::USUAL_TEXT.to_owned(),
             |it| it.to_text(),
         ),
+        browser: written.browser,
         ..Settings::default()
     }
 }
