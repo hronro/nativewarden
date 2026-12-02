@@ -1506,12 +1506,13 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   run on or ask for its permissions. The maintainer has tried it by hand on a Mac, with a
   signed build, and it works there: the shortcut, the panel beside the window, the typing.
   Which apps it was tried with is not written down, and what Secure Input makes of it is
-  not known. What came after that trial has been run on a Mac only by those tests, and not
-  yet by hand with the system itself: the keys of the rows, which are several shortcuts
-  of the system's at once; the wait for the held keys to be let go of, and what a digit
-  that is still held after them does in the app that is typed into; the shortcut on a
-  keyboard that is not laid out as an American one, in the settings and when the layout
-  is changed. Remembering a login for a window is tested against Vaultwarden, from the
+  not known. The maintainer has tried what came after that trial by hand as well, on
+  both systems, and it works: remembering a login for a window, the panel as it is now,
+  and the keys of its rows. What exactly was gone through is not written down. Nothing
+  says that a keyboard that is not laid out as an American one was among it, in the
+  settings or when the layout is changed, and what a digit that is still held after the
+  other keys does in the app that is typed into is not known: those have been run on a
+  Mac only by the tests. Remembering a login for a window is tested against Vaultwarden, from the
   core and from both apps. Against Bitwarden's own server it was tried with `nw`, which
   makes the same change, and not with either app.
 - **Accounts that use Bitwarden's newer encryption are read, not written.** Everything that
