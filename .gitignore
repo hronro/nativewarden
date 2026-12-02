@@ -19,6 +19,7 @@ xcuserdata/
 # as it is built for the app, what Visual Studio builds and what it keeps for each user are not.
 /windows/packages/
 /windows/build/
+/windows/dist/
 /windows/NativeWarden/ARM64/
 /windows/NativeWarden/x64/
 /windows/NativeWarden/Generated Files/

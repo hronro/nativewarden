@@ -904,6 +904,48 @@ to say, of an app that something other than its user started, as it says it to t
 app. The entry names the app by where it is, so a copy that has been moved is no longer
 started, and its settings show the switch turned off.
 
+The app as a package does not enter itself anywhere: what a package writes there, Windows
+keeps apart where nothing reads it. A package says in its manifest that it can be started,
+and asks Windows, which keeps the answer and shows it in the same list. For whoever uses
+the app it is the same switch, with the same no of theirs in Windows' settings that the app
+does not undo.
+
+### How the Windows app is handed out
+
+Three ways, made from the same sources by `windows/package.ps1`:
+
+- **A zip** of the app's folder, which runs where it is unpacked.
+- **An installer**, made with [Inno Setup](https://jrsoftware.org/isinfo.php). It sets the
+  app up for the user who runs it, in that user's own folder for programs, puts it on the
+  Start menu, and asks for no rights the user does not have. Set up again over a copy that
+  is running, it first tells that copy to end, the way anything tells it. Taking the app
+  away takes away what it had Windows start at sign-in, if that was this copy. What the app
+  keeps is left: the account that is logged in and the settings are the user's, and logging
+  out in the app is what removes them.
+- **A package**, which is what the Microsoft Store takes. The Store signs what it hands out,
+  so the package is built unsigned, and under the name the Store gave the app and the
+  publisher it knows, where `package.ps1` is told them. Without them it is a package for
+  trying, which the Store would not take.
+
+All three are the same app. What differs is what Windows does for a package, and the app
+asks Windows at run time whether it is one:
+
+- **Where its files are.** A program keeps them in `%LOCALAPPDATA%\nativewarden`, which
+  `nw` shares. A package keeps them in the folder Windows makes for it and takes away with
+  it, `%LOCALAPPDATA%\Packages\<the package>\LocalState`. It could not keep them where a
+  program does: Windows quietly keeps apart what a package writes elsewhere under that
+  folder, while a folder that was there already is read where it is, and one account's
+  files would be in two places. The core says where, for an app and for `nw` alike.
+- **Starting with Windows**, as above.
+- **Visual C++'s runtime**, which the program does not start without. A folder has it beside
+  the program. A package says that it needs it, and the Store installs it with the app.
+
+`windows/tests/Packaging.ps1` tries the installer and the package for real: it sets the app
+up, holds the copy that was set up to the app's own tests that need no server, and takes it
+away again, and then the same with the package, which it signs for the purpose with a
+certificate it makes, has the machine trust for as long, and throws away. It does nothing
+on a machine where the app is installed already.
+
 The settings are a page of the navigation pane, where Windows apps have them: when the vault
 locks, how long a copied secret stays on the clipboard, how often the vault is fetched
 again, whether the icons of websites are shown, what a generated password is made of, with an
@@ -965,15 +1007,18 @@ system's dialogs; and the system's light and dark. Its words are in a resource f
 each language.
 
 - **C++/WinRT and WinUI 3**, from the Windows App SDK, with the interface written in XAML. It
-  is an ordinary program in a folder with the Windows App SDK beside it, so nothing has to be
-  installed for it to run, and it is not a package.
+  is an ordinary program in a folder with the Windows App SDK beside it, and Visual C++'s
+  runtime, so nothing has to be installed for it to run. The same sources are also built as
+  a package, which is how the Microsoft Store has an app: see
+  [how it is handed out](#how-the-windows-app-is-handed-out).
 - **The core is linked in** as a static library, as in the macOS app. MSBuild runs
   `windows/build-core.ps1` before it compiles, which runs cargo for the platform and
   configuration being built. The compiler says which system libraries the core needs, and
   the build stops if the project does not link one of them.
-- **It is built for ARM64 and x64.** It is developed on ARM64; GitHub builds it for x64, and
-  keeps what it built with the run: a folder that runs where it is put. It is not signed, so
-  Windows asks before it starts a copy that was downloaded.
+- **It is built for ARM64 and x64.** It is developed on ARM64, and GitHub builds it for
+  both, each on a runner of its kind, and keeps what it built with the run: a zip, an
+  installer and a package. None is signed, so Windows asks before it runs one that was
+  downloaded.
 
 To build it, install Visual Studio 2026 with the workloads "Desktop development with C++" and
 "WinUI application development", and in the second its optional C++ parts ("C++ WinUI app
@@ -986,7 +1031,12 @@ cd windows
 msbuild NativeWarden.slnx -t:Restore -p:RestorePackagesConfig=true
 msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=x64
 .\tests\Offline.ps1 -Platform x64
+.\package.ps1 -Platform x64                       # the zip, the installer and the package, into .\dist
+.\tests\Packaging.ps1 -Platform x64 -Dist dist    # installs each, tries it, and takes it away
 ```
+
+The installer takes Inno Setup 6, and `-Make Zip, Package` leaves it out. The version is the
+core's, from `core/Cargo.toml`: the program says it to Windows, and the files are named by it.
 
 The last line runs the app's tests that need no server. The tests start what was built, on a
 profile of its own, and read and use its window through UI Automation, the way a screen
@@ -1443,7 +1493,8 @@ If Bitwarden's own command-line client, `bw`, is installed, two of those tests u
 independent check on what this client writes. They are skipped when it is not. It is run with
 a data directory of its own, so it does not touch whatever you use `bw` for.
 
-On GitHub there are five workflows:
+On GitHub there are five workflows, and two more that those call to build an app as it is
+handed out:
 
 - **A pull request is checked**: the formatter, the linter and the tests on Linux, macOS and
   Windows, the server-backed tests on Linux, the macOS app's own tests that need no server,
@@ -1451,15 +1502,24 @@ On GitHub there are five workflows:
 - **A pull request's author has agreed** to the [Contributor License Agreement](CLA.md):
   the box for it in the pull request's description is ticked. The maintainer's own pull
   requests are let by. See [contributing](#contributing).
-- **A push to `master`** is checked the same way, and the macOS app is built as it would be
-  handed out: optimised, for both kinds of Mac, in a disk image, which is kept with the run.
-  It is signed ad hoc. Started by hand, the same workflow signs and notarises instead, which is
-  how to try that without releasing anything.
-- **A tag such as `v1.2.0`** makes a release: the checks again, the app built from nothing but
-  the sources, signed with a Developer ID certificate and notarised by Apple, and the disk
-  image published as a GitHub release. A tag with more after its three numbers, such as
-  `v1.2.0-beta.1`, is published as a pre-release. The tag has to say the version that
-  `core/Cargo.toml` says, which is the one `nw --version` and the app report.
+- **A push to `master`** is checked the same way, and the apps are built as they would be
+  handed out. The macOS app: optimised, for both kinds of Mac, in a disk image, which is
+  kept with the run. It is signed ad hoc. Started by hand, the same workflow signs and
+  notarises instead, which is how to try that without releasing anything. The Windows app:
+  for x64 and for ARM64, each on a runner of its kind, as a zip, an installer and a package,
+  each of which is then tried on that runner, and all of which are kept with the run.
+- **A tag such as `v1.2.0`** makes a release: the checks again, the apps built from nothing
+  but the sources, the Mac's signed with a Developer ID certificate and notarised by Apple,
+  and the Mac's disk image and the Windows zips and installers published as a GitHub
+  release, each held first against the digest its build gave for it. A tag with more after
+  its three numbers, such as `v1.2.0-beta.1`, is published as a pre-release. The tag has to
+  say the version that `core/Cargo.toml` says, which is the one `nw --version` and the apps
+  report. The package for the Store is not published there: it is left with the run, to be
+  handed to the Store, and is made under the Store's name for the app only where three
+  secrets say what that is: `STORE_PACKAGE_NAME`, `STORE_PUBLISHER` and
+  `STORE_PUBLISHER_DISPLAY_NAME`, from the app's page in Partner Center under "Product
+  identity". They say whose developer account the app is published from, and the
+  repository names none of them.
 - **The dependencies are looked up** in the RustSec advisory database, when the lock file
   changes and every Monday. A known vulnerability fails that run. It stands in the way of
   nothing else: it is a notice to look.
@@ -1514,8 +1574,13 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   to, and types a login into another program's window. For what that lacks on both
   systems, see the next point. On Windows, what it says of a program that runs as
   administrator could not be tried: the machine it was tested on runs every program with
-  those rights, so that nothing there is out of the app's reach. It is
-  not packaged or signed: a build is a folder that runs where it is put. The icon in the
+  those rights, so that nothing there is out of the app's reach. Nothing
+  that is handed out is signed: Windows asks before it runs an installer it does not know,
+  and a package installs only from the Store, which signs it, or where a machine has been
+  made to trust whoever signed it. The app is not in the Store, and has no name there yet.
+  The Store takes no package whose version begins with 0, which this app's does. That
+  Windows starts the package at sign-in, and with the word that tells the app so, has not
+  been tried: it takes signing out of the machine and in again. The icon in the
   notification area was looked at by hand, and its menu was not tried; locking when the PC
   is left was tried by telling the app what the system tells it, not by locking the screen
   of the machine it was tested on. Windows Hello's tests answer for Hello with a stand-in.

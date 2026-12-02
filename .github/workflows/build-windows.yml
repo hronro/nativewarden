@@ -1,0 +1,189 @@
+# Builds the Windows app as it is handed out, for one kind of machine: the app's folder in a
+# zip, an installer, and the app as a package, which is what the Microsoft Store takes. Each
+# is then tried on the runner: installed, held to the app's own tests, and taken away again.
+# Nothing starts this by itself. A push to master calls it, and so does a release.
+#
+# Nothing here is signed. Windows asks before it runs an installer it does not know, and a
+# package that is not signed installs nowhere: the Store signs the one it hands out. What is
+# left with the run, as NativeWarden-windows-x64 or -arm64, is the zip, the installer and the
+# package, with a file that says what each of them is by its digest.
+name: Build the Windows app
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: Which kind of machine to build for, as Visual Studio names it. x64 or ARM64.
+        type: string
+        required: true
+      runner:
+        description: The runner that builds it, which is one of that kind, so that it can also try what it built.
+        type: string
+        required: true
+      from-sources-only:
+        description: Start from nothing but the sources, as a build that is published does, and not from what the last build left.
+        type: boolean
+        required: true
+    outputs:
+      sha256-zip:
+        description: The SHA-256 of the zip that was left as an artifact.
+        value: ${{ jobs.build.outputs.zip }}
+      sha256-installer:
+        description: The SHA-256 of the installer that was left as an artifact.
+        value: ${{ jobs.build.outputs.installer }}
+      version:
+        description: The version that was built, which the files are named by.
+        value: ${{ jobs.build.outputs.version }}
+    # With these three, a second package is made beside the first: the one the Store takes,
+    # under the name the Store gave the app and the publisher it knows. They are on the app's
+    # page in Partner Center, under "Product identity". They say whose developer account the
+    # app is published from, so the repository names none of them.
+    secrets:
+      STORE_PACKAGE_NAME:
+        required: false
+      STORE_PUBLISHER:
+        required: false
+      STORE_PUBLISHER_DISPLAY_NAME:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Windows app for ${{ inputs.platform }}, as it is handed out
+    runs-on: ${{ inputs.runner }}
+    outputs:
+      zip: ${{ steps.digests.outputs.zip }}
+      installer: ${{ steps.digests.outputs.installer }}
+      version: ${{ steps.digests.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/rust
+        with:
+          cache: ${{ !inputs.from-sources-only && format('windows-handed-out-{0}', inputs.platform) || '' }}
+
+      # A release is tagged with the version, which is the core's. A tag that says something
+      # else is a mistake, and is caught here and not after the files are named by it.
+      - name: Work out the version
+        shell: pwsh
+        run: |
+          . ./windows/version.ps1
+          $version = (Get-NwVersion).Text
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            Write-Host "::error::The tag is $env:GITHUB_REF_NAME, and core/Cargo.toml says the version is $version. A release of it is tagged v$version."
+            exit 1
+          }
+          Write-Host "This is version $version."
+
+      # The app as Visual Studio builds it, core and all. The packages are restored first,
+      # by MSBuild itself.
+      - name: Build
+        working-directory: windows
+        shell: pwsh
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) {
+            Write-Host '::error::MSBuild was not found on this runner.'
+            exit 1
+          }
+          Write-Host "Building with $(& $vswhere -latest -products * -property displayName) $(& $vswhere -latest -products * -property catalog_productDisplayVersion)."
+          & $msbuild NativeWarden.slnx -t:Restore -p:RestorePackagesConfig=true -nologo -v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $msbuild NativeWarden.slnx -p:Configuration=Release "-p:Platform=$env:PLATFORM" -m -nologo -v:minimal
+          exit $LASTEXITCODE
+
+      # What is handed out is made of what was just built, and tried before it is: the
+      # app's tests that need no server, against the folder the zip and the installer are
+      # made of.
+      - name: Test what was built
+        working-directory: windows
+        shell: pwsh
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: ./tests/Offline.ps1 -Platform $env:PLATFORM
+
+      # The zip, the installer and the package. The package is built here, from the same
+      # sources, since a package is built as one. It is the one for trying: under a name of
+      # its own, which the Store would not take.
+      - name: Make what is handed out
+        working-directory: windows
+        shell: pwsh
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: ./package.ps1 -Platform $env:PLATFORM -OutDir dist
+
+      # Each of them on this runner: set up or installed, held to the app's own tests,
+      # and taken away again. The package is signed for it with a certificate that is made
+      # here, trusted for as long as the test takes, and thrown away.
+      - name: Try what is handed out
+        working-directory: windows
+        shell: pwsh
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: ./tests/Packaging.ps1 -Platform $env:PLATFORM -Dist dist
+
+      # The package the Store takes, where the repository's secrets say what the Store calls
+      # the app. It differs from the one that was tried in its name and its publisher, and
+      # in nothing else. Without the secrets there is none, and the run says so.
+      - name: Make the package for the Store
+        working-directory: windows
+        shell: pwsh
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          STORE_PACKAGE_NAME: ${{ secrets.STORE_PACKAGE_NAME }}
+          STORE_PUBLISHER: ${{ secrets.STORE_PUBLISHER }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ secrets.STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $given = @($env:STORE_PACKAGE_NAME, $env:STORE_PUBLISHER, $env:STORE_PUBLISHER_DISPLAY_NAME | Where-Object { $_ })
+          if ($given.Count -eq 0) {
+            Write-Host '::notice::The secrets that say what the Store calls the app are not set, so no package for the Store was made. The README says which they are.'
+            exit 0
+          }
+          if ($given.Count -ne 3) {
+            Write-Host '::error::Only some of STORE_PACKAGE_NAME, STORE_PUBLISHER and STORE_PUBLISHER_DISPLAY_NAME are set. The package for the Store takes all three.'
+            exit 1
+          }
+          ./package.ps1 -Platform $env:PLATFORM -Make Package -OutDir dist/store `
+            -PackageName $env:STORE_PACKAGE_NAME -Publisher $env:STORE_PUBLISHER -PublisherDisplayName $env:STORE_PUBLISHER_DISPLAY_NAME
+
+      # What each file is, by its digest: said to whoever called this, so that a release
+      # publishes the files this build made and no others, and written beside them.
+      - name: Say what was made
+        id: digests
+        working-directory: windows/dist
+        shell: pwsh
+        run: |
+          . ../version.ps1
+          $version = (Get-NwVersion).Text
+          $lines = Get-ChildItem -File -Recurse | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object FullName | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), ((Resolve-Path -Relative -LiteralPath $_.FullName) -replace '^\.[\\/]', '' -replace '\\', '/')
+          }
+          $lines | Set-Content -Encoding ascii SHA256SUMS.txt
+          $lines | ForEach-Object { Write-Host $_ }
+          $of = { param($ending) ($lines | Where-Object { $_ -like "*$ending" -and $_ -notlike '*/*' } | Select-Object -First 1) -replace '\s.*$', '' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "zip=$(& $of '.zip')" >> $env:GITHUB_OUTPUT
+          "installer=$(& $of '-setup.exe')" >> $env:GITHUB_OUTPUT
+
+      - name: Name the artifact
+        id: artifact
+        shell: pwsh
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          "name=NativeWarden-windows-$($env:PLATFORM.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: windows/dist/
+          if-no-files-found: error

@@ -30,6 +30,24 @@ jobs:
     with:
       sign: false
 
+  # The Windows app as it is handed out, for both kinds of machine, each built on a runner
+  # of its kind so that what was made is also tried there. Nothing of it is signed.
+  windows-x64:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      platform: x64
+      runner: windows-latest
+      from-sources-only: false
+
+  windows-arm64:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      platform: ARM64
+      runner: windows-11-arm
+      from-sources-only: false
+
   signed-build:
     if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/build.yml

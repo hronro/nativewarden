@@ -61,10 +61,22 @@ function Move-PointerAway {
 # when its user signs in. `WithoutWindow` is for a start that is to show none: nothing is
 # waited for, and `Wait-Window` finds the window when something has brought it.
 function Start-App([string]$Platform, [string]$Configuration = 'Release', [hashtable]$Settings = @{ status_icon = $false }, [string[]]$Arguments = @(), [switch]$WithoutWindow) {
-    $app = Join-Path $PSScriptRoot "..\$Platform\$Configuration\NativeWarden\NativeWarden.exe"
-    if (-not (Test-Path $app)) { throw "The app is not at $app. Build it first." }
+    # The app as it was built here, unless NW_TEST_APP names another copy to try: one an
+    # installer set up, by its path, or one that is a package, by the name Windows starts
+    # it by. What is tried is then the app as it is handed out.
+    if ($env:NW_TEST_APP) {
+        $app = $env:NW_TEST_APP
+        if (-not (Get-Command $app -ErrorAction SilentlyContinue)) { throw "There is no program at $app to try." }
+    } else {
+        $app = Join-Path $PSScriptRoot "..\$Platform\$Configuration\NativeWarden\NativeWarden.exe"
+        if (-not (Test-Path $app)) { throw "The app is not at $app. Build it first." }
+    }
     $script:AppPath = $app
-    $script:Profile = Join-Path ([IO.Path]::GetTempPath()) ("nw-test-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    # A profile of its own for each start, in the folder for what does not last, unless
+    # NW_TEST_PROFILES names another: what a package writes under the user's own folder
+    # for programs' data, where that one is, Windows keeps apart where a test cannot see it.
+    $profiles = if ($env:NW_TEST_PROFILES) { $env:NW_TEST_PROFILES } else { [IO.Path]::GetTempPath() }
+    $script:Profile = Join-Path $profiles ("nw-test-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force $script:Profile | Out-Null
     if ($null -ne $Settings) {
         [IO.File]::WriteAllText((Join-Path $script:Profile 'settings.json'), ($Settings | ConvertTo-Json))

@@ -18,10 +18,36 @@ jobs:
       sign: true
     secrets: inherit
 
-  # Nothing is published unless the checks passed and Apple accepted the app.
+  # The Windows app, for both kinds of machine, from nothing but the sources. The secrets
+  # that are handed over say what the Store calls the app, and are all this build is given:
+  # with them it also leaves the package the Store takes, which is not published here.
+  windows-x64:
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      platform: x64
+      runner: windows-latest
+      from-sources-only: true
+    secrets:
+      STORE_PACKAGE_NAME: ${{ secrets.STORE_PACKAGE_NAME }}
+      STORE_PUBLISHER: ${{ secrets.STORE_PUBLISHER }}
+      STORE_PUBLISHER_DISPLAY_NAME: ${{ secrets.STORE_PUBLISHER_DISPLAY_NAME }}
+
+  windows-arm64:
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      platform: ARM64
+      runner: windows-11-arm
+      from-sources-only: true
+    secrets:
+      STORE_PACKAGE_NAME: ${{ secrets.STORE_PACKAGE_NAME }}
+      STORE_PUBLISHER: ${{ secrets.STORE_PUBLISHER }}
+      STORE_PUBLISHER_DISPLAY_NAME: ${{ secrets.STORE_PUBLISHER_DISPLAY_NAME }}
+
+  # Nothing is published unless the checks passed, Apple accepted the Mac app, and the
+  # Windows app was built and tried for both kinds of machine.
   release:
     name: Publish the release
-    needs: [checks, build]
+    needs: [checks, build, windows-x64, windows-arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -29,6 +55,14 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: NativeWarden
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: NativeWarden-windows-x64
+          path: windows-x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: NativeWarden-windows-arm64
+          path: windows-arm64
 
       # The artifact is fetched by its name, and a name is all that says it is the one the
       # build made. The build job also said what its file's digest is, so the file is held
@@ -43,6 +77,33 @@ jobs:
           fi
           echo "$EXPECTED  NativeWarden.dmg" | sha256sum --check --strict
 
+      # The same for the Windows files: the zip and the installer for each kind of machine,
+      # each held against what its build said it made. The package is not among them. It is
+      # not signed, which is the Store's to do, and installs nowhere as it is.
+      - name: Check that these are the Windows files the builds made
+        env:
+          VERSION: ${{ needs.windows-x64.outputs.version }}
+          X64_ZIP: ${{ needs.windows-x64.outputs.sha256-zip }}
+          X64_INSTALLER: ${{ needs.windows-x64.outputs.sha256-installer }}
+          ARM64_ZIP: ${{ needs.windows-arm64.outputs.sha256-zip }}
+          ARM64_INSTALLER: ${{ needs.windows-arm64.outputs.sha256-installer }}
+        run: |
+          if [ -z "$VERSION" ] || [ -z "$X64_ZIP" ] || [ -z "$X64_INSTALLER" ] || [ -z "$ARM64_ZIP" ] || [ -z "$ARM64_INSTALLER" ]; then
+            echo "::error::A Windows build did not say what its files are."
+            exit 1
+          fi
+          mkdir windows
+          for arch in x64 arm64; do
+            mv "windows-$arch/NativeWarden-$VERSION-windows-$arch.zip" "windows-$arch/NativeWarden-$VERSION-windows-$arch-setup.exe" windows/
+          done
+          cd windows
+          sha256sum --check --strict <<EOF
+          $X64_ZIP  NativeWarden-$VERSION-windows-x64.zip
+          $X64_INSTALLER  NativeWarden-$VERSION-windows-x64-setup.exe
+          $ARM64_ZIP  NativeWarden-$VERSION-windows-arm64.zip
+          $ARM64_INSTALLER  NativeWarden-$VERSION-windows-arm64-setup.exe
+          EOF
+
       # A tag with something after its three numbers, such as v1.2.0-beta.1, is a pre-release.
       - name: Publish
         env:
@@ -53,4 +114,4 @@ jobs:
           case "$TAG" in
             *-*) flags+=(--prerelease) ;;
           esac
-          gh release create "$TAG" NativeWarden.dmg "${flags[@]}"
+          gh release create "$TAG" NativeWarden.dmg windows/*.zip windows/*-setup.exe "${flags[@]}"
