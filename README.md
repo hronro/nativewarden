@@ -1401,11 +1401,14 @@ If Bitwarden's own command-line client, `bw`, is installed, two of those tests u
 independent check on what this client writes. They are skipped when it is not. It is run with
 a data directory of its own, so it does not touch whatever you use `bw` for.
 
-On GitHub there are four workflows:
+On GitHub there are five workflows:
 
 - **A pull request is checked**: the formatter, the linter and the tests on Linux, macOS and
   Windows, the server-backed tests on Linux, the macOS app's own tests that need no server,
   and the Windows app built for x64 with its tests that need no server.
+- **A pull request's author has agreed** to the [Contributor License Agreement](CLA.md):
+  the box for it in the pull request's description is ticked. The maintainer's own pull
+  requests are let by. See [contributing](#contributing).
 - **A push to `master`** is checked the same way, and the macOS app is built as it would be
   handed out: optimised, for both kinds of Mac, in a disk image, which is kept with the run.
   It is signed ad hoc. Started by hand, the same workflow signs and notarises instead, which is
@@ -1583,6 +1586,19 @@ License, or (at your option) any later version.
 This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
 even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 [GNU General Public License](LICENSE) for more details.
+
+### Contributing
+
+Contributions are welcome, and [AGENTS.md](AGENTS.md) says what a change is held against.
+
+nativewarden is to be had for free from its releases, and is meant to be sold in the Mac App
+Store and the Microsoft Store as well, for those who want to support it: the same program
+either way. A store hands a program out under terms of its own, which the GPL does not let
+anyone add to a program that is under it, so what is in a store's build has to be there by
+the leave of everyone who wrote it. That is what the [Contributor License Agreement](CLA.md)
+is for, and all it is for: you keep your copyright, your contribution is under the GPL like
+everything else, and you allow it to go into the stores as part of nativewarden. A pull
+request has a box to tick that says so.
 
 Nothing that is built for users contains anyone else's copyleft code: the library and `nw` are
 this project's own code on libraries under permissive licences, and a test fails if that stops

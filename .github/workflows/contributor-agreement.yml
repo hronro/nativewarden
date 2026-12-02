@@ -1,0 +1,40 @@
+name: Check the contributor's agreement
+
+# A contribution can be in the builds that go into app stores only if its author has said
+# that it may: see CLA.md. The author says so in the pull request's description, with a box
+# that is ticked, and this looks for it. It runs again when the description is edited, which
+# is how a box that was left empty is ticked afterwards.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: contributor-agreement-${{ github.ref }}
+  cancel-in-progress: true
+
+# Nothing of the repository is read, and nothing written.
+permissions: {}
+
+jobs:
+  agreement:
+    name: Contributor License Agreement
+    runs-on: ubuntu-latest
+    steps:
+      - name: Look for the ticked box
+        # What the pull request says comes from whoever opened it. It is handed over as
+        # values of the environment, and never written into the script itself.
+        env:
+          DESCRIPTION: ${{ github.event.pull_request.body }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          MAINTAINER: ${{ github.repository_owner }}
+        run: |
+          if [ "$AUTHOR" = "$MAINTAINER" ]; then
+            echo "The maintainer's own pull request: there is nobody else to agree."
+            exit 0
+          fi
+          if printf '%s\n' "$DESCRIPTION" | grep -Eiq '^[[:space:]]*[-*][[:space:]]+\[x\][[:space:]].*Contributor License Agreement'; then
+            echo "The author has agreed to the Contributor License Agreement."
+            exit 0
+          fi
+          echo "::error::The box that agrees to the Contributor License Agreement (CLA.md) is not ticked in this pull request's description. Edit the description and put an x in it: - [x] I have read the Contributor License Agreement ..."
+          exit 1
