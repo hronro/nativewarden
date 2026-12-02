@@ -744,11 +744,17 @@ stays in the field you put it in, and going on to the next field, with Tab or th
 is yours to do. The panel stays until you close it.
 
 It is used from the keyboard as well, without the keyboard ever leaving the window you
-type into. Each of the first nine things it lists has a number, shown beside it, and the
-keys you hold for the shortcut with that number type it: with Ctrl+Alt+B as the shortcut,
-Ctrl+Alt+1 types the first, which is the user name, and Ctrl+Alt+2 the second. Those keys
-are listened for only while the panel is there. The shortcut itself, pressed again in the
-same window, puts the panel away.
+type into. Each of the first nine things it lists is typed by the keys you hold for the
+shortcut with its number: with Ctrl+Alt+B as the shortcut, Ctrl+Alt+1 types the first,
+which is the user name, and Ctrl+Alt+2 the second. Each row has those keys written out
+beside its button, as a menu writes the keys of a command: Ctrl+Alt+1 on Windows, ⌃⌥1 on
+a Mac. They are listened for only while the panel is there. The shortcut itself, pressed
+again in the same window, puts the panel away.
+
+The panel does not say how it is used. That is said in the settings, where typing logins
+is turned on, and a panel that is looked at many times a day is not the place to read it
+again. What it does say is what to do while another window is in front, when its buttons
+are greyed: to click into the window it types into.
 
 An earlier way typed the user name, the Tab key and the password in one go. What Tab does
 is every program's own business, and it went wrong often enough to be given up.

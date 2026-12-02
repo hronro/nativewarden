@@ -16,8 +16,12 @@ private final class FloatingPanel: NSPanel {
 ///
 /// It never has the keyboard, so it is used from the keyboard by shortcuts that are
 /// listened for wherever they are pressed while it is up: one for each of the things it
-/// lists, whose digit is drawn on its row. Listening for them is not done here: the panel
-/// is told which there are, and draws them.
+/// lists, written out on its row as a menu writes the keys of a command. Listening for
+/// them is not done here: the panel is told which there are, and draws them.
+///
+/// It does not say how it is used: that is said in the settings, where it is turned on,
+/// and a panel that is looked at many times a day is not where to read it again. It says
+/// which app it types into, and what to do while that app is not the one in front.
 ///
 /// What the login has to type, in which order, what is shown of it in the open, which
 /// shortcut types which of them, how remembering the login for the window went, and that
@@ -45,13 +49,11 @@ final class TypingPanelController {
     private var heading = NSView()
     private var form = NSStackView()
     private let rows = NSStackView()
-    private let note = NSTextField.paragraph()
     private var buttons: [NSButton] = []
     private var fields: [Typing.Field] = []
     /// The shortcut that types each of them, by its place, where there is one that is
-    /// listened for, and the one that puts the panel away, if it is listened for.
+    /// listened for.
     private var shortcuts: [Int: TypingShortcut] = [:]
-    private var closes: TypingShortcut?
     private var request: UInt64?
     private var app = ""
     private var canType = false
@@ -116,11 +118,8 @@ final class TypingPanelController {
         rows.orientation = .vertical
         rows.alignment = .leading
         rows.spacing = 8
-        note.font = .preferredFont(forTextStyle: .subheadline)
-        note.textColor = .secondaryLabelColor
-        note.named("typing.panel.note")
 
-        form = column([heading, remembering, rows, note], spacing: 12)
+        form = column([heading, remembering, rows], spacing: 12)
         form.translatesAutoresizingMaskIntoConstraints = false
         // The system's own material for something that floats over other windows, in
         // whichever appearance the system is in.
@@ -144,21 +143,18 @@ final class TypingPanelController {
     /// Draws what the login has to type. `app` is what the app that is typed into is
     /// called, and `canType` whether it is the one in front, which is when a button types.
     /// `shortcuts` are the shortcuts that are listened for, for the things the login has,
-    /// by their places, and `closes` is the one that puts the panel away, if that is
-    /// listened for. `beside` is where the window that is typed into is, as the
+    /// by their places. `beside` is where the window that is typed into is, as the
     /// Accessibility interface says it, for a panel that is not on the screen yet to be
     /// put next to.
     func show(
         _ typing: Typing, app: String, canType: Bool, shortcuts: [Int: TypingShortcut] = [:],
-        closes: TypingShortcut? = nil, beside: CGRect? = nil
+        beside: CGRect? = nil
     ) {
         let isAnother = request != typing.request || !isShown
         request = typing.request
         isShown = true
         self.app = app
-        self.closes = closes
         nameLabel.stringValue = typing.login ?? ""
-        intoLabel.stringValue = String(localized: "Typing into “\(app)”")
         // How remembering the login for this window went, where it was asked for: the
         // words it is remembered by, or why it could not be. It is typed either way.
         if let words = typing.remembered {
@@ -200,43 +196,16 @@ final class TypingPanelController {
 
     /// Says whether the app that is typed into is the one in front. While it is not, a
     /// button would type into whatever is, and so types nothing: it is greyed, and the
-    /// panel says what to do.
+    /// line under the login's name, which says where it types, says what to do.
     func setCanType(_ canType: Bool) {
         self.canType = canType
         for button in buttons {
             button.isEnabled = canType
         }
-        note.stringValue =
+        intoLabel.stringValue =
             canType
-            ? how
-            : String(localized: "Click into “\(app)”, where the text is to go, to type here.")
-    }
-
-    /// How the panel is used, with the keys that are listened for while it is up: the
-    /// ones that are held with a row's number to type that row, and the shortcut that
-    /// puts the panel away.
-    private var how: String {
-        // They are the same keys for every row: those of the shortcut itself.
-        let held = shortcuts.min { $0.key < $1.key }?.value.held
-        switch (held, closes?.written) {
-        case (let held?, let closes?):
-            return String(
-                localized:
-                    "Put the cursor where each one goes, then click Type or press \(held) and its number. \(closes) closes this panel."
-            )
-        case (let held?, nil):
-            return String(
-                localized:
-                    "Put the cursor where each one goes, then click Type or press \(held) and its number."
-            )
-        case (nil, let closes?):
-            return String(
-                localized:
-                    "Put the cursor where each one goes, then click Type. \(closes) closes this panel."
-            )
-        case (nil, nil):
-            return String(localized: "Put the cursor where each one goes, then click Type.")
-        }
+            ? String(localized: "Typing into “\(app)”")
+            : String(localized: "Click into “\(app)” to type there")
     }
 
     /// Takes the panel off the screen: the request is over.
@@ -246,7 +215,6 @@ final class TypingPanelController {
         request = nil
         fields = []
         shortcuts = [:]
-        closes = nil
         drawRows()
         window.orderOut(nil)
     }
@@ -284,24 +252,19 @@ final class TypingPanelController {
             button.named("typing.field.\(index).type")
             buttons.append(button)
             var parts: [NSView] = [texts, spacer(), button]
-            // The digit of its place, where the keys of the shortcut with that digit type
-            // it: small and quiet, before what it is the number of. A row that has none
-            // among rows that do keeps its place in the column.
-            if !shortcuts.isEmpty {
-                let shortcut = shortcuts[index]
-                let digit = NSTextField(labelWithString: shortcut.map { String($0.key) } ?? "")
-                digit.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-                digit.textColor = .tertiaryLabelColor
-                digit.alignment = .center
-                digit.widthAnchor.constraint(equalToConstant: 10).isActive = true
-                if let shortcut {
-                    digit.setAccessibilityLabel(String(localized: "Shortcut \(shortcut.written)"))
-                    digit.named("typing.field.\(index).key")
-                    button.toolTip = shortcut.written
-                } else {
-                    digit.setAccessibilityElement(false)
-                }
-                parts.insert(digit, at: 0)
+            // The keys that type it, where the system gave them: written out in full
+            // beside the button that does the same, as a menu writes the keys of a
+            // command, and as plain to see as a menu has them.
+            if let shortcut = shortcuts[index] {
+                let keys = NSTextField(labelWithString: shortcut.written)
+                keys.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+                keys.textColor = .secondaryLabelColor
+                keys.setContentCompressionResistancePriority(.required, for: .horizontal)
+                keys.setContentHuggingPriority(.required, for: .horizontal)
+                keys.setAccessibilityLabel(String(localized: "Shortcut \(shortcut.written)"))
+                keys.named("typing.field.\(index).key")
+                button.toolTip = shortcut.written
+                parts.insert(keys, at: 2)
             }
             let line = row(parts)
             line.alignment = .centerY

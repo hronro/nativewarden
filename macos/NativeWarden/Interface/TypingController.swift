@@ -161,9 +161,7 @@ final class TypingController {
             let wasShown = panel.isShown
             panel.show(
                 typing, app: target.front.name, canType: system.isInFront(target.front.app),
-                shortcuts: listenForFields(of: typing),
-                closes: listens == true ? core.typingShortcut : nil,
-                beside: target.front.windowFrame)
+                shortcuts: listenForFields(of: typing), beside: target.front.windowFrame)
             if !wasShown {
                 float(panel.window)
             }

@@ -407,9 +407,6 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(system.broughtForward, [terminal.app])
         XCTAssertEqual(
             listed("typing.panel.login", as: NSTextField.self)?.stringValue, "Example Admin")
-        XCTAssertEqual(
-            listed("typing.panel.into", as: NSTextField.self)?.stringValue,
-            "Typing into “Terminal”")
         XCTAssertEqual(listed("typing.field.0.label", as: NSTextField.self)?.stringValue, "Username")
         XCTAssertEqual(listed("typing.field.0.value", as: NSTextField.self)?.stringValue, "admin")
         XCTAssertEqual(listed("typing.field.1.label", as: NSTextField.self)?.stringValue, "Password")
@@ -428,9 +425,12 @@ final class TypingTests: XCTestCase {
         let username = try XCTUnwrap(listed("typing.field.0.type", as: NSButton.self))
         let password = try XCTUnwrap(listed("typing.field.1.type", as: NSButton.self))
         XCTAssertFalse(username.isEnabled)
+        // The line under the login's name says what to do, and the panel says nothing
+        // else: how it is used is said in the settings.
         XCTAssertEqual(
-            listed("typing.panel.note", as: NSTextField.self)?.stringValue,
-            "Click into “Terminal”, where the text is to go, to type here.")
+            listed("typing.panel.into", as: NSTextField.self)?.stringValue,
+            "Click into “Terminal” to type there")
+        XCTAssertNil(listed("typing.panel.note", as: NSTextField.self))
         controller.panel.onType(1)
         XCTAssertEqual(system.typed, [])
         render(controller.panel.window, as: "typing-panel-waiting")
@@ -440,9 +440,9 @@ final class TypingTests: XCTestCase {
         system.bring(terminal)
         XCTAssertTrue(username.isEnabled)
         XCTAssertEqual(
-            listed("typing.panel.note", as: NSTextField.self)?.stringValue,
-            "Put the cursor where each one goes, then click Type or press ⌃⌥ and its number. ⌃⌥B closes this panel."
-        )
+            listed("typing.panel.into", as: NSTextField.self)?.stringValue,
+            "Typing into “Terminal”")
+        XCTAssertNil(listed("typing.panel.note", as: NSTextField.self))
         // Nothing was asked to be remembered, and nothing is said of it.
         XCTAssertNil(listed("typing.panel.remembered", as: NSTextField.self))
         render(controller.panel.window, as: "typing-panel")
@@ -857,15 +857,16 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(core.typingFieldShortcut(2), held("3"))
         XCTAssertNil(core.typingFieldShortcut(9), "there are nine digits to number rows with")
         XCTAssertEqual(system.listenedForFields, [0: held("1"), 1: held("2"), 2: held("3")])
-        // Each row has its number on it, and the panel says what the numbers are for.
-        for (row, digit) in ["1", "2", "3"].enumerated() {
+        // Each row has the keys that type it written out on it, in full, as a menu
+        // writes them, and where they can be seen: not in the faintest of the label
+        // colours, which is what a digit by itself was drawn in and was not seen.
+        for (row, keys) in ["⌃⌥1", "⌃⌥2", "⌃⌥3"].enumerated() {
+            let label = try XCTUnwrap(listed("typing.field.\(row).key", as: NSTextField.self))
+            XCTAssertEqual(label.stringValue, keys)
+            XCTAssertEqual(label.textColor, NSColor.secondaryLabelColor)
             XCTAssertEqual(
-                listed("typing.field.\(row).key", as: NSTextField.self)?.stringValue, digit)
+                listed("typing.field.\(row).type", as: NSButton.self)?.toolTip, keys)
         }
-        XCTAssertEqual(
-            listed("typing.panel.note", as: NSTextField.self)?.stringValue,
-            "Put the cursor where each one goes, then click Type or press ⌃⌥ and its number. ⌃⌥B closes this panel."
-        )
         render(controller.panel.window, as: "typing-panel-keys")
 
         // A shortcut is pressed with keys held, which would make a command of what is
@@ -905,8 +906,8 @@ final class TypingTests: XCTestCase {
         system.letGo()
         XCTAssertEqual(system.typed.count, 4)
         XCTAssertEqual(
-            listed("typing.panel.note", as: NSTextField.self)?.stringValue,
-            "Click into “Terminal”, where the text is to go, to type here.")
+            listed("typing.panel.into", as: NSTextField.self)?.stringValue,
+            "Click into “Terminal” to type there")
         // Nor where another app came in front while the keys were still held.
         system.bring(terminal)
         XCTAssertTrue(system.press(held("1")))
@@ -932,9 +933,9 @@ final class TypingTests: XCTestCase {
         system.refusedFields = [1]
         try choose(lookingFor: "me@example.com")
         XCTAssertEqual(Set(system.listenedForFields.keys), [0, 2])
-        XCTAssertEqual(listed("typing.field.0.key", as: NSTextField.self)?.stringValue, "1")
+        XCTAssertEqual(listed("typing.field.0.key", as: NSTextField.self)?.stringValue, "⌃⌥1")
         XCTAssertNil(listed("typing.field.1.key", as: NSTextField.self))
-        XCTAssertEqual(listed("typing.field.2.key", as: NSTextField.self)?.stringValue, "3")
+        XCTAssertEqual(listed("typing.field.2.key", as: NSTextField.self)?.stringValue, "⌃⌥3")
         XCTAssertFalse(system.press(TypingShortcut(control: true, option: true, key: "2")))
         system.letGo()
         XCTAssertEqual(system.typed, [])
@@ -943,15 +944,13 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(system.typed.count, 1)
         try XCTUnwrap(listed("typing.panel.close", as: NSButton.self)).performClick(nil)
 
-        // Where it would give none of them, no row has a number, and the panel does not
-        // speak of numbers.
+        // Where it would give none of them, no row has keys written on it.
         system.refusedFields = [0, 1, 2]
         try choose(lookingFor: "me@example.com")
         XCTAssertEqual(system.listenedForFields, [:])
-        XCTAssertNil(listed("typing.field.0.key", as: NSTextField.self))
-        XCTAssertEqual(
-            listed("typing.panel.note", as: NSTextField.self)?.stringValue,
-            "Put the cursor where each one goes, then click Type. ⌃⌥B closes this panel.")
+        for row in 0..<3 {
+            XCTAssertNil(listed("typing.field.\(row).key", as: NSTextField.self))
+        }
         try XCTUnwrap(listed("typing.panel.close", as: NSButton.self)).performClick(nil)
         system.refusedFields = []
 
@@ -969,10 +968,7 @@ final class TypingTests: XCTestCase {
                 2: TypingShortcut(control: true, option: true, key: "3"),
             ])
         XCTAssertNil(listed("typing.field.1.key", as: NSTextField.self))
-        XCTAssertEqual(
-            listed("typing.panel.note", as: NSTextField.self)?.stringValue,
-            "Put the cursor where each one goes, then click Type or press ⌃⌥ and its number. ⌃⌥2 closes this panel."
-        )
+        XCTAssertEqual(listed("typing.field.0.key", as: NSTextField.self)?.stringValue, "⌃⌥1")
     }
 
     func testTheShortcutAgainInTheSameWindowPutsThePanelAway() throws {
@@ -1032,8 +1028,8 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(system.shortcuts.count, asked + 2)
         XCTAssertEqual(system.fieldShortcuts.count, askedForRows + 1)
         XCTAssertEqual(system.fieldShortcuts.last, rows)
-        XCTAssertEqual(listed("typing.field.0.key", as: NSTextField.self)?.stringValue, "1")
-        // One that the system does not give on this keyboard loses its number.
+        XCTAssertEqual(listed("typing.field.0.key", as: NSTextField.self)?.stringValue, "⌃⌥1")
+        // One that the system does not give on this keyboard loses its keys.
         system.refusedFields = [2]
         system.layOut(Self.french)
         XCTAssertEqual(Set(system.listenedForFields.keys), [0, 1])
