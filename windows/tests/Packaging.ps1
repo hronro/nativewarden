@@ -1,8 +1,9 @@
 # The tests of the app as it is handed out: that the installer sets it up and takes it away
 # again, that the package installs, and that the app each of them leaves is the app, by the
-# same tests that try it where it was built.
+# same tests that try it where it was built. And of `nw` by itself, as it is handed out to
+# whoever wants the command line and not the app.
 #
-#   .\Packaging.ps1 -Platform x64 -Dist ..\dist                  # both
+#   .\Packaging.ps1 -Platform x64 -Dist ..\dist                  # all of them
 #   .\Packaging.ps1 -Platform x64 -Dist ..\dist -Try Installer   # one of them
 #
 # It installs the app for whoever runs it, and removes it again. So it does nothing on a
@@ -17,7 +18,7 @@
 param(
     [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'x64')][string]$Platform,
     [Parameter(Mandatory = $true)][string]$Dist,
-    [ValidateSet('Installer', 'Package')][string[]]$Try = @('Installer', 'Package'),
+    [ValidateSet('Installer', 'Package', 'Cli')][string[]]$Try = @('Installer', 'Package', 'Cli'),
     [string]$SignedPackage,
     # Where the app's profiles are kept while a package is tried: not under the user's
     # folder for programs' data, where Windows keeps what a package writes apart.
@@ -67,6 +68,54 @@ function Test-App([string]$App, [string]$ProfilesIn) {
     }
 }
 
+# The folders its user's command lines look in for a program, as Windows keeps them.
+function Get-UserPath {
+    $kept = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    @($kept.Split(';') | Where-Object { $_ })
+}
+
+# What `nw` says when it is run, and how it ended: a command line is tried by running it.
+function Invoke-Nw([string]$Program, [string[]]$Arguments) {
+    $said = & $Program @Arguments 2>&1 | ForEach-Object { "$_" }
+    [pscustomobject]@{ Said = ($said -join "`n"); Ended = $LASTEXITCODE }
+}
+
+# MARK: The command line by itself
+
+function Test-Cli {
+    $zip = Join-Path $Dist "nw-$($version.Text)-windows-$arch.zip"
+    Assert-True (Test-Path $zip) "there is a zip of the command line at $zip"
+    $unpacked = Join-Path ([IO.Path]::GetTempPath()) "nw-test-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+    $profile = "$unpacked-profile"
+    try {
+        Step 'unpacking the command line, which is one program'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unpacked)
+        Assert-Equal ((Get-ChildItem $unpacked -Recurse -File | ForEach-Object { $_.Name } | Sort-Object) -join ', ') 'LICENSE.txt, nw.exe' 'What the zip has in it'
+        $nw = Join-Path $unpacked 'nw.exe'
+        $ran = Invoke-Nw $nw @('--version')
+        Assert-Equal $ran.Said "nw $($version.Text)" 'What the command line says it is'
+
+        Step 'running it where it was put, with nothing beside it'
+        # On a profile of its own, with nobody logged in: it starts its agent, asks it, and
+        # says so. Then the agent is told to end.
+        New-Item -ItemType Directory -Force $profile | Out-Null
+        $env:NW_DATA_DIR = $profile
+        try {
+            $ran = Invoke-Nw $nw @('status', '--no-prompt')
+            Assert-Equal $ran.Ended 0 "The exit code of nw status, which said: $($ran.Said)"
+            Assert-True ($ran.Said -like '*not logged in*') "it says that nobody is logged in: $($ran.Said)"
+        } finally {
+            Invoke-Nw $nw @('agent', 'stop', '--no-prompt') | Out-Null
+            $env:NW_DATA_DIR = $null
+        }
+    } finally {
+        Start-Sleep -Milliseconds 500
+        Remove-Item -LiteralPath $unpacked -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # MARK: The installer
 
 function Test-Installer {
@@ -84,6 +133,9 @@ function Test-Installer {
     # An entry for another copy of the app, as a machine it is built on may have: it is
     # put back as it was whatever happens here, and is no business of this installer's.
     $entered = (Get-ItemProperty $run -ErrorAction SilentlyContinue).NativeWarden
+    # Where command lines look for programs, which is to be as it was once the app is gone.
+    $pathBefore = (Get-UserPath) -join ';'
+    $bin = Join-Path $folder 'bin'
     $log = Join-Path ([IO.Path]::GetTempPath()) "nw-setup-$([Guid]::NewGuid().ToString('N').Substring(0, 8)).log"
     try {
         Step 'setting the app up, with nothing asked'
@@ -99,6 +151,11 @@ function Test-Installer {
         Assert-Equal $says.DisplayName 'NativeWarden' 'What Windows lists it as, among the installed apps'
         Assert-Equal $says.DisplayVersion $version.Text 'The version Windows lists it with'
         Assert-True (-not (Get-ChildItem $folder -Recurse -Include *.pdb, *.lib, *.exp)) 'nothing is set up that only whoever builds the app has a use for'
+        # The command line comes with the app, and command lines are told where it is.
+        $ran = Invoke-Nw (Join-Path $bin 'nw.exe') @('--version')
+        Assert-Equal $ran.Said "nw $($version.Text)" 'What the command line that was set up says it is'
+        Assert-True ((Get-UserPath) -contains $bin) "command lines look for programs in $bin"
+        Assert-Equal (@(Get-UserPath | Where-Object { $_ -eq $bin }).Count) 1 'How often that folder is among them'
 
         Step 'the app that was set up, by its own tests'
         Test-App $exe $null
@@ -114,6 +171,7 @@ function Test-Installer {
             $ran = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
             Assert-Equal $ran.ExitCode 0 'The exit code of the installer, over a running copy'
             Assert-True ($running.WaitForExit(20000)) 'the copy that was running has ended'
+            Assert-Equal (@(Get-UserPath | Where-Object { $_ -eq $bin }).Count) 1 'How often the command line''s folder is among those that are looked in, after a second time'
         } finally {
             if ($running -and -not $running.HasExited) { Stop-Process -Id $running.Id -Force }
             $env:NW_DATA_DIR = $null
@@ -135,6 +193,7 @@ function Test-Installer {
         Wait-Until 'the app''s folder to be gone' { -not (Test-Path $folder) } 60
         Assert-True (-not (Test-Path $shortcut)) 'it is off the Start menu'
         Assert-True (-not (Test-Path $listed)) 'Windows no longer lists it'
+        Assert-Equal ((Get-UserPath) -join ';') $pathBefore 'Where command lines look for programs, which is as it was before the app was set up'
         if (-not $entered) {
             Assert-True (-not (Get-ItemProperty $run -ErrorAction SilentlyContinue).NativeWarden) 'Windows is no longer told to start it'
             Assert-True (-not (Get-ItemProperty $approved -ErrorAction SilentlyContinue).NativeWarden) 'nor keeps what was said of that'
@@ -151,6 +210,9 @@ function Test-Installer {
         if (-not $entered) {
             Remove-ItemProperty $run -Name NativeWarden -ErrorAction SilentlyContinue
             Remove-ItemProperty $approved -Name NativeWarden -ErrorAction SilentlyContinue
+        }
+        if ((Get-UserPath) -contains $bin) {
+            Set-ItemProperty 'HKCU:\Environment' -Name Path -Value ((Get-UserPath | Where-Object { $_ -ne $bin }) -join ';') -Type ExpandString
         }
         Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
     }
@@ -209,6 +271,10 @@ function Test-Package {
         Assert-Equal ($asksFor -join ', ') 'Microsoft.VCLibs.140.00.UWPDesktop' 'What the package asks for beside itself'
         $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\NativeWarden.exe'
         Assert-True (Test-Path $alias) 'the app can be started by its name'
+        $nw = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\nw.exe'
+        Assert-True (Test-Path $nw) 'and so can the command line that comes with it'
+        $ran = Invoke-Nw $nw @('--version')
+        Assert-Equal $ran.Said "nw $($version.Text)" 'What the package''s command line says it is'
 
         Step 'the app that the package is, by its own tests'
         New-Item -ItemType Directory -Force $Profiles | Out-Null
@@ -253,6 +319,18 @@ function Test-Package {
             Start-Process -FilePath $alias -ArgumentList '--quit' -Wait
             if (-not $running.WaitForExit(20000)) { Stop-Process -Id $running.Id -Force }
         }
+        # The command line is of one mind with the app: asked something with no app
+        # running, it starts its agent, which writes what it has to say into the same
+        # folder, and nowhere else.
+        try {
+            $ran = Invoke-Nw $nw @('status', '--no-prompt')
+            Assert-Equal $ran.Ended 0 "The exit code of the package's nw status, which said: $($ran.Said)"
+            Assert-True ($ran.Said -like '*not logged in*') "it says that nobody is logged in: $($ran.Said)"
+            Assert-True (Test-Path (Join-Path $own 'agent.log')) "the command line's agent keeps its files in the package's own folder too"
+            Assert-True (-not (Test-Path $elsewhere)) 'and nothing where Windows keeps apart what a package writes elsewhere'
+        } finally {
+            Invoke-Nw $nw @('agent', 'stop', '--no-prompt') | Out-Null
+        }
 
         Step 'removing the package, and its files with it'
         $family = $installed.PackageFamilyName
@@ -272,6 +350,7 @@ function Test-Package {
 $failure = $null
 $script:Step = 'starting'
 try {
+    if ($Try -contains 'Cli') { Test-Cli }
     if ($Try -contains 'Installer') { Test-Installer }
     if ($Try -contains 'Package') { Test-Package }
 } catch {
@@ -281,4 +360,4 @@ if ($failure) {
     Write-Host "::error::$failure"
     exit 1
 }
-Write-Host "The app as it is handed out is the app: $(($Try | ForEach-Object { $_.ToLowerInvariant() }) -join ' and ') set it up, it passes its own tests there, and is taken away again."
+Write-Host "What is handed out is what was built: $(($Try | ForEach-Object { $_.ToLowerInvariant() }) -join ', ') tried, each where it was set up, and taken away again."

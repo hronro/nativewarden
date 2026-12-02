@@ -1,12 +1,15 @@
 # Builds the Windows app as it is handed out, for one kind of machine: the app's folder in a
 # zip, an installer, and the app as a package, which is what the Microsoft Store takes. Each
 # is then tried on the runner: installed, held to the app's own tests, and taken away again.
-# Nothing starts this by itself. A push to master calls it, and so does a release.
+# The app comes with `nw`, the command line, in each of them, and `nw` is also left by itself,
+# in a zip of its own, and tried. Nothing starts this by itself. A push to master calls it,
+# and so does a release.
 #
 # Nothing here is signed. Windows asks before it runs an installer it does not know, and a
 # package that is not signed installs nowhere: the Store signs the one it hands out. What is
-# left with the run, as NativeWarden-windows-x64 or -arm64, is the zip, the installer and the
-# package, with a file that says what each of them is by its digest.
+# left with the run, as NativeWarden-windows-x64 or -arm64, is the zip, the installer, the
+# package and the zip of the command line, with a file that says what each of them is by its
+# digest.
 name: Build the Windows app
 
 on:
@@ -31,6 +34,9 @@ on:
       sha256-installer:
         description: The SHA-256 of the installer that was left as an artifact.
         value: ${{ jobs.build.outputs.installer }}
+      sha256-cli:
+        description: The SHA-256 of the zip of the command line that was left as an artifact.
+        value: ${{ jobs.build.outputs.cli }}
       version:
         description: The version that was built, which the files are named by.
         value: ${{ jobs.build.outputs.version }}
@@ -60,6 +66,7 @@ jobs:
     outputs:
       zip: ${{ steps.digests.outputs.zip }}
       installer: ${{ steps.digests.outputs.installer }}
+      cli: ${{ steps.digests.outputs.cli }}
       version: ${{ steps.digests.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,9 +118,9 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
         run: ./tests/Offline.ps1 -Platform $env:PLATFORM
 
-      # The zip, the installer and the package. The package is built here, from the same
-      # sources, since a package is built as one. It is the one for trying: under a name of
-      # its own, which the Store would not take.
+      # The zip, the installer, the package, and the command line by itself. The package is
+      # built here, from the same sources, since a package is built as one. It is the one for
+      # trying: under a name of its own, which the Store would not take.
       - name: Make what is handed out
         working-directory: windows
         shell: pwsh
@@ -169,10 +176,11 @@ jobs:
           }
           $lines | Set-Content -Encoding ascii SHA256SUMS.txt
           $lines | ForEach-Object { Write-Host $_ }
-          $of = { param($ending) ($lines | Where-Object { $_ -like "*$ending" -and $_ -notlike '*/*' } | Select-Object -First 1) -replace '\s.*$', '' }
+          $of = { param($ending, $beginning) ($lines | Where-Object { $_ -like "*  $beginning*$ending" -and $_ -notlike '*/*' } | Select-Object -First 1) -replace '\s.*$', '' }
           "version=$version" >> $env:GITHUB_OUTPUT
-          "zip=$(& $of '.zip')" >> $env:GITHUB_OUTPUT
-          "installer=$(& $of '-setup.exe')" >> $env:GITHUB_OUTPUT
+          "zip=$(& $of '.zip' 'NativeWarden-')" >> $env:GITHUB_OUTPUT
+          "installer=$(& $of '-setup.exe' 'NativeWarden-')" >> $env:GITHUB_OUTPUT
+          "cli=$(& $of '.zip' 'nw-')" >> $env:GITHUB_OUTPUT
 
       - name: Name the artifact
         id: artifact

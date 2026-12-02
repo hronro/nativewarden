@@ -309,6 +309,7 @@ jobs:
       - name: Check what was built
         env:
           SIGNED: ${{ inputs.sign }}
+          VERSION: ${{ steps.version.outputs.text }}
         run: |
           app="$RUNNER_TEMP/export/NativeWarden.app"
           binary="$app/Contents/MacOS/NativeWarden"
@@ -351,16 +352,49 @@ jobs:
             fi
           done
 
+          # The command line that is inside the app: there, for both kinds of Mac, built
+          # for no newer a system than the app says it runs on, and of the version this is.
+          cli="$app/Contents/MacOS/nw"
+          if [ ! -x "$cli" ]; then
+            echo "::error::The command line is not in the app."
+            exit 1
+          fi
+          cli_architectures=$(lipo -archs "$cli")
+          for wanted in arm64 x86_64; do
+            case " $cli_architectures " in
+              *" $wanted "*) ;;
+              *) echo "::error::The command line was not built for $wanted."; exit 1 ;;
+            esac
+          done
+          cli_needs=$(otool -l "$cli" | newest_needed)
+          if [ -z "$cli_needs" ] || [ "$(printf '%s\n%s\n' "$cli_needs" "$oldest" | sort -t. -k1,1n -k2,2n | tail -n 1)" != "$oldest" ]; then
+            echo "::error::The command line was built for macOS ${cli_needs:-nobody knows which}, which is not the $oldest the app says it runs on, or older."
+            exit 1
+          fi
+          said=$("$cli" --version)
+          if [ "$said" != "nw $VERSION" ]; then
+            echo "::error::The command line says it is \"$said\", and this is version $VERSION."
+            exit 1
+          fi
+          echo "The command line is in the app, for $cli_architectures, needs macOS $cli_needs, and says it is $said."
+
           codesign --verify --deep --strict --verbose=2 "$app"
           signature=$(codesign --display --verbose=4 "$app" 2>&1)
+          cli_signature=$(codesign --display --verbose=4 "$cli" 2>&1)
           if [ "$SIGNED" = true ]; then
             for wanted in 'Authority=Developer ID Application' 'flags=0x10000(runtime)' 'Timestamp='; do
               case "$signature" in
                 *"$wanted"*) ;;
                 *) echo "::error::The signature has no \"$wanted\"."; exit 1 ;;
               esac
+              # The command line is signed for itself, inside the app, and is also handed
+              # out by itself: its own signature has to be one Apple notarises.
+              case "$cli_signature" in
+                *"$wanted"*) ;;
+                *) echo "::error::The command line's signature has no \"$wanted\"."; exit 1 ;;
+              esac
             done
-            echo "Signed with the Developer ID certificate, with the hardened runtime and a time stamp."
+            echo "Signed with the Developer ID certificate, with the hardened runtime and a time stamp, and so is the command line inside it."
 
             # AutoFill is in the app or it is not, whole: the extension inside it, both
             # signed for the capability with their profiles beside them, and the extension

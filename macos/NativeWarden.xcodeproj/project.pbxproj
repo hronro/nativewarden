@@ -141,6 +141,7 @@
 				A10000000000000000000041 /* Sources */,
 				A10000000000000000000042 /* Frameworks */,
 				A10000000000000000000043 /* Resources */,
+				A1000000000000000000004C /* Put the command line into the app */,
 				A1000000000000000000004B /* Embed the AutoFill extension */,
 			);
 			buildRules = (
@@ -290,6 +291,7 @@
 			outputPaths = (
 				"$(DERIVED_FILE_DIR)/libnativewarden.a",
 				"$(DERIVED_FILE_DIR)/nativewarden-system-libs.txt",
+				"$(DERIVED_FILE_DIR)/nw",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -315,6 +317,27 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "# Cargo decides what is out of date, so this runs on every build.\nexec \"$SRCROOT/build-core.sh\"\n";
+		};
+		A1000000000000000000004C /* Put the command line into the app */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(DERIVED_FILE_DIR)/nw",
+			);
+			name = "Put the command line into the app";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/nw",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# The app is handed out with nw inside it, signed as the app is.\nexec \"$SRCROOT/embed-cli.sh\"\n";
 		};
 		A1000000000000000000004B /* Embed the AutoFill extension */ = {
 			isa = PBXShellScriptBuildPhase;

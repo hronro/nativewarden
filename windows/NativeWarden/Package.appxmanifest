@@ -13,10 +13,11 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 uap10 desktop rescap">
+  IgnorableNamespaces="uap uap3 uap5 uap10 desktop rescap">
 
   <Identity Name="NativeWarden.Development" Publisher="CN=NativeWarden Development" Version="0.0.0.0" />
 
@@ -69,6 +70,28 @@
             <desktop:ExecutionAlias Alias="NativeWarden.exe" />
           </uap3:AppExecutionAlias>
         </uap3:Extension>
+      </Extensions>
+    </Application>
+    <!--
+      `nw`, the command line, which comes with the app. It is started by its name, from
+      a command line, and runs as part of the package: so it keeps its files where the
+      app keeps them, and the two are one profile. It is a program of the console, has
+      nothing to show on the Start menu, and can be run as often at once as anyone likes.
+    -->
+    <Application Id="Nw" Executable="bin\nw.exe" EntryPoint="Windows.FullTrustApplication" uap10:Subsystem="console" uap10:SupportsMultipleInstances="true">
+      <uap:VisualElements
+        AppListEntry="none"
+        DisplayName="nw"
+        Description="The command line of NativeWarden."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="bin\nw.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias uap10:Subsystem="console">
+            <uap5:ExecutionAlias Alias="nw.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
       </Extensions>
     </Application>
   </Applications>

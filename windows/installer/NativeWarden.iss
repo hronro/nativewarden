@@ -75,6 +75,14 @@ SolidCompression=yes
 ; The app is asked to end in its own way, below, and not by having its window closed: it
 ; may have none, and be in the notification area.
 CloseApplications=no
+; Command lines that are opened afterwards are told where `nw` is, where that was asked for.
+ChangesEnvironment=yes
+
+[Tasks]
+; `nw`, the command line, comes with the app, in a folder of its own inside the app's. A
+; command line finds it by name once that folder is among those its user's command lines
+; look in. Only that folder is added: the app's own has what is the app's business alone.
+Name: "path"; Description: "Add the nw command to the PATH"; GroupDescription: "The command line:"
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -148,11 +156,71 @@ begin
   end;
 end;
 
+// The folders its user's command lines look in for a program, as Windows keeps them: one
+// line, with a semicolon between them. The folder `nw` is in is put at its end, or taken
+// out of it wherever it is, and nothing else of the line is touched.
+const
+  EnvironmentKey = 'Environment';
+
+function WithoutFolder(const Folders, Folder: String): String;
+var
+  Rest, One: String;
+  At: Integer;
+begin
+  Result := '';
+  Rest := Folders;
+  while Rest <> '' do
+  begin
+    At := Pos(';', Rest);
+    if At = 0 then
+    begin
+      One := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      One := Copy(Rest, 1, At - 1);
+      Rest := Copy(Rest, At + 1, Length(Rest));
+    end;
+    if (One <> '') and (CompareText(RemoveBackslashUnlessRoot(One), RemoveBackslashUnlessRoot(Folder)) <> 0) then
+    begin
+      if Result <> '' then
+        Result := Result + ';';
+      Result := Result + One;
+    end;
+  end;
+end;
+
+procedure SetOnPath(const Folder: String; const IsOn: Boolean);
+var
+  Folders, Changed: String;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, EnvironmentKey, 'Path', Folders) then
+    Folders := '';
+  Changed := WithoutFolder(Folders, Folder);
+  if IsOn then
+  begin
+    if Changed <> '' then
+      Changed := Changed + ';';
+    Changed := Changed + Folder;
+  end;
+  if Changed <> Folders then
+    RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvironmentKey, 'Path', Changed);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  // As it was asked for this time: set up again without it, it is taken off.
+  if CurStep = ssPostInstall then
+    SetOnPath(ExpandConstant('{app}\bin'), WizardIsTaskSelected('path'));
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
     EndTheApp(ExpandConstant('{app}'));
     ForgetStartingWithWindows(ExpandConstant('{app}'));
+    SetOnPath(ExpandConstant('{app}\bin'), False);
   end;
 end;

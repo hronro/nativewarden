@@ -57,6 +57,8 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <!-- Where the core is put, built for what is being built here. See ..\build-core.ps1. -->
     <NwCoreDir>$(MSBuildProjectDirectory)\..\build\core\$(Platform)\$(Configuration)\</NwCoreDir>
+    <!-- Where `nw`, the command line, is put, built the same way. See ..\build-cli.ps1. -->
+    <NwCliDir>$(MSBuildProjectDirectory)\..\build\cli\$(Platform)\$(Configuration)\</NwCliDir>
     <!--
       The system libraries the core needs of whatever links it. The compiler says which they
       are when it builds the core, and the script that builds it holds this list against
@@ -183,6 +185,11 @@
       <Link>Assets\%(Filename)%(Extension)</Link>
       <DeploymentContent>true</DeploymentContent>
     </Image>
+    <!-- The command line, which the package also starts by its name: see the manifest. -->
+    <None Include="$(NwCliDir)nw.exe">
+      <Link>bin\nw.exe</Link>
+      <DeploymentContent>true</DeploymentContent>
+    </None>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -340,6 +347,19 @@
     </ItemGroup>
     <Error Condition="'@(NwRuntime)'==''" Text="Visual C++'s runtime for $(Platform) was not found under '$(VCToolsRedistInstallDir)', where this Visual Studio keeps it to be handed out. The app would not start on a machine without it." />
     <Copy SourceFiles="@(NwRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <!--
+    The app is handed out with `nw`, the command line, which is a client of the same core
+    and shares the app's profile. It is built before anything here is compiled, by cargo
+    as the core is, and put in a folder of its own inside the app's: that folder is what a
+    command line is told to look in, and nothing else of the app's is in it. A package
+    carries it from where it was built, which its list of what it carries says.
+  -->
+  <Target Name="NwBuildCli" BeforeTargets="ClCompile">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\build-cli.ps1&quot; -Platform $(Platform) -Configuration $(Configuration) -OutDir &quot;$(NwCliDir.TrimEnd('\'))&quot;" />
+  </Target>
+  <Target Name="NwCopyCli" AfterTargets="Build" Condition="'$(NwPackaged)'!='true'">
+    <Copy SourceFiles="$(NwCliDir)nw.exe" DestinationFolder="$(OutDir)bin" SkipUnchangedFiles="true" />
   </Target>
   <Target Name="NwBuildCore" BeforeTargets="ClCompile">
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\build-core.ps1&quot; -Platform $(Platform) -Configuration $(Configuration) -OutDir &quot;$(NwCoreDir.TrimEnd('\'))&quot; -Linked &quot;$(NwCoreSystemLibs)&quot;" />

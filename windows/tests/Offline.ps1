@@ -40,6 +40,12 @@ Invoke-Test $Platform $Configuration {
             Assert-True (Test-Path (Join-Path (Split-Path -Parent $program) $needed)) "the app's folder has $needed, which the program does not start without"
         }
     }
+    # The app comes with `nw`, the command line, in a folder of its own inside the app's.
+    # It says the same version, which is the core's as cargo built it in: so what the
+    # scripts here read out of the core's manifest is what the core itself goes by.
+    $nw = Join-Path (Split-Path -Parent $program) 'bin\nw.exe'
+    Assert-True (Test-Path $nw) "the app comes with the command line, at $nw"
+    Assert-Equal ((& $nw --version) -join '') "nw $((Get-NwVersion).Text)" 'What the command line that comes with the app says it is'
     $getIcon = 0x007F
     foreach ($which in 1, 0) {
         Assert-True ([NwWindow]::SendMessage([IntPtr]$script:App.MainWindowHandle, $getIcon, [IntPtr]$which, [IntPtr]::Zero) -ne [IntPtr]::Zero) "the window has an icon of its own, at size $which"

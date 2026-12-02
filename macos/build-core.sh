@@ -3,9 +3,14 @@
 # link because of it. Xcode runs this before it compiles the app; it is not meant to be run by
 # hand.
 #
-# It leaves two files in Xcode's directory for derived files:
+# It leaves three files in Xcode's directory for derived files:
 #   libnativewarden.a              the core, for every architecture being built
 #   nativewarden-system-libs.txt   the system libraries the core needs, as linker arguments
+#   nw                             the command line, which the app is handed out with
+#
+# `nw` is a client of the same core, built by the same cargo for the same architectures and
+# the same oldest system, so it is built here, beside the core, and shares what the core's
+# build already made. embed-cli.sh puts it into the app.
 #
 # With NW_CORE_PREBUILT=YES it runs no cargo at all, and only puts together what an earlier
 # run of this script built. That is for a build that is signed: cargo runs the build scripts
@@ -42,6 +47,7 @@ else
 fi
 
 libraries=()
+programs=()
 system_libs=""
 for arch in $ARCHS; do
   case "$arch" in
@@ -81,7 +87,23 @@ for arch in $ARCHS; do
     printf '%s\n' "$said" > "$needs"
   fi
 
+  # The command line, for the same architecture, from the same place.
+  program="$build/$target/$profile/nw"
+  if [ "$prebuilt" = YES ]; then
+    if [ ! -f "$program" ]; then
+      echo "error: nw was to have been built for $arch already, and is not at $program." >&2
+      exit 1
+    fi
+  else
+    (
+      cd "$core"
+      CARGO_TERM_COLOR=never cargo build --package nw-cli --bin nw --locked \
+        --target "$target" --target-dir "$build" ${profile_flag[@]+"${profile_flag[@]}"}
+    ) >&2
+  fi
+
   libraries+=("$library")
+  programs+=("$program")
   system_libs=$(cat "$needs")
 done
 
@@ -119,3 +141,10 @@ else
   lipo -create "${libraries[@]}" -output "$out/libnativewarden.a.new"
 fi
 replace_if_changed "$out/libnativewarden.a.new" "$out/libnativewarden.a"
+
+if [ "${#programs[@]}" -eq 1 ]; then
+  cp "${programs[0]}" "$out/nw.new"
+else
+  lipo -create "${programs[@]}" -output "$out/nw.new"
+fi
+replace_if_changed "$out/nw.new" "$out/nw"

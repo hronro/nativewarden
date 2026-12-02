@@ -1,11 +1,15 @@
-# Makes what the Windows app is handed out as:
+# Makes what the Windows app is handed out as, and `nw` by itself:
 #
 #   Zip        the app's folder, which runs where it is unpacked
 #   Installer  a program that sets the app up for the user who runs it, and takes it away again
 #   Package    the app as a package, which is what the Microsoft Store takes
+#   Cli        `nw`, the command line, by itself in a zip: one program that runs where it is put
 #
-#   .\package.ps1 -Platform x64                    # all three, into .\dist
-#   .\package.ps1 -Platform ARM64 -Make Zip        # only the zip
+#   .\package.ps1 -Platform x64                    # all four, into .\dist
+#   .\package.ps1 -Platform ARM64 -Make Zip        # only the app's zip
+#
+# The app comes with `nw` in every form, so the last is for whoever wants the command line
+# and not the app.
 #
 # The zip and the installer are made of the app as it was built already, so that what is
 # handed out is what was tested: build it first (see the README). The package is built here,
@@ -25,7 +29,7 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'x64')][string]$Platform,
-    [ValidateSet('Zip', 'Installer', 'Package')][string[]]$Make = @('Zip', 'Installer', 'Package'),
+    [ValidateSet('Zip', 'Installer', 'Package', 'Cli')][string[]]$Make = @('Zip', 'Installer', 'Package', 'Cli'),
     [string]$OutDir = (Join-Path $PSScriptRoot 'dist'),
     [string]$PackageName = 'NativeWarden.Development',
     [string]$Publisher = 'CN=NativeWarden Development',
@@ -95,6 +99,29 @@ if ($Make -contains 'Zip') {
             $inZip = 'NativeWarden/' + ($file.FullName.Substring($folder.Length + 1) -replace '\\', '/')
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $inZip, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
         }
+    } finally {
+        $archive.Dispose()
+    }
+    $made += $zip
+}
+
+if ($Make -contains 'Cli') {
+    # The same nw.exe the app was built with, where the app was built, and built here
+    # where it was not.
+    $program = Join-Path $PSScriptRoot "build\cli\$Platform\Release\nw.exe"
+    if (-not (Test-Path $program)) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-cli.ps1') `
+            -Platform $Platform -Configuration Release -OutDir (Split-Path -Parent $program)
+        if ($LASTEXITCODE -ne 0) { throw 'nw could not be built.' }
+    }
+    $zip = Join-Path $OutDir "nw-$($version.Text)-windows-$arch.zip"
+    if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $level = [IO.Compression.CompressionLevel]::Optimal
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $program, 'nw.exe', $level) | Out-Null
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $PSScriptRoot '..\LICENSE'), 'LICENSE.txt', $level) | Out-Null
     } finally {
         $archive.Dispose()
     }
