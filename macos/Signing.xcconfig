@@ -49,3 +49,13 @@ NW_AUTOFILL_ENTITLEMENTS = $(NW_AUTOFILL_ENTITLEMENTS_$(NW_AUTOFILL))
 
 #include? "Signing.detected.xcconfig"
 #include? "Signing.local.xcconfig"
+
+// Which version the app is.
+//
+// It is the core's, and is written in one place: core/Cargo.toml. Before each build
+// write-version.sh reads it there and writes it into Version.detected.xcconfig, which is
+// read here and is never committed. So the project names no version of its own. What stands
+// here is what a build would say that was started some way that did not run the script: a
+// version nobody would take for one.
+MARKETING_VERSION = 0.0.0
+#include? "Version.detected.xcconfig"

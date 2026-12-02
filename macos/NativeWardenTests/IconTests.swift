@@ -8,6 +8,8 @@ import XCTest
 ///
 /// What these show is that the app that was built carries it and says which it is. What
 /// it looks like is the drawing's business, and is not held to anything here.
+///
+/// And the other thing an app is known by, its version, which it takes from the core.
 @MainActor
 final class IconTests: XCTestCase {
     func testTheAppSaysWhichIconIsItsOwnAndCarriesIt() throws {
@@ -18,6 +20,20 @@ final class IconTests: XCTestCase {
             app.url(forResource: file, withExtension: "icns"),
             "the file the Finder and the Dock take the icon from")
         XCTAssertNotNil(app.image(forResource: "AppIcon"))
+    }
+
+    /// The app has no version of its own. The one it says is the core's, which is written
+    /// in one place: the project reads it there before each build, and the bundle has its
+    /// three numbers, which is all a bundle's version may be.
+    func testTheAppsVersionIsTheCoresAndNoOther() throws {
+        let cores = Core.version
+        XCTAssertFalse(cores.isEmpty)
+        let numbers = String(cores.prefix { $0.isNumber || $0 == "." })
+        XCTAssertEqual(numbers.split(separator: ".").count, 3, "a version begins with three numbers: \(cores)")
+        let app = Bundle(for: AppDelegate.self)
+        XCTAssertEqual(app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, numbers)
+        // Where the app says which version it is, it says the whole of it.
+        XCTAssertEqual(AppDelegate.aboutOptions[.applicationVersion] as? String, cores)
     }
 
     func testTheIconHasRoomAroundItAsAMacsIconsDo() throws {

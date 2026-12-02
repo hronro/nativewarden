@@ -9,8 +9,8 @@
          <ExecutionAction
             ActionType = "Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
             <ActionContent
-               title = "Find out how this Mac can sign the app"
-               scriptText = "&quot;$SRCROOT/detect-signing.sh&quot; &gt; /dev/null 2&gt;&amp;1 || true&#10;">
+               title = "Find out how this Mac can sign the app, and which version this is"
+               scriptText = "&quot;$SRCROOT/detect-signing.sh&quot; &gt; /dev/null 2&gt;&amp;1 || true&#10;&quot;$SRCROOT/write-version.sh&quot; &gt; /dev/null 2&gt;&amp;1 || true&#10;">
                <EnvironmentBuildable>
                   <BuildableReference
                      BuildableIdentifier = "primary"

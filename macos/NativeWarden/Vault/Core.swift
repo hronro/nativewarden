@@ -81,6 +81,11 @@ final class Core {
     /// The address of Bitwarden's own hosted service, which a login goes to by default.
     static var defaultServer: String { String(cString: nw_default_server()) }
 
+    /// Which version this is: the core's, which is the app's and `nw`'s too. It is written
+    /// in one place, and nothing else has a version of its own. A pre-release has more
+    /// after its three numbers, as in 1.2.0-beta.1.
+    static var version: String { String(cString: nw_version()) }
+
     /// Says where a login is to go: the server's address, as far as it has been typed. What
     /// follows from it is in the snapshot's `login`.
     func setLoginServer(_ server: String) {

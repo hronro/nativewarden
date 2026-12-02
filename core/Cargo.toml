@@ -5,7 +5,10 @@ resolver = "3"
 members = ["crates/*", "../cli"]
 
 [workspace.package]
-version = "0.1.0"
+# The one place the version is written. `nw`, the apps, their installers and packages and
+# a release all take it from here: see version.sh. A release is tagged with it, as v1.2.0,
+# and one with more after its three numbers, as 1.2.0-beta.1, is a pre-release.
+version = "1.0.0-beta.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false

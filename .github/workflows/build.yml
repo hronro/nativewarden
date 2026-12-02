@@ -60,17 +60,14 @@ jobs:
       - name: Work out the version
         id: version
         run: |
-          version=$(sed -n '/^\[workspace\.package\]/,/^\[workspace\.dependencies\]/s/^version = "\(.*\)"$/\1/p' core/Cargo.toml)
-          if [ -z "$version" ]; then
-            echo "::error::core/Cargo.toml does not say what the version is."
-            exit 1
-          fi
+          version=$(core/version.sh)
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "::error::The tag is $GITHUB_REF_NAME, and core/Cargo.toml says the version is $version. A release of it is tagged v$version."
             exit 1
           fi
           # An app's version is three numbers. A pre-release has more after them.
-          echo "numbers=${version%%[-+]*}" >> "$GITHUB_OUTPUT"
+          echo "text=$version" >> "$GITHUB_OUTPUT"
+          echo "numbers=$(core/version.sh numbers)" >> "$GITHUB_OUTPUT"
           echo "This is version $version."
 
       # A build that is handed out under a signature is made from nothing but the sources.

@@ -35,6 +35,10 @@ xcodebuild test -project ../macos/NativeWarden.xcodeproj -scheme NativeWarden -d
 After changing the C ABI, regenerate the header and commit it:
 `NW_UPDATE_HEADER=1 cargo test -p nw-ffi`.
 
+The version is written in one place, `core/Cargo.toml`. The apps, `nw`, their installers and
+packages, and a release all take it from there, and nothing else is given a version of its
+own: see "The version" in the README.
+
 ## Design principles
 
 ### 1. A client is a UI layer plus platform integration. All logic lives in the Rust core.

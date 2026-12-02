@@ -1450,6 +1450,38 @@ have read. That assurance is what was given up for a library whose licence is th
 to choose. What stands in for it is the testing described under
 [what is missing](#what-is-missing), and the code being short enough to read.
 
+## The version
+
+There is one, and it is written in one place: `core/Cargo.toml`, as the version of the
+workspace's packages. The core is built with it, and so is `nw`. Nothing else has a version
+of its own: the macOS app, the Windows app, their installer and package, `nw` by itself and
+a release all take it from there, and the Linux app will. To bring out another version,
+that one line is changed, and a release is tagged with what it says.
+
+`core/version.sh` says it to a script, and `windows/version.ps1` reads the same line for
+the scripts there. The Mac's project is told it before each build, by `macos/write-version.sh`,
+and the Windows program's resources by `windows/write-version.ps1`. The apps ask the core
+which version it is where they say so, and a test on each system holds what was built to
+what the core says.
+
+A version is three numbers, and a pre-release has more after them: `1.2.0-beta.1`. Some
+things count a version in numbers only, and each is given what it can take:
+
+- **A Mac app's bundle** has the three numbers. The app says the whole of it in its About
+  panel.
+- **A Windows program** has the three numbers where Windows lists it, and the whole of it
+  beside them.
+- **A Windows package**, which the Store goes by, has four numbers, of which the Store keeps
+  the last for itself and the first may not be 0. No two packages it is handed may have the
+  same, and whoever has the app is given the highest. A pre-release and the release it
+  comes before have the same three numbers, so the third is made of two things: the
+  version's third number times a hundred, and how far along this is. A release is 99, and
+  before it come `-alpha.N` as N, `-beta.N` as 30 and N, and `-rc.N` as 60 and N, with N from
+  1 to 29. So `1.2.0-beta.1` is 1.2.31.0, `1.2.0-rc.2` is 1.2.62.0, `1.2.0` is 1.2.99.0 and
+  `1.2.1` is 1.2.199.0: each higher than the one before, as the versions are. The Store has
+  no pre-releases of its own to name. What it has for them is a group of people who are
+  handed another package than everyone else, and a package is numbers.
+
 ## Building and testing
 
 ```sh
