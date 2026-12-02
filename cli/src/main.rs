@@ -17,8 +17,8 @@ use nw_agent::{
 };
 use nw_core::{
     Change, ErrorCode, FieldInput, FieldSelector, ItemKind, ItemQuery, ItemSummary, LoginRequest,
-    NewItem, PasswordWishes, Paths, Property, ServerUrls, Settings, TwoFactorAnswer,
-    TwoFactorProvider, UriInput,
+    NewItem, PasswordWishes, Property, ServerUrls, Settings, TwoFactorAnswer, TwoFactorProvider,
+    UriInput,
 };
 
 /// The name of the binary, taken from cargo so that renaming it is a manifest-only change.
@@ -621,7 +621,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
         Command::Agent {
             action: Some(AgentAction::Stop),
             ..
-        } => agent::stop(&Paths::from_env()?),
+        } => agent::stop(&nw_agent::default_paths()?),
         Command::Login {
             server,
             email,
@@ -639,13 +639,13 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             prompting,
         ),
         Command::Logout => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             done(call(&mut client, Request::Logout)?)?;
             println!("Logged out.");
             Ok(ExitCode::SUCCESS)
         }
         Command::Unlock { password_stdin } => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             if password_stdin {
                 let password = terminal::line_from_stdin()?;
                 let password = password.into();
@@ -667,14 +667,14 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
         }
         Command::Lock => {
             // With no agent running there are no keys in memory, so there is nothing to lock.
-            if let Some(mut client) = agent::connect_if_running(&Paths::from_env()?)? {
+            if let Some(mut client) = agent::connect_if_running(&nw_agent::default_paths()?)? {
                 done(call(&mut client, Request::Lock)?)?;
             }
             println!("The vault is locked.");
             Ok(ExitCode::SUCCESS)
         }
         Command::Sync => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             status(call(&mut client, Request::Sync)?)?;
             println!("The vault is up to date.");
             Ok(ExitCode::SUCCESS)
@@ -692,7 +692,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                     }),
                 ),
             };
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             // Turning it on or off, or changing when it asks, is changing a setting, which
             // a locked vault lets nobody do: the master password is asked for first, as
             // for anything else that needs the vault open. Saying how it stands needs none.
@@ -718,7 +718,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Status { json } => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             let current = status(call(&mut client, Request::Status)?)?;
             if json {
                 print_json(&current)?;
@@ -732,7 +732,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             trash,
             address,
         } => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             // Which items those are is the core's to say: what is in the trash or not, and
             // which logins go with an address.
             let reply = call_unlocked(&mut client, prompting, || Request::List {
@@ -766,7 +766,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 text: item,
                 ..ItemQuery::default()
             };
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             if let Some(path) = add {
                 // The agent reads the file and has its own working directory, so it is
                 // given an absolute path.
@@ -819,7 +819,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             // they are in is believed only once it has been held against its signature,
             // which takes the vault's key. Without that a password is made the way one is
             // when nothing has been set, and nobody is asked for a master password over it.
-            let paths = Paths::from_env()?;
+            let paths = nw_agent::default_paths()?;
             let settings = match agent::connect_if_running(&paths)? {
                 Some(mut client) => {
                     let current = status(call(&mut client, Request::Status)?)?;
@@ -845,7 +845,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Settings { action, json } => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             // What the settings are is known once the vault is open, and they are changed
             // only then.
             let settings = settings_of_open_vault(&mut client, prompting)?;
@@ -913,7 +913,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 if given.password.is_some() {
                     return Err(invalid("a password was given and one is to be generated"));
                 }
-                let mut client = agent::connect(&Paths::from_env()?)?;
+                let mut client = agent::connect(&nw_agent::default_paths()?)?;
                 Some(generator.generate(&settings_of_open_vault(&mut client, prompting)?)?)
             } else {
                 given.password
@@ -953,7 +953,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 ssh_key,
                 ..NewItem::named(kind.into(), &name)
             };
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             let reply = call_unlocked(&mut client, prompting, || Request::CreateItem(new.clone()))?;
             changed("Added", reply)
         }
@@ -1007,7 +1007,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
             let new_password = if password_stdin {
                 Some(terminal::line_from_stdin()?)
             } else if generate {
-                let mut client = agent::connect(&Paths::from_env()?)?;
+                let mut client = agent::connect(&nw_agent::default_paths()?)?;
                 Some(generator.generate(&settings_of_open_vault(&mut client, prompting)?)?)
             } else {
                 given.password
@@ -1054,7 +1054,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 text: item,
                 ..ItemQuery::default()
             };
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             let reply = call_unlocked(&mut client, prompting, || Request::Edit {
                 query: query.clone(),
                 changes: changes.clone(),
@@ -1066,7 +1066,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 text: item,
                 ..ItemQuery::default()
             };
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             let reply = call_unlocked(&mut client, prompting, || {
                 if permanent {
                     Request::Delete(query.clone())
@@ -1089,7 +1089,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 in_trash: true,
                 ..ItemQuery::default()
             };
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             let reply = call_unlocked(&mut client, prompting, || Request::Restore(query.clone()))?;
             changed("Restored", reply)
         }
@@ -1106,7 +1106,7 @@ fn run(cli: Cli) -> Result<ExitCode, Problem> {
                 folder,
                 in_trash: false,
             };
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             if json {
                 let reply = call_unlocked(&mut client, prompting, || Request::Get(query.clone()))?;
                 let item = reply.item()?;
@@ -1181,7 +1181,7 @@ fn login(
         return Err(need("the master password", "--password-stdin"));
     };
 
-    let mut client = agent::connect(&Paths::from_env()?)?;
+    let mut client = agent::connect(&nw_agent::default_paths()?)?;
     let mut request = LoginRequest {
         server: server.clone(),
         email: email.clone(),

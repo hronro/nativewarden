@@ -45,6 +45,14 @@ impl Paths {
 
     /// The platform's conventional locations, or [`DATA_DIR_VARIABLE`] if it is set.
     pub fn from_env() -> Result<Self> {
+        Self::from_env_as(None)
+    }
+
+    /// The same, for a program that may be one Windows runs as part of a package, as it runs
+    /// one from the Microsoft Store: `package` is then the package's family name, which the
+    /// system says and this crate cannot ask it for. A package keeps its files in the folder
+    /// Windows gives it. Nothing else, and no other platform, is any different for it.
+    pub fn from_env_as(package: Option<&str>) -> Result<Self> {
         if let Some(dir) = env::var_os(DATA_DIR_VARIABLE).filter(|dir| !dir.is_empty()) {
             return Ok(Self::in_dir(dir));
         }
@@ -67,7 +75,7 @@ impl Paths {
                 Some(dir) => dir,
                 None => home()?.join("AppData").join("Local"),
             };
-            return Ok(Self::in_dir(base.join(NAME)));
+            return Ok(Self::in_dir(windows_dir(base, NAME, package)));
         }
         let data_dir = match set("XDG_DATA_HOME") {
             Some(dir) => dir,
@@ -169,6 +177,26 @@ impl Paths {
     }
 }
 
+/// Where the files are kept on Windows, under the folder the system has for what a user's
+/// programs keep on this machine.
+///
+/// A program that is not a package keeps them in a folder of the app's name. A program that
+/// is installed as a package has a folder of its own there, which Windows makes with the
+/// package and takes away with it, and that is where a package keeps them. It could not
+/// keep them where the other does: what a package writes anywhere else under the system's
+/// folder, Windows quietly keeps apart for it, where only the package sees it, while a
+/// folder that was there already, from a copy of the app that was no package, is read where
+/// it is. The files of one account would then be in two places, some in each.
+fn windows_dir(local_app_data: PathBuf, name: &str, package: Option<&str>) -> PathBuf {
+    match package.filter(|family| !family.is_empty()) {
+        Some(family) => local_app_data
+            .join("Packages")
+            .join(family)
+            .join("LocalState"),
+        None => local_app_data.join(name),
+    }
+}
+
 /// Creates a directory that only the current user can enter.
 pub fn create_private_dir(dir: &Path) -> Result<()> {
     let mut builder = std::fs::DirBuilder::new();
@@ -181,4 +209,36 @@ pub fn create_private_dir(dir: &Path) -> Result<()> {
     builder
         .create(dir)
         .map_err(|error| Error::Storage(format!("cannot create {}: {error}", dir.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_package_on_windows_keeps_its_files_in_the_folder_windows_gives_it() {
+        let local = PathBuf::from("C:/Users/someone/AppData/Local");
+        // A program in a folder, or set up by an installer: a folder of the app's name.
+        assert_eq!(
+            windows_dir(local.clone(), "nativewarden", None),
+            local.join("nativewarden")
+        );
+        // A package: the folder Windows made for it, named by its family.
+        assert_eq!(
+            windows_dir(
+                local.clone(),
+                "nativewarden",
+                Some("12345Someone.NativeWarden_abcdefghjkmnp")
+            ),
+            local
+                .join("Packages")
+                .join("12345Someone.NativeWarden_abcdefghjkmnp")
+                .join("LocalState")
+        );
+        // A family name that says nothing is no package.
+        assert_eq!(
+            windows_dir(local.clone(), "nativewarden", Some("")),
+            local.join("nativewarden")
+        );
+    }
 }

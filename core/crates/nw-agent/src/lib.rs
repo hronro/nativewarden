@@ -43,3 +43,15 @@ pub use server::{
     serve_standalone,
 };
 pub use stop::{StopError, Stopped, runs_this_program, stop_serving};
+
+/// Where this program keeps the core's files, unless it is told a place: what
+/// [`nw_core::Paths::from_env`] says, and for a program that Windows runs as part of a
+/// package, as it runs one from the Microsoft Store, the folder Windows gives the package.
+///
+/// It is asked here and not in the core because only the system can say whether a program
+/// is part of a package, and asking the system is not something the core does. An app and
+/// the command line both ask this, so that the two are of one mind where they are parts of
+/// the same package, and where neither is.
+pub fn default_paths() -> nw_core::Result<nw_core::Paths> {
+    nw_core::Paths::from_env_as(platform::package_family().as_deref())
+}

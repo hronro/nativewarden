@@ -34,6 +34,12 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(180);
 pub(crate) type Stream = UnixStream;
 
 /// Connects to the agent serving `paths`. Fails if none is listening.
+/// The family name of the package this program is part of. Only Windows has such
+/// packages.
+pub(crate) fn package_family() -> Option<String> {
+    None
+}
+
 pub(crate) fn connect(paths: &Paths) -> io::Result<Stream> {
     connect_at(&paths.socket_file())
 }

@@ -75,7 +75,7 @@ pub unsafe extern "C" fn nw_app_new(
         let data_dir = options.and_then(|options| unsafe { str_from(options.data_dir) });
         let paths = match data_dir {
             Some(dir) => Paths::in_dir(dir),
-            None => Paths::from_env().map_err(|error| error.to_string())?,
+            None => nw_agent::default_paths().map_err(|error| error.to_string())?,
         };
         // The app holds the vault's keys while it is open. A crash is not to write them
         // to a core file.

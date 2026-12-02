@@ -154,7 +154,7 @@ pub(crate) fn run(detach: bool) -> Result<ExitCode, Problem> {
     // that memory to a core file.
     nw_agent::keep_memory_out_of_core_files();
 
-    let core = Arc::new(Core::open(Paths::from_env()?)?);
+    let core = Arc::new(Core::open(nw_agent::default_paths()?)?);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

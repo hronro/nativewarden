@@ -28,7 +28,7 @@ use tokio::{
     sync::Notify,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_PIPE_BUSY, HANDLE, LocalFree},
+    Foundation::{CloseHandle, ERROR_PIPE_BUSY, ERROR_SUCCESS, HANDLE, LocalFree},
     Security::{
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -38,6 +38,7 @@ use windows_sys::Win32::{
         PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
         TOKEN_USER, TokenOwner, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
     },
+    Storage::Packaging::Appx::GetCurrentPackageFamilyName,
     System::{
         Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId},
         Threading::{
@@ -67,6 +68,29 @@ pub(crate) type Stream = fs::File;
 
 /// Connects to the agent serving `paths`. Fails if none is listening, or if the process that
 /// answers is not running as the current user.
+/// The family name of the package this program is part of, if Windows runs it as part of
+/// one: it does a program from the Microsoft Store, and it does not one that was unpacked
+/// into a folder or set up by an installer.
+pub(crate) fn package_family() -> Option<String> {
+    // A family name is 64 characters at the longest, and the nothing that ends it.
+    let mut name = [0u16; 65];
+    let mut length = name.len() as u32;
+    // SAFETY: `name` is `length` characters long, and both are there for the whole call.
+    let status = unsafe { GetCurrentPackageFamilyName(&mut length, name.as_mut_ptr()) };
+    if status != ERROR_SUCCESS {
+        // The answer for a program that is no package's, and for anything else that went
+        // wrong: such a program keeps its files where one that is no package's does.
+        return None;
+    }
+    let end = name
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(name.len());
+    String::from_utf16(&name[..end])
+        .ok()
+        .filter(|family| !family.is_empty())
+}
+
 pub(crate) fn connect(paths: &Paths) -> io::Result<Stream> {
     let name = paths.pipe_name();
     let deadline = Instant::now() + BUSY_TIMEOUT;

@@ -11,7 +11,7 @@ use std::{
 
 use clap::Subcommand;
 use nw_agent::protocol::{Reply, Request};
-use nw_core::{NewSend, Paths, SendChange, SendContent, SendKind};
+use nw_core::{NewSend, SendChange, SendContent, SendKind};
 
 use crate::{Problem, agent, call_unlocked, invalid, print_json, terminal};
 
@@ -218,7 +218,7 @@ impl Options {
 pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> {
     match action {
         Action::List { json } => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             let reply = call_unlocked(&mut client, prompting, || Request::Sends)?;
             let sends = reply.sends()?;
             if json {
@@ -230,7 +230,7 @@ pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> 
             }
         }
         Action::Show { send, json } => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             let reply = call_unlocked(&mut client, prompting, || Request::GetSend(send.clone()))?;
             let send = reply.send()?;
             if json {
@@ -240,7 +240,7 @@ pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> 
             }
         }
         Action::Link { send } => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             println!("{}", link(&mut client, prompting, &send)?);
         }
         Action::Text {
@@ -347,7 +347,7 @@ pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> 
                     "nothing to change; see `send edit --help` for what can be",
                 ));
             }
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             let reply = call_unlocked(&mut client, prompting, || Request::EditSend {
                 send: send.clone(),
                 changes: changes.clone(),
@@ -359,7 +359,7 @@ pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> 
             password_stdin,
             remove,
         } => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             if remove {
                 let reply = call_unlocked(&mut client, prompting, || {
                     Request::RemoveSendPassword(send.clone())
@@ -391,7 +391,7 @@ pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> 
             }
         }
         Action::Rm { send } => {
-            let mut client = agent::connect(&Paths::from_env()?)?;
+            let mut client = agent::connect(&nw_agent::default_paths()?)?;
             let reply =
                 call_unlocked(&mut client, prompting, || Request::DeleteSend(send.clone()))?;
             changed("Deleted", reply)?;
@@ -402,7 +402,7 @@ pub(crate) fn run(action: Action, prompting: bool) -> Result<ExitCode, Problem> 
 
 /// Creates the Send and prints its link, which is the one thing a script wants of it.
 fn create(new: NewSend, prompting: bool) -> Result<(), Problem> {
-    let mut client = agent::connect(&Paths::from_env()?)?;
+    let mut client = agent::connect(&nw_agent::default_paths()?)?;
     let reply = call_unlocked(&mut client, prompting, || Request::CreateSend(new.clone()))?;
     let created = reply.send()?;
     println!("{}", link(&mut client, prompting, &created.id)?);
