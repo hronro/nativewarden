@@ -9,7 +9,7 @@
 
 use nw_core::{
     Change, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential, FillTarget, Item,
-    ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, PageField, PageFill, PageLogin,
+    ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, PageField, PageFill, PageLogins,
     SavedAttachment, SendChange, SendView, Settings, SshAgentStatus, SshAsk, Status,
     TwoFactorProvider,
 };
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 14;
+pub const PROTOCOL: u32 = 15;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -203,6 +203,11 @@ pub enum Request {
         /// What is looked for, if anything.
         #[serde(default)]
         search: String,
+        /// Whether the person is to choose, whatever the settings say of filling in at
+        /// once: the extension was called at a page that was filled in at once before,
+        /// or from inside the page.
+        #[serde(default)]
+        chooses: bool,
     },
     /// What the browser's extension puts into a page for the login that was chosen there.
     /// Answered with [`Reply::PageFills`]: which of the page's fields get what. A login
@@ -293,8 +298,9 @@ pub enum Reply {
     Candidates(Vec<FillCandidate>),
     /// The login to fill in.
     Credential(FillCredential),
-    /// The logins a browser's extension is told of.
-    PageLogins(Vec<PageLogin>),
+    /// The logins a browser's extension is told of, and which of them, if any, is to be
+    /// filled in at once.
+    PageLogins(PageLogins),
     /// What goes into which field of a page.
     PageFills(Vec<PageFill>),
     /// How things stand between browsers and this program.
@@ -358,7 +364,7 @@ takers! {
     /// The login to fill in.
     credential => Credential(FillCredential),
     /// The logins a browser's extension is told of.
-    page_logins => PageLogins(Vec<PageLogin>),
+    page_logins => PageLogins(PageLogins),
     /// What goes into which field of a page.
     page_fills => PageFills(Vec<PageFill>),
     /// How things stand between browsers and this program.

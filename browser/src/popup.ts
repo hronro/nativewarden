@@ -6,13 +6,15 @@
 // saved for. It keeps nothing, and decides nothing: which logins are for a page, which
 // are found, whether one is given, and which field gets what are all the app's to say,
 // and the app gives a login for another site only where it is told that the person was
-// asked. The words are the extension's own.
+// asked. Where the app says that the one login for a page is to be filled in at once,
+// that is done without listing it, and called at that page again the extension lists it,
+// so that another can be chosen. The words are the extension's own.
 //
 // The app is reached the one way a browser has for it: the browser starts a program it
 // has been told of, which is the app's command line, and hands it the question.
 
 import { HOST, SPOKEN, type Answer, type Asked, type Login, type Problem } from "./messages.js";
-import { MOST_FIELDS, fill, look } from "./page.js";
+import { MOST_FIELDS, fill, look, wasFilledAtOnce } from "./page.js";
 
 // Firefox calls it `browser`, and has `chrome` as well. Both give promises here.
 const api: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
@@ -237,22 +239,37 @@ async function start(): Promise<void> {
   if (!page || tabId === undefined) return say(word("notAPage"));
   const site = siteOf(page);
 
-  const answer = await ask({ ask: "logins", page });
+  // Whether this page was filled in at once before: then the person is to choose, the
+  // first one not having been the right one.
+  let chooses = false;
+  try {
+    const [was] = await api.scripting.executeScript({ target: { tabId }, func: wasFilledAtOnce });
+    chooses = was?.result === true;
+  } catch {
+    // A page nothing can be done in says so when the logins for it are asked for.
+  }
+
+  const answer = await ask({ ask: "logins", page, chooses });
   if (answer.state !== "unlocked" || !Array.isArray(answer.logins)) return sayHowItStands(answer);
   const here = answer.logins;
 
-  const choose = async (login: Login): Promise<void> => {
-    said.textContent = "";
+  /**
+   * Puts a login into the page, and says what came of it: that it is filled in; that it
+   * is not, with why said under the list, which stays, since another may be the one; or
+   * that there is no going on here at all, with the popup saying only why.
+   */
+  const fillIn = async (login: Login, atOnce: boolean): Promise<"filled" | "not" | "over"> => {
     try {
-      // A login for another site goes here only once the person was asked, and said so.
-      if (!login.here && !login.reprompt && !(await askAboutElsewhere(login, site))) return;
       const [looked] = await api.scripting.executeScript({
         target: { tabId },
         func: look,
         args: [MOST_FIELDS],
       });
       const saw = looked?.result;
-      if (!saw) return say(word("gone"));
+      if (!saw) {
+        say(word("gone"));
+        return "over";
+      }
       // The page is asked about as it is now, which is where the login would go: the
       // app gives it only if it is for that page, or the person was asked.
       const given = await ask({
@@ -262,23 +279,36 @@ async function start(): Promise<void> {
         fields: saw.fields,
         elsewhere: !login.here,
       });
-      if (given.state !== "unlocked") return sayHowItStands(given);
-      // Why this login was not given is said under the list, which stays: another of
-      // them may be the one.
-      if (!Array.isArray(given.fills)) return void (said.textContent = wordFor(given.problem));
+      if (given.state !== "unlocked") {
+        sayHowItStands(given);
+        return "over";
+      }
+      if (!Array.isArray(given.fills)) {
+        said.textContent = wordFor(given.problem);
+        return "not";
+      }
       const [put] = given.fills.length
         ? await api.scripting.executeScript({
             target: { tabId },
             func: fill,
-            args: [given.fills, saw.page],
+            args: [given.fills, saw.page, atOnce],
           })
         : [];
-      if ((put?.result ?? 0) > 0) window.close();
-      else said.textContent = word("nothingToFill");
+      if ((put?.result ?? 0) > 0) return "filled";
+      said.textContent = word("nothingToFill");
+      return "not";
     } catch {
       // The tab is gone, or is no longer a page that anything can be put into.
       say(word("gone"));
+      return "over";
     }
+  };
+
+  const choose = async (login: Login): Promise<void> => {
+    said.textContent = "";
+    // A login for another site goes here only once the person was asked, and said so.
+    if (!login.here && !login.reprompt && !(await askAboutElsewhere(login, site))) return;
+    if ((await fillIn(login, false)) === "filled") window.close();
   };
 
   const showHere = (): void => show(here, word("loginsFor", site), word("noLogins", site), choose);
@@ -317,7 +347,20 @@ async function start(): Promise<void> {
     first.focus();
   });
 
+  // The one login the app says is to be filled in at once is, without being listed. Where
+  // that comes to nothing, it is listed after all, under what was said of it.
+  const only = here.find((login) => login.id === answer.at_once);
+  let why = "";
+  if (only) {
+    heading.textContent = word("fillingIn", only.name);
+    heading.hidden = false;
+    const came = await fillIn(only, true);
+    if (came === "filled") return window.close();
+    if (came === "over") return;
+    why = said.textContent ?? "";
+  }
   showHere();
+  if (why) said.textContent = why;
   // The keyboard starts at the first login for the page, and where there is none, in
   // the field that looks for another.
   (list.querySelector("button") ?? search).focus();

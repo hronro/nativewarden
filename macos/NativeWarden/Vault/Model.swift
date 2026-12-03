@@ -67,6 +67,9 @@ enum Setting: CaseIterable, Sendable {
     /// Whether browsers are told where the app's command line is, and their extension is
     /// given the logins for the page it is called at. The telling is the core's to do.
     case browser
+    /// Whether that extension fills in at once where there is exactly one login for the
+    /// page, and lists it only when it is called there again.
+    case browserFillsAtOnce
 }
 
 /// When the SSH agent asks before it uses a key.

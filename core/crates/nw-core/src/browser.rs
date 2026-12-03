@@ -138,6 +138,42 @@ pub struct PageLogin {
     pub here: bool,
 }
 
+/// What a browser's extension is told when it asks which logins there are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageLogins {
+    /// The logins: those for the page, or those that were looked for.
+    pub logins: Vec<PageLogin>,
+    /// The one of them that is to be filled in at once, without being listed to be
+    /// chosen, where there is such a one: see [`at_once`].
+    #[serde(default)]
+    pub at_once: Option<String>,
+}
+
+/// The login that is filled in at once, without the person being shown a list of one to
+/// choose from: the only login for the page, where the settings say so, and unless the
+/// person is to choose.
+///
+/// They are to choose where the extension says so, which it does when the page was filled
+/// in at once before and it is called there again, the first one not having been the
+/// right one, and when it was called from inside the page and not from the browser's own
+/// button or keys: a page can have something clicked that its user did not mean to
+/// click, and nothing a page can bring about fills anything in by itself. Nothing is
+/// filled in at once that was looked for by name, that is for another page, or that asks
+/// for the master password again.
+pub(crate) fn at_once(
+    logins: &[PageLogin],
+    wanted: bool,
+    chooses: bool,
+    looked_for: bool,
+) -> Option<String> {
+    match logins {
+        [only] if wanted && !chooses && !looked_for && only.here && !only.reprompt => {
+            Some(only.id.clone())
+        }
+        _ => None,
+    }
+}
+
 /// How many logins the extension is told of when it looks for one by name. It shows a
 /// short list to choose from, and whoever is not shown theirs looks for it more closely.
 pub(crate) const MOST_FOUND: usize = 50;

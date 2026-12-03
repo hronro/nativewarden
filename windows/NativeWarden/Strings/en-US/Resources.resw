@@ -1004,8 +1004,11 @@
   <data name="SettingBrowser" xml:space="preserve">
     <value>Fill in logins in browsers with the extension</value>
   </data>
+  <data name="SettingBrowserFillsAtOnce" xml:space="preserve">
+    <value>Fill in at once where a page has only one login</value>
+  </data>
   <data name="SettingBrowserNote" xml:space="preserve">
-    <value>Chrome, Edge, Firefox and their relatives have a NativeWarden extension. With this on, the browsers on this PC are told where NativeWarden is, and the extension is given the logins for the page you call it at, while the vault is open.</value>
+    <value>Chrome, Edge, Firefox and their relatives have a NativeWarden extension. With this on, the browsers on this PC are told where NativeWarden is, and the extension is given the logins for the page you call it at, while the vault is open. Called at a page with one login, it fills that in without listing it, if that is on: call it there again to choose another, or to look for one.</value>
   </data>
   <data name="SettingBrowserPackaged" xml:space="preserve">
     <value>Chrome, Edge, Firefox and their relatives have a NativeWarden extension. This copy of NativeWarden, from the Microsoft Store, cannot tell browsers where it is yet, so the extension does not work with it.</value>

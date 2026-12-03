@@ -142,6 +142,8 @@ namespace winrt::NativeWarden::implementation
         if (!nw::IsPackage())
         {
             AddSetting(browsers, NW_SETTING_BROWSER);
+            // How the extension fills in is the core's setting too.
+            AddSetting(browsers, NW_SETTING_BROWSER_FILLS_AT_ONCE);
         }
         TextBlock browsersNote;
         browsersNote.Text(nw::Word(nw::IsPackage() ? L"SettingBrowserPackaged" : L"SettingBrowserNote"));

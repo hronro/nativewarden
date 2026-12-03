@@ -184,5 +184,35 @@
   "shortcutHow": {
     "message": "The browser keeps the shortcuts of its extensions on a page of its own. Open the browser's page of extensions and look for keyboard shortcuts there.",
     "description": "Shown where the button could not open the browser's page."
+  },
+  "fillingIn": {
+    "message": "Filling in “$NAME$”",
+    "description": "Shown for a moment while the one login for a page is filled in at once.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "My bank"
+      }
+    }
+  },
+  "atOnceTitle": {
+    "message": "Filling in",
+    "description": "The heading over what says how a login is filled in."
+  },
+  "atOnceOn": {
+    "message": "Where a page has only one login, it is filled in at once. Call the extension there again to choose another, or to look for one.",
+    "description": "Says that the only login for a page is filled in without being listed."
+  },
+  "atOnceOff": {
+    "message": "A login is always chosen from the list, even where a page has only one.",
+    "description": "Says that a login is never filled in without being chosen."
+  },
+  "atOnceUnknown": {
+    "message": "NativeWarden says how logins are filled in once its vault is open.",
+    "description": "Shown where the app cannot be asked how it fills in."
+  },
+  "atOnceWhere": {
+    "message": "This is changed in the NativeWarden app, in its settings.",
+    "description": "Says where filling in at once is turned on and off."
   }
 }

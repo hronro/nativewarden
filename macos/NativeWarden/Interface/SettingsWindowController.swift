@@ -54,6 +54,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private let autoFillNote = NSTextField.paragraph()
     private let autoFillButton = NSButton()
     private let browserBox = NSButton()
+    private let browserOnceBox = NSButton()
     private var popUps: [Setting: NSPopUpButton] = [:]
     private let iconsBox = NSButton()
     private let statusBox = NSButton()
@@ -175,9 +176,18 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
                 localized:
                     "Chrome, Edge, Firefox and their relatives have a NativeWarden extension. With this on, the browsers on this Mac are told where NativeWarden is, and the extension is given the logins for the page you call it at, while the vault is open. Safari needs none of it: AutoFill fills in there."
             ))
+        // Whether the extension fills in at once is a setting of the core's as well. It
+        // says nothing while the extension is not answered.
+        box(browserOnceBox, for: .browserFillsAtOnce, action: #selector(browserOnceToggled))
+        let browserOnceNote = note(
+            String(
+                localized:
+                    "Called at a page with one login, the extension fills it in without listing it. Call it there again to choose another, or to look for one."
+            ))
         let filling = CardView(rows: [
             Self.padded(column([autoFillLine, autoFillNote], spacing: 6)),
             Self.padded(column([browserBox, browserNote], spacing: 6)),
+            Self.padded(column([browserOnceBox, browserOnceNote], spacing: 6)),
         ])
 
         // Typing a login into another app, where nothing fills it in. Whether it is done,
@@ -455,7 +465,11 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             popUp.isEnabled = canChange
         }
         iconsBox.state = core.setting(.websiteIcons).value != 0 ? .on : .off
-        browserBox.state = core.setting(.browser).value != 0 ? .on : .off
+        let answersBrowsers = core.setting(.browser).value != 0
+        browserBox.state = answersBrowsers ? .on : .off
+        browserOnceBox.state = core.setting(.browserFillsAtOnce).value != 0 ? .on : .off
+        // How the extension fills in is a question only while it is answered.
+        browserOnceBox.isEnabled = answersBrowsers && canChange
         awayBox.state = core.setting(.lockWhenAway).value != 0 ? .on : .off
         let hasStatusIcon = core.setting(.statusIcon).value != 0
         statusBox.state = hasStatusIcon ? .on : .off
@@ -633,6 +647,10 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 
     @objc private func browserToggled() {
         core.set(.browser, to: browserBox.state == .on ? 1 : 0)
+    }
+
+    @objc private func browserOnceToggled() {
+        core.set(.browserFillsAtOnce, to: browserOnceBox.state == .on ? 1 : 0)
     }
 
     @objc private func statusToggled() {

@@ -1040,6 +1040,12 @@ typedef enum NwSetting {
    * shows the setting. See "The browser extension" in the README.
    */
   NW_SETTING_BROWSER = 15,
+  /**
+   * Whether the browsers' extension, called at a page there is exactly one login for,
+   * fills that one in at once, and lists it only when it is called there again: one or
+   * zero. It says nothing while `NW_SETTING_BROWSER` is off.
+   */
+  NW_SETTING_BROWSER_FILLS_AT_ONCE = 16,
 } NwSetting;
 
 /**

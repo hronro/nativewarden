@@ -7,15 +7,18 @@
 //! bytes in the machine's own order. `nw` is that program. It asks the agent as it does for
 //! any other command, and never starts one: with nothing holding the vault, it says so.
 //!
-//! The extension asks three things, and nothing else is answered:
+//! The extension asks four things, and nothing else is answered:
 //!
 //! - `logins`, with the address of a page: how the vault stands, and if it is open, the
-//!   logins for that page. With something to look for, the logins anywhere in the vault
-//!   that have it, each said to be for the page or not.
+//!   logins for that page, and which of them, if any, is to be filled in at once. With
+//!   something to look for, the logins anywhere in the vault that have it, each said to be
+//!   for the page or not.
 //! - `fill`, with the address of a page, the id of the login that was chosen there and
 //!   what the page has to type into: which fields get what. For a login that is not for
 //!   the page, it also has to say that the person was asked and chose it all the same.
 //! - `open`: bring the app forward, which is where a locked vault is opened.
+//! - `stands`: how the vault stands and nothing else, with what the settings say of
+//!   filling in at once, for the extension's own page of settings to show.
 //!
 //! What is offered and what goes where is decided by the core, by whoever holds the vault,
 //! and so is whether a browser is answered at all: this only carries the question there.
@@ -69,6 +72,10 @@ enum Asked {
         page: String,
         #[serde(default)]
         search: String,
+        /// Whether the person is to choose, whatever the settings say of filling in at
+        /// once.
+        #[serde(default)]
+        chooses: bool,
     },
     Fill {
         page: String,
@@ -79,6 +86,7 @@ enum Asked {
         elsewhere: bool,
     },
     Open,
+    Stands,
 }
 
 /// What it is told. Every answer says the number of the messages this speaks and which
@@ -95,6 +103,14 @@ struct Answer {
     /// The logins for the page, where they were asked for and the vault is open.
     #[serde(skip_serializing_if = "Option::is_none")]
     logins: Option<Vec<Login>>,
+    /// The id of the one of them that is to be filled in at once, without being listed to
+    /// be chosen, where there is such a one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at_once: Option<String>,
+    /// Whether the settings say that the only login for a page is filled in at once,
+    /// where the extension asked how things stand and the vault is open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fills_at_once: Option<bool>,
     /// What goes into which field, where that was asked for and given.
     #[serde(skip_serializing_if = "Option::is_none")]
     fills: Option<Vec<PageFill>>,
@@ -159,6 +175,8 @@ impl Answer {
             state,
             update: None,
             logins: None,
+            at_once: None,
+            fills_at_once: None,
             fills: None,
             opened: None,
             problem: None,
@@ -267,19 +285,39 @@ fn answer(message: Message) -> Answer {
         Ok(reached) => reached,
         Err(state) => return Answer::of(state),
     };
+    if matches!(message.asked, Asked::Stands) {
+        // What the settings say is known for sure once the vault is open, and not before.
+        let fills_at_once = matches!(state, State::Unlocked | State::Off)
+            .then(|| client.call(Request::Settings).ok()?.settings().ok())
+            .flatten()
+            .map(|settings| settings.browser_fills_at_once);
+        return Answer {
+            fills_at_once,
+            ..Answer::of(state)
+        };
+    }
     if state != State::Unlocked {
         return Answer::of(state);
     }
     match message.asked {
-        Asked::Logins { page, search } => {
+        Asked::Logins {
+            page,
+            search,
+            chooses,
+        } => {
             match ask(
                 &mut client,
-                Request::BrowserLogins { page, search },
+                Request::BrowserLogins {
+                    page,
+                    search,
+                    chooses,
+                },
                 |reply| reply.page_logins(),
             ) {
-                Ok(logins) => Answer {
+                Ok(told) => Answer {
+                    at_once: told.at_once,
                     logins: Some(
-                        logins
+                        told.logins
                             .into_iter()
                             .map(|login| Login {
                                 id: login.id,
@@ -292,7 +330,7 @@ fn answer(message: Message) -> Answer {
                     ),
                     ..Answer::of(State::Unlocked)
                 },
-                Err(answer) => answer,
+                Err(answer) => *answer,
             }
         }
         Asked::Fill {
@@ -316,10 +354,10 @@ fn answer(message: Message) -> Answer {
                     fills: Some(fills),
                     ..Answer::of(State::Unlocked)
                 },
-                Err(answer) => answer,
+                Err(answer) => *answer,
             }
         }
-        Asked::Open => Answer::of(State::Unlocked),
+        Asked::Open | Asked::Stands => Answer::of(State::Unlocked),
     }
 }
 
@@ -364,20 +402,22 @@ fn ask<T>(
     client: &mut Client,
     request: Request,
     take: impl FnOnce(nw_agent::protocol::Reply) -> Result<T, NotThat>,
-) -> Result<T, Answer> {
+) -> Result<T, Box<Answer>> {
     let reply = client
         .call(request)
-        .map_err(|_| Answer::of(State::NotRunning))?;
-    take(reply).map_err(|not_that| match not_that {
-        // The vault can have been locked between the two questions.
-        NotThat::Failed(failure) if failure.code == nw_core::ErrorCode::Locked => {
-            Answer::of(State::Locked)
-        }
-        NotThat::Failed(failure) if failure.code == nw_core::ErrorCode::NotLoggedIn => {
-            Answer::of(State::LoggedOut)
-        }
-        NotThat::Failed(failure) => Answer::refused(failure),
-        NotThat::Unexpected => Answer::of(State::Incompatible),
+        .map_err(|_| Box::new(Answer::of(State::NotRunning)))?;
+    take(reply).map_err(|not_that| {
+        Box::new(match not_that {
+            // The vault can have been locked between the two questions.
+            NotThat::Failed(failure) if failure.code == nw_core::ErrorCode::Locked => {
+                Answer::of(State::Locked)
+            }
+            NotThat::Failed(failure) if failure.code == nw_core::ErrorCode::NotLoggedIn => {
+                Answer::of(State::LoggedOut)
+            }
+            NotThat::Failed(failure) => Answer::refused(failure),
+            NotThat::Unexpected => Answer::of(State::Incompatible),
+        })
     })
 }
 
@@ -500,13 +540,24 @@ mod tests {
         assert_eq!(message.protocol, 2);
         assert!(matches!(
             message.asked,
-            Asked::Logins { page, search } if page == "https://example.com/" && search.is_empty()
+            Asked::Logins { page, search, .. } if page == "https://example.com/" && search.is_empty()
         ));
         // With something to look for.
         let message =
             read(r#"{"protocol":2,"ask":"logins","page":"https://example.com/","search":"mail"}"#)
                 .unwrap();
-        assert!(matches!(message.asked, Asked::Logins { search, .. } if search == "mail"));
+        assert!(
+            matches!(message.asked, Asked::Logins { search, chooses: false, .. } if search == "mail")
+        );
+        // With the person to choose, whatever is said of filling in at once.
+        let message =
+            read(r#"{"protocol":2,"ask":"logins","page":"https://example.com/","chooses":true}"#)
+                .unwrap();
+        assert!(matches!(message.asked, Asked::Logins { chooses: true, .. }));
+        assert!(matches!(
+            read(r#"{"protocol":2,"ask":"stands"}"#).unwrap().asked,
+            Asked::Stands
+        ));
         // What the page has to type into, with what is not said of a field left as nothing,
         // and what this knows nothing of left unread.
         let message = read(
@@ -565,6 +616,7 @@ mod tests {
             asked: Asked::Logins {
                 page: "https://example.com/".into(),
                 search: String::new(),
+                chooses: false,
             },
         };
         let newer = answer(asked(SPOKEN + 1));

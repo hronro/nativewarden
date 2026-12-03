@@ -1,9 +1,12 @@
 // The extension's page of settings.
 //
-// There is one thing on it: which keys call the extension. A browser keeps the shortcuts
-// of its extensions itself, on a page of its own, and lets no extension of the Chromium
-// family change them. So this says how the shortcut stands and leads to where the browser
-// has it changed.
+// It says how two things stand, and where each is changed, since neither is the
+// extension's to keep. Which keys call the extension: a browser keeps the shortcuts of its
+// extensions itself, on a page of its own, and lets no extension of the Chromium family
+// change them. And whether the one login for a page is filled in at once: that is a
+// setting of the NativeWarden app's, which the app is asked for.
+
+import { HOST, SPOKEN, type Answer } from "./messages.js";
 
 const api: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
 
@@ -43,16 +46,38 @@ async function openShortcuts(): Promise<boolean> {
   }
 }
 
+/** Says whether the one login for a page is filled in at once, as the app says it is. */
+async function sayAtOnce(): Promise<void> {
+  let answer: Answer = { state: "no_host" };
+  try {
+    const told: unknown = await api.runtime.sendNativeMessage(HOST, { protocol: SPOKEN, ask: "stands" });
+    if (told !== null && typeof told === "object" && "state" in told) answer = told as Answer;
+  } catch {
+    // The app cannot be reached, which is said below as not knowing.
+  }
+  part("at-once-said").textContent =
+    answer.fills_at_once === undefined
+      ? word("atOnceUnknown")
+      : word(answer.fills_at_once ? "atOnceOn" : "atOnceOff");
+}
+
 document.documentElement.lang = word("language");
+part("at-once-title").textContent = word("atOnceTitle");
+part("at-once-where").textContent = word("atOnceWhere");
 part("title").textContent = word("options");
 part("shortcut-title").textContent = word("shortcutTitle");
 change.textContent = word("shortcutChange");
 change.addEventListener("click", async () => {
   how.textContent = (await openShortcuts()) ? "" : word("shortcutHow");
 });
-// What the browser's page was changed to shows when this page is come back to.
+// What was changed elsewhere, on the browser's page or in the app, shows when this page
+// is come back to.
+const sayAll = (): void => {
+  void sayShortcut();
+  void sayAtOnce();
+};
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") void sayShortcut();
+  if (document.visibilityState === "visible") sayAll();
 });
-window.addEventListener("focus", () => void sayShortcut());
-void sayShortcut();
+window.addEventListener("focus", sayAll);
+sayAll();

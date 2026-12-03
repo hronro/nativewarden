@@ -1341,6 +1341,7 @@ extension Setting {
             case .statusIcon: NW_SETTING_STATUS_ICON
             case .autotype: NW_SETTING_AUTOTYPE
             case .browser: NW_SETTING_BROWSER
+            case .browserFillsAtOnce: NW_SETTING_BROWSER_FILLS_AT_ONCE
             }
         return setting.rawValue
     }

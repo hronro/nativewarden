@@ -527,11 +527,23 @@ final class KindsTests: XCTestCase {
         // answered from, so no browser is told anything of them.
         let browser = try XCTUnwrap(find("settings.browser", as: NSButton.self))
         XCTAssertEqual(browser.state, .off)
+        // Whether the extension fills in at once is on as the settings start out, and is
+        // a question only while the extension is answered.
+        let atOnce = try XCTUnwrap(find("settings.browserFillsAtOnce", as: NSButton.self))
+        XCTAssertEqual(atOnce.state, .on)
+        XCTAssertFalse(atOnce.isEnabled)
         browser.performClick(nil)
         XCTAssertEqual(core.setting(.browser).value, 1)
+        XCTAssertTrue(atOnce.isEnabled)
+        atOnce.performClick(nil)
+        XCTAssertEqual(core.setting(.browserFillsAtOnce).value, 0)
+        XCTAssertEqual(atOnce.state, .off)
+        atOnce.performClick(nil)
+        XCTAssertEqual(core.setting(.browserFillsAtOnce).value, 1)
         browser.performClick(nil)
         XCTAssertEqual(core.setting(.browser).value, 0)
         XCTAssertEqual(browser.state, .off)
+        XCTAssertFalse(atOnce.isEnabled)
 
         // Without icons, no item names a site to ask about.
         icons.performClick(nil)
@@ -569,6 +581,7 @@ final class KindsTests: XCTestCase {
         for name in [
             "settings.websiteIcons", "settings.lockWhenAway", "settings.statusIcon",
             "settings.sshAgent", "settings.openAtLogin", "settings.browser",
+            "settings.browserFillsAtOnce",
         ] {
             XCTAssertEqual(find(name, as: NSButton.self)?.isEnabled, false, name)
         }

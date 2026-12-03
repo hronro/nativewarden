@@ -4569,6 +4569,37 @@ async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_int
     assert_eq!(offered[0]["username"], "octocat");
     assert_eq!(offered[0]["reprompt"], false);
     assert_eq!(offered[0]["here"], true);
+    let id_of_the_one = offered[0]["id"].as_str().unwrap().to_owned();
+    // It is the only login for the page, so it is the one to fill in at once: unless the
+    // person is to choose, as when the extension is called there a second time, and
+    // never for what was looked for by name.
+    assert_eq!(answered["at_once"], id_of_the_one.as_str());
+    let chosen = ask(serde_json::json!({
+        "protocol": 2, "ask": "logins", "page": PAGE, "chooses": true
+    }));
+    assert_eq!(chosen["logins"].as_array().unwrap().len(), 1);
+    assert!(chosen.get("at_once").is_none(), "{chosen}");
+    let found = ask(serde_json::json!({
+        "protocol": 2, "ask": "logins", "page": PAGE, "search": "octocat"
+    }));
+    assert_eq!(found["logins"].as_array().unwrap().len(), 1);
+    assert!(found.get("at_once").is_none(), "{found}");
+    // The settings say whether that is done at all, and the extension can ask how they
+    // stand, for its own page of settings.
+    let stands = ask(serde_json::json!({ "protocol": 2, "ask": "stands" }));
+    assert_eq!(stands["state"], "unlocked");
+    assert_eq!(stands["fills_at_once"], true);
+    profile
+        .nw(&["settings", "set", "browser_fills_at_once", "false"])
+        .ok();
+    assert!(logins(PAGE).get("at_once").is_none());
+    assert_eq!(
+        ask(serde_json::json!({ "protocol": 2, "ask": "stands" }))["fills_at_once"],
+        false
+    );
+    profile
+        .nw(&["settings", "set", "browser_fills_at_once", "true"])
+        .ok();
     assert!(!answered.to_string().contains("p@ss word"));
     let id = offered[0]["id"].as_str().unwrap().to_owned();
     // None for a page that is somebody else's, and none for what is not a page.

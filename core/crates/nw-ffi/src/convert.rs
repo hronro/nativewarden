@@ -122,6 +122,7 @@ pub(crate) fn setting_of(setting: u32) -> Option<Setting> {
         (NwSetting::LockWhenAway, Setting::LockWhenAway),
         (NwSetting::Autotype, Setting::Autotype),
         (NwSetting::Browser, Setting::Browser),
+        (NwSetting::BrowserFillsAtOnce, Setting::BrowserFillsAtOnce),
     ]
     .into_iter()
     .find_map(|(number, named)| (number as u32 == setting).then_some(named))

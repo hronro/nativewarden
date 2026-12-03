@@ -68,8 +68,11 @@ export function look(most: number): Seen {
  * note of it only when they are told it changed. So the text is put there the way typing
  * puts it, and the page is told as it is told of typing.
  */
-export function fill(fills: Fill[], page: string): number {
-  const kept = globalThis as { nativewardenSaw?: { page: string; inputs: HTMLInputElement[] } };
+export function fill(fills: Fill[], page: string, atOnce: boolean): number {
+  const kept = globalThis as {
+    nativewardenSaw?: { page: string; inputs: HTMLInputElement[] };
+    nativewardenFilledAtOnce?: boolean;
+  };
   const saw = kept.nativewardenSaw;
   delete kept.nativewardenSaw;
   if (!saw || saw.page !== page || location.href !== page) return 0;
@@ -85,5 +88,13 @@ export function fill(fills: Fill[], page: string): number {
     input.dispatchEvent(new Event("change", { bubbles: true }));
     filled += 1;
   }
+  // That the page was filled in without a login having been chosen is kept, in this page
+  // and for this extension only: called here again, the extension lists what there is.
+  if (atOnce && filled > 0) kept.nativewardenFilledAtOnce = true;
   return filled;
+}
+
+/** Whether this page was filled in at once before, without a login having been chosen. */
+export function wasFilledAtOnce(): boolean {
+  return (globalThis as { nativewardenFilledAtOnce?: boolean }).nativewardenFilledAtOnce === true;
 }

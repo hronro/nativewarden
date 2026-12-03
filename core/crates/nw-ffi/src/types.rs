@@ -243,6 +243,10 @@ pub enum NwSetting {
     /// The telling is the library's, for as long as the app holds the vault: a shell only
     /// shows the setting. See "The browser extension" in the README.
     Browser = 15,
+    /// Whether the browsers' extension, called at a page there is exactly one login for,
+    /// fills that one in at once, and lists it only when it is called there again: one or
+    /// zero. It says nothing while `NW_SETTING_BROWSER` is off.
+    BrowserFillsAtOnce = 16,
 }
 
 /// Where a request to type a login into another program's window has got to: see

@@ -6,7 +6,7 @@ use super::Core;
 use crate::{
     autofill::{self, FillCandidate, FillCredential, FillIdentity, FillTarget},
     autotype,
-    browser::{self, Has, PageField, PageFill, PageLogin, Part},
+    browser::{self, Has, PageField, PageFill, PageLogin, PageLogins, Part},
     error::{Error, Result},
     store::unix_now,
     totp,
@@ -131,9 +131,13 @@ impl Core {
     /// among those for the page: no more than a short list of them, and each said to be
     /// for this page or not.
     ///
+    /// Where there is exactly one login for the page, it is also said to be the one to
+    /// fill in at once, if the settings say so and unless `chooses` says that the person
+    /// is to choose: see [`browser::at_once`].
+    ///
     /// Nothing is told unless the settings say that browsers are answered, and nothing to
     /// what is not a website's page.
-    pub fn browser_logins(&self, page: &str, search: &str) -> Result<Vec<PageLogin>> {
+    pub fn browser_logins(&self, page: &str, search: &str, chooses: bool) -> Result<PageLogins> {
         let page = self.browser_page(page)?;
         let here = self.fill_candidates(&[FillTarget::Url(page.to_owned())], "")?;
         let told = |candidate: FillCandidate, here: bool| PageLogin {
@@ -143,21 +147,28 @@ impl Core {
             reprompt: candidate.reprompt,
             here,
         };
-        if search.trim().is_empty() {
-            return Ok(here
+        let looked_for = !search.trim().is_empty();
+        let logins: Vec<PageLogin> = if looked_for {
+            self.fill_candidates(&[], search)?
                 .into_iter()
+                .take(browser::MOST_FOUND)
+                .map(|candidate| {
+                    let is_here = here.iter().any(|one| one.id == candidate.id);
+                    told(candidate, is_here)
+                })
+                .collect()
+        } else {
+            here.into_iter()
                 .map(|candidate| told(candidate, true))
-                .collect());
-        }
-        Ok(self
-            .fill_candidates(&[], search)?
-            .into_iter()
-            .take(browser::MOST_FOUND)
-            .map(|candidate| {
-                let is_here = here.iter().any(|one| one.id == candidate.id);
-                told(candidate, is_here)
-            })
-            .collect())
+                .collect()
+        };
+        let at_once = browser::at_once(
+            &logins,
+            self.settings().browser_fills_at_once,
+            chooses,
+            looked_for,
+        );
+        Ok(PageLogins { logins, at_once })
     }
 
     /// What the browser's extension puts into the page, for the login that was chosen
@@ -227,7 +238,7 @@ mod tests {
     use super::super::tests::{account_on_disk, keys_of};
     use crate::{
         Core, Error, FillCandidate, FillTarget, ItemKind, NewItem, PageField, PageFill, PageLogin,
-        Paths, UriInput, UriMatch, store, write,
+        PageLogins, Paths, UriInput, UriMatch, store, write,
     };
 
     const CLASSIC: &str =
@@ -530,8 +541,9 @@ mod tests {
         core.set_settings(settings).unwrap();
     }
 
-    fn told(logins: &[PageLogin]) -> Vec<(&str, bool)> {
-        logins
+    fn told(answer: &PageLogins) -> Vec<(&str, bool)> {
+        answer
+            .logins
             .iter()
             .map(|login| (login.name.as_str(), login.here))
             .collect()
@@ -545,8 +557,8 @@ mod tests {
         // Not until the settings say that browsers are answered.
         assert!(!core.settings().browser);
         for refused in [
-            core.browser_logins(PAGE, "").map(|_| ()),
-            core.browser_logins(PAGE, "example").map(|_| ()),
+            core.browser_logins(PAGE, "", false).map(|_| ()),
+            core.browser_logins(PAGE, "example", false).map(|_| ()),
             core.browser_fill(
                 "f1110000-0000-4000-8000-000000000001",
                 PAGE,
@@ -564,10 +576,10 @@ mod tests {
 
         answers_browsers(&core, true);
         // With nothing looked for: the logins for the page, each said to be for it.
-        let here = core.browser_logins(PAGE, "").unwrap();
+        let here = core.browser_logins(PAGE, "", false).unwrap();
         assert_eq!(told(&here), [("Example", true)]);
         assert_eq!(
-            here[0],
+            here.logins[0],
             PageLogin {
                 id: "f1110000-0000-4000-8000-000000000001".into(),
                 name: "Example".into(),
@@ -579,50 +591,57 @@ mod tests {
         assert_eq!(
             told(
                 &core
-                    .browser_logins("https://admin.example.com/", " ")
+                    .browser_logins("https://admin.example.com/", " ", false)
                     .unwrap()
             ),
             [("Example", true), ("Example Admin", true)]
         );
         assert_eq!(
-            told(&core.browser_logins("https://example.net/", "").unwrap()),
+            told(
+                &core
+                    .browser_logins("https://example.net/", "", false)
+                    .unwrap()
+            ),
             []
         );
         // Looked for by name, the logins anywhere in the vault that have it, each said to
         // be for this page or not.
         assert_eq!(
-            told(&core.browser_logins(PAGE, "me@example.com").unwrap()),
+            told(&core.browser_logins(PAGE, "me@example.com", false).unwrap()),
             [("Example", true)]
         );
         assert_eq!(
-            told(&core.browser_logins(PAGE, "Example Admin").unwrap()),
+            told(&core.browser_logins(PAGE, "Example Admin", false).unwrap()),
             [("Example Admin", false)]
         );
         assert_eq!(
             told(
                 &core
-                    .browser_logins("https://admin.example.com/", " example admin ")
+                    .browser_logins("https://admin.example.com/", " example admin ", false)
                     .unwrap()
             ),
             [("Example Admin", true)]
         );
         // What is in the trash is not found, whatever it is called.
-        assert_eq!(told(&core.browser_logins(PAGE, "old example").unwrap()), []);
+        assert_eq!(
+            told(&core.browser_logins(PAGE, "old example", false).unwrap()),
+            []
+        );
         assert_eq!(
             told(
                 &core
-                    .browser_logins("https://example.net/", "ROUTER")
+                    .browser_logins("https://example.net/", "ROUTER", false)
                     .unwrap()
             ),
             [("Router", false)]
         );
         assert_eq!(
-            told(&core.browser_logins(PAGE, "no such login").unwrap()),
+            told(&core.browser_logins(PAGE, "no such login", false).unwrap()),
             []
         );
         // The one that asks for the master password again says so.
-        let found = core.browser_logins(PAGE, "guarded").unwrap();
-        assert!(found[0].reprompt && !found[0].here);
+        let found = core.browser_logins(PAGE, "guarded", false).unwrap();
+        assert!(found.logins[0].reprompt && !found.logins[0].here);
         // What a browser shows that is not a website's page is told nothing, whatever
         // it is called, and whatever is looked for there.
         for other in [
@@ -635,7 +654,7 @@ mod tests {
             for search in ["", "example"] {
                 assert!(
                     matches!(
-                        core.browser_logins(other, search),
+                        core.browser_logins(other, search, false),
                         Err(Error::InvalidInput(_))
                     ),
                     "{other}"
@@ -644,11 +663,53 @@ mod tests {
         }
         // Nothing while the vault is locked.
         core.lock();
-        assert!(matches!(core.browser_logins(PAGE, ""), Err(Error::Locked)));
         assert!(matches!(
-            core.browser_logins(PAGE, "exam"),
+            core.browser_logins(PAGE, "", false),
             Err(Error::Locked)
         ));
+        assert!(matches!(
+            core.browser_logins(PAGE, "exam", false),
+            Err(Error::Locked)
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_only_login_for_a_page_is_filled_in_at_once_unless_the_person_is_to_choose() {
+        let (_directory, core, _) = core_with(json!(null)).await;
+        answers_browsers(&core, true);
+        const EXAMPLE: &str = "f1110000-0000-4000-8000-000000000001";
+        const PAGE: &str = "https://example.com/login";
+        let at_once = |page: &str, search: &str, chooses: bool| {
+            core.browser_logins(page, search, chooses).unwrap().at_once
+        };
+
+        // It is so as the settings start out: one login for the page, and it is the one.
+        assert!(core.settings().browser_fills_at_once);
+        assert_eq!(at_once(PAGE, "", false).as_deref(), Some(EXAMPLE));
+        // Not where the person is to choose: called there again, or from inside the page.
+        assert_eq!(at_once(PAGE, "", true), None);
+        // Not where there is a choice, and not where there is nothing.
+        assert_eq!(at_once("https://admin.example.com/", "", false), None);
+        assert_eq!(at_once("https://example.net/", "", false), None);
+        // Not what was looked for by name, even where one login is all that is found, and
+        // it is for this page.
+        let found = core.browser_logins(PAGE, "me@example.com", false).unwrap();
+        assert_eq!(told(&found), [("Example", true)]);
+        assert_eq!(found.at_once, None);
+        // Not one that asks for the master password again: it is not given at all.
+        let guarded = core
+            .browser_logins("https://example.org/", "", false)
+            .unwrap();
+        assert_eq!(told(&guarded), [("Guarded", true)]);
+        assert_eq!(guarded.at_once, None);
+
+        // And not where the settings say that a login is always to be chosen.
+        let mut settings = core.settings();
+        settings.browser_fills_at_once = false;
+        core.set_settings(settings).unwrap();
+        let chosen = core.browser_logins(PAGE, "", false).unwrap();
+        assert_eq!(told(&chosen), [("Example", true)]);
+        assert_eq!(chosen.at_once, None);
     }
 
     #[tokio::test]

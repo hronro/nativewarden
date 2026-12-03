@@ -57,9 +57,20 @@ export interface Problem {
 
 /** What the extension asks. */
 export type Asked =
-  | { ask: "logins"; page: string; search?: string }
+  | {
+      ask: "logins";
+      page: string;
+      search?: string;
+      /**
+       * Whether the person is to choose, whatever the app's settings say of filling in at
+       * once: the page was filled in at once before, or the extension was called from
+       * inside the page.
+       */
+      chooses?: boolean;
+    }
   | { ask: "fill"; page: string; id: string; fields: PageField[]; elsewhere?: boolean }
-  | { ask: "open" };
+  | { ask: "open" }
+  | { ask: "stands" };
 
 /**
  * What it is told. `no_host` is the extension's own: the browser could not start the
@@ -70,6 +81,10 @@ export interface Answer {
   /** Which of the two is behind, where they do not understand each other. */
   update?: "app" | "extension";
   logins?: Login[];
+  /** The one of the logins that is to be filled in at once, without being listed. */
+  at_once?: string;
+  /** Whether the app's settings say that the only login for a page is filled in at once. */
+  fills_at_once?: boolean;
   fills?: Fill[];
   opened?: boolean;
   problem?: Problem;

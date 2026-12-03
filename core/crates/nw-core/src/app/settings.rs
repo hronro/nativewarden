@@ -51,6 +51,9 @@ pub enum Setting {
     /// Whether browsers are told where to find this program, and their extension is given
     /// the logins for the page it asks about: one or zero.
     Browser,
+    /// Whether the browsers' extension fills in at once where there is exactly one login
+    /// for the page, and lists it only when it is called there again: one or zero.
+    BrowserFillsAtOnce,
 }
 
 /// What the number that a [`Setting`] is stands for, which says how a shell words it and
@@ -85,7 +88,8 @@ impl Setting {
             | Setting::GeneratorAvoidAmbiguous
             | Setting::StatusIcon
             | Setting::Autotype
-            | Setting::Browser => SettingKind::YesOrNo,
+            | Setting::Browser
+            | Setting::BrowserFillsAtOnce => SettingKind::YesOrNo,
             Setting::SshAgentAsk => SettingKind::SshAsk,
             Setting::GeneratorLength => SettingKind::Count,
         }
@@ -107,7 +111,8 @@ impl Setting {
             | Setting::GeneratorAvoidAmbiguous
             | Setting::StatusIcon
             | Setting::Autotype
-            | Setting::Browser => &[0, 1],
+            | Setting::Browser
+            | Setting::BrowserFillsAtOnce => &[0, 1],
             Setting::SshAgentAsk => &[0, 1, 2],
             Setting::GeneratorLength => &[8, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 96, 128],
         }
@@ -131,6 +136,7 @@ impl Setting {
             Setting::StatusIcon => u64::from(settings.status_icon),
             Setting::Autotype => u64::from(settings.autotype),
             Setting::Browser => u64::from(settings.browser),
+            Setting::BrowserFillsAtOnce => u64::from(settings.browser_fills_at_once),
         }
     }
 
@@ -157,6 +163,7 @@ impl Setting {
             Setting::StatusIcon => settings.status_icon = value != 0,
             Setting::Autotype => settings.autotype = value != 0,
             Setting::Browser => settings.browser = value != 0,
+            Setting::BrowserFillsAtOnce => settings.browser_fills_at_once = value != 0,
         }
     }
 }

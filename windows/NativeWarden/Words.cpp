@@ -579,6 +579,7 @@ namespace nw
         case NW_SETTING_LOCK_WHEN_AWAY: return Word(L"SettingLockWhenAway");
         case NW_SETTING_AUTOTYPE: return Word(L"SettingAutotype");
         case NW_SETTING_BROWSER: return Word(L"SettingBrowser");
+        case NW_SETTING_BROWSER_FILLS_AT_ONCE: return Word(L"SettingBrowserFillsAtOnce");
         }
         return {};
     }

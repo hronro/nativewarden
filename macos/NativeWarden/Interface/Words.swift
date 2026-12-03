@@ -321,6 +321,8 @@ extension Setting {
         case .statusIcon: String(localized: "Show NativeWarden in the menu bar")
         case .autotype: String(localized: "Type logins into other apps with a shortcut")
         case .browser: String(localized: "Fill in logins in other browsers with the extension")
+        case .browserFillsAtOnce:
+            String(localized: "Fill in at once where a page has only one login")
         }
     }
 

@@ -100,6 +100,10 @@ pub struct Settings {
     /// answered: which logins there are for the page it asks about, and the one that was
     /// chosen there. See [`crate::browser`].
     pub browser: bool,
+    /// Whether the browsers' extension, called at a page there is exactly one login for,
+    /// is to fill that one in at once, without listing it to be chosen. Called there
+    /// again, it lists it, so that another can be chosen where that was the wrong one.
+    pub browser_fills_at_once: bool,
 }
 
 impl Settings {
@@ -136,6 +140,7 @@ impl Default for Settings {
             autotype: false,
             autotype_shortcut: crate::Shortcut::USUAL_TEXT.to_owned(),
             browser: false,
+            browser_fills_at_once: true,
         }
     }
 }
