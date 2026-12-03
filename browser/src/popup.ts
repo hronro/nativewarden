@@ -241,15 +241,17 @@ async function start(): Promise<void> {
 
   // Whether this page was filled in at once before: then the person is to choose, the
   // first one not having been the right one.
-  let chooses = false;
+  let filledBefore = false;
   try {
     const [was] = await api.scripting.executeScript({ target: { tabId }, func: wasFilledAtOnce });
-    chooses = was?.result === true;
+    filledBefore = was?.result === true;
   } catch {
     // A page nothing can be done in says so when the logins for it are asked for.
   }
 
-  const answer = await ask({ ask: "logins", page, chooses });
+  // The app names a login to fill in at once only where it is told that the browser's
+  // own button or keys called the extension, which is all that opens this.
+  const answer = await ask({ ask: "logins", page, called: "browser", filled_before: filledBefore });
   if (answer.state !== "unlocked" || !Array.isArray(answer.logins)) return sayHowItStands(answer);
   const here = answer.logins;
 

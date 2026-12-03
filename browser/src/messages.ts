@@ -9,7 +9,7 @@
 export const HOST = "app.nativewarden";
 
 /** The number of the messages this speaks with it. */
-export const SPOKEN = 2;
+export const SPOKEN = 3;
 
 /** How things stand with the app, as it says. */
 export type State = "not_running" | "incompatible" | "off" | "logged_out" | "locked" | "unlocked";
@@ -55,6 +55,9 @@ export interface Problem {
   message: string;
 }
 
+/** What called the extension. */
+export type CalledBy = "browser" | "page";
+
 /** What the extension asks. */
 export type Asked =
   | {
@@ -62,11 +65,14 @@ export type Asked =
       page: string;
       search?: string;
       /**
-       * Whether the person is to choose, whatever the app's settings say of filling in at
-       * once: the page was filled in at once before, or the extension was called from
-       * inside the page.
+       * What called the extension: the browser's own button for it or the keys for that,
+       * or the button the extension can put into a page's fields. The app fills nothing
+       * in at once for what was called from inside a page, and takes saying nothing for
+       * that.
        */
-      chooses?: boolean;
+      called?: CalledBy;
+      /** Whether this page was filled in at once before: then the person chooses. */
+      filled_before?: boolean;
     }
   | { ask: "fill"; page: string; id: string; fields: PageField[]; elsewhere?: boolean }
   | { ask: "open" }

@@ -10,9 +10,10 @@
 //! The extension asks four things, and nothing else is answered:
 //!
 //! - `logins`, with the address of a page: how the vault stands, and if it is open, the
-//!   logins for that page, and which of them, if any, is to be filled in at once. With
-//!   something to look for, the logins anywhere in the vault that have it, each said to be
-//!   for the page or not.
+//!   logins for that page, and which of them, if any, is to be filled in at once. None
+//!   is, unless the extension says that it was the browser's own button or keys that
+//!   called it, and not something inside the page. With something to look for, the logins
+//!   anywhere in the vault that have it, each said to be for the page or not.
 //! - `fill`, with the address of a page, the id of the login that was chosen there and
 //!   what the page has to type into: which fields get what. For a login that is not for
 //!   the page, it also has to say that the person was asked and chose it all the same.
@@ -35,14 +36,14 @@ use nw_agent::{
     Client,
     protocol::{Failure, NotThat, Request},
 };
-use nw_core::{PageField, PageFill, VaultState};
+use nw_core::{CalledBy, PageField, PageFill, VaultState};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// The number of the messages this speaks with the extension. It goes up when a message
 /// changes in a way that an extension or a command line from before would misread, and
 /// not when something is added that either can leave unread.
-pub(crate) const SPOKEN: u32 = 2;
+pub(crate) const SPOKEN: u32 = 3;
 
 /// The longest message that is read. What a page has to type into is a few kilobytes;
 /// what goes on past this is not from the extension.
@@ -72,10 +73,13 @@ enum Asked {
         page: String,
         #[serde(default)]
         search: String,
-        /// Whether the person is to choose, whatever the settings say of filling in at
-        /// once.
+        /// What called the extension: the browser's own button or keys, or something
+        /// inside the page, which is also what saying nothing is taken for.
         #[serde(default)]
-        chooses: bool,
+        called: CalledBy,
+        /// Whether the page was filled in at once before.
+        #[serde(default)]
+        filled_before: bool,
     },
     Fill {
         page: String,
@@ -303,14 +307,16 @@ fn answer(message: Message) -> Answer {
         Asked::Logins {
             page,
             search,
-            chooses,
+            called,
+            filled_before,
         } => {
             match ask(
                 &mut client,
                 Request::BrowserLogins {
                     page,
                     search,
-                    chooses,
+                    called,
+                    filled_before,
                 },
                 |reply| reply.page_logins(),
             ) {
@@ -536,32 +542,52 @@ mod tests {
     fn what_the_extension_says_is_read_and_nothing_else_is() {
         let read = |text: &str| serde_json::from_str::<Message>(text);
         let message =
-            read(r#"{"protocol":2,"ask":"logins","page":"https://example.com/"}"#).unwrap();
-        assert_eq!(message.protocol, 2);
+            read(r#"{"protocol":3,"ask":"logins","page":"https://example.com/"}"#).unwrap();
+        assert_eq!(message.protocol, 3);
+        // Saying nothing of what called it is not saying that the browser did.
         assert!(matches!(
             message.asked,
-            Asked::Logins { page, search, .. } if page == "https://example.com/" && search.is_empty()
+            Asked::Logins { page, search, called: CalledBy::Page, filled_before: false }
+                if page == "https://example.com/" && search.is_empty()
         ));
         // With something to look for.
         let message =
-            read(r#"{"protocol":2,"ask":"logins","page":"https://example.com/","search":"mail"}"#)
+            read(r#"{"protocol":3,"ask":"logins","page":"https://example.com/","search":"mail"}"#)
                 .unwrap();
-        assert!(
-            matches!(message.asked, Asked::Logins { search, chooses: false, .. } if search == "mail")
-        );
-        // With the person to choose, whatever is said of filling in at once.
-        let message =
-            read(r#"{"protocol":2,"ask":"logins","page":"https://example.com/","chooses":true}"#)
-                .unwrap();
-        assert!(matches!(message.asked, Asked::Logins { chooses: true, .. }));
+        assert!(matches!(message.asked, Asked::Logins { search, .. } if search == "mail"));
+        // Called by the browser's own button or keys, at a page that was filled in before.
+        let message = read(
+            r#"{"protocol":3,"ask":"logins","page":"https://example.com/","called":"browser","filled_before":true}"#,
+        )
+        .unwrap();
         assert!(matches!(
-            read(r#"{"protocol":2,"ask":"stands"}"#).unwrap().asked,
+            message.asked,
+            Asked::Logins {
+                called: CalledBy::Browser,
+                filled_before: true,
+                ..
+            }
+        ));
+        // Called by something this knows nothing of, which is not the browser.
+        let message = read(
+            r#"{"protocol":3,"ask":"logins","page":"https://example.com/","called":"a page's script"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            message.asked,
+            Asked::Logins {
+                called: CalledBy::Page,
+                ..
+            }
+        ));
+        assert!(matches!(
+            read(r#"{"protocol":3,"ask":"stands"}"#).unwrap().asked,
             Asked::Stands
         ));
         // What the page has to type into, with what is not said of a field left as nothing,
         // and what this knows nothing of left unread.
         let message = read(
-            r#"{"protocol":2,"ask":"fill","page":"https://example.com/","id":"an id",
+            r#"{"protocol":3,"ask":"fill","page":"https://example.com/","id":"an id",
                 "fields":[{"field":4,"kind":"password","shown":true,"editable":true,"new":1},{}]}"#,
         )
         .unwrap();
@@ -578,7 +604,7 @@ mod tests {
         // Nothing said of the person having been asked is their not having been.
         assert!(!elsewhere);
         let message = read(
-            r#"{"protocol":2,"ask":"fill","page":"https://example.com/","id":"an id","elsewhere":true}"#,
+            r#"{"protocol":3,"ask":"fill","page":"https://example.com/","id":"an id","elsewhere":true}"#,
         )
         .unwrap();
         assert!(matches!(
@@ -592,16 +618,16 @@ mod tests {
         assert_eq!((fields[0].field, fields[0].kind.as_str()), (4, "password"));
         assert!(fields[0].shown && !fields[1].shown);
         assert!(matches!(
-            read(r#"{"protocol":2,"ask":"open"}"#).unwrap().asked,
+            read(r#"{"protocol":3,"ask":"open"}"#).unwrap().asked,
             Asked::Open
         ));
         // A message that says no number is from before there were numbers.
         assert_eq!(read(r#"{"ask":"open"}"#).unwrap().protocol, 0);
         // Nothing else is something to ask: not for an item, and not for a list.
         for other in [
-            r#"{"protocol":2,"ask":"get","id":"an id"}"#,
-            r#"{"protocol":2,"ask":"list"}"#,
-            r#"{"protocol":2,"ask":"unlock","password":"x"}"#,
+            r#"{"protocol":3,"ask":"get","id":"an id"}"#,
+            r#"{"protocol":3,"ask":"list"}"#,
+            r#"{"protocol":3,"ask":"unlock","password":"x"}"#,
             r#"{"protocol":2}"#,
             r#"[]"#,
         ] {
@@ -616,7 +642,8 @@ mod tests {
             asked: Asked::Logins {
                 page: "https://example.com/".into(),
                 search: String::new(),
-                chooses: false,
+                called: CalledBy::Browser,
+                filled_before: false,
             },
         };
         let newer = answer(asked(SPOKEN + 1));

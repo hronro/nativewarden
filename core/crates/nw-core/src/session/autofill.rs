@@ -6,7 +6,7 @@ use super::Core;
 use crate::{
     autofill::{self, FillCandidate, FillCredential, FillIdentity, FillTarget},
     autotype,
-    browser::{self, Has, PageField, PageFill, PageLogin, PageLogins, Part},
+    browser::{self, CalledBy, Has, PageField, PageFill, PageLogin, PageLogins, Part},
     error::{Error, Result},
     store::unix_now,
     totp,
@@ -132,12 +132,19 @@ impl Core {
     /// for this page or not.
     ///
     /// Where there is exactly one login for the page, it is also said to be the one to
-    /// fill in at once, if the settings say so and unless `chooses` says that the person
-    /// is to choose: see [`browser::at_once`].
+    /// fill in at once, if the settings say so, if `called` says it was the browser's own
+    /// button or keys that called the extension, and unless `filled_before` says that the
+    /// page was filled in at once already: see [`browser::at_once`].
     ///
     /// Nothing is told unless the settings say that browsers are answered, and nothing to
     /// what is not a website's page.
-    pub fn browser_logins(&self, page: &str, search: &str, chooses: bool) -> Result<PageLogins> {
+    pub fn browser_logins(
+        &self,
+        page: &str,
+        search: &str,
+        called: CalledBy,
+        filled_before: bool,
+    ) -> Result<PageLogins> {
         let page = self.browser_page(page)?;
         let here = self.fill_candidates(&[FillTarget::Url(page.to_owned())], "")?;
         let told = |candidate: FillCandidate, here: bool| PageLogin {
@@ -165,7 +172,8 @@ impl Core {
         let at_once = browser::at_once(
             &logins,
             self.settings().browser_fills_at_once,
-            chooses,
+            called,
+            filled_before,
             looked_for,
         );
         Ok(PageLogins { logins, at_once })
@@ -237,8 +245,8 @@ mod tests {
 
     use super::super::tests::{account_on_disk, keys_of};
     use crate::{
-        Core, Error, FillCandidate, FillTarget, ItemKind, NewItem, PageField, PageFill, PageLogin,
-        PageLogins, Paths, UriInput, UriMatch, store, write,
+        CalledBy, Core, Error, FillCandidate, FillTarget, ItemKind, NewItem, PageField, PageFill,
+        PageLogin, PageLogins, Paths, UriInput, UriMatch, store, write,
     };
 
     const CLASSIC: &str =
@@ -557,8 +565,10 @@ mod tests {
         // Not until the settings say that browsers are answered.
         assert!(!core.settings().browser);
         for refused in [
-            core.browser_logins(PAGE, "", false).map(|_| ()),
-            core.browser_logins(PAGE, "example", false).map(|_| ()),
+            core.browser_logins(PAGE, "", CalledBy::Page, false)
+                .map(|_| ()),
+            core.browser_logins(PAGE, "example", CalledBy::Page, false)
+                .map(|_| ()),
             core.browser_fill(
                 "f1110000-0000-4000-8000-000000000001",
                 PAGE,
@@ -576,7 +586,9 @@ mod tests {
 
         answers_browsers(&core, true);
         // With nothing looked for: the logins for the page, each said to be for it.
-        let here = core.browser_logins(PAGE, "", false).unwrap();
+        let here = core
+            .browser_logins(PAGE, "", CalledBy::Page, false)
+            .unwrap();
         assert_eq!(told(&here), [("Example", true)]);
         assert_eq!(
             here.logins[0],
@@ -591,7 +603,7 @@ mod tests {
         assert_eq!(
             told(
                 &core
-                    .browser_logins("https://admin.example.com/", " ", false)
+                    .browser_logins("https://admin.example.com/", " ", CalledBy::Page, false)
                     .unwrap()
             ),
             [("Example", true), ("Example Admin", true)]
@@ -599,7 +611,7 @@ mod tests {
         assert_eq!(
             told(
                 &core
-                    .browser_logins("https://example.net/", "", false)
+                    .browser_logins("https://example.net/", "", CalledBy::Page, false)
                     .unwrap()
             ),
             []
@@ -607,40 +619,63 @@ mod tests {
         // Looked for by name, the logins anywhere in the vault that have it, each said to
         // be for this page or not.
         assert_eq!(
-            told(&core.browser_logins(PAGE, "me@example.com", false).unwrap()),
+            told(
+                &core
+                    .browser_logins(PAGE, "me@example.com", CalledBy::Page, false)
+                    .unwrap()
+            ),
             [("Example", true)]
         );
         assert_eq!(
-            told(&core.browser_logins(PAGE, "Example Admin", false).unwrap()),
+            told(
+                &core
+                    .browser_logins(PAGE, "Example Admin", CalledBy::Page, false)
+                    .unwrap()
+            ),
             [("Example Admin", false)]
         );
         assert_eq!(
             told(
                 &core
-                    .browser_logins("https://admin.example.com/", " example admin ", false)
+                    .browser_logins(
+                        "https://admin.example.com/",
+                        " example admin ",
+                        CalledBy::Page,
+                        false
+                    )
                     .unwrap()
             ),
             [("Example Admin", true)]
         );
         // What is in the trash is not found, whatever it is called.
         assert_eq!(
-            told(&core.browser_logins(PAGE, "old example", false).unwrap()),
+            told(
+                &core
+                    .browser_logins(PAGE, "old example", CalledBy::Page, false)
+                    .unwrap()
+            ),
             []
         );
         assert_eq!(
             told(
                 &core
-                    .browser_logins("https://example.net/", "ROUTER", false)
+                    .browser_logins("https://example.net/", "ROUTER", CalledBy::Page, false)
                     .unwrap()
             ),
             [("Router", false)]
         );
         assert_eq!(
-            told(&core.browser_logins(PAGE, "no such login", false).unwrap()),
+            told(
+                &core
+                    .browser_logins(PAGE, "no such login", CalledBy::Page, false)
+                    .unwrap()
+            ),
             []
         );
         // The one that asks for the master password again says so.
-        let found = core.browser_logins(PAGE, "guarded", false).unwrap();
+        let found = core
+            .browser_logins(PAGE, "guarded", CalledBy::Page, false)
+            .unwrap();
         assert!(found.logins[0].reprompt && !found.logins[0].here);
         // What a browser shows that is not a website's page is told nothing, whatever
         // it is called, and whatever is looked for there.
@@ -654,7 +689,7 @@ mod tests {
             for search in ["", "example"] {
                 assert!(
                     matches!(
-                        core.browser_logins(other, search, false),
+                        core.browser_logins(other, search, CalledBy::Page, false),
                         Err(Error::InvalidInput(_))
                     ),
                     "{other}"
@@ -664,41 +699,61 @@ mod tests {
         // Nothing while the vault is locked.
         core.lock();
         assert!(matches!(
-            core.browser_logins(PAGE, "", false),
+            core.browser_logins(PAGE, "", CalledBy::Page, false),
             Err(Error::Locked)
         ));
         assert!(matches!(
-            core.browser_logins(PAGE, "exam", false),
+            core.browser_logins(PAGE, "exam", CalledBy::Page, false),
             Err(Error::Locked)
         ));
     }
 
     #[tokio::test]
-    async fn the_only_login_for_a_page_is_filled_in_at_once_unless_the_person_is_to_choose() {
+    async fn the_only_login_for_a_page_is_filled_in_at_once_where_the_browser_called() {
         let (_directory, core, _) = core_with(json!(null)).await;
         answers_browsers(&core, true);
         const EXAMPLE: &str = "f1110000-0000-4000-8000-000000000001";
         const PAGE: &str = "https://example.com/login";
-        let at_once = |page: &str, search: &str, chooses: bool| {
-            core.browser_logins(page, search, chooses).unwrap().at_once
+        let at_once = |page: &str, search: &str, called: CalledBy, filled_before: bool| {
+            core.browser_logins(page, search, called, filled_before)
+                .unwrap()
+                .at_once
         };
 
         // It is so as the settings start out: one login for the page, and it is the one.
         assert!(core.settings().browser_fills_at_once);
-        assert_eq!(at_once(PAGE, "", false).as_deref(), Some(EXAMPLE));
-        // Not where the person is to choose: called there again, or from inside the page.
-        assert_eq!(at_once(PAGE, "", true), None);
+        assert_eq!(
+            at_once(PAGE, "", CalledBy::Browser, false).as_deref(),
+            Some(EXAMPLE)
+        );
+        // Not where the extension was called from inside the page, and the login is listed
+        // there to be chosen.
+        let inside = core
+            .browser_logins(PAGE, "", CalledBy::Page, false)
+            .unwrap();
+        assert_eq!(told(&inside), [("Example", true)]);
+        assert_eq!(inside.at_once, None);
+        // And not where the page was filled in at once before: the person chooses another.
+        assert_eq!(at_once(PAGE, "", CalledBy::Browser, true), None);
         // Not where there is a choice, and not where there is nothing.
-        assert_eq!(at_once("https://admin.example.com/", "", false), None);
-        assert_eq!(at_once("https://example.net/", "", false), None);
+        assert_eq!(
+            at_once("https://admin.example.com/", "", CalledBy::Browser, false),
+            None
+        );
+        assert_eq!(
+            at_once("https://example.net/", "", CalledBy::Browser, false),
+            None
+        );
         // Not what was looked for by name, even where one login is all that is found, and
         // it is for this page.
-        let found = core.browser_logins(PAGE, "me@example.com", false).unwrap();
+        let found = core
+            .browser_logins(PAGE, "me@example.com", CalledBy::Browser, false)
+            .unwrap();
         assert_eq!(told(&found), [("Example", true)]);
         assert_eq!(found.at_once, None);
         // Not one that asks for the master password again: it is not given at all.
         let guarded = core
-            .browser_logins("https://example.org/", "", false)
+            .browser_logins("https://example.org/", "", CalledBy::Browser, false)
             .unwrap();
         assert_eq!(told(&guarded), [("Guarded", true)]);
         assert_eq!(guarded.at_once, None);
@@ -707,7 +762,9 @@ mod tests {
         let mut settings = core.settings();
         settings.browser_fills_at_once = false;
         core.set_settings(settings).unwrap();
-        let chosen = core.browser_logins(PAGE, "", false).unwrap();
+        let chosen = core
+            .browser_logins(PAGE, "", CalledBy::Browser, false)
+            .unwrap();
         assert_eq!(told(&chosen), [("Example", true)]);
         assert_eq!(chosen.at_once, None);
     }

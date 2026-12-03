@@ -517,9 +517,10 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
         Request::BrowserLogins {
             page,
             search,
-            chooses,
+            called,
+            filled_before,
         } => core
-            .browser_logins(&page, &search, chooses)
+            .browser_logins(&page, &search, called, filled_before)
             .map(Reply::PageLogins),
         Request::BrowserFill {
             id,

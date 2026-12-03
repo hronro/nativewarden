@@ -149,25 +149,49 @@ pub struct PageLogins {
     pub at_once: Option<String>,
 }
 
+/// What had the extension ask for a page's logins, as it says itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalledBy {
+    /// The browser's own button for the extension, or the keys for it: what the person
+    /// at the browser presses, and no page can.
+    Browser,
+    /// Something inside the page, as the button the extension can put into a field is.
+    /// It is also what an extension that does not say, or says something else, is taken
+    /// to have been called by.
+    #[default]
+    #[serde(other)]
+    Page,
+}
+
 /// The login that is filled in at once, without the person being shown a list of one to
-/// choose from: the only login for the page, where the settings say so, and unless the
-/// person is to choose.
+/// choose from: the only login for the page, where the settings say so, where the
+/// extension says it was called by the browser's own button or keys, and unless the page
+/// was filled in at once before.
 ///
-/// They are to choose where the extension says so, which it does when the page was filled
-/// in at once before and it is called there again, the first one not having been the
-/// right one, and when it was called from inside the page and not from the browser's own
-/// button or keys: a page can have something clicked that its user did not mean to
-/// click, and nothing a page can bring about fills anything in by itself. Nothing is
-/// filled in at once that was looked for by name, that is for another page, or that asks
-/// for the master password again.
+/// What is called from inside a page never fills anything in by itself: a page can have
+/// something clicked that its user did not mean to click, so there the person chooses. An
+/// extension has to say that it was the browser that called it, and one that says nothing
+/// is not taken at its word. And called again at a page that was filled in at once, the
+/// first login was not the right one, and the person chooses another. Nothing is filled
+/// in at once that was looked for by name, that is for another page, or that asks for the
+/// master password again.
 pub(crate) fn at_once(
     logins: &[PageLogin],
     wanted: bool,
-    chooses: bool,
+    called: CalledBy,
+    filled_before: bool,
     looked_for: bool,
 ) -> Option<String> {
     match logins {
-        [only] if wanted && !chooses && !looked_for && only.here && !only.reprompt => {
+        [only]
+            if wanted
+                && called == CalledBy::Browser
+                && !filled_before
+                && !looked_for
+                && only.here
+                && !only.reprompt =>
+        {
             Some(only.id.clone())
         }
         _ => None,
@@ -541,6 +565,33 @@ mod tests {
         ];
         several[1].focused = true;
         assert_eq!(plan(&several, ALL), [(1, Part::Code)]);
+    }
+
+    #[test]
+    fn what_called_the_extension_is_the_page_unless_it_says_the_browser() {
+        let read = |said: &str| serde_json::from_str::<CalledBy>(said).unwrap();
+        assert_eq!(read(r#""browser""#), CalledBy::Browser);
+        assert_eq!(read(r#""page""#), CalledBy::Page);
+        // What this knows nothing of is not the browser, and neither is saying nothing.
+        assert_eq!(read(r#""toolbar""#), CalledBy::Page);
+        assert_eq!(read(r#""""#), CalledBy::Page);
+        assert_eq!(CalledBy::default(), CalledBy::Page);
+
+        let only = [PageLogin {
+            id: "an id".into(),
+            name: "Example".into(),
+            username: None,
+            reprompt: false,
+            here: true,
+        }];
+        assert_eq!(
+            at_once(&only, true, CalledBy::Browser, false, false).as_deref(),
+            Some("an id")
+        );
+        assert_eq!(at_once(&only, true, CalledBy::Page, false, false), None);
+        assert_eq!(at_once(&only, true, CalledBy::Browser, true, false), None);
+        assert_eq!(at_once(&only, true, CalledBy::Browser, false, true), None);
+        assert_eq!(at_once(&only, false, CalledBy::Browser, false, false), None);
     }
 
     #[test]

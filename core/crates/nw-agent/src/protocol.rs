@@ -8,8 +8,8 @@
 //! reached, even one too old or too new to understand its requests.
 
 use nw_core::{
-    Change, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential, FillTarget, Item,
-    ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, PageField, PageFill, PageLogins,
+    CalledBy, Change, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential, FillTarget,
+    Item, ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, PageField, PageFill, PageLogins,
     SavedAttachment, SendChange, SendView, Settings, SshAgentStatus, SshAsk, Status,
     TwoFactorProvider,
 };
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 15;
+pub const PROTOCOL: u32 = 16;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -203,11 +203,15 @@ pub enum Request {
         /// What is looked for, if anything.
         #[serde(default)]
         search: String,
-        /// Whether the person is to choose, whatever the settings say of filling in at
-        /// once: the extension was called at a page that was filled in at once before,
-        /// or from inside the page.
+        /// What called the extension: the browser's own button or keys, or something
+        /// inside the page. Nothing is filled in at once for what a page can bring about,
+        /// and that is what saying nothing is taken for.
         #[serde(default)]
-        chooses: bool,
+        called: CalledBy,
+        /// Whether the page was filled in at once before, and the extension is called
+        /// there again for another login to be chosen.
+        #[serde(default)]
+        filled_before: bool,
     },
     /// What the browser's extension puts into a page for the login that was chosen there.
     /// Answered with [`Reply::PageFills`]: which of the page's fields get what. A login

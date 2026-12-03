@@ -4420,7 +4420,7 @@ fn login_fields() -> Value {
 fn a_browser_is_told_when_nothing_holds_the_vault_and_nothing_is_started_for_it() {
     let profile = Profile::new();
     let logins = serde_json::json!({
-        "protocol": 2, "ask": "logins", "page": "https://github.com/login"
+        "protocol": 3, "ask": "logins", "page": "https://github.com/login"
     });
 
     // With no agent running, that is the answer, and none was started to give another.
@@ -4428,7 +4428,7 @@ fn a_browser_is_told_when_nothing_holds_the_vault_and_nothing_is_started_for_it(
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0]["state"], "not_running");
-    assert_eq!(answers[0]["protocol"], 2);
+    assert_eq!(answers[0]["protocol"], 3);
     assert_eq!(answers[0]["version"], env!("CARGO_PKG_VERSION"));
     assert!(answers[0].get("logins").is_none());
     assert!(
@@ -4465,9 +4465,9 @@ fn a_browser_is_told_when_nothing_holds_the_vault_and_nothing_is_started_for_it(
         &profile,
         &[EXTENSION],
         &[
-            serde_json::json!({ "protocol": 3, "ask": "logins", "page": "https://github.com/" }),
-            serde_json::json!({ "protocol": 1, "ask": "logins", "page": "https://github.com/" }),
-            serde_json::json!({ "protocol": 2, "ask": "everything" }),
+            serde_json::json!({ "protocol": 4, "ask": "logins", "page": "https://github.com/" }),
+            serde_json::json!({ "protocol": 2, "ask": "logins", "page": "https://github.com/" }),
+            serde_json::json!({ "protocol": 3, "ask": "everything" }),
         ],
     );
     assert_eq!(
@@ -4520,11 +4520,14 @@ async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_int
         assert_eq!(answers.len(), 1);
         answers.remove(0)
     };
-    let logins =
-        |page: &str| ask(serde_json::json!({ "protocol": 2, "ask": "logins", "page": page }));
+    let logins = |page: &str| {
+        ask(
+            serde_json::json!({ "protocol": 3, "ask": "logins", "page": page, "called": "browser" }),
+        )
+    };
     let fill = |id: &str, page: &str| {
         ask(serde_json::json!({
-            "protocol": 2, "ask": "fill", "id": id, "page": page, "fields": login_fields()
+            "protocol": 3, "ask": "fill", "id": id, "page": page, "fields": login_fields()
         }))
     };
     const PAGE: &str = "https://github.com/login?return_to=%2F";
@@ -4570,23 +4573,31 @@ async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_int
     assert_eq!(offered[0]["reprompt"], false);
     assert_eq!(offered[0]["here"], true);
     let id_of_the_one = offered[0]["id"].as_str().unwrap().to_owned();
-    // It is the only login for the page, so it is the one to fill in at once: unless the
-    // person is to choose, as when the extension is called there a second time, and
+    // It is the only login for the page, and the extension said that the browser's own
+    // button called it, so it is the one to fill in at once. Not where the page was
+    // filled in at once before and the extension is called there a second time; not
+    // where it was called from inside the page, or does not say what called it; and
     // never for what was looked for by name.
     assert_eq!(answered["at_once"], id_of_the_one.as_str());
-    let chosen = ask(serde_json::json!({
-        "protocol": 2, "ask": "logins", "page": PAGE, "chooses": true
-    }));
-    assert_eq!(chosen["logins"].as_array().unwrap().len(), 1);
-    assert!(chosen.get("at_once").is_none(), "{chosen}");
+    for chooses in [
+        serde_json::json!({
+            "protocol": 3, "ask": "logins", "page": PAGE, "called": "browser", "filled_before": true
+        }),
+        serde_json::json!({ "protocol": 3, "ask": "logins", "page": PAGE, "called": "page" }),
+        serde_json::json!({ "protocol": 3, "ask": "logins", "page": PAGE }),
+    ] {
+        let chosen = ask(chooses.clone());
+        assert_eq!(chosen["logins"].as_array().unwrap().len(), 1, "{chooses}");
+        assert!(chosen.get("at_once").is_none(), "{chooses}: {chosen}");
+    }
     let found = ask(serde_json::json!({
-        "protocol": 2, "ask": "logins", "page": PAGE, "search": "octocat"
+        "protocol": 3, "ask": "logins", "page": PAGE, "called": "browser", "search": "octocat"
     }));
     assert_eq!(found["logins"].as_array().unwrap().len(), 1);
     assert!(found.get("at_once").is_none(), "{found}");
     // The settings say whether that is done at all, and the extension can ask how they
     // stand, for its own page of settings.
-    let stands = ask(serde_json::json!({ "protocol": 2, "ask": "stands" }));
+    let stands = ask(serde_json::json!({ "protocol": 3, "ask": "stands" }));
     assert_eq!(stands["state"], "unlocked");
     assert_eq!(stands["fills_at_once"], true);
     profile
@@ -4594,7 +4605,7 @@ async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_int
         .ok();
     assert!(logins(PAGE).get("at_once").is_none());
     assert_eq!(
-        ask(serde_json::json!({ "protocol": 2, "ask": "stands" }))["fills_at_once"],
+        ask(serde_json::json!({ "protocol": 3, "ask": "stands" }))["fills_at_once"],
         false
     );
     profile
@@ -4631,7 +4642,7 @@ async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_int
     // for that page. It is given there only where the person was asked and said so.
     const ELSEWHERE: &str = "https://github.com.example.org/login";
     let found = ask(serde_json::json!({
-        "protocol": 2, "ask": "logins", "page": ELSEWHERE, "search": "OCTO"
+        "protocol": 3, "ask": "logins", "page": ELSEWHERE, "search": "OCTO"
     }));
     assert_eq!(found["state"], "unlocked");
     assert_eq!(found["logins"].as_array().unwrap().len(), 1, "{found}");
@@ -4639,21 +4650,21 @@ async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_int
     assert_eq!(found["logins"][0]["here"], false);
     assert!(!found.to_string().contains("p@ss word"));
     let found = ask(serde_json::json!({
-        "protocol": 2, "ask": "logins", "page": PAGE, "search": "octo"
+        "protocol": 3, "ask": "logins", "page": PAGE, "search": "octo"
     }));
     assert_eq!(found["logins"][0]["here"], true);
     let nothing = ask(serde_json::json!({
-        "protocol": 2, "ask": "logins", "page": PAGE, "search": "no such login"
+        "protocol": 3, "ask": "logins", "page": PAGE, "search": "no such login"
     }));
     assert_eq!(nothing["logins"], serde_json::json!([]));
     let given = ask(serde_json::json!({
-        "protocol": 2, "ask": "fill", "id": id, "page": ELSEWHERE,
+        "protocol": 3, "ask": "fill", "id": id, "page": ELSEWHERE,
         "fields": login_fields(), "elsewhere": true
     }));
     assert_eq!(given["fills"][1]["value"], "p@ss word'\"$HOME");
     // Saying so does not make a page of what is none.
     let refused = ask(serde_json::json!({
-        "protocol": 2, "ask": "fill", "id": id, "page": "chrome://settings/",
+        "protocol": 3, "ask": "fill", "id": id, "page": "chrome://settings/",
         "fields": login_fields(), "elsewhere": true
     }));
     assert_eq!(refused["problem"]["code"], "invalid_input");
@@ -4836,7 +4847,7 @@ async fn the_browsers_that_are_there_are_told_where_nw_is_while_browsers_are_ans
         .spawn()
         .expect("run nw");
     let message = serde_json::to_vec(&serde_json::json!({
-        "protocol": 2, "ask": "logins", "page": "https://github.com/login"
+        "protocol": 3, "ask": "logins", "page": "https://github.com/login"
     }))
     .unwrap();
     {
