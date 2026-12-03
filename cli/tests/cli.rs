@@ -4787,9 +4787,25 @@ async fn the_browsers_that_are_there_are_told_where_nw_is_while_browsers_are_ans
     assert_eq!(answer["state"], "unlocked");
     assert_eq!(answer["logins"][0]["name"], "GitHub");
 
-    // A browser that turns up later is told the next time anything looks: here, when it
-    // is asked how things stand.
+    // A browser that turns up later is told without anybody asking for it: whoever holds
+    // the vault looks again whenever something about the vault changes, as here when it
+    // is locked, and by the clock besides.
     std::fs::create_dir_all(&chrome.0).unwrap();
+    assert!(!chrome.1.exists());
+    home.nw(&["lock"]).ok();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !chrome.1.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        chrome.1.is_file(),
+        "a browser that came later is told by itself"
+    );
+    home.nw_with_input(
+        &["unlock", "--password-stdin"],
+        &format!("{}\n", account.password),
+    )
+    .ok();
     let stands = home.nw(&["browser", "--json"]).ok().json();
     assert_eq!(
         stands["told"],
@@ -4801,15 +4817,18 @@ async fn the_browsers_that_are_there_are_told_where_nw_is_while_browsers_are_ans
     // setting that is changed as any other is, is followed.
     home.nw(&["settings", "set", "browser", "false"]).ok();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while chromium.1.exists() && Instant::now() < deadline {
+    while (chromium.1.exists() || firefox.1.exists() || chrome.1.exists())
+        && Instant::now() < deadline
+    {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(!chromium.1.exists() && !firefox.1.exists() && !chrome.1.exists());
     // What the browsers keep is theirs, and is still there.
     assert!(chromium.0.is_dir() && firefox.0.is_dir());
     home.nw(&["settings", "set", "browser", "true"]).ok();
+    // Each browser is told in its turn, so the last of them is the one to wait for.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !chromium.1.exists() && Instant::now() < deadline {
+    while !(chromium.1.exists() && firefox.1.exists()) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(chromium.1.is_file() && firefox.1.is_file());

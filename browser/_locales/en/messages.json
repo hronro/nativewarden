@@ -60,7 +60,7 @@
     "description": "Shown when the page changed between listing the logins and choosing one."
   },
   "notSetUp": {
-    "message": "This browser cannot find NativeWarden. Open the NativeWarden app on this computer and turn on “Browser extension” in its settings.",
+    "message": "This browser cannot find NativeWarden. Open the NativeWarden app on this computer and turn on “Browser extension” in its settings. If that is on already and this browser is new here, NativeWarden tells it within a minute: try again then.",
     "description": "Shown when the browser was never told where the app is, or the app is gone."
   },
   "notRunning": {

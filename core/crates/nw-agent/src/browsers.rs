@@ -242,10 +242,21 @@ pub fn browsers_told(paths: &Paths) -> Vec<&'static str> {
         .collect()
 }
 
+/// How often the browsers that are there are looked for again, while browsers are answered.
+/// A browser that is installed, or first run, after the setting was turned on has nothing
+/// that tells it where the command line is, and its extension cannot ask for it either:
+/// asking is what it cannot do. So the looking is done from here, by the clock.
+const LOOKS_AGAIN_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Keeps what browsers are told in line with the settings, until the future is dropped:
 /// they are told where the command line is while the settings say that browsers are
 /// answered, and it is taken back when they no longer do. Whoever holds the vault does
 /// this, an app above all, at its start and whenever a setting changes.
+///
+/// While browsers are answered it also looks again for browsers that were not there
+/// before, whenever anything about the vault changes and once a minute besides, so that
+/// one that came later is told without anybody turning the setting off and on. Telling a
+/// browser what it was told already writes nothing.
 ///
 /// It does nothing for a profile that a browser would not reach, and tells nothing where
 /// there is no command line to tell of.
@@ -256,9 +267,11 @@ pub(crate) async fn keep_browsers_told(core: Arc<Core>) {
     }
     let mut changes = core.subscribe();
     let mut stands: Option<bool> = None;
+    // What went wrong the last time, so that the same thing is not said once a minute.
+    let mut said: Option<String> = None;
     loop {
         let wanted = core.settings().browser;
-        if stands != Some(wanted) {
+        if wanted || stands != Some(false) {
             stands = Some(wanted);
             let done = if wanted {
                 match browser_program() {
@@ -268,12 +281,19 @@ pub(crate) async fn keep_browsers_told(core: Arc<Core>) {
             } else {
                 untell_browsers(&paths)
             };
-            if let Err(error) = done {
+            let wrong = done.err().map(|error| error.to_string());
+            if let Some(error) = wrong.as_ref().filter(|_| wrong != said) {
                 eprintln!("browsers could not be told where the command line is: {error}");
             }
+            said = wrong;
         }
-        if changes.changed().await.is_err() {
-            return;
+        tokio::select! {
+            changed = changes.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            () = tokio::time::sleep(LOOKS_AGAIN_EVERY), if wanted => {}
         }
     }
 }
