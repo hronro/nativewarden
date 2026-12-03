@@ -1154,6 +1154,15 @@ the first of them under the keyboard. Choose one and it is filled in, the popup 
 the cursor is left in the password's field. Where the vault is locked, or the app is not
 running, it says so and offers to open the app, which is where a vault is unlocked.
 
+Where the page has exactly one login, it is filled in at once, without being listed:
+called at such a page, the extension is done before there is anything to choose. That may
+be the wrong login, as where the right one is saved for another address. So called at the
+same page again, by its button or its keys, the extension lists what there is, with the
+field for looking through the vault, and what is chosen then takes the place of what was
+filled in. Whether logins are filled in at once is a setting of the app's, beside the one
+that has the extension answered, and is on as the settings start out. The extension's
+own page of settings says how it stands.
+
 A login that is not among those for the page is looked for by name, in the field above
 the list, through the whole vault. One that is found and is saved for another site is not
 filled in at once: the extension says that it is not saved for this site and asks, with
@@ -1164,7 +1173,8 @@ asked every time.
 The extension has a page of settings, among the browser's own for its extensions. It says
 which keys call the extension, or that none do, as where the browser has those keys for
 something of its own, and it leads to the browser's page where they are changed: a
-browser keeps its extensions' shortcuts itself.
+browser keeps its extensions' shortcuts itself. And it says whether logins are filled in
+at once, which is changed in the app.
 
 **It is turned on in the app**, under Settings, and is off until then. Turned on, the app
 tells the browsers on the machine where it is, and answers the extension. Turned off, it
@@ -1184,8 +1194,11 @@ them whatever the extension asks:
   when it asks is the page the browser says it is on at that moment.
 - A login that asks for the master password again is listed and not given. The master
   password is never typed into a browser.
-- Nothing is filled in without your choosing it. The extension does nothing at a page
-  until it is called there.
+- Nothing is filled in without your calling the extension at the page, by the browser's
+  own button or keys, which a page cannot press. Where one login is filled in at once,
+  it is the only one for the page, never one that was looked for or that is for another
+  site, and whether that is done at all is the core's to say: the extension is told
+  which login it is, and decides nothing.
 - Which field of the page gets what is the core's to say as well. The extension says what
   the page has to type into, and is told which field is for the username, which for the
   password, and which for a code. A field the page says is for a new password is never
