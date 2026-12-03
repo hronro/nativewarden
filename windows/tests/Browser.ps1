@@ -25,6 +25,13 @@
 # which tab to act on, and the copy of the extension that is made for testing is let into
 # this machine's own pages without being called there. Everything after that is as it is
 # for anybody.
+#
+# The button the extension can put into a page's fields is tried as well: it is turned on
+# on the extension's page of settings, shown by going into a field, and pressed as a mouse
+# presses it. What comes of pressing it is the browser opening the popup itself, which is
+# then the real one. Turning it on is the one thing that is not as it is for anybody: the
+# browser would ask the person whether the extension may be in every page, and nobody is
+# there to answer, so the copy for testing asks only for the pages it is let into already.
 param(
     [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'x64')][string]$Platform,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
@@ -32,7 +39,10 @@ param(
     # More for Edge to be started with. `--disable-blink-features=Focusgroup` has it go
     # through the logins as a browser does that knows nothing of a menu in a page, which
     # is how the popup's own way of doing that is tried.
-    [string[]]$BrowserArguments = @()
+    [string[]]$BrowserArguments = @(),
+    # Where to write a picture of the page with the extension's button in its field, for
+    # someone to look at: how it looks is not something this can tell.
+    [string]$Picture
 )
 $ErrorActionPreference = 'Stop'
 
@@ -148,11 +158,32 @@ function Connect-Page([string]$Address) {
     [void](Wait-Asked $socket.ConnectAsync([Uri]$Address, [Threading.CancellationToken]::None) "connecting to $Address")
     $socket
 }
-# Works something out in a page, and gives what came of it. A promise is waited for.
-function Get-InPage($Socket, [string]$Script) {
-    $got = Send-Page $Socket 'Runtime.evaluate' @{ expression = $Script; awaitPromise = $true; returnByValue = $true }
+# Works something out in a page, and gives what came of it. A promise is waited for. With
+# -AsThePerson it counts as something the person at the browser did, which a browser
+# wants before it changes what an extension may do.
+function Get-InPage($Socket, [string]$Script, [switch]$AsThePerson) {
+    $got = Send-Page $Socket 'Runtime.evaluate' @{ expression = $Script; awaitPromise = $true; returnByValue = $true; userGesture = [bool]$AsThePerson }
     if ($got.exceptionDetails) { throw "The page could not work out '$Script': $($got.exceptionDetails.text) $($got.exceptionDetails.exception.description)" }
     $got.result.value
+}
+# Where something in a page is, and how large: left, top, width, height. Nothing for what
+# is not there.
+function Get-Box($Socket, [string]$Find) {
+    $box = Get-InPage $Socket "(() => { const one = $Find; if (!one) return null; const box = one.getBoundingClientRect(); return [box.left, box.top, box.width, box.height]; })()"
+    if ($null -eq $box) { return $null }
+    , @($box | ForEach-Object { [double]$_ })
+}
+# Presses the mouse at a place in a page, as the person at the browser does.
+function Press-At($Socket, [double]$X, [double]$Y) {
+    [void](Send-Page $Socket 'Input.dispatchMouseEvent' @{ type = 'mouseMoved'; x = $X; y = $Y; button = 'none' })
+    foreach ($kind in 'mousePressed', 'mouseReleased') {
+        [void](Send-Page $Socket 'Input.dispatchMouseEvent' @{ type = $kind; x = $X; y = $Y; button = 'left'; clickCount = 1 })
+    }
+}
+function Press-In($Socket, [string]$Find) {
+    $box = Get-Box $Socket $Find
+    if ($null -eq $box) { throw "There is no $Find to press." }
+    Press-At $Socket ($box[0] + $box[2] / 2) ($box[1] + $box[3] / 2)
 }
 # Asks the browser's tools something over HTTP, as they are asked which pages there are.
 function Get-FromTools([string]$What, [string]$Method = 'GET') {
@@ -261,6 +292,12 @@ try {
     <input type="password" name="password" id="password" autocomplete="current-password">
     <input type="text" name="unseen" id="unseen" style="display: none">
     <button type="submit">Log in</button>
+  </form>
+  <form action="/other" method="post" style="margin-top: 30px">
+    <span style="position: relative; display: inline-block">
+      <input type="password" name="other" id="other" style="width: 220px">
+      <button type="button" id="eye" style="position: absolute; right: 3px; top: 2px; width: 22px; height: 17px; padding: 0">o</button>
+    </span>
   </form>
   <script>
     window.heard = [];
@@ -412,7 +449,7 @@ try {
     Assert-Equal (Get-InPage $inPage 'window.heard.join(" ")') 'login:input login:change password:input password:change' 'What the page heard was typed'
     Assert-Equal (Get-InPage $inPage 'document.activeElement.id') 'password' 'Where the cursor is left'
     # The extension's own page closes once it has filled in, as its popup does.
-    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
+    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/popup.html*" }).Count -eq 0 } 20
 
     Step 'looking through the whole vault for a login that is not among those for the page'
     $popup = Open-Extension $tab
@@ -456,7 +493,7 @@ try {
     [void](Get-InPage $popup 'document.getElementById("elsewhere-fill").click()')
     Wait-Until 'the other login to be in the page' { (Get-InPage $inPage 'document.getElementById("password").value') -eq 'not for this page' } 20
     Assert-Equal (Get-InPage $inPage 'document.getElementById("login").value') 'elsewhere' 'What the field for the username holds'
-    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
+    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/popup.html*" }).Count -eq 0 } 20
 
     Step 'calling it at a page that has one login, which is filled in at once'
     $inOnly = Open-Tab $onlyAddress
@@ -472,7 +509,7 @@ try {
     [void](Open-Tab "chrome-extension://$extensionId/popup.html?tab=$onlyTab")
     Wait-Until 'the one login to be in the page' { (Get-InPage $inOnly 'document.getElementById("password").value') -eq 'the only password' } 30
     Assert-Equal (Get-InPage $inOnly 'document.getElementById("login").value') 'only@example.com' 'What the field for the username holds, with nothing chosen'
-    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
+    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/popup.html*" }).Count -eq 0 } 20
 
     Step 'calling it there again, which lists that login, and has another looked for and filled in'
     $popup = Open-Extension $onlyTab
@@ -485,7 +522,7 @@ try {
     [void](Get-InPage $popup 'document.getElementById("elsewhere-fill").click()')
     Wait-Until 'the other login to be in the page in place of the first' { (Get-InPage $inOnly 'document.getElementById("password").value') -eq 'a password, for the page' } 20
     Assert-Equal (Get-InPage $inOnly 'document.getElementById("login").value') 'somebody@example.com' 'What the field for the username holds now'
-    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
+    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/popup.html*" }).Count -eq 0 } 20
 
     Step 'having a login always chosen, as the settings can say, which fills nothing in at once'
     Invoke-Nw @('settings', 'set', 'browser_fills_at_once', 'false') | Out-Null
@@ -500,6 +537,106 @@ try {
     [void](Send-Page $options 'Page.close')
     Invoke-Nw @('settings', 'set', 'browser_fills_at_once', 'true') | Out-Null
     [void](Send-Page $inOnly 'Page.close')
+
+    Step 'turning on the button in a page''s fields, on the extension''s page of settings'
+    # What the extension puts into a page for it, seen from the page: something above
+    # the page, and closed to it.
+    $button = 'document.querySelector("html > div[popover]")'
+    $inField = Open-Tab $onlyAddress
+    Wait-Until 'the page to have loaded' { (Get-InPage $inField 'document.readyState') -eq 'complete' } 60
+    # It is the page in front, and the keyboard is the page's, as with someone at it.
+    [void](Send-Page $inField 'Page.bringToFront')
+    [void](Send-Page $inField 'Emulation.setFocusEmulationEnabled' @{ enabled = $true })
+    $options = Open-Tab "chrome-extension://$extensionId/options.html"
+    Wait-Until 'the page of settings to offer the button' { [bool](Get-InPage $options '(document.getElementById("field-label")?.textContent ?? "") !== "" && !document.getElementById("field-on").disabled') } 20
+    Assert-True (-not (Get-InPage $options 'document.getElementById("field-on").checked')) 'the button is off until it is asked for'
+    Assert-Equal ([int](Get-InPage $options 'chrome.scripting.getRegisteredContentScripts().then((all) => all.length)')) 0 'How many scripts the browser puts into pages before that'
+    # And so the extension is in no page: going into a field shows nothing.
+    [void](Send-Page $inField 'Page.bringToFront')
+    Press-In $inField 'document.getElementById("password")'
+    Start-Sleep -Seconds 1
+    Assert-True ($null -eq (Get-Box $inField $button)) 'nothing of the extension''s is in a page before the button is asked for'
+    [void](Get-InPage $options 'document.getElementById("field-on").click()' -AsThePerson)
+    Wait-Until 'the browser to have the button''s script, for this machine''s pages and no others' {
+        (Get-InPage $options 'chrome.scripting.getRegisteredContentScripts().then((all) => all.map((one) => one.id + " " + one.matches.join(" ") + " " + !!one.allFrames).join("; "))') -eq 'field http://127.0.0.1/* http://localhost/* false'
+    } 20
+    Wait-Until 'the page of settings to say it is on' { [bool](Get-InPage $options 'document.getElementById("field-on").checked && !document.getElementById("field-on").disabled') } 20
+    Assert-True ((Get-InPage $options 'document.getElementById("field-what").textContent') -like '*every page*asks you first*') 'it says what the button costs: the browser letting the extension into every page'
+
+    Step 'going into an empty login field, which shows the button there'
+    # The page was open already, and has the button without being loaded again. The
+    # keyboard is in its field for the password, which is empty.
+    [void](Send-Page $inField 'Page.bringToFront')
+    Press-In $inField 'document.getElementById("password")'
+    Wait-Until 'the button to be shown in the field for the password' { $null -ne (Get-Box $inField $button) } 20
+    $field = Get-Box $inField 'document.getElementById("password")'
+    $shown = Get-Box $inField $button
+    Write-Host "  the field is at $($field -join ', '), the button at $($shown -join ', ')"
+    Assert-True (($shown[0] -gt $field[0] + $field[2] / 2) -and ($shown[0] + $shown[2] -le $field[0] + $field[2]) -and ($shown[1] -ge $field[1]) -and ($shown[1] + $shown[3] -le $field[1] + $field[3])) 'the button is inside the field, at its end'
+    Assert-True ([bool](Get-InPage $inField "$button.matches(':popover-open')")) 'it is drawn above the page'
+    Assert-True ([bool](Get-InPage $inField "$button.shadowRoot === null && $button.childElementCount === 0")) 'what is inside it is closed to the page'
+    Assert-Equal (Get-InPage $inField 'document.activeElement.id') 'password' 'Where the keyboard is while the button is shown'
+    if ($Picture) {
+        $taken = Send-Page $inField 'Page.captureScreenshot' @{ format = 'png'; clip = @{ x = 0; y = 0; width = 420; height = 90; scale = 3 } }
+        [IO.File]::WriteAllBytes($Picture, [Convert]::FromBase64String($taken.data))
+    }
+    # Someone who types the password themselves has no button over what they type.
+    [void](Send-Page $inField 'Input.insertText' @{ text = 'x' })
+    Wait-Until 'the button to go once something is typed' { $null -eq (Get-Box $inField $button) } 20
+    [void](Get-InPage $inField '(() => { const field = document.getElementById("password"); field.value = ""; field.dispatchEvent(new Event("input", { bubbles: true })); })()')
+    Wait-Until 'the button to be back in the emptied field' { $null -ne (Get-Box $inField $button) } 20
+    # A field that no login is typed into has none, and the one for the username has.
+    Press-In $inField 'document.getElementById("search")'
+    Wait-Until 'the button to go from a field for searching' { $null -eq (Get-Box $inField $button) } 20
+    Assert-Equal (Get-InPage $inField 'document.activeElement.id') 'search' 'Where the keyboard is then'
+    Press-In $inField 'document.getElementById("login")'
+    Wait-Until 'the button to be shown in the field for the username' { $null -ne (Get-Box $inField $button) } 20
+    # A page may have something of its own at the end of a field, as the button that shows
+    # a password often is. It is left to be pressed: the extension's goes beside it.
+    Press-In $inField 'document.getElementById("other")'
+    Wait-Until 'the button to be shown in the field that has a button of the page''s own' { (Get-InPage $inField 'document.activeElement.id') -eq 'other' -and $null -ne (Get-Box $inField $button) } 20
+    $field = Get-Box $inField 'document.getElementById("other")'
+    $theirs = Get-Box $inField 'document.getElementById("eye")'
+    $shown = Get-Box $inField $button
+    Write-Host "  the field is at $($field -join ', '), the page's own button at $($theirs -join ', '), the extension's at $($shown -join ', ')"
+    Assert-True (($shown[0] + $shown[2] -le $theirs[0]) -and ($shown[0] -ge $field[0]) -and ($shown[1] -ge $field[1]) -and ($shown[1] + $shown[3] -le $field[1] + $field[3])) 'the button is beside the page''s own, inside the field, and not over it'
+    Press-In $inField 'document.getElementById("login")'
+    Wait-Until 'the button to be back in the field for the username' { (Get-InPage $inField 'document.activeElement.id') -eq 'login' -and $null -ne (Get-Box $inField $button) } 20
+    # A press that a page's script makes up is not the person's, and opens nothing.
+    [void](Get-InPage $inField "$button.click()")
+    Start-Sleep -Seconds 1
+    Assert-Equal @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/popup.html*" }).Count 0 'How many popups a press made up by the page opens'
+
+    Step 'pressing the button, which has the browser open the extension, with the login listed and nothing filled in at once'
+    Press-In $inField $button
+    Wait-Until 'the browser to open the extension''s popup' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/popup.html?*" }).Count -eq 1 } 20
+    $opened = Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/popup.html?*" } | Select-Object -First 1
+    Assert-Equal $opened.url "chrome-extension://$extensionId/popup.html?from=field" 'The address the popup is opened at for the button in a page'
+    $popup = Connect-Page $opened.webSocketDebuggerUrl
+    Wait-Until 'the popup to list something' { [bool](Get-InPage $popup 'document.querySelectorAll("#logins button").length > 0 || (document.getElementById("said")?.textContent ?? "") !== ""') } 30
+    # At this page the browser's own button fills the one login in at once. Not this.
+    Assert-Equal ((Get-Listed $popup) -join '; ') 'Only here / only@example.com' 'What the popup lists when it was the button in the page that had it opened'
+    Assert-Equal (Get-InPage $inField 'document.getElementById("password").value + document.getElementById("login").value') '' 'What the page''s fields hold with nothing chosen'
+    [void](Get-InPage $popup 'document.querySelector("#logins button").click()')
+    Wait-Until 'the chosen login to be in the page' { (Get-InPage $inField 'document.getElementById("password").value') -eq 'the only password' } 20
+    Assert-Equal (Get-InPage $inField 'document.getElementById("login").value') 'only@example.com' 'What the field for the username holds'
+    Wait-Until 'the popup to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/popup.html*" }).Count -eq 0 } 20
+    # The popup is the usual one again, for the browser's own button.
+    Assert-True ((Get-InPage $options 'chrome.action.getPopup({})') -eq "chrome-extension://$extensionId/popup.html") 'the popup that the browser''s own button opens is the usual one again'
+
+    Step 'turning the button off again, which takes it out of the pages it is in'
+    [void](Get-InPage $options 'document.getElementById("field-on").click()' -AsThePerson)
+    Wait-Until 'the browser to have no script for pages' { [int](Get-InPage $options 'chrome.scripting.getRegisteredContentScripts().then((all) => all.length)') -eq 0 } 20
+    Wait-Until 'the page of settings to say it is off' { -not (Get-InPage $options 'document.getElementById("field-on").checked') } 20
+    [void](Send-Page $options 'Page.close')
+    [void](Send-Page $inField 'Page.bringToFront')
+    [void](Get-InPage $inField '(() => { const field = document.getElementById("password"); field.value = ""; field.dispatchEvent(new Event("input", { bubbles: true })); })()')
+    Press-In $inField 'document.getElementById("search")'
+    Press-In $inField 'document.getElementById("password")'
+    Start-Sleep -Seconds 1
+    Assert-Equal (Get-InPage $inField 'document.activeElement.id') 'password' 'Where the keyboard is'
+    Assert-True ($null -eq (Get-Box $inField $button)) 'the button is gone from a page that was open when it was turned off'
+    [void](Send-Page $inField 'Page.close')
 
     Step 'looking at the extension''s page of settings, which says how its shortcut stands'
     $options = Open-Tab "chrome-extension://$extensionId/options.html"
@@ -546,7 +683,7 @@ try {
     Assert-Equal $started.Path $script:App 'The app that was started'
     # The extension's page goes once the app was asked for, as its popup does. The browser
     # has let go of nw by then, and the app is none of the browser's to end with it.
-    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
+    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/popup.html*" }).Count -eq 0 } 20
     Start-Sleep -Seconds 3
     Assert-True (-not $started.HasExited) 'the app is still running after the browser let go of nw'
 } catch {
