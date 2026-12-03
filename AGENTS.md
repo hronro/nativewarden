@@ -63,7 +63,8 @@ and no rule of its own.
 - **The command line is a client too.** `nw` is a thin client of the agent.
 - **So is the browser extension**, and the thinnest: it says which page it is at and what
   the page has to type into, and the core says which logins are for the page and which
-  field gets what. It keeps nothing and is given a login only for the page it is on.
+  field gets what. It keeps nothing, and is given a login for another page only where
+  it says that the person was asked.
 
 Before adding logic to a client, look for it in the core first. If it is not there, add it
 there.

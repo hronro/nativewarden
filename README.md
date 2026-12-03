@@ -1148,11 +1148,23 @@ shows what the core says: it tells the app which page it was called at, lists th
 the app says are for that page, and puts the one you choose into the page.
 
 **Using it.** Call it at a page that asks you to log in, by its button in the browser's
-toolbar or by its shortcut, Ctrl+Shift+L unless the browser has that for something else
-(on a Mac, Command-Shift-L). It lists the logins for the page, by name and username, with
+toolbar or by its shortcut, Alt+Shift+L unless something else has those keys (on a Mac,
+Command-Shift-L). It lists the logins for the page, by name and username, with
 the first of them under the keyboard. Choose one and it is filled in, the popup goes, and
 the cursor is left in the password's field. Where the vault is locked, or the app is not
 running, it says so and offers to open the app, which is where a vault is unlocked.
+
+A login that is not among those for the page is looked for by name, in the field above
+the list, through the whole vault. One that is found and is saved for another site is not
+filled in at once: the extension says that it is not saved for this site and asks, with
+the button that leaves things as they are under the keyboard. That question is what
+stands between a page that only looks like another and the other's password, so it is
+asked every time.
+
+The extension has a page of settings, among the browser's own for its extensions. It says
+which keys call the extension, or that none do, as where the browser has those keys for
+something of its own, and it leads to the browser's page where they are changed: a
+browser keeps its extensions' shortcuts itself.
 
 **It is turned on in the app**, under Settings, and is off until then. Turned on, the app
 tells the browsers on the machine where it is, and answers the extension. Turned off, it
@@ -1162,12 +1174,14 @@ were told, and `nw browser on` and `nw browser off` do the same from the command
 **What it is given, and what not.** These are the core's rules, and the core holds to
 them whatever the extension asks:
 
-- It is told only of the logins for the page it is on, by the same rules as anything else
-  that fills logins in: see [AutoFill](#autofill). It cannot look for a login by name, and
-  it cannot list the vault.
-- It is given a login only at a page the login is for. The page it names when it asks is
-  the page the browser says it is on at that moment, and a login named at another page is
-  not found.
+- It is told of the logins for the page it is on, by the same rules as anything else
+  that fills logins in: see [AutoFill](#autofill). Of others it is told only what was
+  looked for by name, a short list at a time, each said to be for the page or not, and
+  nothing secret of any. It cannot list the vault.
+- It is given a login at a page the login is for. One that is for another site is given
+  only where the extension says that the person was shown so and chose it all the same:
+  without that, a login named at a page it is not for is not found. The page it names
+  when it asks is the page the browser says it is on at that moment.
 - A login that asks for the master password again is listed and not given. The master
   password is never typed into a browser.
 - Nothing is filled in without your choosing it. The extension does nothing at a page
@@ -1202,8 +1216,11 @@ program and the extension that may have it started. On a Mac and on Linux each b
 looks for that file in a folder among what it keeps for its user. On Windows it looks in
 the registry for where the file is. Whoever holds the vault writes these for the browsers
 that are there, for as long as the setting is on: Chrome, Chromium, Edge, Brave, Vivaldi
-and Firefox. A browser that has never been run is told the next time the app starts. For
-one that is not among them, `nw browser manifest` prints the file, and
+and Firefox. A browser that comes later, installed or first run after the setting was
+turned on, is told without anything being done for it: whoever holds the vault looks for
+browsers again whenever something about the vault changes, and once a minute besides.
+Until then the extension says that the browser cannot find the app, and that it will
+within a minute. For one that is not among them, `nw browser manifest` prints the file, and
 `nw browser manifest --firefox` the one Firefox takes.
 
 Only the files a browser's `nw` would find are told of: a test's own profile, or one that
@@ -1796,24 +1813,31 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   provisioning profiles for it. See [AutoFill](#autofill). Browsers that do not use the
   system's AutoFill have the extension.
 - **Of the browser extension:** it is in no browser's store, so it is loaded by hand, and
-  the ids the app answers are those of a copy loaded so. It was tried in one browser:
-  Edge on Windows on ARM64, by `windows/tests/Browser.ps1`, against Vaultwarden. **It has
-  not been tried in Firefox at all**, nor in any browser on a Mac or on Linux: there, what
-  ran is the tests of `nw` as the program a browser starts and of the files a browser is
-  told with. Of the browsers that are told, Chrome, Brave and Vivaldi were not tried
-  either, and where the last two look is taken from what other programs do. Nothing in it
+  the ids the app answers are those of a copy loaded so. A test tries it in one browser:
+  Edge on Windows on ARM64, by `windows/tests/Browser.ps1`, against Vaultwarden. By hand
+  it was tried in Chromium and Firefox on a Mac and in Edge and Firefox on Windows, where
+  it lists logins and fills them in. No test of it runs in Firefox or on a Mac: what a
+  test shows there is `nw` as the program a browser starts, and the files a browser is
+  told with. Chrome itself, Brave, Vivaldi and every browser on Linux were not tried, and
+  where Brave and Vivaldi look is taken from what other programs do. Nothing in it
   talks to a server, so there is nothing of it to try against Bitwarden's own. It fills in
   the page itself and not a frame inside it, nor a field inside a part of the page that
   is closed off from the rest, as some sites build their forms. It does not offer to save
-  a login, has no passkeys, cards or identities, and shows nothing in a page's fields. A
+  a login, has no passkeys, cards or identities, and shows nothing in a page's fields: it
+  is called each time, by its button or its keys. The keys it asks for are ones that
+  Chrome, Edge and Firefox do not list as their own. Another extension may have them, and
+  an extension of the Chromium family cannot give itself others: they are chosen on the
+  browser's own page, which the extension's settings lead to. Of what is looked for by
+  name, the first fifty are listed. A
   locked vault is unlocked in the app and not from the browser: anything on the machine
   can start `nw` and say it is a browser, and a question put to you in the app's name is
   not for anything to raise. A login that asks for the master password again is not
   filled in at all. A copy of the app from the Mac App Store or the Microsoft Store could
   not tell browsers where it is, and neither exists: see [the stores](#the-stores). The
   app's settings turn it on and do not say which browsers were told, which `nw browser`
-  does. That `nw` brings the app forward when the extension asks was tried on Windows,
-  and not on a Mac.
+  does. That a browser which comes later is told when something about the vault changes
+  is tried by a test, and that it is told by the clock is not. That `nw` brings the app
+  forward when the extension asks was tried on Windows, and not on a Mac.
 - **Of the SSH agent:** ECDSA keys and keys with a passphrase, which a vault does not take
   here either; choosing which keys are offered, short of `IdentityFile`; and listing keys
   before the vault has been unlocked once. Managing keys with `ssh-add` is not missing: see
