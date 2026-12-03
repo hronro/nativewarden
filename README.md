@@ -1173,8 +1173,26 @@ asked every time.
 The extension has a page of settings, among the browser's own for its extensions. It says
 which keys call the extension, or that none do, as where the browser has those keys for
 something of its own, and it leads to the browser's page where they are changed: a
-browser keeps its extensions' shortcuts itself. And it says whether logins are filled in
-at once, which is changed in the app.
+browser keeps its extensions' shortcuts itself. It says whether logins are filled in at
+once, which is changed in the app. And it has the switch for the button in the page.
+
+**A button in the page**, for whoever wants one: it is off until it is turned on, on the
+extension's page of settings. With it, a small NativeWarden button shows at the end of a
+field for a username or a password while you are in it and it is empty. Pressing it calls
+the extension as its button in the toolbar does, and that is all it is: one more way to
+call it. The list is still the browser's own popup, which no page can draw over or press,
+and opened from inside a page it always has a login chosen, even where the page has only
+one: a page can have something pressed that was not meant to be, and nothing that starts
+inside a page fills anything in by itself. Once you type into the field the button goes,
+so that it is never over what you type.
+
+For the button to be in pages at all, the browser has to let the extension into every
+page you open. It asks you when you turn the switch on, in its own words, which are
+about reading and changing what is on every website: that is what a browser calls being
+in a page. What the extension does there is said under what it asks of the browser,
+below. Turning the switch off takes the button out of the pages it is in and gives that
+leave back. It needs Chrome or Edge 127, or Firefox 149, or later: before those a browser
+opens an extension's popup only for its own button.
 
 **It is turned on in the app**, under Settings, and is off until then. Turned on, the app
 tells the browsers on the machine where it is, and answers the extension. Turned off, it
@@ -1194,11 +1212,14 @@ them whatever the extension asks:
   when it asks is the page the browser says it is on at that moment.
 - A login that asks for the master password again is listed and not given. The master
   password is never typed into a browser.
-- Nothing is filled in without your calling the extension at the page, by the browser's
-  own button or keys, which a page cannot press. Where one login is filled in at once,
-  it is the only one for the page, never one that was looked for or that is for another
-  site, and whether that is done at all is the core's to say: the extension is told
-  which login it is, and decides nothing.
+- Nothing is filled in without your calling the extension at the page. Where one login
+  is filled in at once, it is the only one for the page, never one that was looked for
+  or that is for another site, and whether that is done at all is the core's to say: the
+  extension is told which login it is, and decides nothing.
+- A login is filled in at once only where the extension says that it was the browser's
+  own button or keys that called it, which a page cannot press. Called by the button in
+  a page, or by an extension that does not say what called it, the core names no login
+  to fill in at once, and one is chosen.
 - Which field of the page gets what is the core's to say as well. The extension says what
   the page has to type into, and is told which field is for the username, which for the
   password, and which for a code. A field the page says is for a new password is never
@@ -1206,9 +1227,25 @@ them whatever the extension asks:
 
 **What it asks of the browser** is to act on the tab it is called at, when it is called
 (`activeTab` and `scripting`), and to talk to the app (`nativeMessaging`). It does not ask
-to read every page, runs nothing in a page until it is called there, and has nothing
-running in the background. A browser that is not asked to fill anything in is not slowed
-by it at all.
+to read every page, and runs nothing in a page until it is called there. What it has
+behind its pages is not kept running: the browser starts it when the button in a page is
+pressed, and ends it afterwards. A browser that is not asked to fill anything in is not
+slowed by it at all.
+
+With the button in the page turned on, one thing is different, which is why it is yours
+to turn on. The browser then lets the extension into the pages of every website, and
+puts one small script into each: into the page itself, and not into the frames in it.
+That script listens for where the keyboard goes. Of the one field the keyboard is in, it
+looks at what kind of field it is, what the page says belongs in it, and whether it is
+empty, and while its button is shown it follows where that field is. It reads nothing
+else of a page, watches nothing for change, keeps nothing, and tells nobody what it
+sees: all it ever says is that its button was pressed, and it takes only a press of your
+own for one, not one that a page's script makes up. Which field gets which part of a
+login is still the core's to say, once a login is chosen. Where the button shows is a
+rougher thing, decided in the extension, because asking the app would start `nw` for
+every field you go into: a field for a password, unless the page says it is for a new
+one, and a field for words beside one. A page can tell that the button is there, and so
+that you have the extension.
 
 ### How it reaches the app
 
@@ -1218,9 +1255,9 @@ starts that program, hands it what the extension says on its standard input, and
 the extension what the program answers on its standard output.
 
 The program is `nw`, the command line that comes with the app. Started by a browser, it
-is not a command line: it answers the extension's three questions and nothing else, which
-logins there are for a page, what goes into the page for the one that was chosen, and to
-bring the app forward. It asks whoever holds the vault as it does for any command, and
+is not a command line: it answers the extension's four questions and nothing else, which
+logins there are for a page, what goes into the page for the one that was chosen, to
+bring the app forward, and how things stand, for the extension's page of settings. It asks whoever holds the vault as it does for any command, and
 starts nothing: with no app running, it says so. It answers only this app's extension,
 which a browser names when it starts the program.
 
@@ -1258,8 +1295,11 @@ the two scripts that make and check it as they are. The compiler is TypeScript 7
 and the two sets of types are all that is brought in, each by the exact version that
 `package-lock.json` names: nothing of them is in the extension. The compiler turns each
 source into one script that a browser runs, readable as it was written, with nothing put
-together or made small. A browser's store that wants the sources of what it is handed
-can be given this folder and those three lines.
+together or made small. One thing is put into one of them afterwards, which is the
+picture on the button in a page: the extension's icon, written out as text, so that a
+page is shown it without anything being fetched and without the extension's files being
+open to pages. A browser's store that wants the sources of what it is handed can be
+given this folder and those three lines.
 
 Each folder is the extension as that kind of browser loads it: in Chrome or Edge, under
 Extensions, with Developer mode on, by **Load unpacked**; in Firefox, as a temporary
@@ -1836,8 +1876,13 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   talks to a server, so there is nothing of it to try against Bitwarden's own. It fills in
   the page itself and not a frame inside it, nor a field inside a part of the page that
   is closed off from the rest, as some sites build their forms. It does not offer to save
-  a login, has no passkeys, cards or identities, and shows nothing in a page's fields: it
-  is called each time, by its button or its keys. The keys it asks for are ones that
+  a login, has no passkeys, cards or identities, and lists nothing inside a page: the
+  button it can show in a page's fields only calls it, and shows in the page itself and
+  not in a frame inside it. That button was tried by the test in Edge, shown, pressed and
+  turned off again, with the copy of the extension that is made for testing, which is
+  let into the test's own pages from the start. So the browser's question about every
+  website was never asked or answered there, and neither that nor the button was tried
+  in Firefox, or by hand in any browser. The keys it asks for are ones that
   Chrome, Edge and Firefox do not list as their own. Another extension may have them, and
   an extension of the Chromium family cannot give itself others: they are chosen on the
   browser's own page, which the extension's settings lead to. Of what is looked for by
@@ -1892,7 +1937,7 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   tried by hand, by the maintainer: it connects and logs in, and which of the other flows
   were gone through is not written down. The Linux app has not been started.
 - **Typing a login into another program** is typing, not filling in. It does not know
-  which website a browser shows, and a browser extension, which would, is not written. It
+  which website a browser shows: [the browser extension](#the-browser-extension) does. It
   goes by the address Bitwarden's desktop app goes by today, `apptitle://`, and does not
   read the one Bitwarden is working on, which names a program by its file: that one is not
   released. A login that is remembered for a window is remembered by words of the
