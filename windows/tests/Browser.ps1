@@ -47,6 +47,12 @@ foreach ($name in 'NW_TEST_SERVER', 'NW_TEST_PLAIN_EMAIL', 'NW_TEST_PLAIN_PASSWO
 # one `nw` answers.
 $extensionId = 'nmpblgficjcbknpbmeepfeicceocbkcj'
 $hostKey = 'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\app.nativewarden'
+# Where Edge looks next, where it finds nothing under its own name: what Chromium and
+# Chrome are told. A machine whose user has the app answer browsers has these.
+$otherKeys = @(
+    'HKCU:\Software\Chromium\NativeMessagingHosts\app.nativewarden',
+    'HKCU:\Software\Google\Chrome\NativeMessagingHosts\app.nativewarden'
+)
 
 $script:Step = 'starting'
 function Step([string]$Name) {
@@ -210,6 +216,15 @@ New-Item -ItemType Directory -Force $script:Profile | Out-Null
 $keyBefore = $null
 $hadKey = Test-Path $hostKey
 if ($hadKey) { $keyBefore = (Get-Item $hostKey).GetValue('') }
+# What the others said, for the one step that takes them away and puts them back.
+$othersBefore = @{}
+foreach ($key in $otherKeys) { if (Test-Path $key) { $othersBefore[$key] = (Get-Item $key).GetValue('') } }
+function Restore-OtherKeys {
+    foreach ($key in $script:othersBefore.Keys) {
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+        Set-Item -Path $key -Value $script:othersBefore[$key]
+    }
+}
 $browser = $null
 $started = $null
 $server = $null
@@ -395,12 +410,84 @@ try {
     # The extension's own page closes once it has filled in, as its popup does.
     Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
 
+    Step 'looking through the whole vault for a login that is not among those for the page'
+    $popup = Open-Extension $tab
+    Assert-Equal (Get-InPage $popup 'document.querySelector("label[for=search]").textContent') 'Search all logins' 'What the field that looks through the vault is called'
+    # Typed as a keyboard types it, into the field.
+    function Search-For([string]$Text) {
+        [void](Get-InPage $popup 'document.getElementById("search").focus(); document.getElementById("search").select()')
+        if ($Text -eq '') { [void](Send-Page $popup 'Input.dispatchKeyEvent' @{ type = 'keyDown'; key = 'Backspace'; code = 'Backspace'; windowsVirtualKeyCode = 8; nativeVirtualKeyCode = 8 }) }
+        else { [void](Send-Page $popup 'Input.insertText' @{ text = $Text }) }
+    }
+    Search-For 'no such login anywhere'
+    Wait-Until 'the extension to say that nothing matches' { (Get-Said $popup) -like '*no login that matches*' } 20
+    Assert-Equal (Get-Listed $popup).Count 0 'How many logins are listed for what matches nothing'
+    Search-For 'elsew'
+    Wait-Until 'the login for another site to be found' { ((Get-Listed $popup) -join '; ') -eq 'Elsewhere / elsewhere' } 20
+    Assert-True ((Get-InPage $popup 'document.getElementById("heading").textContent') -like '*found for*elsew*') 'it says that these were looked for, and by what'
+    Assert-Equal (Get-Said $popup) '' 'What it says beside a list of what was found'
+    # With nothing looked for any more, it lists the logins for the page again.
+    Search-For ''
+    Wait-Until 'the logins for the page to be listed again' { (Get-Listed $popup).Count -eq 2 } 20
+    Search-For 'elsew'
+    Wait-Until 'the login for another site to be found again' { ((Get-Listed $popup) -join '; ') -eq 'Elsewhere / elsewhere' } 20
+
+    Step 'choosing a login that is for another site, which asks before it is filled in here'
+    $asks = { [bool](Get-InPage $popup 'document.getElementById("elsewhere").open') }
+    [void](Get-InPage $popup 'document.querySelector("#logins button").click()')
+    Wait-Until 'the question' { & $asks } 20
+    Assert-True ((Get-InPage $popup 'document.getElementById("elsewhere-title").textContent') -like "*Not saved for 127.0.0.1:$pagePort*") 'it says which site the login is not saved for'
+    Assert-True ((Get-InPage $popup 'document.getElementById("elsewhere-said").textContent') -like '*Elsewhere*another site*') 'it says which login, and that it is for another site'
+    Assert-Equal (Get-InPage $popup 'document.activeElement.id') 'elsewhere-back' 'Which button the keyboard starts at'
+    # The key that presses the button the keyboard is at leaves things as they are.
+    [void](Send-Page $popup 'Input.dispatchKeyEvent' @{ type = 'keyDown'; key = 'Enter'; code = 'Enter'; windowsVirtualKeyCode = 13; nativeVirtualKeyCode = 13; text = "`r" })
+    [void](Send-Page $popup 'Input.dispatchKeyEvent' @{ type = 'keyUp'; key = 'Enter'; code = 'Enter'; windowsVirtualKeyCode = 13; nativeVirtualKeyCode = 13 })
+    Wait-Until 'the question to go' { -not (& $asks) } 20
+    Start-Sleep -Milliseconds 500
+    Assert-Equal (Get-InPage $inPage 'document.getElementById("password").value') 'a password, for the page' 'What the page''s password field holds after the question was answered with no'
+    Assert-Equal ((Get-Listed $popup) -join '; ') 'Elsewhere / elsewhere' 'What is still listed'
+    # Asked again, and answered with yes.
+    [void](Get-InPage $popup 'document.querySelector("#logins button").click()')
+    Wait-Until 'the question again' { & $asks } 20
+    [void](Get-InPage $popup 'document.getElementById("elsewhere-fill").click()')
+    Wait-Until 'the other login to be in the page' { (Get-InPage $inPage 'document.getElementById("password").value') -eq 'not for this page' } 20
+    Assert-Equal (Get-InPage $inPage 'document.getElementById("login").value') 'elsewhere' 'What the field for the username holds'
+    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
+
+    Step 'looking at the extension''s page of settings, which says how its shortcut stands'
+    $options = Open-Tab "chrome-extension://$extensionId/options.html"
+    Wait-Until 'the page of settings to say how the shortcut stands' { (Get-InPage $options '(document.getElementById("shortcut-said")?.textContent ?? "")') -ne '' } 20
+    $stands = Get-InPage $options 'document.getElementById("shortcut-said").textContent'
+    Write-Host "  it says: $stands"
+    Assert-True ($stands -like 'The extension is called with *' -or $stands -like 'No keys call the extension*') "it says which keys call the extension, or that none do: $stands"
+    Assert-True ((Get-InPage $options 'document.getElementById("shortcut-change").textContent') -like 'Change the shortcut*') 'there is a button that leads to the browser''s own page of shortcuts'
+    [void](Send-Page $options 'Page.close')
+
     Step 'calling it with the vault locked, which gives nothing'
     Invoke-Nw @('lock') | Out-Null
     $popup = Open-Extension $tab
     Assert-True ((Get-Said $popup) -like '*NativeWarden is locked*') "it says the vault is locked: $(Get-Said $popup)"
     Assert-Equal (Get-Listed $popup).Count 0 'How many logins are listed while the vault is locked'
     Assert-True (Test-OffersToOpen $popup) 'it offers to open the app'
+    Assert-True (-not (Get-InPage $popup '!document.getElementById("looking").hidden')) 'there is nothing to look through while the vault is locked'
+    [void](Send-Page $popup 'Page.close')
+
+    Step 'calling it in a browser that was not told where NativeWarden is'
+    # Edge is told nothing under its own name, nor under the names it looks at next.
+    Remove-Item -Path $hostKey
+    foreach ($key in $otherKeys) { Remove-Item -Path $key -ErrorAction SilentlyContinue }
+    try {
+        $popup = Open-Extension $tab
+        Assert-True ((Get-Said $popup) -like '*cannot find NativeWarden*within a minute*') "it says so, and what to do: $(Get-Said $popup)"
+        Assert-True (-not (Test-OffersToOpen $popup)) 'it does not offer to open an app it cannot reach'
+        [void](Send-Page $popup 'Page.close')
+    } finally {
+        Restore-OtherKeys
+    }
+    New-Item -Path $hostKey -Force | Out-Null
+    Set-Item -Path $hostKey -Value $told
+    $popup = Open-Extension $tab
+    Assert-True (Test-OffersToOpen $popup) 'told again, it offers to open the app'
 
     Step 'having it open the app, which is the one nw came with, and stays when the browser lets go of nw'
     $appsBefore = @(Get-Process NativeWarden -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
@@ -417,30 +504,51 @@ try {
     $failure = "While $($script:Step): $($_.Exception.Message)"
     Write-Host "::error::$failure"
 } finally {
-    if ($browser -and -not $browser.HasExited) {
-        # Edge is ended with everything it started, the copies of itself above all.
-        try { & taskkill.exe /PID $browser.Id /T /F 2>&1 | Out-Null } catch {}
-    }
-    Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like "*$scratch*" } |
-        ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
-    # What serves the page ends when what it listens on is closed. It is not waited for.
-    if ($server) { try { $server.Stop() } catch {} }
-    if ($serving) { try { [void]$serving.BeginStop($null, $null) } catch {} }
-    # The app that the extension had opened is told to end, as its user would end it.
-    if ($started -and -not $started.HasExited) {
-        try {
-            $env:NW_DATA_DIR = $script:Profile
-            & $script:App --quit | Out-Null
-            Remove-Item env:NW_DATA_DIR
-            [void]$started.WaitForExit(15000)
-        } catch {}
-    }
-    # What Edge is told is put back as it was.
-    if ($hadKey) { Set-Item -Path $hostKey -Value $keyBefore } else { Remove-Item -Path $hostKey -ErrorAction SilentlyContinue }
-    try { Invoke-Nw @('agent', 'stop') -MayFail | Out-Null } catch {}
-    for ($tries = 0; $tries -lt 20 -and (Test-Path $scratch); $tries++) {
-        try { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction Stop } catch { Start-Sleep -Milliseconds 300 }
+    # Each thing that is put back or taken away is done by itself: one that goes wrong is
+    # not to keep the rest from being done, least of all what the person's own browsers
+    # are told.
+    $tidying = @(
+        {
+            if ($browser -and -not $browser.HasExited) {
+                # Edge is ended with everything it started, the copies of itself above all.
+                & taskkill.exe /PID $browser.Id /T /F 2>&1 | Out-Null
+            }
+        },
+        {
+            Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" -ErrorAction SilentlyContinue |
+                Where-Object { $_.CommandLine -like "*$scratch*" } |
+                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        },
+        # What serves the page ends when what it listens on is closed. It is not waited for.
+        { if ($server) { $server.Stop() } },
+        { if ($serving) { [void]$serving.BeginStop($null, $null) } },
+        {
+            # The app that the extension had opened is told to end, as its user would end it.
+            if ($started -and -not $started.HasExited) {
+                $env:NW_DATA_DIR = $script:Profile
+                try { & $script:App --quit | Out-Null } finally { Remove-Item env:NW_DATA_DIR }
+                [void]$started.WaitForExit(15000)
+            }
+        },
+        {
+            # What Edge is told is put back as it was.
+            if ($hadKey) {
+                if (-not (Test-Path $hostKey)) { New-Item -Path $hostKey -Force | Out-Null }
+                Set-Item -Path $hostKey -Value $keyBefore
+            } else { Remove-Item -Path $hostKey -ErrorAction SilentlyContinue }
+        },
+        # And so is what the others are told, should the step that takes that away have
+        # been cut short.
+        { Restore-OtherKeys },
+        { Invoke-Nw @('agent', 'stop') -MayFail | Out-Null },
+        {
+            for ($tries = 0; $tries -lt 20 -and (Test-Path $scratch); $tries++) {
+                try { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction Stop } catch { Start-Sleep -Milliseconds 300 }
+            }
+        }
+    )
+    foreach ($one in $tidying) {
+        try { & $one } catch { Write-Host "::warning::While tidying up: $($_.Exception.Message)" }
     }
 }
 if ($failure) { exit 1 }
