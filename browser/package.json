@@ -1,0 +1,20 @@
+{
+  "name": "nativewarden-browser",
+  "private": true,
+  "description": "The browser extension for NativeWarden. It is given no version of its own: the build reads the core's.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node build.ts",
+    "check": "node check.ts",
+    "typecheck": "tsc --project tsconfig.json --noEmit && tsc --project tsconfig.tools.json"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.7",
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2"
+  }
+}

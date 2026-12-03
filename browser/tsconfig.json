@@ -1,0 +1,21 @@
+{
+  // The extension's own scripts: what runs in the popup, and in the page it is called at.
+  // The compiler leaves them as the modules a browser loads, one for each source.
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": ["chrome"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "rootDir": "src",
+    "outDir": "build/js",
+    "newLine": "lf"
+  },
+  "include": ["src"]
+}

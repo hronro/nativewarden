@@ -2,10 +2,10 @@
 # family and one for Firefox, from the same sources. Nothing starts this by itself. A push
 # to master calls it, and so does a release.
 #
-# The extension is made by a script that needs nothing but Python, and what it made is
-# held to what has to be so of it without a browser: see browser/check.py. What it does in
-# a page is tried in a browser by windows/tests/Browser.ps1, which needs a test server and
-# is run by hand.
+# The extension is written in TypeScript and made by a script that Node runs, with the
+# compiler that the lock file names. What was made is held to what has to be so of it
+# without a browser: see browser/check.ts. What it does in a page is tried in a browser by
+# windows/tests/Browser.ps1, which needs a test server and is run by hand.
 #
 # Neither zip is signed or in a browser's store. They are for loading by hand.
 name: Build the browser extension
@@ -50,11 +50,25 @@ jobs:
           echo "text=$version" >> "$GITHUB_OUTPUT"
           echo "This is version $version."
 
+      # The Node that runs the scripts as they are, in TypeScript, and the compiler and
+      # what it knows of a browser, exactly as the lock file names them.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: browser/package-lock.json
+
+      - name: Install what makes the extension
+        working-directory: browser
+        run: npm ci --no-audit --no-fund
+
       - name: Check what the script makes
-        run: python3 browser/check.py
+        working-directory: browser
+        run: npm run check
 
       - name: Make the extension
-        run: python3 browser/build.py
+        working-directory: browser
+        run: npm run build
 
       # What a later job publishes has to be these files and no others.
       - name: Say what was made

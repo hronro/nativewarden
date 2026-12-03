@@ -8,35 +8,39 @@
 // The app is reached the one way a browser has for it: the browser starts a program it
 // has been told of, which is the app's command line, and hands it the question.
 
+import { HOST, SPOKEN, type Answer, type Asked, type Login, type Problem } from "./messages.js";
 import { MOST_FIELDS, fill, look } from "./page.js";
 
-const api = globalThis.browser ?? globalThis.chrome;
+// Firefox calls it `browser`, and has `chrome` as well. Both give promises here.
+const api: typeof chrome = (globalThis as { browser?: typeof chrome }).browser ?? chrome;
 
-/** The name browsers know the app's command line by. */
-const HOST = "app.nativewarden";
+const word = (name: string, ...put: string[]): string => api.i18n.getMessage(name, put) || name;
 
-/** The number of the messages this speaks with it. */
-const SPOKEN = 1;
+function part<T extends HTMLElement>(id: string): T {
+  const found = document.getElementById(id);
+  if (!found) throw new Error(`the popup has no ${id}`);
+  return found as T;
+}
 
-const word = (name, ...put) => api.i18n.getMessage(name, put) || name;
-
-const heading = document.getElementById("heading");
-const list = document.getElementById("logins");
-const said = document.getElementById("said");
-const open = document.getElementById("open");
+const heading = part<HTMLHeadingElement>("heading");
+const list = part<HTMLUListElement>("logins");
+const said = part<HTMLParagraphElement>("said");
+const open = part<HTMLButtonElement>("open");
 
 /** Asks the app one thing. An app that cannot be reached at all is an answer too. */
-async function ask(message) {
+async function ask(message: Asked): Promise<Answer> {
   try {
-    const answer = await api.runtime.sendNativeMessage(HOST, { protocol: SPOKEN, ...message });
-    return answer && typeof answer === "object" ? answer : { state: "no_host" };
+    const answer: unknown = await api.runtime.sendNativeMessage(HOST, { protocol: SPOKEN, ...message });
+    return answer !== null && typeof answer === "object" && "state" in answer
+      ? (answer as Answer)
+      : { state: "no_host" };
   } catch {
     return { state: "no_host" };
   }
 }
 
 /** The tab the extension was called at. */
-async function calledAt() {
+async function calledAt(): Promise<chrome.tabs.Tab | undefined> {
   // A test cannot open the popup. It opens this page in a tab of its own and says which
   // tab it is to act on, and only the copy of the extension that is made for testing
   // listens to that: the one that is let into a test's pages without being called there.
@@ -47,7 +51,7 @@ async function calledAt() {
   return tab;
 }
 
-function siteOf(page) {
+function siteOf(page: string): string {
   try {
     return new URL(page).host;
   } catch {
@@ -56,7 +60,7 @@ function siteOf(page) {
 }
 
 /** Shows words, and nothing else. */
-function say(text, { canOpen = false } = {}) {
+function say(text: string, { canOpen = false } = {}): void {
   heading.hidden = true;
   list.hidden = true;
   list.replaceChildren();
@@ -66,7 +70,7 @@ function say(text, { canOpen = false } = {}) {
 }
 
 /** Shows what an answer says that is not a list of logins. */
-function sayHowItStands(answer) {
+function sayHowItStands(answer: Answer): void {
   switch (answer.state) {
     case "no_host":
       return say(word("notSetUp"));
@@ -88,13 +92,13 @@ function sayHowItStands(answer) {
               : "updateEither",
         ),
       );
-    default:
+    case "unlocked":
       return say(wordFor(answer.problem));
   }
 }
 
 /** The extension's own words for why the app gave nothing, or the app's where it has none. */
-function wordFor(problem) {
+function wordFor(problem: Problem | undefined): string {
   switch (problem?.code) {
     case "password_required":
       return word("asksAgainSaid");
@@ -107,7 +111,7 @@ function wordFor(problem) {
   }
 }
 
-function listed(login, onChosen) {
+function listed(login: Login, onChosen: (login: Login) => void): HTMLLIElement {
   const item = document.createElement("li");
   const button = document.createElement("button");
   button.type = "button";
@@ -116,16 +120,14 @@ function listed(login, onChosen) {
   name.textContent = login.name;
   const username = document.createElement("span");
   username.className = "username";
-  username.textContent = login.reprompt
-    ? word("asksAgain")
-    : login.username || word("noUsername");
+  username.textContent = login.reprompt ? word("asksAgain") : login.username || word("noUsername");
   button.append(name, username);
   button.addEventListener("click", () => onChosen(login));
   item.append(button);
   return item;
 }
 
-function show(logins, site, onChosen) {
+function show(logins: Login[], site: string, onChosen: (login: Login) => void): void {
   if (logins.length === 0) return say(word("noLogins", site));
   said.textContent = "";
   open.hidden = true;
@@ -142,8 +144,8 @@ list.addEventListener("keydown", (event) => {
   const edge = { Home: 0, End: -1 }[event.key];
   if (step === undefined && edge === undefined) return;
   const buttons = Array.from(list.querySelectorAll("button"));
-  const at = buttons.indexOf(document.activeElement);
-  const next = edge === undefined ? buttons.at((at + step) % buttons.length) : buttons.at(edge);
+  const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  const next = edge === undefined ? buttons.at((at + (step ?? 0)) % buttons.length) : buttons.at(edge);
   next?.focus();
   event.preventDefault();
 });
@@ -155,23 +157,27 @@ open.addEventListener("click", async () => {
   else say(answer.state === "no_host" ? word("notSetUp") : word("noApp"));
 });
 
-async function start() {
+async function start(): Promise<void> {
   document.documentElement.lang = api.i18n.getUILanguage();
   const tab = await calledAt();
   // A browser says nothing of its own pages, and nothing is filled in there.
-  if (!tab?.url) return say(word("notAPage"));
+  const page = tab?.url;
+  const tabId = tab?.id;
+  if (!page || tabId === undefined) return say(word("notAPage"));
 
-  const answer = await ask({ ask: "logins", page: tab.url });
+  const answer = await ask({ ask: "logins", page });
   if (answer.state !== "unlocked" || !Array.isArray(answer.logins)) return sayHowItStands(answer);
 
-  show(answer.logins, siteOf(tab.url), async (login) => {
+  show(answer.logins, siteOf(page), async (login) => {
     said.textContent = "";
     try {
-      const [{ result: saw }] = await api.scripting.executeScript({
-        target: { tabId: tab.id },
+      const [looked] = await api.scripting.executeScript({
+        target: { tabId },
         func: look,
         args: [MOST_FIELDS],
       });
+      const saw = looked?.result;
+      if (!saw) return say(word("gone"));
       // The page is asked about as it is now, which is where the login would go: the
       // app gives it only if it is for that page.
       const given = await ask({ ask: "fill", id: login.id, page: saw.page, fields: saw.fields });
@@ -179,14 +185,14 @@ async function start() {
       // Why this login was not given is said under the list, which stays: another of
       // them may be the one.
       if (!Array.isArray(given.fills)) return void (said.textContent = wordFor(given.problem));
-      const [{ result: filled }] = given.fills.length
+      const [put] = given.fills.length
         ? await api.scripting.executeScript({
-            target: { tabId: tab.id },
+            target: { tabId },
             func: fill,
             args: [given.fills, saw.page],
           })
-        : [{ result: 0 }];
-      if (filled > 0) window.close();
+        : [];
+      if ((put?.result ?? 0) > 0) window.close();
       else said.textContent = word("nothingToFill");
     } catch {
       // The tab is gone, or is no longer a page that anything can be put into.
@@ -195,4 +201,4 @@ async function start() {
   });
 }
 
-start();
+void start();

@@ -8,19 +8,27 @@
 // or a password is decided by the NativeWarden app, which is told what was seen. The
 // second puts where it is told what it is given.
 
+import type { Fill, PageField } from "./messages.js";
+
 /** How many of a page's fields are looked at. */
 export const MOST_FIELDS = 2000;
+
+/** What `look` saw. */
+export interface Seen {
+  page: string;
+  fields: PageField[];
+}
 
 /**
  * Says what the page has to type into: every input, with what the page says of it. The
  * inputs themselves are kept, in this page and for this extension only, so that `fill` can
  * be told of them by number.
  */
-export function look(most) {
+export function look(most: number): Seen {
   const inputs = Array.from(document.querySelectorAll("input")).slice(0, most);
   const forms = Array.from(document.forms);
-  const text = (value) => String(value ?? "").slice(0, 200);
-  const shown = (input) => {
+  const text = (value: string | null): string => String(value ?? "").slice(0, 200);
+  const shown = (input: HTMLInputElement): boolean => {
     if (input.type === "hidden") return false;
     const box = input.getBoundingClientRect();
     if (box.width === 0 || box.height === 0) return false;
@@ -29,7 +37,10 @@ export function look(most) {
       : getComputedStyle(input).visibility === "visible";
   };
   const focused = document.activeElement;
-  globalThis.nativewardenSaw = { page: location.href, inputs };
+  (globalThis as { nativewardenSaw?: { page: string; inputs: HTMLInputElement[] } }).nativewardenSaw = {
+    page: location.href,
+    inputs,
+  };
   return {
     page: location.href,
     fields: inputs.map((input, field) => {
@@ -57,11 +68,13 @@ export function look(most) {
  * note of it only when they are told it changed. So the text is put there the way typing
  * puts it, and the page is told as it is told of typing.
  */
-export function fill(fills, page) {
-  const saw = globalThis.nativewardenSaw;
-  delete globalThis.nativewardenSaw;
+export function fill(fills: Fill[], page: string): number {
+  const kept = globalThis as { nativewardenSaw?: { page: string; inputs: HTMLInputElement[] } };
+  const saw = kept.nativewardenSaw;
+  delete kept.nativewardenSaw;
   if (!saw || saw.page !== page || location.href !== page) return 0;
-  const put = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  const put = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  if (!put) return 0;
   let filled = 0;
   for (const { field, value } of fills) {
     const input = saw.inputs[field];

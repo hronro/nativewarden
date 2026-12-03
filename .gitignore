@@ -34,3 +34,7 @@ __pycache__/
 
 # What browser/build.py makes of the extension.
 /browser/dist/
+
+# What the extension is built with and from: see browser/build.ts.
+/browser/node_modules/
+/browser/build/

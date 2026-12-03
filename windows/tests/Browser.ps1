@@ -12,7 +12,8 @@
 #   .\tests\Browser.ps1 -Platform ARM64
 #
 # Build the app first: `nw` is the one that came with it. The extension is made here, for
-# testing, by browser\build.py, unless -Extension says where one is that was made so.
+# testing, by browser\build.ts, which takes Node, unless -Extension says where one is that
+# was made so.
 #
 # Nothing of the person's own is used. The vault's files are a folder that is made here
 # and taken away, and so is Edge's. One thing is not: Edge finds `nw` by a key in the
@@ -213,10 +214,15 @@ $failure = $null
 try {
     Step 'making the extension as a test has it'
     if (-not $Extension) {
-        $python = @('python', 'python3', 'py') | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
-        if (-not $python) { throw 'Python was not found, which browser\build.py is written in. Or say where an extension made for testing is, with -Extension' }
-        & $python (Join-Path $repository 'browser\build.py') --testing --out (Join-Path $scratch 'extension') | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "browser\build.py ended with $LASTEXITCODE" }
+        if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node was not found, which makes the extension. Or say where an extension made for testing is, with -Extension' }
+        $sources = Join-Path $repository 'browser'
+        if (-not (Test-Path (Join-Path $sources 'node_modules\typescript'))) {
+            Push-Location $sources
+            try { & npm ci --no-audit --no-fund | Out-Null } finally { Pop-Location }
+            if ($LASTEXITCODE -ne 0) { throw "npm ci in browser\ ended with $LASTEXITCODE" }
+        }
+        & node (Join-Path $sources 'build.ts') --testing --out (Join-Path $scratch 'extension') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "browser\build.ts ended with $LASTEXITCODE" }
         $Extension = Join-Path $scratch 'extension\chromium'
     }
     Assert-True (Test-Path (Join-Path $Extension 'manifest.json')) "there is an extension at $Extension"

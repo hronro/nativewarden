@@ -1214,15 +1214,29 @@ other does not know, the extension says which of the two to update.
 ### Making it
 
 ```sh
-python3 browser/build.py      # makes browser/dist/chromium and browser/dist/firefox, and a zip of each
-python3 browser/check.py      # holds what that makes to what has to be so of it, without a browser
+cd browser
+npm ci                # once: the TypeScript compiler, and what it knows of a browser and of Node
+npm run build         # makes dist/chromium and dist/firefox, and a zip of each
+npm run check         # holds what that makes to what has to be so of it, without a browser
 ```
+
+It is written in TypeScript, in `browser/src`, and takes Node 22.18 or later, which runs
+the two scripts that make and check it as they are. The compiler is TypeScript 7, and it
+and the two sets of types are all that is brought in, each by the exact version that
+`package-lock.json` names: nothing of them is in the extension. The compiler turns each
+source into one script that a browser runs, readable as it was written, with nothing put
+together or made small. A browser's store that wants the sources of what it is handed
+can be given this folder and those three lines.
 
 Each folder is the extension as that kind of browser loads it: in Chrome or Edge, under
 Extensions, with Developer mode on, by **Load unpacked**; in Firefox, as a temporary
 add-on from `about:debugging`. The sources are the same for both. What differs is the
 manifest, which the script writes, with [the version](#the-version) the core has and the
 icons that [`icons/generate.py`](#the-icon) made.
+
+What the extension and `nw` say to each other is written twice, in `browser/src/messages.ts`
+and in `cli/src/browser.rs`. The check holds the first to the second: the name, the number
+of the messages, and the words for how things stand.
 
 The app answers the extension by its id. A copy loaded from `browser/dist/chromium` has
 the id that the key in its manifest gives it, and Firefox's has the id its manifest says.
@@ -1297,7 +1311,7 @@ What differs between platforms is how the drawing is framed, never the drawing:
 - **A browser** shows its extension's icon small, in its toolbar, with no room of its own,
   so there the tile fills the canvas too. They are in `icons/browser`, and the largest of
   them is the one a browser's store shows, which wants the picture to take three quarters
-  of it. `browser/build.py` puts them into the extension.
+  of it. `browser/build.ts` puts them into the extension.
 
 After changing the drawing, run the script and commit what it changed. Nothing checks the
 icons against the drawing by itself: another version of librsvg may round a dot otherwise.
@@ -1635,7 +1649,7 @@ there. So everything that counts a version in numbers says exactly what the core
 - **A Windows package** has four: the three, and a 0, so that `1.2.0` is 1.2.0.0. The
   Microsoft Store keeps the fourth number for itself and refuses a package whose fourth is
   not 0.
-- **The browser extension** has the three numbers, which `browser/build.py` reads from
+- **The browser extension** has the three numbers, which `browser/build.ts` reads from
   the same line. A browser of the Chromium family takes no version that is all zeros, so
   while the version is 0.0.0 the extension is numbered 0.0.0.1 there, and says by name
   that it is 0.0.0.
@@ -1705,7 +1719,7 @@ out: the Mac app, the Windows app, `nw` for Linux, and the browser extension.
   `nw` by itself, for every system it is handed out for: the Mac's taken out of the Mac app
   as it was signed there, the Windows ones built with the Windows app, and the ones for
   Linux built and run on runners of their own. And the browser extension, as a zip for
-  each kind of browser, held to what `browser/check.py` says has to be so of it. No
+  each kind of browser, held to what `browser/check.ts` says has to be so of it. No
   browser is started there.
 - **A tag such as `v1.2.0`** makes a release: the checks again, the apps built from nothing
   but the sources, the Mac's signed with a Developer ID certificate and notarised by Apple,

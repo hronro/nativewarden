@@ -251,7 +251,7 @@ def linux():
 
 
 def browser():
-    """The icons the browsers' extension carries, which browser/build.py puts into it."""
+    """The icons the browsers' extension carries, which browser/build.ts puts into it."""
     icons = HERE / "browser"
     if icons.exists():
         shutil.rmtree(icons)
