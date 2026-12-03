@@ -4,9 +4,14 @@
 //     npm run build
 //
 // What is in src/ is the extension's sources, in TypeScript, and they are the same for
-// every browser: a popup, what it does inside a page, and its words. The compiler turns
-// them into the scripts a browser runs, one for each source and nothing put together or
-// made small, so that what a browser's store is handed can be read beside what is here.
+// every browser: a popup, what it does inside a page, a page of settings, the button it
+// can put into a page's fields and what opens the popup for that button, and its words.
+// The compiler turns them into the scripts a browser runs, one for each source and
+// nothing put together or made small, so that what a browser's store is handed can be
+// read beside what is here. One thing is put into one of them afterwards: the picture on
+// the button in a page's fields, which is the extension's icon, written out as text
+// where field.ts leaves room for it. A page is then shown the icon without anything
+// being fetched for it, and without the extension's files being open to pages.
 // What differs from one kind of browser to the next is what it is told about the
 // extension, its manifest, and this writes one for each kind:
 //
@@ -38,7 +43,14 @@ const icons = path.join(root, "icons", "browser");
 
 // What goes into the extension: what the compiler made of the sources, and what is taken
 // as it is. Each with the name it has there.
-const compiled = ["popup.js", "page.js", "messages.js", "options.js"];
+const compiled = ["popup.js", "page.js", "messages.js", "options.js", "background.js", "field.js"];
+// The script that is put into pages, where field.ts leaves room for its picture, and
+// which of the icons the picture is: twice the size it is drawn at, for a sharp screen.
+const inPages = "field.js";
+const roomForPicture = "__NATIVEWARDEN_ICON__";
+const pictureSize = 32;
+// What runs behind the extension's pages: background.ts.
+const behind = "background.js";
 const asItIs: [from: string, to: string][] = [
   ["src/popup.html", "popup.html"],
   ["src/popup.css", "popup.css"],
@@ -114,9 +126,13 @@ function manifest(kind: Kind, said: string, testing: boolean, store: boolean): s
     told["version"] = numbered(said);
     told["version_name"] = said;
     told["minimum_chrome_version"] = chromiumOldest;
+    // What runs behind the pages is a worker here, and a script of a page nobody sees in
+    // Firefox. Both are started when there is something for them and ended after.
+    told["background"] = { service_worker: behind };
     if (!store) told["key"] = chromiumKey;
   } else {
     told["version"] = said;
+    told["background"] = { scripts: [behind] };
     told["browser_specific_settings"] = { gecko: { id: firefoxId, strict_min_version: firefoxOldest } };
   }
   if (testing) told["host_permissions"] = testingPages;
@@ -213,6 +229,12 @@ function make(kind: Kind, said: string, scripts: string, out: string, testing: b
     fs.copyFileSync(from, path.join(folder, to));
   };
   for (const script of compiled) put(path.join(scripts, script), script);
+  // The picture goes where the script for pages leaves room for it, and nowhere else.
+  const picture = path.join(icons, `icon-${pictureSize}.png`);
+  if (!fs.existsSync(picture)) stop(`${picture} is not there. icons/generate.py makes it.`);
+  const script = fs.readFileSync(path.join(folder, inPages), "utf8");
+  if (script.split(roomForPicture).length !== 2) stop(`${inPages} does not leave room for its picture exactly once.`);
+  fs.writeFileSync(path.join(folder, inPages), script.replace(roomForPicture, fs.readFileSync(picture).toString("base64")));
   for (const [from, to] of asItIs) put(path.join(here, from), to);
   for (const size of iconSizes) {
     const icon = path.join(icons, `icon-${size}.png`);

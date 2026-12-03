@@ -10,7 +10,12 @@
 //   holds what the folder holds;
 // - each kind of browser is told what it takes, with the version the core has, and asked
 //   for nothing but to act on the tab the extension is called at and to talk to the app;
-// - every word the popup shows, and the manifest names, is among the extension's words;
+// - the extension is in no page from the start: it may ask to be let into pages, which is
+//   for the button in their fields and is the person's to grant, and nothing of it is
+//   put into a page, or open to one, by what the browser is told;
+// - what is put into pages for that button, and what runs behind the extension's pages,
+//   are scripts by themselves, as a browser takes them, and the first has its picture;
+// - every word the extension shows, and the manifest names, is among the extension's words;
 // - the ids the extension goes by are the ones the core lets ask, the name it asks for the
 //   app by is the one the core tells browsers, and what it takes the app to say of how
 //   things stand is what the app says;
@@ -111,9 +116,29 @@ try {
       asked.join() === "activeTab,nativeMessaging,scripting",
       `${kind}: it asks to act on the tab it is called at and to talk to the app, and for nothing else: ${asked}`,
     );
-    for (const more of ["host_permissions", "optional_host_permissions", "content_scripts", "background", "web_accessible_resources"]) {
+    for (const more of ["host_permissions", "content_scripts", "web_accessible_resources", "optional_permissions"]) {
       check(!(more in told), `${kind}: it has no ${more}`);
     }
+    // What it may ask the person for, and is not given from the start: to be in the pages
+    // of websites, and nothing wider.
+    const mayAsk = (told["optional_host_permissions"] ?? []) as string[];
+    check(mayAsk.join() === "*://*/*", `${kind}: it may ask to be let into websites' pages, and no more: ${mayAsk}`);
+    // What runs behind its pages, as this kind of browser takes it, and nothing that the
+    // browser keeps running.
+    const behind = told["background"] as Record<string, unknown> | undefined;
+    const runs = kind === "chromium" ? [behind?.["service_worker"]] : ((behind?.["scripts"] ?? []) as unknown[]);
+    check(
+      Object.keys(behind ?? {}).join() === (kind === "chromium" ? "service_worker" : "scripts") && runs.join() === "background.js",
+      `${kind}: what runs behind its pages is said as this kind of browser takes it: ${JSON.stringify(behind)}`,
+    );
+    for (const alone of ["background.js", "field.js"]) {
+      const script = fs.existsSync(path.join(folder, alone)) ? fs.readFileSync(path.join(folder, alone), "utf8") : undefined;
+      check(script !== undefined, `${kind}: ${alone} is there`);
+      check(script !== undefined && !/^\s*(import|export)\b/m.test(script), `${kind}: ${alone} is a script by itself, and no module`);
+    }
+    const inPages = fs.existsSync(path.join(folder, "field.js")) ? fs.readFileSync(path.join(folder, "field.js"), "utf8") : "";
+    const picture = fs.readFileSync(path.join(root, "icons", "browser", "icon-32.png")).toString("base64");
+    check(inPages.includes(`"${picture}"`) && !inPages.includes("__NATIVEWARDEN_ICON__"), `${kind}: the button for a page's fields has its picture`);
     // Every file the manifest names is there, and every word it names is a word.
     const action = told["action"] as { default_popup: string; default_icon: Record<string, string> };
     const named = [action.default_popup, ...Object.values(told["icons"] as Record<string, string>), ...Object.values(action.default_icon)];
@@ -152,10 +177,11 @@ try {
   check(coreSays("FIREFOX_EXTENSIONS").includes(gecko.id), "firefox: its id is one the core lets ask");
   check(!("key" in firefox) && !("version_name" in firefox), "firefox: it is told nothing that only Chromium takes");
 
-  // Every word the extension's pages show is among the words, and none of the words is
-  // left over.
-  const scripts = ["popup.ts", "options.ts"].map((script) => fs.readFileSync(path.join(here, "src", script), "utf8")).join("\n");
-  for (const found of scripts.matchAll(/word\(\s*"(\w+)"/g)) {
+  // Every word the extension shows is among the words, and none of the words is left
+  // over.
+  const source = (script: string): string => fs.readFileSync(path.join(here, "src", script), "utf8");
+  const scripts = ["popup.ts", "options.ts", "field.ts"].map(source).join("\n");
+  for (const found of scripts.matchAll(/(?:word|getMessage)\(\s*"(\w+)"/g)) {
     check((found[1] as string) in words, `the word ${found[1]}, which a page shows, is among the words`);
   }
   const inManifest = new Set(Array.from(fs.readFileSync(path.join(here, "manifest.json"), "utf8").matchAll(/__MSG_(\w+)__/g), (found) => found[1]));
@@ -175,6 +201,16 @@ try {
   const theirs = /enum State \{(.*?)\n\}/s.exec(line)?.[1]?.match(/^\s{4}([A-Z]\w+),/gm)
     ?.map((name) => name.trim().replace(/,$/, "").replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase()).sort();
   check(states !== undefined && states.join() === theirs?.join(), `how things stand is said in the same words by both: ${states} and ${theirs}`);
+
+  // What the button in a page asks for is what is listened for behind the pages, and
+  // what the page of settings tells the button is what the button listens for.
+  for (const [said, by, heard] of [["popup", "field.ts", "background.ts"], ["stop", "options.ts", "field.ts"]] as const) {
+    check(source(by).includes(`{ ask: "${said}" }`), `${by} says "${said}"`);
+    check(source(heard).includes(`?.ask ${heard === "field.ts" ? "===" : "!=="} "${said}"`), `${heard} listens for "${said}"`);
+  }
+  // The popup is the one the manifest names, where what runs behind the pages has it
+  // opened for a page.
+  check(source("background.ts").includes(`const POPUP = "${(manifestIn(path.join(first, "chromium"))["action"] as { default_popup: string }).default_popup}";`), "what runs behind the pages opens the popup the manifest names");
 
   // A copy for a store has no key, since the store gives it one, and is named so.
   const store = path.join(scratch, "store");
@@ -197,4 +233,4 @@ if (wrong.length > 0) {
   for (const what of wrong) console.log(`::error::Not so: ${what}`);
   process.exit(1);
 }
-console.log(`The extension is made the same every time, for both kinds of browser, as version ${said}, and asks for no more than it needs.`);
+console.log(`The extension is made the same every time, for both kinds of browser, as version ${said}, asks for no more than it needs, and is in no page unless it is let.`);

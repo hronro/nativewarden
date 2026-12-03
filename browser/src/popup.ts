@@ -8,12 +8,15 @@
 // and the app gives a login for another site only where it is told that the person was
 // asked. Where the app says that the one login for a page is to be filled in at once,
 // that is done without listing it, and called at that page again the extension lists it,
-// so that another can be chosen. The words are the extension's own.
+// so that another can be chosen. The app says so only where it is told that the browser's
+// own button or keys called the extension. Those open the popup at its bare address.
+// Opened by the button in a page, the address has something after it, the app is told
+// that, and a login is always chosen. The words are the extension's own.
 //
 // The app is reached the one way a browser has for it: the browser starts a program it
 // has been told of, which is the app's command line, and hands it the question.
 
-import { HOST, SPOKEN, type Answer, type Asked, type Login, type Problem } from "./messages.js";
+import { HOST, SPOKEN, type Answer, type Asked, type CalledBy, type Login, type Problem } from "./messages.js";
 import { MOST_FIELDS, fill, look, wasFilledAtOnce } from "./page.js";
 
 // Firefox calls it `browser`, and has `chrome` as well. Both give promises here.
@@ -48,16 +51,36 @@ async function ask(message: Asked): Promise<Answer> {
   }
 }
 
-/** The tab the extension was called at. */
-async function calledAt(): Promise<chrome.tabs.Tab | undefined> {
-  // A test cannot open the popup. It opens this page in a tab of its own and says which
-  // tab it is to act on, and only the copy of the extension that is made for testing
-  // listens to that: the one that is let into a test's pages without being called there.
+/**
+ * The tab a test says this is to act on. A test cannot open the popup: it opens this page
+ * in a tab of its own, with `?tab=` and the tab's number after its address. Only the copy
+ * of the extension that is made for testing listens to that: the one that is let into a
+ * test's pages without being called there.
+ */
+function testsTab(): number | undefined {
   const isForTesting = (api.runtime.getManifest().host_permissions ?? []).length > 0;
   const named = Number(new URLSearchParams(location.search).get("tab"));
-  if (isForTesting && Number.isInteger(named) && named > 0) return api.tabs.get(named);
+  return isForTesting && Number.isInteger(named) && named > 0 ? named : undefined;
+}
+
+/** The tab the extension was called at. */
+async function calledAt(): Promise<chrome.tabs.Tab | undefined> {
+  const named = testsTab();
+  if (named !== undefined) return api.tabs.get(named);
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   return tab;
+}
+
+/**
+ * What had the popup opened. The browser's own button and keys open it at its bare
+ * address, and so, for a test, does the address that only names a tab. Anything else
+ * after the address is the mark of the button in a page, which has the popup opened at
+ * another address for as long as that takes: see background.ts. So what is not plainly the
+ * browser's doing is taken for the page's, and the app fills nothing in at once for it.
+ */
+function calledBy(): CalledBy {
+  const onlyNamesATab = testsTab() !== undefined && /^\?tab=\d+$/.test(location.search);
+  return location.search === "" || onlyNamesATab ? "browser" : "page";
 }
 
 function siteOf(page: string): string {
@@ -249,9 +272,7 @@ async function start(): Promise<void> {
     // A page nothing can be done in says so when the logins for it are asked for.
   }
 
-  // The app names a login to fill in at once only where it is told that the browser's
-  // own button or keys called the extension, which is all that opens this.
-  const answer = await ask({ ask: "logins", page, called: "browser", filled_before: filledBefore });
+  const answer = await ask({ ask: "logins", page, called: calledBy(), filled_before: filledBefore });
   if (answer.state !== "unlocked" || !Array.isArray(answer.logins)) return sayHowItStands(answer);
   const here = answer.logins;
 

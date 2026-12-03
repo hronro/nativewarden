@@ -46,3 +46,15 @@ button {
   padding: 5px 12px;
   font: inherit;
 }
+
+label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+label > input {
+  margin: 0;
+  flex: none;
+}

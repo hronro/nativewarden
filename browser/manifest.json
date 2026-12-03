@@ -23,5 +23,8 @@
     "activeTab",
     "scripting",
     "nativeMessaging"
+  ],
+  "optional_host_permissions": [
+    "*://*/*"
   ]
 }

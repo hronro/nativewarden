@@ -214,5 +214,29 @@
   "atOnceWhere": {
     "message": "This is changed in the NativeWarden app, in its settings.",
     "description": "Says where filling in at once is turned on and off."
+  },
+  "fieldTitle": {
+    "message": "In the page",
+    "description": "The heading over the setting that puts a button into a page's fields."
+  },
+  "fieldLabel": {
+    "message": "Show a NativeWarden button in login fields",
+    "description": "The label of the checkbox that turns the button in a page's fields on and off."
+  },
+  "fieldWhat": {
+    "message": "The button shows in an empty field for a username or a password while you are in it. It opens this extension as the button in the browser's toolbar does, and a login is then always chosen from the list: nothing is filled in at once from inside a page. For this the browser has to let the extension into every page you open, and asks you first. In a page the extension looks only at the field you are in, tells nobody what it sees, and fills nothing in until you choose a login.",
+    "description": "Under the checkbox: what the button is, what it costs, and what it does not do."
+  },
+  "fieldRefused": {
+    "message": "The browser was not allowed to let the extension into pages, so the button is not shown.",
+    "description": "Shown when the person said no to the browser's question."
+  },
+  "fieldCannot": {
+    "message": "This browser does not open an extension for something pressed inside a page, so there is no button to show. Chrome and Edge do from version 127, and Firefox from version 149.",
+    "description": "Shown in place of the setting's state in a browser that is too old for it."
+  },
+  "fieldSomePages": {
+    "message": "The browser lets the extension into only some pages now, and the button shows only in those. Its own settings for this extension say which.",
+    "description": "Shown where the button is on and the browser's leave to be in pages was narrowed or taken back."
   }
 }
