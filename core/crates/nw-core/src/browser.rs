@@ -121,6 +121,27 @@ pub struct PageField {
     pub focused: bool,
 }
 
+/// A login that a browser's extension is told of. Nothing in it is secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageLogin {
+    /// The item's id.
+    pub id: String,
+    /// The item's name.
+    pub name: String,
+    /// The username, for a login that has one.
+    pub username: Option<String>,
+    /// Whether it asks for the master password again, and so is not given to a browser.
+    pub reprompt: bool,
+    /// Whether it is for the page the extension is at. One that is not was looked for by
+    /// name, and is given there only where the person was asked and said so: see
+    /// `Core::browser_fill`.
+    pub here: bool,
+}
+
+/// How many logins the extension is told of when it looks for one by name. It shows a
+/// short list to choose from, and whoever is not shown theirs looks for it more closely.
+pub(crate) const MOST_FOUND: usize = 50;
+
 /// What goes into a field of a page: the field, as the extension knows it, and the text.
 /// It holds secrets, so it deliberately has no `Debug` implementation, and writes itself
 /// over when it is let go of.

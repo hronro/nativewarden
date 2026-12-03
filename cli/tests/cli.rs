@@ -4420,7 +4420,7 @@ fn login_fields() -> Value {
 fn a_browser_is_told_when_nothing_holds_the_vault_and_nothing_is_started_for_it() {
     let profile = Profile::new();
     let logins = serde_json::json!({
-        "protocol": 1, "ask": "logins", "page": "https://github.com/login"
+        "protocol": 2, "ask": "logins", "page": "https://github.com/login"
     });
 
     // With no agent running, that is the answer, and none was started to give another.
@@ -4428,7 +4428,7 @@ fn a_browser_is_told_when_nothing_holds_the_vault_and_nothing_is_started_for_it(
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0]["state"], "not_running");
-    assert_eq!(answers[0]["protocol"], 1);
+    assert_eq!(answers[0]["protocol"], 2);
     assert_eq!(answers[0]["version"], env!("CARGO_PKG_VERSION"));
     assert!(answers[0].get("logins").is_none());
     assert!(
@@ -4465,9 +4465,9 @@ fn a_browser_is_told_when_nothing_holds_the_vault_and_nothing_is_started_for_it(
         &profile,
         &[EXTENSION],
         &[
-            serde_json::json!({ "protocol": 2, "ask": "logins", "page": "https://github.com/" }),
-            serde_json::json!({ "protocol": 0, "ask": "logins", "page": "https://github.com/" }),
-            serde_json::json!({ "protocol": 1, "ask": "everything" }),
+            serde_json::json!({ "protocol": 3, "ask": "logins", "page": "https://github.com/" }),
+            serde_json::json!({ "protocol": 1, "ask": "logins", "page": "https://github.com/" }),
+            serde_json::json!({ "protocol": 2, "ask": "everything" }),
         ],
     );
     assert_eq!(
@@ -4521,10 +4521,10 @@ async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_int
         answers.remove(0)
     };
     let logins =
-        |page: &str| ask(serde_json::json!({ "protocol": 1, "ask": "logins", "page": page }));
+        |page: &str| ask(serde_json::json!({ "protocol": 2, "ask": "logins", "page": page }));
     let fill = |id: &str, page: &str| {
         ask(serde_json::json!({
-            "protocol": 1, "ask": "fill", "id": id, "page": page, "fields": login_fields()
+            "protocol": 2, "ask": "fill", "id": id, "page": page, "fields": login_fields()
         }))
     };
     const PAGE: &str = "https://github.com/login?return_to=%2F";
@@ -4568,6 +4568,7 @@ async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_int
     assert_eq!(offered[0]["name"], "GitHub");
     assert_eq!(offered[0]["username"], "octocat");
     assert_eq!(offered[0]["reprompt"], false);
+    assert_eq!(offered[0]["here"], true);
     assert!(!answered.to_string().contains("p@ss word"));
     let id = offered[0]["id"].as_str().unwrap().to_owned();
     // None for a page that is somebody else's, and none for what is not a page.
@@ -4594,6 +4595,38 @@ async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_int
     assert_eq!(refused["problem"]["code"], "not_found");
     assert!(refused.get("fills").is_none());
     assert!(!refused.to_string().contains("p@ss word"));
+
+    // Looked for by name at a page it is not for, the login is found, and said not to be
+    // for that page. It is given there only where the person was asked and said so.
+    const ELSEWHERE: &str = "https://github.com.example.org/login";
+    let found = ask(serde_json::json!({
+        "protocol": 2, "ask": "logins", "page": ELSEWHERE, "search": "OCTO"
+    }));
+    assert_eq!(found["state"], "unlocked");
+    assert_eq!(found["logins"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["logins"][0]["id"], id.as_str());
+    assert_eq!(found["logins"][0]["here"], false);
+    assert!(!found.to_string().contains("p@ss word"));
+    let found = ask(serde_json::json!({
+        "protocol": 2, "ask": "logins", "page": PAGE, "search": "octo"
+    }));
+    assert_eq!(found["logins"][0]["here"], true);
+    let nothing = ask(serde_json::json!({
+        "protocol": 2, "ask": "logins", "page": PAGE, "search": "no such login"
+    }));
+    assert_eq!(nothing["logins"], serde_json::json!([]));
+    let given = ask(serde_json::json!({
+        "protocol": 2, "ask": "fill", "id": id, "page": ELSEWHERE,
+        "fields": login_fields(), "elsewhere": true
+    }));
+    assert_eq!(given["fills"][1]["value"], "p@ss word'\"$HOME");
+    // Saying so does not make a page of what is none.
+    let refused = ask(serde_json::json!({
+        "protocol": 2, "ask": "fill", "id": id, "page": "chrome://settings/",
+        "fields": login_fields(), "elsewhere": true
+    }));
+    assert_eq!(refused["problem"]["code"], "invalid_input");
+    assert!(refused.get("fills").is_none());
 
     // A locked vault says so, and gives nothing.
     profile.nw(&["lock"]).ok();
@@ -4772,7 +4805,7 @@ async fn the_browsers_that_are_there_are_told_where_nw_is_while_browsers_are_ans
         .spawn()
         .expect("run nw");
     let message = serde_json::to_vec(&serde_json::json!({
-        "protocol": 1, "ask": "logins", "page": "https://github.com/login"
+        "protocol": 2, "ask": "logins", "page": "https://github.com/login"
     }))
     .unwrap();
     {

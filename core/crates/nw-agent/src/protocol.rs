@@ -9,14 +9,15 @@
 
 use nw_core::{
     Change, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential, FillTarget, Item,
-    ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, PageField, PageFill, SavedAttachment,
-    SendChange, SendView, Settings, SshAgentStatus, SshAsk, Status, TwoFactorProvider,
+    ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, PageField, PageFill, PageLogin,
+    SavedAttachment, SendChange, SendView, Settings, SshAgentStatus, SshAsk, Status,
+    TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 13;
+pub const PROTOCOL: u32 = 14;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -191,24 +192,32 @@ pub enum Request {
         #[serde(default)]
         copy_code: bool,
     },
-    /// The logins to offer at a page that a browser shows, for the browser's extension:
-    /// those for the page's address, and no others. Answered with [`Reply::Candidates`],
+    /// The logins a browser's extension is told of at a page that a browser shows: those
+    /// for the page's address, or, with `search`, those anywhere in the vault that it
+    /// finds, each said to be for the page or not. Answered with [`Reply::PageLogins`],
     /// and not at all unless the settings say that browsers are answered. See
     /// `Core::browser_logins`.
     BrowserLogins {
         /// The page's address, as the browser says it.
         page: String,
+        /// What is looked for, if anything.
+        #[serde(default)]
+        search: String,
     },
     /// What the browser's extension puts into a page for the login that was chosen there.
-    /// Answered with [`Reply::PageFills`]: which of the page's fields get what. The login
-    /// has to be one that is offered at that page. See `Core::browser_fill`.
+    /// Answered with [`Reply::PageFills`]: which of the page's fields get what. A login
+    /// that is not for that page is given only with `elsewhere`. See `Core::browser_fill`.
     BrowserFill {
-        /// The item's id, as a candidate has it.
+        /// The item's id, as a login the extension was told of has it.
         id: String,
         /// The page's address, as the browser says it.
         page: String,
         /// What the page has to type into, as the extension found it.
         fields: Vec<PageField>,
+        /// Whether the person was shown that the login is not for this page, and chose
+        /// it all the same.
+        #[serde(default)]
+        elsewhere: bool,
     },
     /// Say how things stand between browsers and this program, after turning the
     /// answering of browsers on or off if that is given. Answered with [`Reply::Browser`].
@@ -284,6 +293,8 @@ pub enum Reply {
     Candidates(Vec<FillCandidate>),
     /// The login to fill in.
     Credential(FillCredential),
+    /// The logins a browser's extension is told of.
+    PageLogins(Vec<PageLogin>),
     /// What goes into which field of a page.
     PageFills(Vec<PageFill>),
     /// How things stand between browsers and this program.
@@ -346,6 +357,8 @@ takers! {
     candidates => Candidates(Vec<FillCandidate>),
     /// The login to fill in.
     credential => Credential(FillCredential),
+    /// The logins a browser's extension is told of.
+    page_logins => PageLogins(Vec<PageLogin>),
     /// What goes into which field of a page.
     page_fills => PageFills(Vec<PageFill>),
     /// How things stand between browsers and this program.

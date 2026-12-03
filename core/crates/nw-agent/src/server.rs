@@ -514,9 +514,16 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
                 }
                 Reply::Credential(credential)
             }),
-        Request::BrowserLogins { page } => core.browser_logins(&page).map(Reply::Candidates),
-        Request::BrowserFill { id, page, fields } => core
-            .browser_fill(&id, &page, &fields)
+        Request::BrowserLogins { page, search } => {
+            core.browser_logins(&page, &search).map(Reply::PageLogins)
+        }
+        Request::BrowserFill {
+            id,
+            page,
+            fields,
+            elsewhere,
+        } => core
+            .browser_fill(&id, &page, &fields, elsewhere)
             .await
             .map(Reply::PageFills),
         Request::Browser { enabled } => browser(core, enabled),

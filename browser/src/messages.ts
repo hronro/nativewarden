@@ -9,7 +9,7 @@
 export const HOST = "app.nativewarden";
 
 /** The number of the messages this speaks with it. */
-export const SPOKEN = 1;
+export const SPOKEN = 2;
 
 /** How things stand with the app, as it says. */
 export type State = "not_running" | "incompatible" | "off" | "logged_out" | "locked" | "unlocked";
@@ -21,6 +21,11 @@ export interface Login {
   username: string | null;
   /** Whether it asks for the master password again, and so is not given to a browser. */
   reprompt: boolean;
+  /**
+   * Whether it is for the page that was asked about. One that is not was looked for by
+   * name, and is given there only once the person was asked and said so.
+   */
+  here: boolean;
 }
 
 /** A field of a page, as the extension found it: what the page says of it, and no more. */
@@ -52,8 +57,8 @@ export interface Problem {
 
 /** What the extension asks. */
 export type Asked =
-  | { ask: "logins"; page: string }
-  | { ask: "fill"; page: string; id: string; fields: PageField[] }
+  | { ask: "logins"; page: string; search?: string }
+  | { ask: "fill"; page: string; id: string; fields: PageField[]; elsewhere?: boolean }
   | { ask: "open" };
 
 /**

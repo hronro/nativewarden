@@ -1,9 +1,12 @@
 // The popup: what is shown when the extension is called at a page.
 //
 // It asks the NativeWarden app which logins there are for the page, lists them, and puts
-// the one that is chosen into the page. It keeps nothing, and decides nothing: which
-// logins are for a page, whether one is given, and which field gets what are all the
-// app's to say. The words are the extension's own.
+// the one that is chosen into the page. Someone whose login is not among them looks for
+// it by name, through the whole vault, and is asked before it goes to a site it is not
+// saved for. It keeps nothing, and decides nothing: which logins are for a page, which
+// are found, whether one is given, and which field gets what are all the app's to say,
+// and the app gives a login for another site only where it is told that the person was
+// asked. The words are the extension's own.
 //
 // The app is reached the one way a browser has for it: the browser starts a program it
 // has been told of, which is the app's command line, and hands it the question.
@@ -23,9 +26,13 @@ function part<T extends HTMLElement>(id: string): T {
 }
 
 const heading = part<HTMLHeadingElement>("heading");
+const looking = part<HTMLElement>("looking");
+const lookForm = part<HTMLFormElement>("look");
+const search = part<HTMLInputElement>("search");
 const list = part<HTMLDivElement>("logins");
 const said = part<HTMLParagraphElement>("said");
 const open = part<HTMLButtonElement>("open");
+const elsewhere = part<HTMLDialogElement>("elsewhere");
 
 /** Asks the app one thing. An app that cannot be reached at all is an answer too. */
 async function ask(message: Asked): Promise<Answer> {
@@ -62,6 +69,7 @@ function siteOf(page: string): string {
 /** Shows words, and nothing else. */
 function say(text: string, { canOpen = false } = {}): void {
   heading.hidden = true;
+  looking.hidden = true;
   list.hidden = true;
   list.replaceChildren();
   said.textContent = text;
@@ -125,16 +133,19 @@ function listed(login: Login, onChosen: (login: Login) => void): HTMLButtonEleme
   return button;
 }
 
-function show(logins: Login[], site: string, onChosen: (login: Login) => void): void {
-  if (logins.length === 0) return say(word("noLogins", site));
-  said.textContent = "";
+/**
+ * Lists logins to choose from, under what says which they are. With none, says so, and
+ * the field to look for another stays.
+ */
+function show(logins: Login[], title: string, none: string, onChosen: (login: Login) => void): void {
   open.hidden = true;
-  heading.textContent = word("loginsFor", site);
+  looking.hidden = false;
+  heading.textContent = title;
   heading.hidden = false;
   list.replaceChildren(...logins.map((login) => listed(login, onChosen)));
-  list.hidden = false;
+  list.hidden = logins.length === 0;
+  said.textContent = logins.length === 0 ? none : "";
   asAMenu();
-  list.querySelector("button")?.focus();
 }
 
 // The logins are a menu: one stop for the Tab key, and the arrow keys from one to the
@@ -186,21 +197,55 @@ open.addEventListener("click", async () => {
   else say(answer.state === "no_host" ? word("notSetUp") : word("noApp"));
 });
 
+/**
+ * Asks whether a login is to go to a site it is not saved for, and says what was chosen.
+ * The button that leaves things as they are is where the keyboard starts, and closing
+ * the question any other way is not having chosen.
+ */
+function askAboutElsewhere(login: Login, site: string): Promise<boolean> {
+  part("elsewhere-title").textContent = word("elsewhereTitle", site);
+  part("elsewhere-said").textContent = word("elsewhereSaid", login.name, site);
+  return new Promise((chosen) => {
+    elsewhere.addEventListener(
+      "close",
+      () => {
+        const fill = elsewhere.returnValue === "fill";
+        // What was chosen is not kept for the next time the question is closed.
+        elsewhere.returnValue = "";
+        document.body.classList.remove("asking");
+        chosen(fill);
+      },
+      { once: true },
+    );
+    document.body.classList.add("asking");
+    elsewhere.showModal();
+  });
+}
+
 async function start(): Promise<void> {
   // The words are in the language the browser found them in, which may not be its own.
   document.documentElement.lang = word("language");
+  part("elsewhere-back").textContent = word("elsewhereBack");
+  part("elsewhere-fill").textContent = word("elsewhereFill");
+  const label = lookForm.querySelector("label");
+  if (label) label.textContent = word("search");
+
   const tab = await calledAt();
   // A browser says nothing of its own pages, and nothing is filled in there.
   const page = tab?.url;
   const tabId = tab?.id;
   if (!page || tabId === undefined) return say(word("notAPage"));
+  const site = siteOf(page);
 
   const answer = await ask({ ask: "logins", page });
   if (answer.state !== "unlocked" || !Array.isArray(answer.logins)) return sayHowItStands(answer);
+  const here = answer.logins;
 
-  show(answer.logins, siteOf(page), async (login) => {
+  const choose = async (login: Login): Promise<void> => {
     said.textContent = "";
     try {
+      // A login for another site goes here only once the person was asked, and said so.
+      if (!login.here && !login.reprompt && !(await askAboutElsewhere(login, site))) return;
       const [looked] = await api.scripting.executeScript({
         target: { tabId },
         func: look,
@@ -209,8 +254,14 @@ async function start(): Promise<void> {
       const saw = looked?.result;
       if (!saw) return say(word("gone"));
       // The page is asked about as it is now, which is where the login would go: the
-      // app gives it only if it is for that page.
-      const given = await ask({ ask: "fill", id: login.id, page: saw.page, fields: saw.fields });
+      // app gives it only if it is for that page, or the person was asked.
+      const given = await ask({
+        ask: "fill",
+        id: login.id,
+        page: saw.page,
+        fields: saw.fields,
+        elsewhere: !login.here,
+      });
       if (given.state !== "unlocked") return sayHowItStands(given);
       // Why this login was not given is said under the list, which stays: another of
       // them may be the one.
@@ -228,7 +279,48 @@ async function start(): Promise<void> {
       // The tab is gone, or is no longer a page that anything can be put into.
       say(word("gone"));
     }
+  };
+
+  const showHere = (): void => show(here, word("loginsFor", site), word("noLogins", site), choose);
+
+  // Looking through the whole vault. What is typed is looked for a moment after the
+  // typing stops, and an answer that comes after a later question is let go.
+  let asked = 0;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  const lookFor = async (): Promise<void> => {
+    clearTimeout(waiting);
+    const wanted = search.value.trim();
+    const mine = ++asked;
+    if (wanted === "") return showHere();
+    const found = await ask({ ask: "logins", page, search: wanted });
+    if (mine !== asked) return;
+    if (found.state !== "unlocked" || !Array.isArray(found.logins)) return sayHowItStands(found);
+    show(found.logins, word("found", wanted), word("noneFound", wanted), choose);
+  };
+  search.addEventListener("input", (event) => {
+    // Not while a character is still being put together, as some languages are typed.
+    if ((event as InputEvent).isComposing) return;
+    clearTimeout(waiting);
+    waiting = setTimeout(() => void lookFor(), 150);
   });
+  lookForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await lookFor();
+    list.querySelector("button")?.focus();
+  });
+  // The arrow down goes from the field to the first of what was found.
+  search.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" || event.isComposing) return;
+    const first = list.querySelector("button");
+    if (!first || list.hidden) return;
+    event.preventDefault();
+    first.focus();
+  });
+
+  showHere();
+  // The keyboard starts at the first login for the page, and where there is none, in
+  // the field that looks for another.
+  (list.querySelector("button") ?? search).focus();
 }
 
 void start();

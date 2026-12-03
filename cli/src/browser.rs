@@ -10,9 +10,11 @@
 //! The extension asks three things, and nothing else is answered:
 //!
 //! - `logins`, with the address of a page: how the vault stands, and if it is open, the
-//!   logins for that page.
+//!   logins for that page. With something to look for, the logins anywhere in the vault
+//!   that have it, each said to be for the page or not.
 //! - `fill`, with the address of a page, the id of the login that was chosen there and
-//!   what the page has to type into: which fields get what.
+//!   what the page has to type into: which fields get what. For a login that is not for
+//!   the page, it also has to say that the person was asked and chose it all the same.
 //! - `open`: bring the app forward, which is where a locked vault is opened.
 //!
 //! What is offered and what goes where is decided by the core, by whoever holds the vault,
@@ -37,7 +39,7 @@ use zeroize::Zeroizing;
 /// The number of the messages this speaks with the extension. It goes up when a message
 /// changes in a way that an extension or a command line from before would misread, and
 /// not when something is added that either can leave unread.
-pub(crate) const SPOKEN: u32 = 1;
+pub(crate) const SPOKEN: u32 = 2;
 
 /// The longest message that is read. What a page has to type into is a few kilobytes;
 /// what goes on past this is not from the extension.
@@ -65,12 +67,16 @@ struct Message {
 enum Asked {
     Logins {
         page: String,
+        #[serde(default)]
+        search: String,
     },
     Fill {
         page: String,
         id: String,
         #[serde(default)]
         fields: Vec<PageField>,
+        #[serde(default)]
+        elsewhere: bool,
     },
     Open,
 }
@@ -135,6 +141,8 @@ struct Login {
     username: Option<String>,
     /// Whether it asks for the master password again, and so is not given to a browser.
     reprompt: bool,
+    /// Whether it is for the page that was asked about. One that is not was looked for.
+    here: bool,
 }
 
 #[derive(Serialize)]
@@ -263,19 +271,22 @@ fn answer(message: Message) -> Answer {
         return Answer::of(state);
     }
     match message.asked {
-        Asked::Logins { page } => {
-            match ask(&mut client, Request::BrowserLogins { page }, |reply| {
-                reply.candidates()
-            }) {
-                Ok(candidates) => Answer {
+        Asked::Logins { page, search } => {
+            match ask(
+                &mut client,
+                Request::BrowserLogins { page, search },
+                |reply| reply.page_logins(),
+            ) {
+                Ok(logins) => Answer {
                     logins: Some(
-                        candidates
+                        logins
                             .into_iter()
-                            .map(|candidate| Login {
-                                id: candidate.id,
-                                name: candidate.name,
-                                username: candidate.username,
-                                reprompt: candidate.reprompt,
+                            .map(|login| Login {
+                                id: login.id,
+                                name: login.name,
+                                username: login.username,
+                                reprompt: login.reprompt,
+                                here: login.here,
                             })
                             .collect(),
                     ),
@@ -288,11 +299,17 @@ fn answer(message: Message) -> Answer {
             page,
             id,
             mut fields,
+            elsewhere,
         } => {
             fields.truncate(MOST_FIELDS);
             match ask(
                 &mut client,
-                Request::BrowserFill { id, page, fields },
+                Request::BrowserFill {
+                    id,
+                    page,
+                    fields,
+                    elsewhere,
+                },
                 |reply| reply.page_fills(),
             ) {
                 Ok(fills) => Answer {
@@ -479,35 +496,62 @@ mod tests {
     fn what_the_extension_says_is_read_and_nothing_else_is() {
         let read = |text: &str| serde_json::from_str::<Message>(text);
         let message =
-            read(r#"{"protocol":1,"ask":"logins","page":"https://example.com/"}"#).unwrap();
-        assert_eq!(message.protocol, 1);
-        assert!(matches!(message.asked, Asked::Logins { page } if page == "https://example.com/"));
+            read(r#"{"protocol":2,"ask":"logins","page":"https://example.com/"}"#).unwrap();
+        assert_eq!(message.protocol, 2);
+        assert!(matches!(
+            message.asked,
+            Asked::Logins { page, search } if page == "https://example.com/" && search.is_empty()
+        ));
+        // With something to look for.
+        let message =
+            read(r#"{"protocol":2,"ask":"logins","page":"https://example.com/","search":"mail"}"#)
+                .unwrap();
+        assert!(matches!(message.asked, Asked::Logins { search, .. } if search == "mail"));
         // What the page has to type into, with what is not said of a field left as nothing,
         // and what this knows nothing of left unread.
         let message = read(
-            r#"{"protocol":1,"ask":"fill","page":"https://example.com/","id":"an id",
+            r#"{"protocol":2,"ask":"fill","page":"https://example.com/","id":"an id",
                 "fields":[{"field":4,"kind":"password","shown":true,"editable":true,"new":1},{}]}"#,
         )
         .unwrap();
-        let Asked::Fill { id, fields, .. } = message.asked else {
+        let Asked::Fill {
+            id,
+            fields,
+            elsewhere,
+            ..
+        } = message.asked
+        else {
             panic!("not taken for a fill");
         };
         assert_eq!(id, "an id");
+        // Nothing said of the person having been asked is their not having been.
+        assert!(!elsewhere);
+        let message = read(
+            r#"{"protocol":2,"ask":"fill","page":"https://example.com/","id":"an id","elsewhere":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            message.asked,
+            Asked::Fill {
+                elsewhere: true,
+                ..
+            }
+        ));
         assert_eq!(fields.len(), 2);
         assert_eq!((fields[0].field, fields[0].kind.as_str()), (4, "password"));
         assert!(fields[0].shown && !fields[1].shown);
         assert!(matches!(
-            read(r#"{"protocol":1,"ask":"open"}"#).unwrap().asked,
+            read(r#"{"protocol":2,"ask":"open"}"#).unwrap().asked,
             Asked::Open
         ));
         // A message that says no number is from before there were numbers.
         assert_eq!(read(r#"{"ask":"open"}"#).unwrap().protocol, 0);
         // Nothing else is something to ask: not for an item, and not for a list.
         for other in [
-            r#"{"protocol":1,"ask":"get","id":"an id"}"#,
-            r#"{"protocol":1,"ask":"list"}"#,
-            r#"{"protocol":1,"ask":"unlock","password":"x"}"#,
-            r#"{"protocol":1}"#,
+            r#"{"protocol":2,"ask":"get","id":"an id"}"#,
+            r#"{"protocol":2,"ask":"list"}"#,
+            r#"{"protocol":2,"ask":"unlock","password":"x"}"#,
+            r#"{"protocol":2}"#,
             r#"[]"#,
         ] {
             assert!(read(other).is_err(), "{other}");
@@ -520,6 +564,7 @@ mod tests {
             protocol,
             asked: Asked::Logins {
                 page: "https://example.com/".into(),
+                search: String::new(),
             },
         };
         let newer = answer(asked(SPOKEN + 1));

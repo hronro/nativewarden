@@ -6,7 +6,7 @@ use super::Core;
 use crate::{
     autofill::{self, FillCandidate, FillCredential, FillIdentity, FillTarget},
     autotype,
-    browser::{self, Has, PageField, PageFill, Part},
+    browser::{self, Has, PageField, PageFill, PageLogin, Part},
     error::{Error, Result},
     store::unix_now,
     totp,
@@ -123,15 +123,41 @@ impl Core {
         })
     }
 
-    /// The logins to offer at a page that a browser shows, for the browser's extension:
-    /// those that are for the page's address, and no others. The extension cannot look for
-    /// one by name: what it is told of is what belongs where it is.
+    /// The logins a browser's extension is told of at a page that a browser shows.
     ///
-    /// Nothing is offered unless the settings say that browsers are answered, and nothing
-    /// to what is not a website's page.
-    pub fn browser_logins(&self, page: &str) -> Result<Vec<FillCandidate>> {
+    /// With nothing looked for, they are the logins for the page's address, and no others.
+    /// With `search`, they are the logins anywhere in the vault that have it in their
+    /// name, their username or one of their addresses, for someone whose login is not
+    /// among those for the page: no more than a short list of them, and each said to be
+    /// for this page or not.
+    ///
+    /// Nothing is told unless the settings say that browsers are answered, and nothing to
+    /// what is not a website's page.
+    pub fn browser_logins(&self, page: &str, search: &str) -> Result<Vec<PageLogin>> {
         let page = self.browser_page(page)?;
-        self.fill_candidates(&[FillTarget::Url(page.to_owned())], "")
+        let here = self.fill_candidates(&[FillTarget::Url(page.to_owned())], "")?;
+        let told = |candidate: FillCandidate, here: bool| PageLogin {
+            id: candidate.id,
+            name: candidate.name,
+            username: candidate.username,
+            reprompt: candidate.reprompt,
+            here,
+        };
+        if search.trim().is_empty() {
+            return Ok(here
+                .into_iter()
+                .map(|candidate| told(candidate, true))
+                .collect());
+        }
+        Ok(self
+            .fill_candidates(&[], search)?
+            .into_iter()
+            .take(browser::MOST_FOUND)
+            .map(|candidate| {
+                let is_here = here.iter().any(|one| one.id == candidate.id);
+                told(candidate, is_here)
+            })
+            .collect())
     }
 
     /// What the browser's extension puts into the page, for the login that was chosen
@@ -139,20 +165,27 @@ impl Core {
     /// into, as the extension found it, and [`crate::browser`] says which of them is for
     /// what.
     ///
-    /// The login has to be one that is offered at that page: the extension is given
-    /// nothing for a page by naming an item that belongs elsewhere. An item that asks for
-    /// the master password again gives nothing here, [`Error::PasswordRequired`], since a
-    /// browser is not where the master password is typed. No fields to fill is an answer,
-    /// and not a failure: the page has nothing this login goes into.
+    /// A login that is for the page is given. One that is for another place is given only
+    /// with `elsewhere`, which says that the person was shown that it is not for this
+    /// page and chose it all the same: the extension asks that before it asks for the
+    /// login, and without it the login is not found here, as one that is not there is
+    /// not. So a page that only looks like another cannot be given the other's login by
+    /// an extension that did not ask.
+    ///
+    /// An item that asks for the master password again gives nothing here,
+    /// [`Error::PasswordRequired`], since a browser is not where the master password is
+    /// typed. No fields to fill is an answer, and not a failure: the page has nothing this
+    /// login goes into.
     pub async fn browser_fill(
         &self,
         id: &str,
         page: &str,
         fields: &[PageField],
+        elsewhere: bool,
     ) -> Result<Vec<PageFill>> {
         let page = self.browser_page(page)?;
         let offered = self.fill_candidates(&[FillTarget::Url(page.to_owned())], "")?;
-        if !offered.iter().any(|candidate| candidate.id == id) {
+        if !elsewhere && !offered.iter().any(|candidate| candidate.id == id) {
             return Err(Error::NotFound(id.to_owned()));
         }
         let credential = self.fill_credential(id, None).await?;
@@ -193,8 +226,8 @@ mod tests {
 
     use super::super::tests::{account_on_disk, keys_of};
     use crate::{
-        Core, Error, FillCandidate, FillTarget, ItemKind, NewItem, PageField, PageFill, Paths,
-        UriInput, UriMatch, store, write,
+        Core, Error, FillCandidate, FillTarget, ItemKind, NewItem, PageField, PageFill, PageLogin,
+        Paths, UriInput, UriMatch, store, write,
     };
 
     const CLASSIC: &str =
@@ -497,18 +530,31 @@ mod tests {
         core.set_settings(settings).unwrap();
     }
 
+    fn told(logins: &[PageLogin]) -> Vec<(&str, bool)> {
+        logins
+            .iter()
+            .map(|login| (login.name.as_str(), login.here))
+            .collect()
+    }
+
     #[tokio::test]
-    async fn a_browser_is_offered_the_logins_for_its_page_and_no_others() {
+    async fn a_browser_is_told_the_logins_for_its_page_and_others_only_when_they_are_looked_for() {
         let (_directory, core, _) = core_with(json!(null)).await;
         const PAGE: &str = "https://www.example.com/login?next=%2Faccount";
 
         // Not until the settings say that browsers are answered.
         assert!(!core.settings().browser);
         for refused in [
-            core.browser_logins(PAGE).map(|_| ()),
-            core.browser_fill("f1110000-0000-4000-8000-000000000001", PAGE, &login_page())
-                .await
-                .map(|_| ()),
+            core.browser_logins(PAGE, "").map(|_| ()),
+            core.browser_logins(PAGE, "example").map(|_| ()),
+            core.browser_fill(
+                "f1110000-0000-4000-8000-000000000001",
+                PAGE,
+                &login_page(),
+                false,
+            )
+            .await
+            .map(|_| ()),
         ] {
             assert!(
                 matches!(&refused, Err(Error::InvalidInput(said)) if said.contains("turned off")),
@@ -517,17 +563,68 @@ mod tests {
         }
 
         answers_browsers(&core, true);
-        assert_eq!(names(&core.browser_logins(PAGE).unwrap()), ["Example"]);
+        // With nothing looked for: the logins for the page, each said to be for it.
+        let here = core.browser_logins(PAGE, "").unwrap();
+        assert_eq!(told(&here), [("Example", true)]);
         assert_eq!(
-            names(&core.browser_logins("https://admin.example.com/").unwrap()),
-            ["Example", "Example Admin"]
+            here[0],
+            PageLogin {
+                id: "f1110000-0000-4000-8000-000000000001".into(),
+                name: "Example".into(),
+                username: Some("me@example.com".into()),
+                reprompt: false,
+                here: true,
+            }
         );
         assert_eq!(
-            names(&core.browser_logins("https://example.net/").unwrap()),
-            [] as [&str; 0]
+            told(
+                &core
+                    .browser_logins("https://admin.example.com/", " ")
+                    .unwrap()
+            ),
+            [("Example", true), ("Example Admin", true)]
         );
-        // What a browser shows that is not a website's page is offered nothing, whatever
-        // it is called.
+        assert_eq!(
+            told(&core.browser_logins("https://example.net/", "").unwrap()),
+            []
+        );
+        // Looked for by name, the logins anywhere in the vault that have it, each said to
+        // be for this page or not.
+        assert_eq!(
+            told(&core.browser_logins(PAGE, "me@example.com").unwrap()),
+            [("Example", true)]
+        );
+        assert_eq!(
+            told(&core.browser_logins(PAGE, "Example Admin").unwrap()),
+            [("Example Admin", false)]
+        );
+        assert_eq!(
+            told(
+                &core
+                    .browser_logins("https://admin.example.com/", " example admin ")
+                    .unwrap()
+            ),
+            [("Example Admin", true)]
+        );
+        // What is in the trash is not found, whatever it is called.
+        assert_eq!(told(&core.browser_logins(PAGE, "old example").unwrap()), []);
+        assert_eq!(
+            told(
+                &core
+                    .browser_logins("https://example.net/", "ROUTER")
+                    .unwrap()
+            ),
+            [("Router", false)]
+        );
+        assert_eq!(
+            told(&core.browser_logins(PAGE, "no such login").unwrap()),
+            []
+        );
+        // The one that asks for the master password again says so.
+        let found = core.browser_logins(PAGE, "guarded").unwrap();
+        assert!(found[0].reprompt && !found[0].here);
+        // What a browser shows that is not a website's page is told nothing, whatever
+        // it is called, and whatever is looked for there.
         for other in [
             "example.com",
             "chrome://settings/passwords",
@@ -535,14 +632,23 @@ mod tests {
             "about:blank",
             "",
         ] {
-            assert!(
-                matches!(core.browser_logins(other), Err(Error::InvalidInput(_))),
-                "{other}"
-            );
+            for search in ["", "example"] {
+                assert!(
+                    matches!(
+                        core.browser_logins(other, search),
+                        Err(Error::InvalidInput(_))
+                    ),
+                    "{other}"
+                );
+            }
         }
         // Nothing while the vault is locked.
         core.lock();
-        assert!(matches!(core.browser_logins(PAGE), Err(Error::Locked)));
+        assert!(matches!(core.browser_logins(PAGE, ""), Err(Error::Locked)));
+        assert!(matches!(
+            core.browser_logins(PAGE, "exam"),
+            Err(Error::Locked)
+        ));
     }
 
     #[tokio::test]
@@ -561,7 +667,7 @@ mod tests {
 
         // The name and the password, each for the field that is its own.
         let fills = core
-            .browser_fill(EXAMPLE, PAGE, &login_page())
+            .browser_fill(EXAMPLE, PAGE, &login_page(), false)
             .await
             .unwrap();
         assert_eq!(
@@ -576,58 +682,96 @@ mod tests {
         code_page.truncate(1);
         code_page[0].kind = "text".into();
         code_page[0].autocomplete = "one-time-code".into();
-        let fills = given(core.browser_fill(EXAMPLE, PAGE, &code_page).await.unwrap());
+        let fills = given(
+            core.browser_fill(EXAMPLE, PAGE, &code_page, false)
+                .await
+                .unwrap(),
+        );
         assert_eq!(fills.len(), 1);
         assert_eq!(fills[0].0, 3);
         assert!(fills[0].1.len() == 6 && fills[0].1.chars().all(|it| it.is_ascii_digit()));
         // A page with nothing to fill in is given nothing, which is an answer.
         assert!(
-            core.browser_fill(EXAMPLE, PAGE, &[])
+            core.browser_fill(EXAMPLE, PAGE, &[], false)
                 .await
                 .unwrap()
                 .is_empty()
         );
 
-        // A login is given only at a page it belongs to: naming it elsewhere finds
-        // nothing, as naming one that is not there does.
-        for (id, page) in [
+        // A login is given at a page it belongs to. Named at another, with nothing said
+        // of the person having been asked, it is not found there, as one that is not in
+        // the vault is not.
+        const ELSEWHERE: [(&str, &str); 3] = [
             (EXAMPLE, "https://example.net/login"),
             (EXAMPLE, "https://example.com.evil.example/login"),
             (ADMIN, PAGE),
+        ];
+        for (id, page) in ELSEWHERE.into_iter().chain([
             ("f1110000-0000-4000-8000-000000000004", PAGE),
             ("no such item", PAGE),
-        ] {
+        ]) {
             assert!(
                 matches!(
-                    core.browser_fill(id, page, &login_page()).await,
+                    core.browser_fill(id, page, &login_page(), false).await,
                     Err(Error::NotFound(_))
                 ),
                 "{id} at {page}"
             );
         }
-        let fills = core
-            .browser_fill(ADMIN, "https://admin.example.com/", &login_page())
-            .await
-            .unwrap();
-        assert_eq!(given(fills)[1].1, "admin-password");
-
-        // One that asks for the master password again gives nothing here: a browser is
-        // not where the master password is typed.
+        // Where the person was asked and chose it all the same, it is given there.
+        for (id, page) in ELSEWHERE {
+            let fills = core
+                .browser_fill(id, page, &login_page(), true)
+                .await
+                .unwrap();
+            assert_eq!(fills.len(), 2, "{id} at {page}");
+        }
+        assert_eq!(
+            given(
+                core.browser_fill(ADMIN, PAGE, &login_page(), true)
+                    .await
+                    .unwrap()
+            )[1]
+            .1,
+            "admin-password"
+        );
+        // Having been asked does not bring back what is in the trash, or make a login of
+        // what is not in the vault, or a page of what is not one.
+        for id in ["f1110000-0000-4000-8000-000000000004", "no such item"] {
+            assert!(matches!(
+                core.browser_fill(id, PAGE, &login_page(), true).await,
+                Err(Error::NotFound(_))
+            ));
+        }
         assert!(matches!(
-            core.browser_fill(
-                "f1110000-0000-4000-8000-000000000003",
-                "https://example.org/",
-                &login_page()
-            )
-            .await,
-            Err(Error::PasswordRequired)
+            core.browser_fill(EXAMPLE, "chrome://settings/", &login_page(), true)
+                .await,
+            Err(Error::InvalidInput(_))
         ));
+
+        // One that asks for the master password again gives nothing here, asked or not: a
+        // browser is not where the master password is typed.
+        for elsewhere in [false, true] {
+            assert!(matches!(
+                core.browser_fill(
+                    "f1110000-0000-4000-8000-000000000003",
+                    "https://example.org/",
+                    &login_page(),
+                    elsewhere
+                )
+                .await,
+                Err(Error::PasswordRequired)
+            ));
+        }
 
         // Turned off again, nothing is given.
         answers_browsers(&core, false);
-        assert!(matches!(
-            core.browser_fill(EXAMPLE, PAGE, &login_page()).await,
-            Err(Error::InvalidInput(_))
-        ));
+        for elsewhere in [false, true] {
+            assert!(matches!(
+                core.browser_fill(EXAMPLE, PAGE, &login_page(), elsewhere)
+                    .await,
+                Err(Error::InvalidInput(_))
+            ));
+        }
     }
 }

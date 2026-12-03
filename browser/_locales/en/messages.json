@@ -98,5 +98,61 @@
   "updateEither": {
     "message": "This extension and the NativeWarden app on this computer do not understand each other. Update both.",
     "description": "Shown when the two are of versions that do not go together, and it is not known which is behind."
+  },
+  "search": {
+    "message": "Search all logins",
+    "description": "The label of the field that looks through the whole vault."
+  },
+  "found": {
+    "message": "Logins found for “$SEARCH$”",
+    "description": "Above the list of logins that were looked for by name.",
+    "placeholders": {
+      "search": {
+        "content": "$1",
+        "example": "mail"
+      }
+    }
+  },
+  "noneFound": {
+    "message": "NativeWarden has no login that matches “$SEARCH$”.",
+    "description": "Shown where nothing in the vault matches what was looked for.",
+    "placeholders": {
+      "search": {
+        "content": "$1",
+        "example": "mail"
+      }
+    }
+  },
+  "elsewhereTitle": {
+    "message": "Not saved for $SITE$",
+    "description": "The title of the question asked before a login is filled in at a site it is not saved for.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "elsewhereSaid": {
+    "message": "“$NAME$” is saved for another site. Fill it in at $SITE$ only if you are sure this is the site it belongs to.",
+    "description": "The question asked before a login is filled in at a site it is not saved for.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "My bank"
+      },
+      "site": {
+        "content": "$2",
+        "example": "example.com"
+      }
+    }
+  },
+  "elsewhereBack": {
+    "message": "Go back",
+    "description": "The button that does not fill the login in."
+  },
+  "elsewhereFill": {
+    "message": "Fill it in here",
+    "description": "The button that fills in a login at a site it is not saved for."
   }
 }
