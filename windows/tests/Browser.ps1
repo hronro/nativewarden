@@ -28,7 +28,11 @@
 param(
     [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'x64')][string]$Platform,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
-    [string]$Extension
+    [string]$Extension,
+    # More for Edge to be started with. `--disable-blink-features=Focusgroup` has it go
+    # through the logins as a browser does that knows nothing of a menu in a page, which
+    # is how the popup's own way of doing that is tried.
+    [string[]]$BrowserArguments = @()
 )
 $ErrorActionPreference = 'Stop'
 
@@ -294,12 +298,12 @@ try {
     Step 'starting Edge without a window, with the extension in it'
     $env:NW_DATA_DIR = $script:Profile
     $edgeFiles = Join-Path $scratch 'edge'
-    $browser = Start-Process -FilePath $edge -PassThru -ArgumentList @(
+    $browser = Start-Process -FilePath $edge -PassThru -ArgumentList (@(
         '--headless=new', "--user-data-dir=`"$edgeFiles`"", '--remote-debugging-port=0',
         # Its tools answer whoever asks from this machine, whatever page it says it is.
         '--remote-allow-origins=*',
         "--load-extension=`"$Extension`"", '--disable-features=DisableLoadExtensionCommandLineSwitch',
-        '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync', $pageAddress)
+        '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--disable-sync') + $BrowserArguments + @($pageAddress))
     Remove-Item env:NW_DATA_DIR
     # Edge writes down which port its tools answer at.
     $portFile = Join-Path $edgeFiles 'DevToolsActivePort'
@@ -344,6 +348,33 @@ try {
     Assert-Equal ($listed -join '; ') 'Browser test / somebody@example.com; Guarded here / Asks for the master password again' 'The logins that are listed'
     Assert-True ((Get-InPage $popup 'document.getElementById("heading").textContent') -like "*127.0.0.1:$pagePort*") 'it says which site the logins are for'
     Assert-True ((Get-InPage $popup 'document.activeElement === document.querySelector("#logins button")')) 'the first login is where the keyboard is'
+    Assert-Equal (Get-InPage $popup 'document.documentElement.lang') 'en' 'The language the popup says its words are in'
+    Assert-True ((Get-InPage $popup 'document.querySelector("main").contains(document.getElementById("logins")) && document.title !== ""')) 'the popup has a title, and what it shows is its main part'
+
+    Step 'going through the logins with the keyboard, as through a menu'
+    # The keys are pressed as a keyboard presses them, and the browser does with them what
+    # it does: it is the browser that moves from one login to the next, where it knows how.
+    function Send-Key([string]$Key, [int]$Code) {
+        foreach ($kind in 'keyDown', 'keyUp') {
+            [void](Send-Page $popup 'Input.dispatchKeyEvent' @{ type = $kind; key = $Key; code = $Key; windowsVirtualKeyCode = $Code; nativeVirtualKeyCode = $Code })
+        }
+    }
+    $at = { [int](Get-InPage $popup 'Array.from(document.querySelectorAll("#logins button")).indexOf(document.activeElement)') }
+    Write-Host ("  the browser makes it a menu by itself: " + (Get-InPage $popup '"focusGroup" in HTMLElement.prototype'))
+    Send-Key 'ArrowDown' 40
+    Assert-Equal (& $at) 1 'Which login the keyboard is at after the arrow down'
+    Send-Key 'ArrowDown' 40
+    Assert-Equal (& $at) 0 'Which login it is at after another, which goes round to the first'
+    Send-Key 'End' 35
+    Assert-Equal (& $at) 1 'Which login it is at after End'
+    Send-Key 'ArrowUp' 38
+    Assert-Equal (& $at) 0 'Which login it is at after the arrow up'
+    Send-Key 'ArrowUp' 38
+    Assert-Equal (& $at) 1 'Which login it is at after another, which goes round to the last'
+    Send-Key 'Home' 36
+    Assert-Equal (& $at) 0 'Which login it is at after Home'
+    # Where the browser does not make it a menu by itself, the popup says that it is one.
+    Assert-True ((Get-InPage $popup '(() => { const menu = document.getElementById("logins"); return menu.hasAttribute("focusgroup") && ("focusGroup" in HTMLElement.prototype || menu.getAttribute("role") === "menu"); })()')) 'the logins are a menu, by the browser or by the popup'
 
     Step 'choosing the one that asks for the master password again, which a browser is not given'
     [void](Get-InPage $popup 'document.querySelectorAll("#logins button")[1].click()')

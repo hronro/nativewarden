@@ -25,15 +25,12 @@ h1 {
   overflow-wrap: anywhere;
 }
 
-ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+#logins {
   max-block-size: 360px;
   overflow-y: auto;
 }
 
-li button {
+#logins button {
   display: block;
   inline-size: 100%;
   padding: 6px 8px;
@@ -46,18 +43,15 @@ li button {
   cursor: default;
 }
 
-li button:hover,
-li button:focus-visible {
+/* The login the pointer is over is the one the keyboard is at: they are one. */
+#logins button:hover,
+#logins button:focus {
   background: color-mix(in srgb, CanvasText 10%, Canvas);
 }
 
-li button:focus-visible {
+#logins button:focus-visible {
   outline: 2px solid Highlight;
   outline-offset: -2px;
-}
-
-li button:disabled {
-  color: color-mix(in srgb, CanvasText 55%, Canvas);
 }
 
 .name,

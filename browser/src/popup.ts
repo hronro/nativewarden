@@ -23,7 +23,7 @@ function part<T extends HTMLElement>(id: string): T {
 }
 
 const heading = part<HTMLHeadingElement>("heading");
-const list = part<HTMLUListElement>("logins");
+const list = part<HTMLDivElement>("logins");
 const said = part<HTMLParagraphElement>("said");
 const open = part<HTMLButtonElement>("open");
 
@@ -111,8 +111,7 @@ function wordFor(problem: Problem | undefined): string {
   }
 }
 
-function listed(login: Login, onChosen: (login: Login) => void): HTMLLIElement {
-  const item = document.createElement("li");
+function listed(login: Login, onChosen: (login: Login) => void): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   const name = document.createElement("span");
@@ -123,8 +122,7 @@ function listed(login: Login, onChosen: (login: Login) => void): HTMLLIElement {
   username.textContent = login.reprompt ? word("asksAgain") : login.username || word("noUsername");
   button.append(name, username);
   button.addEventListener("click", () => onChosen(login));
-  item.append(button);
-  return item;
+  return button;
 }
 
 function show(logins: Login[], site: string, onChosen: (login: Login) => void): void {
@@ -135,19 +133,50 @@ function show(logins: Login[], site: string, onChosen: (login: Login) => void): 
   heading.hidden = false;
   list.replaceChildren(...logins.map((login) => listed(login, onChosen)));
   list.hidden = false;
+  asAMenu();
   list.querySelector("button")?.focus();
 }
 
-// The arrow keys go from one login to the next, as they do in a menu.
-list.addEventListener("keydown", (event) => {
-  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-  const edge = { Home: 0, End: -1 }[event.key];
-  if (step === undefined && edge === undefined) return;
-  const buttons = Array.from(list.querySelectorAll("button"));
-  const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-  const next = edge === undefined ? buttons.at((at + (step ?? 0)) % buttons.length) : buttons.at(edge);
-  next?.focus();
-  event.preventDefault();
+// The logins are a menu: one stop for the Tab key, and the arrow keys from one to the
+// next. A browser that knows the `focusgroup` in the page does that by itself, and says
+// what the list and its items are. For one that does not, both are done here, once the
+// logins are there. Home and End are done here either way.
+const browserMakesItAMenu = "focusGroup" in HTMLElement.prototype;
+
+function asAMenu(): void {
+  if (browserMakesItAMenu) return;
+  list.setAttribute("role", "menu");
+  for (const item of list.querySelectorAll("button:not([role])")) item.setAttribute("role", "menuitem");
+}
+
+list.addEventListener(
+  "keydown",
+  (event) => {
+    const keys = browserMakesItAMenu ? ["Home", "End"] : ["ArrowDown", "ArrowUp", "Home", "End"];
+    if (!keys.includes(event.key)) return;
+    const items = Array.from(list.querySelectorAll("button"));
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? items.length - 1
+          : (at + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    items[next]?.focus({ preventScroll: false });
+  },
+  true,
+);
+
+// The login the pointer is over is the one the keyboard is at, without a ring around it:
+// the pointer says where it is by being there.
+list.addEventListener("pointermove", (event) => {
+  const item = (event.target as Element | null)?.closest("button");
+  if (item && item !== document.activeElement) {
+    item.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+  }
 });
 
 open.textContent = word("open");
@@ -158,7 +187,8 @@ open.addEventListener("click", async () => {
 });
 
 async function start(): Promise<void> {
-  document.documentElement.lang = api.i18n.getUILanguage();
+  // The words are in the language the browser found them in, which may not be its own.
+  document.documentElement.lang = word("language");
   const tab = await calledAt();
   // A browser says nothing of its own pages, and nothing is filled in there.
   const page = tab?.url;

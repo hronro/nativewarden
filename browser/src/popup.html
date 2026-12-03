@@ -1,15 +1,20 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="color-scheme" content="light dark">
+    <title>NativeWarden</title>
     <link rel="stylesheet" href="popup.css">
   </head>
   <body>
-    <h1 id="heading" hidden></h1>
-    <ul id="logins" hidden></ul>
-    <p id="said" role="status"></p>
-    <button id="open" type="button" hidden></button>
+    <main>
+      <h1 id="heading" hidden></h1>
+      <!-- The logins are commands, gone through with the arrow keys: a menu. The browser
+           makes it one where it knows how, and popup.ts does where it does not. -->
+      <div id="logins" focusgroup="menu nomemory" aria-labelledby="heading" hidden></div>
+      <p id="said" role="status"></p>
+      <button id="open" type="button" hidden></button>
+    </main>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

@@ -1120,7 +1120,10 @@ fields. A test cannot open an extension's popup, so the same page is opened in a
 told which tab to act on, and the copy of the extension that is made for testing is let
 into this machine's own pages without being called there. Edge finds `nw` by a key in the
 registry that is the same for every profile of Edge: the test points it at its own `nw`
-and puts it back as it was.
+and puts it back as it was. It goes through the list of logins with the keys of the
+keyboard as well. Run with `-BrowserArguments --disable-blink-features=Focusgroup`, Edge
+does not make the list a menu by itself, and the popup's own way of doing that is what is
+tried: the way a browser takes that knows no such thing, as Firefox does not.
 
 Starting with Windows is tested in that second build too, by `tests\Startup.ps1`: a test
 that entered the app where Windows looks would have it started on the machine it ran on,
@@ -1237,6 +1240,10 @@ icons that [`icons/generate.py`](#the-icon) made.
 What the extension and `nw` say to each other is written twice, in `browser/src/messages.ts`
 and in `cli/src/browser.rs`. The check holds the first to the second: the name, the number
 of the messages, and the words for how things stand.
+
+The list of logins is a menu, gone through with the arrow keys, Home and End. A browser
+that knows a menu in a page makes it one by itself. For one that does not, Firefox among
+them, the popup does it.
 
 The app answers the extension by its id. A copy loaded from `browser/dist/chromium` has
 the id that the key in its manifest gives it, and Firefox's has the id its manifest says.

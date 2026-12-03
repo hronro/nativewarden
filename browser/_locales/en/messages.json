@@ -1,4 +1,8 @@
 {
+  "language": {
+    "message": "en",
+    "description": "The language these words are in, as a web page says which language it is in: en, de, pt-BR. Not shown."
+  },
   "name": {
     "message": "NativeWarden",
     "description": "The extension's name."
@@ -14,12 +18,22 @@
   "loginsFor": {
     "message": "Logins for $SITE$",
     "description": "Above the list of logins: which site they are for.",
-    "placeholders": { "site": { "content": "$1", "example": "example.com" } }
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
   },
   "noLogins": {
     "message": "NativeWarden has no login for $SITE$.",
     "description": "Shown where the vault is open and nothing in it is for this site.",
-    "placeholders": { "site": { "content": "$1", "example": "example.com" } }
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
   },
   "noUsername": {
     "message": "No username",
