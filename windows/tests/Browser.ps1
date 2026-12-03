@@ -302,6 +302,10 @@ try {
     Invoke-Nw @('add', 'Elsewhere', '--username', 'elsewhere', '--password-stdin', '--uri', 'https://elsewhere.example/') 'not for this page' | Out-Null
     # And one for this page that asks for the master password again.
     Invoke-Nw @('add', 'Guarded here', '--username', 'guarded', '--password-stdin', '--ask-again', '--uri', $pageAddress) 'guarded' | Out-Null
+    # The same page is served under this machine's other name, which is another site as
+    # logins go, and has one login and no more.
+    $onlyAddress = "http://localhost:$pagePort/login"
+    Invoke-Nw @('add', 'Only here', '--username', 'only@example.com', '--password-stdin', '--uri', $onlyAddress) 'the only password' | Out-Null
 
     Step 'telling Edge where nw is, for as long as this takes'
     $told = Join-Path $scratch 'app.nativewarden.json'
@@ -454,6 +458,49 @@ try {
     Assert-Equal (Get-InPage $inPage 'document.getElementById("login").value') 'elsewhere' 'What the field for the username holds'
     Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
 
+    Step 'calling it at a page that has one login, which is filled in at once'
+    $inOnly = Open-Tab $onlyAddress
+    Wait-Until 'the second page to have loaded' { (Get-InPage $inOnly 'document.readyState') -eq 'complete' } 60
+    $own = Open-Tab "chrome-extension://$extensionId/options.html"
+    Wait-Until 'the extension to see the tab the second page is in' {
+        $script:Found = Get-InPage $own "chrome.tabs.query({}).then((tabs) => (tabs.find((tab) => tab.url === '$onlyAddress') || {}).id || 0)"
+        [int]$script:Found -gt 0
+    } 30
+    $onlyTab = [int]$script:Found
+    [void](Send-Page $own 'Page.close')
+    # Called there, it lists nothing: the one login is in the page, and its own page has gone.
+    [void](Open-Tab "chrome-extension://$extensionId/popup.html?tab=$onlyTab")
+    Wait-Until 'the one login to be in the page' { (Get-InPage $inOnly 'document.getElementById("password").value') -eq 'the only password' } 30
+    Assert-Equal (Get-InPage $inOnly 'document.getElementById("login").value') 'only@example.com' 'What the field for the username holds, with nothing chosen'
+    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
+
+    Step 'calling it there again, which lists that login, and has another looked for and filled in'
+    $popup = Open-Extension $onlyTab
+    Assert-Equal ((Get-Listed $popup) -join '; ') 'Only here / only@example.com' 'What is listed when it is called there a second time'
+    Assert-True ((Get-InPage $popup '!document.getElementById("looking").hidden')) 'the field that looks for another is there'
+    Search-For 'browser test'
+    Wait-Until 'the other login to be found' { ((Get-Listed $popup) -join '; ') -eq 'Browser test / somebody@example.com' } 20
+    [void](Get-InPage $popup 'document.querySelector("#logins button").click()')
+    Wait-Until 'the question, since it is saved for another site' { [bool](Get-InPage $popup 'document.getElementById("elsewhere").open') } 20
+    [void](Get-InPage $popup 'document.getElementById("elsewhere-fill").click()')
+    Wait-Until 'the other login to be in the page in place of the first' { (Get-InPage $inOnly 'document.getElementById("password").value') -eq 'a password, for the page' } 20
+    Assert-Equal (Get-InPage $inOnly 'document.getElementById("login").value') 'somebody@example.com' 'What the field for the username holds now'
+    Wait-Until 'the extension''s page to close' { @(Get-Targets | Where-Object { $_.url -like "chrome-extension://$extensionId/*" }).Count -eq 0 } 20
+
+    Step 'having a login always chosen, as the settings can say, which fills nothing in at once'
+    Invoke-Nw @('settings', 'set', 'browser_fills_at_once', 'false') | Out-Null
+    [void](Send-Page $inOnly 'Page.reload')
+    Wait-Until 'the second page to have loaded again' { (Get-InPage $inOnly '(document.readyState === "complete") && document.getElementById("password") !== null && document.getElementById("password").value === ""') } 60
+    $popup = Open-Extension $onlyTab
+    Assert-Equal ((Get-Listed $popup) -join '; ') 'Only here / only@example.com' 'What is listed where a login is always chosen'
+    Assert-Equal (Get-InPage $inOnly 'document.getElementById("password").value') '' 'What the page''s password field holds with nothing chosen'
+    [void](Send-Page $popup 'Page.close')
+    $options = Open-Tab "chrome-extension://$extensionId/options.html"
+    Wait-Until 'the page of settings to say that a login is always chosen' { (Get-InPage $options '(document.getElementById("at-once-said")?.textContent ?? "")') -like 'A login is always chosen*' } 20
+    [void](Send-Page $options 'Page.close')
+    Invoke-Nw @('settings', 'set', 'browser_fills_at_once', 'true') | Out-Null
+    [void](Send-Page $inOnly 'Page.close')
+
     Step 'looking at the extension''s page of settings, which says how its shortcut stands'
     $options = Open-Tab "chrome-extension://$extensionId/options.html"
     Wait-Until 'the page of settings to say how the shortcut stands' { (Get-InPage $options '(document.getElementById("shortcut-said")?.textContent ?? "")') -ne '' } 20
@@ -461,6 +508,8 @@ try {
     Write-Host "  it says: $stands"
     Assert-True ($stands -like 'The extension is called with *' -or $stands -like 'No keys call the extension*') "it says which keys call the extension, or that none do: $stands"
     Assert-True ((Get-InPage $options 'document.getElementById("shortcut-change").textContent') -like 'Change the shortcut*') 'there is a button that leads to the browser''s own page of shortcuts'
+    Wait-Until 'the page of settings to say how logins are filled in' { (Get-InPage $options '(document.getElementById("at-once-said")?.textContent ?? "")') -like 'Where a page has only one login*' } 20
+    Assert-True ((Get-InPage $options 'document.getElementById("at-once-where").textContent') -like '*NativeWarden app*') 'it says where that is changed'
     [void](Send-Page $options 'Page.close')
 
     Step 'calling it with the vault locked, which gives nothing'
