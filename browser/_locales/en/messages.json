@@ -154,5 +154,35 @@
   "elsewhereFill": {
     "message": "Fill it in here",
     "description": "The button that fills in a login at a site it is not saved for."
+  },
+  "options": {
+    "message": "NativeWarden",
+    "description": "The title of the extension's page of settings."
+  },
+  "shortcutTitle": {
+    "message": "Shortcut",
+    "description": "The heading over what says which keys call the extension."
+  },
+  "shortcutSet": {
+    "message": "The extension is called with $KEYS$, at the page you are on.",
+    "description": "Says which keys call the extension.",
+    "placeholders": {
+      "keys": {
+        "content": "$1",
+        "example": "Ctrl+Shift+L"
+      }
+    }
+  },
+  "shortcutNone": {
+    "message": "No keys call the extension. The ones it asked for are taken, by the browser itself or by another extension.",
+    "description": "Shown where the extension has no shortcut."
+  },
+  "shortcutChange": {
+    "message": "Change the shortcut…",
+    "description": "The button that leads to the browser's own page of extensions' shortcuts."
+  },
+  "shortcutHow": {
+    "message": "The browser keeps the shortcuts of its extensions on a page of its own. Open the browser's page of extensions and look for keyboard shortcuts there.",
+    "description": "Shown where the button could not open the browser's page."
   }
 }

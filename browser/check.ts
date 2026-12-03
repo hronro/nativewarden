@@ -121,10 +121,15 @@ try {
     for (const found of JSON.stringify(told).matchAll(/__MSG_(\w+)__/g)) {
       check((found[1] as string) in words, `${kind}: the manifest's word ${found[1]} is among the words`);
     }
-    // Every script the popup's page and its scripts ask for is there.
-    const page = fs.readFileSync(path.join(folder, action.default_popup), "utf8");
-    for (const found of page.matchAll(/(?:src|href)="([^"]+)"/g)) {
-      check(fs.existsSync(path.join(folder, found[1] as string)), `${kind}: ${found[1]}, which the popup's page asks for, is there`);
+    // Every script and style the extension's pages ask for is there, and so is the page
+    // of settings the manifest names.
+    const options = (told["options_ui"] as { page: string }).page;
+    for (const one of [action.default_popup, options]) {
+      check(fs.existsSync(path.join(folder, one)), `${kind}: ${one}, which the manifest names, is there`);
+      const page = fs.readFileSync(path.join(folder, one), "utf8");
+      for (const found of page.matchAll(/(?:src|href)="([^"]+)"/g)) {
+        check(fs.existsSync(path.join(folder, found[1] as string)), `${kind}: ${found[1]}, which ${one} asks for, is there`);
+      }
     }
     for (const script of filesIn(folder).filter((file) => file.endsWith(".js"))) {
       for (const found of fs.readFileSync(path.join(folder, script), "utf8").matchAll(/from "\.\/([^"]+)"/g)) {
@@ -147,14 +152,15 @@ try {
   check(coreSays("FIREFOX_EXTENSIONS").includes(gecko.id), "firefox: its id is one the core lets ask");
   check(!("key" in firefox) && !("version_name" in firefox), "firefox: it is told nothing that only Chromium takes");
 
-  // Every word the popup shows is among the words, and none of the words is left over.
-  const popup = fs.readFileSync(path.join(here, "src", "popup.ts"), "utf8");
-  for (const found of popup.matchAll(/word\(\s*"(\w+)"/g)) {
-    check((found[1] as string) in words, `the popup's word ${found[1]} is among the words`);
+  // Every word the extension's pages show is among the words, and none of the words is
+  // left over.
+  const scripts = ["popup.ts", "options.ts"].map((script) => fs.readFileSync(path.join(here, "src", script), "utf8")).join("\n");
+  for (const found of scripts.matchAll(/word\(\s*"(\w+)"/g)) {
+    check((found[1] as string) in words, `the word ${found[1]}, which a page shows, is among the words`);
   }
   const inManifest = new Set(Array.from(fs.readFileSync(path.join(here, "manifest.json"), "utf8").matchAll(/__MSG_(\w+)__/g), (found) => found[1]));
   for (const word of Object.keys(words)) {
-    check(popup.includes(`"${word}"`) || inManifest.has(word), `the word ${word} is used by something`);
+    check(scripts.includes(`"${word}"`) || inManifest.has(word), `the word ${word} is used by something`);
   }
 
   // What the extension and the app's command line say to each other is one thing, said

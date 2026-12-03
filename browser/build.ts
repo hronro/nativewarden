@@ -38,10 +38,12 @@ const icons = path.join(root, "icons", "browser");
 
 // What goes into the extension: what the compiler made of the sources, and what is taken
 // as it is. Each with the name it has there.
-const compiled = ["popup.js", "page.js", "messages.js"];
+const compiled = ["popup.js", "page.js", "messages.js", "options.js"];
 const asItIs: [from: string, to: string][] = [
   ["src/popup.html", "popup.html"],
   ["src/popup.css", "popup.css"],
+  ["src/options.html", "options.html"],
+  ["src/options.css", "options.css"],
   ["_locales/en/messages.json", "_locales/en/messages.json"],
 ];
 const iconSizes = [16, 32, 48, 96, 128];
