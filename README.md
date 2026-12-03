@@ -1782,10 +1782,10 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
 
 - **Of handing things out:** no release has been tagged, so nothing has been published, and
   the part of the workflow that publishes has not run. What a release is made of has been
-  built and tried by the workflows that a push runs, with these gaps. The Mac's `nw`, inside
-  the app and by itself, has only been signed ad hoc: that the Developer ID signs it, and
-  that Apple notarises it with the app, shows when a signed build is next made, which checks
-  for both. A Mac that has not seen the `nw` that is handed out by itself has to ask Apple
+  built and tried by the workflows that a push runs, with these gaps. The Mac's `nw` is
+  signed with the Developer ID as the app is, with the hardened runtime and a time stamp,
+  and notarised with the app: a signed build checks for that, and one has been made that
+  shows it. A Mac that has not seen the `nw` that is handed out by itself has to ask Apple
   about it, since one program cannot carry the notary's word with it as a disk image does.
   `nw` for Linux is built against musl and run where it was built, where it says its
   version and answers with nobody logged in: the tests of the command line run against the
