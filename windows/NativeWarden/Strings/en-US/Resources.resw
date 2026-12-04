@@ -1034,6 +1034,12 @@
   <data name="TypingTitle" xml:space="preserve">
     <value>Type a login</value>
   </data>
+  <data name="CodeTitle" xml:space="preserve">
+    <value>Verification code</value>
+  </data>
+  <data name="CodeCopy" xml:space="preserve">
+    <value>Copy</value>
+  </data>
   <data name="TypingInto" xml:space="preserve">
     <value>Into the window “{0}”</value>
   </data>

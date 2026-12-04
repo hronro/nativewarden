@@ -200,6 +200,7 @@
     <ClInclude Include="Hello.h" />
     <ClInclude Include="AutoType.h" />
     <ClInclude Include="Startup.h" />
+    <ClInclude Include="CodePanel.h" />
     <ClInclude Include="TypingPanel.h" />
     <ClInclude Include="TypingPicker.h" />
     <ClInclude Include="Tray.h" />
@@ -246,6 +247,7 @@
     <ClCompile Include="Hello.cpp" />
     <ClCompile Include="AutoType.cpp" />
     <ClCompile Include="Startup.cpp" />
+    <ClCompile Include="CodePanel.cpp" />
     <ClCompile Include="TypingPanel.cpp" />
     <ClCompile Include="TypingPicker.cpp" />
     <ClCompile Include="Tray.cpp" />

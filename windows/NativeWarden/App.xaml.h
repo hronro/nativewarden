@@ -2,6 +2,7 @@
 
 #include "App.xaml.g.h"
 #include "Core.h"
+#include "CodePanel.h"
 #include "TypingPanel.h"
 #include "TypingPicker.h"
 
@@ -33,6 +34,10 @@ namespace winrt::NativeWarden::implementation
         void GoBackToTypingWindow();
         std::unique_ptr<nw::TypingPicker> m_picker;
         std::unique_ptr<nw::TypingPanel> m_panel;
+        // The window a login's code is offered in, once the login was filled in
+        // somewhere that had no place for the code. Whether one is offered is the core's
+        // to say.
+        std::unique_ptr<nw::CodePanel> m_code;
         // The request that is being seen through: the window it was made in, which is
         // where its login is typed, and whether the app's own window was put away then.
         uint64_t m_typingRequest{ 0 };

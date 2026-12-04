@@ -76,12 +76,26 @@ namespace winrt::NativeWarden::implementation
         {
             m_picker = std::make_unique<nw::TypingPicker>(m_core);
             m_panel = std::make_unique<nw::TypingPanel>(m_core);
+            m_code = std::make_unique<nw::CodePanel>(m_core);
             nw::WhenTypingShortcutPressed([this] { TypingShortcutPressed(); });
             m_following = m_core->Follow([this]
             {
                 ApplyStatusIcon();
                 ApplyTypingShortcut();
+                // The window a code is offered in and the one a login is typed from are
+                // never there together, which is the core's doing, and Windows has one
+                // set of their shortcuts at a time: so the one that goes gives its own
+                // up before the other asks for those it has.
+                auto offered = m_core->Take().CodeOffer() != 0;
+                if (!offered && m_code)
+                {
+                    m_code->Hide();
+                }
                 FollowTyping();
+                if (offered && m_code)
+                {
+                    m_code->Show(m_core->Take());
+                }
             });
         }
         ApplyStatusIcon();
@@ -107,6 +121,7 @@ namespace winrt::NativeWarden::implementation
             // when its last window has gone.
             m_picker.reset();
             m_panel.reset();
+            m_code.reset();
         });
         // Started by Windows as its user signed in, with an icon to be found by, the app
         // starts there and keeps its window to itself until it is asked for. Whether it

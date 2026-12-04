@@ -214,6 +214,46 @@ namespace nw
         return code;
     }
 
+    std::optional<Core::Code> Core::OfferedCode(uint64_t offer)
+    {
+        Code code;
+        auto text = Taken(nw_app_offered_code(m_app, offer, &code.secondsLeft, &code.period));
+        if (!text)
+        {
+            return std::nullopt;
+        }
+        code.text = std::move(*text);
+        return code;
+    }
+
+    uint32_t Core::CodeShortcut(NwCodeUse use) const
+    {
+        return nw_app_code_shortcut(m_app, use);
+    }
+
+    std::optional<TypedText> Core::TakeCodeToType(uint64_t offer)
+    {
+        auto taken = nw_app_take_code(m_app, offer, NW_CODE_USE_TYPE);
+        if (!taken)
+        {
+            return std::nullopt;
+        }
+        auto typed = Typed(taken);
+        // Written over as it is given back: the copy that is typed from is the one left.
+        nw_string_free(taken);
+        return typed;
+    }
+
+    std::optional<std::wstring> Core::TakeCodeToCopy(uint64_t offer)
+    {
+        return Taken(nw_app_take_code(m_app, offer, NW_CODE_USE_COPY));
+    }
+
+    void Core::DismissCode()
+    {
+        nw_app_dismiss_code(m_app);
+    }
+
     std::wstring Core::Grouped(std::wstring_view code)
     {
         return Taken(nw_code_grouped(Narrow{ code }.get())).value_or(std::wstring{ code });

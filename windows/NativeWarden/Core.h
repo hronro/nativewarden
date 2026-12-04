@@ -93,6 +93,12 @@ namespace nw
         NwTypingStage TypingStage() const noexcept { return nw_snapshot_typing_stage(m_snapshot); }
         uint64_t TypingRequest() const noexcept { return nw_snapshot_typing_request(m_snapshot); }
         std::wstring TypingWindow() const { return Wide(nw_snapshot_typing_window(m_snapshot)); }
+        // A login's code that is offered, once the login was filled in somewhere that had
+        // no place for it: the number of the offer, or zero for none, whose code it is,
+        // and whether it can be typed.
+        uint64_t CodeOffer() const noexcept { return nw_snapshot_code_offer(m_snapshot); }
+        std::wstring CodeLogin() const { return Wide(nw_snapshot_code_login(m_snapshot)); }
+        bool CodeTypes() const noexcept { return nw_snapshot_code_types(m_snapshot); }
         // The item that is selected, if one is: what the detail shows.
         bool HasDetail() const noexcept { return nw_snapshot_has_detail(m_snapshot); }
         std::wstring DetailId() const { return Wide(nw_snapshot_detail_id(m_snapshot)); }
@@ -192,6 +198,15 @@ namespace nw
             uint32_t period{ 30 };
         };
         std::optional<Code> CodeOf(std::wstring_view itemId);
+        // The code that is offered, for an offer by its number, as it is now: nothing for
+        // an offer that is over. The shortcut for what is done with it, as a number, or
+        // zero. Taking it, to type it or to copy it, which is the end of the offer:
+        // nothing where there is nothing to take. And putting it away.
+        std::optional<Code> OfferedCode(uint64_t offer);
+        uint32_t CodeShortcut(NwCodeUse use) const;
+        std::optional<TypedText> TakeCodeToType(uint64_t offer);
+        std::optional<std::wstring> TakeCodeToCopy(uint64_t offer);
+        void DismissCode();
         // A code as it is shown: in two halves, where it has them.
         static std::wstring Grouped(std::wstring_view code);
 
