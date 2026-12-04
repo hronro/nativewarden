@@ -739,8 +739,9 @@ try {
         Invoke-Clicked (Need 'CodePanelClose')
         Wait-Until 'the offer to be put away' { -not (Test-Offering) } 10
         Assert-Equal (Get-Typed) '|' 'What was typed when the code was put away, which is nothing'
-        Stop-Target
         & $nw settings set browser false | Out-Null
+        # The window that what follows is tried in, as it was before this.
+        Start-Target 'NW Typing Test'
 
         Step 'choosing another shortcut, by pressing it'
         Show-Setting

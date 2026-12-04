@@ -1990,13 +1990,13 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   wrote it. Its tests run against Vaultwarden only. Against Bitwarden's own server it was
   tried by hand, by the maintainer: it connects and logs in, and which of the other flows
   were gone through is not written down. The Linux app has not been started.
-- **Of the code that is offered once a login was filled in:** the Windows app's panel for
-  it has been built and has not been seen running. The test that tries it is written, in
-  `windows/tests/Typing.ps1`, and could not be run that far: the machine it runs on had a
-  key held by its virtual keyboard, and then stood at its lock screen. On a Mac the panel
-  is tried by the app's tests with the system stood in for, so no shortcut was listened
-  for and nothing typed for real, and it was not tried by hand, nor with Safari filling a
-  login in. The panel does not know where the field for the code is, and is put where the
+- **Of the code that is offered once a login was filled in:** on Windows the panel is
+  tried for real by `windows/tests/Typing.ps1`, on ARM64: a login is filled in as a
+  browser's extension has it filled in, and the code is typed and copied, by the buttons
+  and by their keys. The browser there is the test, asking through `nw` as an extension
+  does, and not a browser with the extension in it. On a Mac the panel is tried by the
+  app's tests with the system stood in for, so no shortcut was listened for and nothing
+  typed for real, and it was not tried by hand, nor with Safari filling a login in. The panel does not know where the field for the code is, and is put where the
   pointer is. The extension gives a code only to a field that says it is for one, which
   many pages' fields do not say: that is what the panel is for, and the extension does
   not look for such a field by its name. A code is offered for two minutes. On macOS 14
