@@ -563,12 +563,14 @@ that was not among them.
   offered in the same places here as there. `nw list --for ADDRESS` says which they are for
   an address.
 - **Verification codes.** On macOS 15 and later the system asks for the code itself where a
-  site wants one, and is given it. Older systems have no place for codes from an app like this
-  one, so there the code is put on the clipboard when the login is filled in, to be pasted
-  where the site asks for it next. It is the app that puts it there, on the extension's word,
-  as it puts every secret it copies: marked as something clipboard managers are asked not to
-  keep, kept to this Mac, and taken off again after the time set in Settings. The extension
-  itself never touches the clipboard.
+  site's page says it wants one, and is given it. Many pages do not say, and older systems
+  have no place for codes from an app like this one. So whenever a login that has a code is
+  filled in for its name and password, the app offers the code afterwards, in a small
+  panel where it can be typed or copied: see
+  [the code, once a login was filled in](#the-code-once-a-login-was-filled-in). It is the
+  app that shows it, on the extension's word of what it filled the login in for: the
+  extension is gone by then, and never touches the clipboard. Where the system does ask
+  for the code and is given it, the panel goes.
 - **A locked vault** is unlocked right where the login is asked for: with the master
   password, or with Touch ID or Apple Watch where the vault is set up for them. It is the app
   that asks the device, on the extension's word, and that holds what comes of it, so the
@@ -841,6 +843,44 @@ What is typed while Control, Option, Shift or Command is held could be taken for
 by the app it is typed into, and a row's keys are pressed with some of them held. So on a
 Mac nothing is typed until they have been let go of, and nothing at all if they are still
 held three seconds later. On Windows the app lets go of them for the typing itself.
+
+### The code, once a login was filled in
+
+A website asks for the name and the password on one page, and for the authenticator's
+code on the next as often as not. What filled the login in is gone by then. So where a
+login that has a code was filled in and nothing took the code, the app shows the code
+itself, in a small panel that floats where the pointer is:
+
+- after [the browser extension](#the-browser-extension) filled the login in at a page
+  that has no field the page says is for a code, and
+- on a Mac, after [AutoFill](#autofill) filled it in, which the system asks for the name
+  and the password alone.
+
+The panel says whose code it is and shows the code, in two halves, with a ring for the
+time it has left, and the next code when that one has run out. It has two buttons.
+**Copy** puts the code on the clipboard, as every secret the app copies is put there.
+**Type** types it where your cursor is, in whichever program is in front, as you would
+have typed it. Like the panel a login is typed from, this one never takes the keyboard,
+so each button also has keys, written out beside it: the keys you hold for the typing
+shortcut, with 1 to type the code and C to copy it. With Ctrl+Alt+B as the shortcut that
+is Ctrl+Alt+1 and Ctrl+Alt+C, and on a Mac ⌃⌥1 and ⌃⌥C. They are listened for only while
+the panel is there.
+
+Either is the end of it: the panel goes once the code was typed or copied, and its close
+button puts it away with nothing done. It also goes by itself: after two minutes, when
+the vault is locked, when another login's code takes its place, when a login is typed
+into another program, since the two panels are never up together, and when the code went
+where it was asked for after all, as when the extension is called at the page that has
+the field for it.
+
+**Type** is there only where typing logins is turned on in the settings, and on a Mac it
+needs the system's leave to type into other apps, which those settings ask for: without
+it the button shows where that leave is given. **Copy** is always there.
+
+When a code is offered, for how long, and which keys do what are the core's rules, the
+same for both apps. The code is the app's to show: neither the extension nor AutoFill is
+handed anything for this, each only says what it filled a login in for. With only the
+command line holding the vault there is nobody to show a code, and none is offered.
 
 ## The Windows app
 
@@ -1224,6 +1264,9 @@ them whatever the extension asks:
   the page has to type into, and is told which field is for the username, which for the
   password, and which for a code. A field the page says is for a new password is never
   given the old one, and a one-time code goes only into a field the page says is for one.
+  Where a login has a code and the page no such field, the app offers the code itself
+  afterwards, to be typed or copied where the site asks for it next: see
+  [the code, once a login was filled in](#the-code-once-a-login-was-filled-in).
 
 **What it asks of the browser** is to act on the tab it is called at, when it is called
 (`activeTab` and `scripting`), and to talk to the app (`nativeMessaging`). It does not ask
@@ -1523,9 +1566,14 @@ nw_app_unlock(my->core, password);          /* returns at once; on_change follow
   when `nw_snapshot_asks_device` says to: for a locked vault that the device can open, once
   each time it is locked, and not for locking it. The answer goes to
   `nw_app_device_answered` like any other.
-- **What is to go on the clipboard from elsewhere is handed to the shell.** When what fills
-  logins in wants a code copied, the core says so in the snapshot and the shell takes it with
-  `nw_app_take_for_clipboard`, to copy as it copies its own secrets.
+- **A login's code is offered by the core and shown by the shell.** What fills a login in
+  says what it filled it in for, as `nw_filler_credential` is told and as the browser
+  extension's fields say. Where that leaves a code with nowhere to go, the snapshot has
+  an offer, `nw_snapshot_code_offer`, and the shell shows the code, which it asks for
+  with `nw_app_offered_code`, in something that floats and takes no keyboard. It takes
+  the code to type it or to copy it with `nw_app_take_code`, which ends the offer, puts
+  it away with `nw_app_dismiss_code`, and listens for the keys `nw_app_code_shortcut`
+  says while it is shown. How long an offer stands and what ends it are the core's.
 - **Settings are numbers the library offers values for.** `nw_app_setting` and
   `nw_app_setting_choice` say what each is and what to offer; `nw_app_set_setting` changes
   one at once and writes it down. Only while the vault is open: locked, or with nobody
@@ -1942,6 +1990,19 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   wrote it. Its tests run against Vaultwarden only. Against Bitwarden's own server it was
   tried by hand, by the maintainer: it connects and logs in, and which of the other flows
   were gone through is not written down. The Linux app has not been started.
+- **Of the code that is offered once a login was filled in:** the Windows app's panel for
+  it has been built and has not been seen running. The test that tries it is written, in
+  `windows/tests/Typing.ps1`, and could not be run that far: the machine it runs on had a
+  key held by its virtual keyboard, and then stood at its lock screen. On a Mac the panel
+  is tried by the app's tests with the system stood in for, so no shortcut was listened
+  for and nothing typed for real, and it was not tried by hand, nor with Safari filling a
+  login in. The panel does not know where the field for the code is, and is put where the
+  pointer is. The extension gives a code only to a field that says it is for one, which
+  many pages' fields do not say: that is what the panel is for, and the extension does
+  not look for such a field by its name. A code is offered for two minutes. On macOS 14
+  the code is no longer put on the clipboard by itself when a login is filled in: it is
+  offered, and copied when you say. Nothing of this talks to a server, so there is
+  nothing of it to try against Bitwarden's own.
 - **Typing a login into another program** is typing, not filling in. It does not know
   which website a browser shows: [the browser extension](#the-browser-extension) does. It
   goes by the address Bitwarden's desktop app goes by today, `apptitle://`, and does not
