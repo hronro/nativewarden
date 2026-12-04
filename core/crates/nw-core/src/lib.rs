@@ -54,13 +54,14 @@ mod write;
 
 pub use api::ServerUrls;
 pub use app::{
-    AccountView, Activity, App, Challenge, Command, Commands, Confirm, Confirmation, Control,
-    Detail, DetailField, DeviceAnswer, Draft, DraftField, DraftGroup, DraftPart, Editing,
-    Emptiness, FieldGroup, FieldRole, LoginForm, Makes, Notice, PasswordAsk, Place, PlaceSection,
-    Problem, Row, Scope, Screen, Setting, SettingKind, SshHostSetup, SshQuestion, SshSetup,
-    StatusLine, TotpCode, Typing, TypingStage, ValueKind, View, Wanted, item_kinds, linked_role,
+    AccountView, Activity, App, Challenge, CodeUse, Command, Commands, Confirm, Confirmation,
+    Control, Detail, DetailField, DeviceAnswer, Draft, DraftField, DraftGroup, DraftPart, Editing,
+    Emptiness, FieldGroup, FieldRole, LoginForm, Makes, Notice, OfferedCode, PasswordAsk, Place,
+    PlaceSection, Problem, Row, Scope, Screen, Setting, SettingKind, SshHostSetup, SshQuestion,
+    SshSetup, StatusLine, TotpCode, Typing, TypingStage, ValueKind, View, Wanted, item_kinds,
+    linked_role,
 };
-pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget};
+pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget, FillWanted};
 pub use autotype::{Shortcut, TypeCaution, TypeTarget, TypedField, TypedFieldKind, is_browser};
 pub use browser::{
     BROWSER_HOST, BrowserKind, CHROMIUM_EXTENSIONS, CalledBy, FIREFOX_EXTENSIONS, PageField,

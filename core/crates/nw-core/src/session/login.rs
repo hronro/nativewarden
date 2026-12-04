@@ -139,7 +139,8 @@ impl Core {
         state.vault = None;
         state.account = None;
         state.device_unlock = None;
-        state.for_clipboard = None;
+        state.code_offered = None;
+        state.code_given = None;
         state.ssh.logged_out();
         // The settings were the account's to make, and go with it: whoever logs in next
         // starts from how they start out.

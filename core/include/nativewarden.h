@@ -853,6 +853,20 @@ typedef enum NwCharacterKind {
 } NwCharacterKind;
 
 /**
+ * What an offered code is taken for: see `nw_app_take_code`.
+ */
+typedef enum NwCodeUse {
+  /**
+   * To be typed where the cursor is, in whichever program is in front.
+   */
+  NW_CODE_USE_TYPE = 0,
+  /**
+   * To be put on the clipboard.
+   */
+  NW_CODE_USE_COPY = 1,
+} NwCodeUse;
+
+/**
  * How things stand between what fills logins in and the app that holds the vault.
  */
 typedef enum NwFillerState {
@@ -884,6 +898,21 @@ typedef enum NwFillerState {
    */
   NW_FILLER_STATE_UNTRUSTED = 5,
 } NwFillerState;
+
+/**
+ * What a login is filled in for, as what fills it in says when it asks for the login:
+ * see `nw_filler_credential`.
+ */
+typedef enum NwFillWanted {
+  /**
+   * Its username and its password.
+   */
+  NW_FILL_WANTED_PASSWORD = 0,
+  /**
+   * Its code.
+   */
+  NW_FILL_WANTED_CODE = 1,
+} NwFillWanted;
 
 /**
  * Where a request to type a login into another program's window has got to: see
@@ -1615,19 +1644,6 @@ void nw_app_device_answered(const struct NwApp *app,
                             uint32_t answer,
                             const uint8_t *secret,
                             size_t secret_length);
-
-/**
- * Returns what was handed over for the clipboard since `nw_snapshot_clipboard_asked` last
- * went up, which the core then keeps no longer. A shell puts it on the clipboard as it puts
- * its own secrets there: marked as one, taken off again after a while, and kept to this
- * machine. Null if nothing is waiting. The caller frees the result with `nw_string_free`,
- * promptly.
- *
- * # Safety
- *
- * `app` must be null or valid.
- */
-char *nw_app_take_for_clipboard(const struct NwApp *app);
 
 /**
  * Locks the vault.
@@ -3044,17 +3060,6 @@ bool nw_snapshot_asks_device(const struct NwSnapshot *snapshot);
 uint64_t nw_snapshot_device_unlock_asked(const struct NwSnapshot *snapshot);
 
 /**
- * How often something has handed over a secret for the clipboard: what fills logins in,
- * with the code that goes with a password it filled. A shell that sees this go up takes
- * what there is with `nw_app_take_for_clipboard`.
- *
- * # Safety
- *
- * `snapshot` must be null or a snapshot that has not been freed.
- */
-uint64_t nw_snapshot_clipboard_asked(const struct NwSnapshot *snapshot);
-
-/**
  * A number that goes up whenever a setting has been changed with `nw_app_set_setting`. A
  * shell that keeps a setting to act on, such as how long a secret stays on the clipboard,
  * reads it again.
@@ -3865,6 +3870,111 @@ const char *nw_generator_symbols(void);
 enum NwCharacterKind nw_character_kind(uint32_t character);
 
 /**
+ * The number of the offer of a login's code that stands, or zero when none does. While
+ * there is one, a shell shows the code in something that floats over the other programs'
+ * windows and does not take the keyboard from them: the code, which it asks for with
+ * `nw_app_offered_code`, the name of the login from `nw_snapshot_code_login`, and what
+ * can be done with it.
+ *
+ * An offer is made when a login that has a code was filled in and nothing took the code:
+ * by the browser extension, at a page that had no field for one, and by what fills
+ * logins in for the system, which is asked for the name and the password alone. It ends
+ * once the code was taken with `nw_app_take_code`. It also ends by itself: when another
+ * is made, when the code went where it was asked for after all, when a login is to be
+ * typed into another program, which takes its place, when the vault is locked, when the
+ * login is gone, and when nothing was done with it for a while. A shell then takes what
+ * it showed off the screen.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+uint64_t nw_snapshot_code_offer(const struct NwSnapshot *snapshot);
+
+/**
+ * The name of the login whose code is offered. Null when none is. It belongs to the
+ * snapshot.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+const char *nw_snapshot_code_login(const struct NwSnapshot *snapshot);
+
+/**
+ * Whether the code that is offered can be typed: logins are typed into other programs,
+ * which is `NW_SETTING_AUTOTYPE`. A shell offers to type it only where this is so, and
+ * offers to copy it either way. False when no code is offered.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed.
+ */
+bool nw_snapshot_code_types(const struct NwSnapshot *snapshot);
+
+/**
+ * Returns the code that is offered, for this moment, for the offer with this number, and
+ * stores in `seconds_left`, if it is not null, how many seconds the code stays valid, and
+ * in `period`, if it is not null, how many seconds a code lasts in all. A shell that
+ * shows the code calls this again when the time is up, for as long as the offer stands.
+ * Like `nw_app_totp`, it does not count as use of the vault.
+ *
+ * Returns null for any other offer and for one that is over. The caller frees the result
+ * with `nw_string_free`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; `seconds_left` and `period` must each be null or point to
+ * writable storage.
+ */
+char *nw_app_offered_code(const struct NwApp *app,
+                          uint64_t offer,
+                          uint32_t *seconds_left,
+                          uint32_t *period);
+
+/**
+ * The shortcut for what is done with a code while it is offered: the keys of
+ * `nw_app_typing_shortcut`, with the digit one for typing the code, as the first of the
+ * things a login has is typed, and with the letter C for copying it, as a number of the
+ * same kind. A shell listens for these while it shows the code, and only then, and shows
+ * each beside what it does: what the code floats in never has the keyboard, and this is
+ * how it is used from it. Zero for the one whose key is that shortcut's own.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+uint32_t nw_app_code_shortcut(const struct NwApp *app, enum NwCodeUse to);
+
+/**
+ * Hands over the code that is offered, for this moment, for the offer with this number,
+ * to be typed or to be copied, and ends the offer: the code has been used. Null for any
+ * other offer, for one that is over, and for `NW_CODE_USE_TYPE` where logins are not
+ * typed, which `nw_snapshot_code_types` says.
+ *
+ * What is returned is a secret. For `NW_CODE_USE_TYPE` a shell types it where the cursor
+ * is, in the program that is in front, having made sure that this is not the app itself.
+ * For `NW_CODE_USE_COPY` it puts it on the clipboard as it puts its own secrets there:
+ * marked as one, taken off again after a while, and kept to this machine. Either way it
+ * frees it with `nw_string_free`, which writes over it.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+char *nw_app_take_code(const struct NwApp *app, uint64_t offer, enum NwCodeUse to);
+
+/**
+ * Puts the offered code away, when the user says they are done with it. Nothing more is
+ * shown of it.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_dismiss_code(const struct NwApp *app);
+
+/**
  * Starts answering whatever fills logins in, on a socket at `socket`: a path the app and
  * that other process can both reach, which on a Mac is in the directory the system gives
  * the two of them. Only the app that hosts the agent does this, since it is the one that
@@ -4198,9 +4308,11 @@ void nw_fill_candidates_free(struct NwFillCandidates *candidates);
  * vault says `NW_PROBLEM_LOCKED`, an item that is gone `NW_PROBLEM_NOT_FOUND`, and an app
  * that does not answer `NW_PROBLEM_NETWORK`.
  *
- * With `copy_code`, the app is also asked to put the login's code on the clipboard, if it
- * has one, for pasting where nothing asks for it. It is the app that does that, as it does
- * with its own secrets: what fills logins in has no business with the clipboard.
+ * `wanted` says what the login is filled in for. Filled in for its username and password,
+ * a login that has a code has the code offered by the app to the person at the machine,
+ * for the page that asks for it next: see `nw_snapshot_code_offer`. It is the app that
+ * shows it, and what fills logins in has no business with it once it is gone. Filled in
+ * for its code, the app offers the code no longer.
  *
  * Returns null if there is nothing to give, with `problem` saying why. The caller frees
  * the result with `nw_fill_credential_free`, promptly.
@@ -4213,7 +4325,7 @@ void nw_fill_candidates_free(struct NwFillCandidates *candidates);
 struct NwFillCredential *nw_filler_credential(const struct NwFiller *filler,
                                               const char *id,
                                               const char *password,
-                                              bool copy_code,
+                                              enum NwFillWanted wanted,
                                               enum NwProblem *problem);
 
 /**

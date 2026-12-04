@@ -31,7 +31,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     private(set) var fillSuggestions: FillSuggestions?
     /// What unlocks the vault with the device when the AutoFill extension asks for it.
     private(set) var fillUnlocker: FillUnlocker?
-    private var fillClipboard: FillClipboard?
     /// What the settings were when the menu bar was last brought in line with them.
     private var appliedSettings: UInt64?
 
@@ -99,7 +98,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         mainWindow = MainWindowController(
             core: core, clipboard: clipboard, deviceUnlocker: self.deviceUnlocker)
         fillUnlocker = FillUnlocker(core: core, deviceUnlocker: self.deviceUnlocker)
-        fillClipboard = FillClipboard(core: core, clipboard: clipboard)
         statusItem.clicked = { [weak self] in self?.showMainWindow(nil) }
         statusItem.menu = { [weak core] in
             StatusItemController.menu(offeringToLock: core?.snapshot.can.contains(.lock) ?? false)
@@ -159,8 +157,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     /// Listens for the shortcut that asks for a login to be typed into another app, where
     /// the settings say so, and sees such a request through.
     func startTyping() {
-        guard let core else { return }
-        typing = TypingController(core: core, system: typingSystem) { [weak self] in
+        guard let core, let clipboard else { return }
+        typing = TypingController(core: core, system: typingSystem, clipboard: clipboard) {
+            [weak self] in
             self?.showMainWindow(nil)
         }
     }

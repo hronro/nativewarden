@@ -195,6 +195,9 @@ impl Core {
     /// [`Error::PasswordRequired`], since a browser is not where the master password is
     /// typed. No fields to fill is an answer, and not a failure: the page has nothing this
     /// login goes into.
+    ///
+    /// A login that has a code, at a page that has no field for one, has the code offered
+    /// to the person at the machine: see [`Core::offer_code`].
     pub async fn browser_fill(
         &self,
         id: &str,
@@ -213,7 +216,18 @@ impl Core {
             password: !credential.password.is_empty(),
             code: credential.code.is_some(),
         };
-        Ok(browser::plan(fields, has)
+        let plan = browser::plan(fields, has);
+        // A code that the page has no field for is not lost: the page after this one asks
+        // for it as often as not. It is offered to the person where whoever holds the
+        // vault shows it. One that went into the page is not offered any longer.
+        if has.code {
+            if plan.iter().any(|(_, part)| *part == Part::Code) {
+                self.code_was_given(id);
+            } else {
+                self.offer_code(id);
+            }
+        }
+        Ok(plan
             .into_iter()
             .map(|(field, part)| PageFill {
                 field,
@@ -245,8 +259,8 @@ mod tests {
 
     use super::super::tests::{account_on_disk, keys_of};
     use crate::{
-        CalledBy, Core, Error, FillCandidate, FillTarget, ItemKind, NewItem, PageField, PageFill,
-        PageLogin, PageLogins, Paths, UriInput, UriMatch, store, write,
+        CalledBy, Core, Error, FillCandidate, FillTarget, FillWanted, ItemKind, NewItem, PageField,
+        PageFill, PageLogin, PageLogins, Paths, UriInput, UriMatch, store, write,
     };
 
     const CLASSIC: &str =
@@ -771,7 +785,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_browser_is_given_what_goes_into_the_page_for_a_login_that_belongs_there() {
-        let (_directory, core, _) = core_with(json!(null)).await;
+        let (_directory, core, password) = core_with(json!(null)).await;
         answers_browsers(&core, true);
         const EXAMPLE: &str = "f1110000-0000-4000-8000-000000000001";
         const ADMIN: &str = "f1110000-0000-4000-8000-000000000002";
@@ -795,6 +809,16 @@ mod tests {
                 (8, "example-password".to_owned())
             ]
         );
+        // The login has a code and the page no field for one. With nobody to show it to
+        // the person, as where the command line holds the vault, nothing comes of that.
+        assert_eq!(core.take_code_offered(), None);
+        // An app shows it, and is told which login's code to offer.
+        core.set_shows_codes(true);
+        core.browser_fill(EXAMPLE, PAGE, &login_page(), false)
+            .await
+            .unwrap();
+        assert_eq!(core.take_code_offered().as_deref(), Some(EXAMPLE));
+        assert_eq!(core.take_code_given(), None);
         // A page that asks for the code is given the code, and nothing else of the login.
         let mut code_page = login_page();
         code_page.truncate(1);
@@ -808,6 +832,40 @@ mod tests {
         assert_eq!(fills.len(), 1);
         assert_eq!(fills[0].0, 3);
         assert!(fills[0].1.len() == 6 && fills[0].1.chars().all(|it| it.is_ascii_digit()));
+        // The code went into the page, so it is not offered, and one that was being
+        // offered is not any more.
+        assert_eq!(core.take_code_offered(), None);
+        assert_eq!(core.take_code_given().as_deref(), Some(EXAMPLE));
+        core.browser_fill(EXAMPLE, PAGE, &login_page(), false)
+            .await
+            .unwrap();
+        core.browser_fill(EXAMPLE, PAGE, &code_page, false)
+            .await
+            .unwrap();
+        assert_eq!(core.take_code_offered(), None);
+        assert_eq!(core.take_code_given().as_deref(), Some(EXAMPLE));
+        // A login without a code has none to offer, wherever it is filled in.
+        core.browser_fill(ADMIN, "https://admin.example.com/", &login_page(), false)
+            .await
+            .unwrap();
+        assert_eq!(core.take_code_offered(), None);
+        assert_eq!(core.take_code_given(), None);
+        // What fills logins in for the system says what it filled one in for: with the
+        // name and the password, the code is offered, and with the code it is not.
+        core.note_filled(EXAMPLE, FillWanted::Password);
+        assert_eq!(core.take_code_offered().as_deref(), Some(EXAMPLE));
+        core.note_filled(ADMIN, FillWanted::Password);
+        core.note_filled("no such item", FillWanted::Password);
+        assert_eq!(core.take_code_offered(), None);
+        core.note_filled(EXAMPLE, FillWanted::Password);
+        core.note_filled(EXAMPLE, FillWanted::Code);
+        assert_eq!(core.take_code_offered(), None);
+        assert_eq!(core.take_code_given().as_deref(), Some(EXAMPLE));
+        // And a vault that is locked offers nothing.
+        core.note_filled(EXAMPLE, FillWanted::Password);
+        core.lock();
+        assert_eq!(core.take_code_offered(), None);
+        core.unlock(&password).await.unwrap();
         // A page with nothing to fill in is given nothing, which is an answer.
         assert!(
             core.browser_fill(EXAMPLE, PAGE, &[], false)

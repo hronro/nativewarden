@@ -762,10 +762,6 @@ struct Snapshot: Equatable, Sendable {
     /// The request to use an SSH key that is waiting for the user, the oldest if there are
     /// several. While the vault is locked it waits for that to change.
     var sshRequest: SshRequest?
-    /// How often something has handed the core a secret for the clipboard: the AutoFill
-    /// extension, with the code that goes with a password. What was handed over is taken
-    /// with `Core.takeForClipboard`.
-    var clipboardAsked: UInt64
     /// How that request is to be put to the user just now, if at all.
     var sshQuestion: SshQuestion
     /// The master password being asked for again, for the selected item. When to ask, and
@@ -781,6 +777,35 @@ struct Snapshot: Equatable, Sendable {
     /// A request to type a login into another app's window that is being seen through,
     /// from the shortcut being pressed until the user is done. See `Typing`.
     var typing: Typing?
+    /// The code of a login that was just filled in somewhere that had no place for the
+    /// code, offered to the user until it has been used. See `OfferedCode`.
+    var code: OfferedCode?
+}
+
+/// A login's code, offered once the login has been filled in somewhere that had no place
+/// for the code: by the browser extension, at a page with no field for one, and by
+/// AutoFill, which the system asks for the name and the password alone.
+///
+/// The app has the mechanism: something that floats over the other apps and shows the
+/// code, the typing, and the clipboard. When a code is offered, for how long, and what
+/// may be done with it are the core's to say, and are here. The code itself is asked for
+/// with `Core.offeredCode`.
+struct OfferedCode: Equatable, Sendable {
+    /// What the code is taken for.
+    enum Use: Hashable, Sendable {
+        /// To be typed where the cursor is, in the app that is in front.
+        case type
+        /// To be put on the clipboard.
+        case copy
+    }
+
+    /// Which offer this is, handed back with what is asked of it.
+    var offer: UInt64
+    /// The name of the login whose code it is.
+    var login: String
+    /// Whether the code can be typed: logins are typed into other apps, which is a
+    /// setting. It is offered only where this is so.
+    var types: Bool
 }
 
 /// A request to type a login into another app's window, as the core has it.

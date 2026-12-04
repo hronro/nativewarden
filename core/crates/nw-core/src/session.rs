@@ -32,7 +32,7 @@ use self::lock::LastUse;
 const SETTINGS_KEY: &str = "settings";
 use crate::{
     api::{Api, Device, ServerUrls},
-    autofill::Equivalents,
+    autofill::{Equivalents, FillWanted},
     crypto::{KdfParams, KeyRing, LocalKey, MasterKey},
     error::{Error, Result},
     model::{Cipher, Directory, FillFacts, ItemSummary, SyncData},
@@ -112,13 +112,14 @@ struct State {
     /// How often it was asked that the vault be unlocked with the device. See
     /// [`Core::ask_device_unlock`].
     device_unlock_asked: u64,
-    /// Whether whoever holds this core has a clipboard to put things on. See
-    /// [`Core::set_copies`].
-    copies: bool,
-    /// What is waiting to be put on the clipboard, and how often something was. See
-    /// [`Core::hand_to_clipboard`].
-    for_clipboard: Option<Zeroizing<String>>,
-    clipboard_asked: u64,
+    /// Whether whoever holds this core has somewhere to show a code to the person at the
+    /// machine. See [`Core::set_shows_codes`].
+    shows_codes: bool,
+    /// The login whose code is waiting to be offered to the person, and the one whose
+    /// code went where it was asked for, each until whoever shows codes takes note. See
+    /// [`Core::offer_code`].
+    code_offered: Option<String>,
+    code_given: Option<String>,
     /// Whether the settings were reset and nobody has been told: see
     /// [`Core::settings_were_reset`].
     settings_reset: bool,
@@ -288,9 +289,9 @@ impl Core {
                 ssh: ssh::SshState::default(),
                 asks_device: false,
                 device_unlock_asked: 0,
-                copies: false,
-                for_clipboard: None,
-                clipboard_asked: 0,
+                shows_codes: false,
+                code_offered: None,
+                code_given: None,
                 settings_reset: false,
             }),
             network: tokio::sync::Mutex::new(()),
@@ -451,43 +452,79 @@ impl Core {
         }
     }
 
-    /// Says whether whoever holds this core has a clipboard, and puts on it what it is
-    /// handed: see [`Core::hand_to_clipboard`]. An app has. The command line's agent has
-    /// not, and says nothing, which is no.
-    pub fn set_copies(&self, copies: bool) {
-        self.state().copies = copies;
+    /// Says whether whoever holds this core has somewhere to show a login's code to the
+    /// person at the machine: see [`Core::offer_code`]. An app has. The command line's
+    /// agent has not, and says nothing, which is no.
+    pub fn set_shows_codes(&self, shows: bool) {
+        self.state().shows_codes = shows;
     }
 
-    /// Hands a secret to whoever holds the vault, to be put on the clipboard as that puts
-    /// its own secrets there: marked as one, taken off again after a while, and kept to
-    /// this machine. This is for something that has no business with the clipboard itself:
-    /// what fills logins in, which hands over the code that goes with a password so that
-    /// it can be pasted where the system has not asked for it.
+    /// Offers a login's code to the person at the machine, for a login that was just
+    /// filled in somewhere that had no place for its code: a website asks for the code on
+    /// its next page as often as not, and what filled the login in is gone by then. Who
+    /// holds the vault shows the code, where it can be typed or copied from: see
+    /// `View::code`. Nothing is handed over here but which login it is.
     ///
-    /// Returns whether anyone is there to take it. The one waiting is the last that was
-    /// handed over, and a vault that is locked hands none on.
-    pub fn hand_to_clipboard(&self, secret: &str) -> bool {
+    /// Returns whether anyone is there to show it. The login waiting is the last that was
+    /// offered, and a vault that is locked offers none.
+    pub fn offer_code(&self, item: &str) -> bool {
         {
             let mut state = self.state();
-            if !state.copies || state.unlocked.is_none() {
+            if !state.shows_codes || state.unlocked.is_none() {
                 return false;
             }
-            state.for_clipboard = Some(Zeroizing::new(secret.to_owned()));
-            state.clipboard_asked += 1;
+            state.code_offered = Some(item.to_owned());
+            state.code_given = None;
         }
         self.announce_change();
         true
     }
 
-    /// How often something was handed over for the clipboard. A shell that has one watches
-    /// this go up, and takes what there is with [`Core::take_for_clipboard`].
-    pub fn clipboard_asked(&self) -> u64 {
-        self.state().clipboard_asked
+    /// Says that a login's code went where it was asked for, by whatever fills logins in:
+    /// it is then no longer offered to the person, who has no more use for it.
+    pub fn code_was_given(&self, item: &str) {
+        {
+            let mut state = self.state();
+            if !state.shows_codes {
+                return;
+            }
+            if state.code_offered.as_deref() == Some(item) {
+                state.code_offered = None;
+            }
+            state.code_given = Some(item.to_owned());
+        }
+        self.announce_change();
     }
 
-    /// What is waiting to be put on the clipboard, which is then no longer kept here.
-    pub fn take_for_clipboard(&self) -> Option<Zeroizing<String>> {
-        self.state().for_clipboard.take()
+    /// Takes note of what a login was filled in for, by something that fills logins in
+    /// and says so. Filled in for its username and password, a login that has a code has
+    /// the code offered to the person: see [`Core::offer_code`]. Filled in for its code,
+    /// the code is no longer offered.
+    pub fn note_filled(&self, item: &str, wanted: FillWanted) {
+        match wanted {
+            FillWanted::Password => {
+                let has_code = self.peek_item(item).is_ok_and(|item| {
+                    item.login
+                        .as_ref()
+                        .and_then(|login| login.totp.as_deref())
+                        .is_some_and(|key| !key.is_empty())
+                });
+                if has_code {
+                    self.offer_code(item);
+                }
+            }
+            FillWanted::Code => self.code_was_given(item),
+        }
+    }
+
+    /// The login whose code is to be offered, which is then no longer kept here, and the
+    /// one whose code was given where it was asked for. For whoever shows codes.
+    pub(crate) fn take_code_offered(&self) -> Option<String> {
+        self.state().code_offered.take()
+    }
+
+    pub(crate) fn take_code_given(&self) -> Option<String> {
+        self.state().code_given.take()
     }
 
     /// A key for something kept on this machine for the account whose vault is open. See

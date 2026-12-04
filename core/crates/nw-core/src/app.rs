@@ -38,6 +38,7 @@ use crate::{
     write::Change,
 };
 
+mod code;
 mod commands;
 mod confirm;
 mod detail;
@@ -50,6 +51,7 @@ mod ssh;
 mod typing;
 mod view;
 
+pub use code::{CodeUse, OfferedCode};
 pub use commands::{Command, Commands};
 use confirm::Confirming;
 pub use confirm::{Confirm, Confirmation};
@@ -144,6 +146,12 @@ struct Ui {
     typing: Option<typing::TypingRequest>,
     /// How many such requests there have been, to tell one from the next.
     typing_count: u64,
+    /// The login's code that is being offered to the person: see [`View::code`].
+    code: Option<code::CodeOffer>,
+    /// How many such offers there have been, to tell one from the next, and the one that
+    /// was last seen to it that it is forgotten in time.
+    code_count: u64,
+    code_timed: u64,
     view: Arc<View>,
 }
 
@@ -216,6 +224,9 @@ impl App {
                 settings_shown,
                 typing: None,
                 typing_count: 0,
+                code: None,
+                code_count: 0,
+                code_timed: 0,
                 view: Arc::new(View {
                     revision: 0,
                     screen: Screen::LoggedOut,
@@ -239,7 +250,6 @@ impl App {
                     device_unlock: false,
                     asks_device: false,
                     device_unlock_asked: 0,
-                    clipboard_asked: 0,
                     items: Arc::new(Vec::new()),
                     empty: None,
                     items_revision: 0,
@@ -258,6 +268,7 @@ impl App {
                     confirm: None,
                     notice: None,
                     typing: None,
+                    code: None,
                 }),
             }),
             icons: Icons::new(),
@@ -267,8 +278,8 @@ impl App {
         app.core.set_ssh_can_ask(true);
         // And one that can have the device prove its owner is there, where it is able to.
         app.core.set_asks_device(true);
-        // And one with a clipboard.
-        app.core.set_copies(true);
+        // And one that has somewhere to show a login's code to the person.
+        app.core.set_shows_codes(true);
         // What can be done with nobody logged in is part of the view the app starts with,
         // so that a shell is told of a change only where there is one.
         {
@@ -286,7 +297,11 @@ impl App {
         app.runtime.spawn(async move {
             while changes.changed().await.is_ok() {
                 match weak.upgrade() {
-                    Some(app) => app.refresh(),
+                    Some(app) => {
+                        app.refresh();
+                        // What the core said may have been that a code is to be offered.
+                        app.forget_code_in_time();
+                    }
                     None => break,
                 }
             }
@@ -429,13 +444,6 @@ impl App {
         let result = self.core.unlock_with_device(secret);
         self.ui().problem = result.as_ref().err().map(Problem::from);
         self.refresh();
-    }
-
-    /// What was handed over for the clipboard since [`View::clipboard_asked`] last went
-    /// up, which is then no longer kept here. A shell puts it on the clipboard as it puts
-    /// its own secrets there, and wipes its copy.
-    pub fn take_for_clipboard(&self) -> Option<zeroize::Zeroizing<String>> {
-        self.core.take_for_clipboard()
     }
 
     /// Locks the vault.
@@ -1140,7 +1148,10 @@ impl App {
                 ui.confirming = None;
             }
 
-            // A request to type a login goes on with the vault as it now is.
+            // A login's code that is offered, and a request to type a login, go on with
+            // the vault as it now is. The code first: a new offer takes the place of a
+            // login that was being typed.
+            let code = code::settle(&mut ui, &self.core, screen);
             let typing = typing::settle(&mut ui, &self.core, screen);
 
             let old = &ui.view;
@@ -1175,7 +1186,6 @@ impl App {
                 device_unlock: status.device_unlock,
                 asks_device: screen == Screen::Locked && status.device_unlock && ui.device_wanted,
                 device_unlock_asked: self.core.device_unlock_asked(),
-                clipboard_asked: self.core.clipboard_asked(),
                 // Nothing is said of an empty list while there is no vault to list.
                 empty: (screen == Screen::Unlocked && rows.is_empty()).then_some(
                     if needle.is_empty() {
@@ -1220,6 +1230,7 @@ impl App {
                     Some(typing) if old.typing.as_deref() == Some(&typing) => old.typing.clone(),
                     typing => typing.map(Arc::new),
                 },
+                code,
             };
             show_editor(&mut view, &ui);
             let changed = view != **old;

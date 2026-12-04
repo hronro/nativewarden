@@ -9,8 +9,8 @@
 
 use nw_core::{
     CalledBy, Change, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential, FillTarget,
-    Item, ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, PageField, PageFill, PageLogins,
-    SavedAttachment, SendChange, SendView, Settings, SshAgentStatus, SshAsk, Status,
+    FillWanted, Item, ItemQuery, ItemSummary, LoginRequest, NewItem, NewSend, PageField, PageFill,
+    PageLogins, SavedAttachment, SendChange, SendView, Settings, SshAgentStatus, SshAsk, Status,
     TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
@@ -190,11 +190,12 @@ pub enum Request {
         /// The master password, for an item that asks for it again.
         #[serde(default)]
         password: Option<Zeroizing<String>>,
-        /// Whether the login's code, if it has one, is also to be put on the clipboard by
-        /// whoever holds the vault, for pasting where nothing asks for it. See
-        /// `Core::hand_to_clipboard`.
+        /// What the login is filled in for, where what asks says so: its username and
+        /// password, or its code. Whoever holds the vault then offers the code of a login
+        /// that was filled in without it to the person at the machine, and offers it no
+        /// longer once it went where it was asked for. See `Core::note_filled`.
         #[serde(default)]
-        copy_code: bool,
+        wanted: Option<FillWanted>,
     },
     /// The logins a browser's extension is told of at a page that a browser shows: those
     /// for the page's address, or, with `search`, those anywhere in the vault that it

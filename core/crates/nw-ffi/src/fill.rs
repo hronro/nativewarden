@@ -17,9 +17,9 @@ use std::{
 };
 
 use nw_agent::{FillClient, FillPeer, FillPeerCheck, FillState, Unanswered};
-use nw_core::{FillCandidate, FillIdentity, FillTarget};
+use nw_core::{FillCandidate, FillIdentity, FillTarget, FillWanted};
 
-use super::{NwApp, NwProblem, SecretText, guard, problem_code, str_from, text};
+use super::{NwApp, NwFillWanted, NwProblem, SecretText, guard, problem_code, str_from, text};
 
 // ---------------------------------------------------------------------------------------------
 // Who is at the other end
@@ -806,9 +806,11 @@ pub struct NwFillCredential {
 /// vault says `NW_PROBLEM_LOCKED`, an item that is gone `NW_PROBLEM_NOT_FOUND`, and an app
 /// that does not answer `NW_PROBLEM_NETWORK`.
 ///
-/// With `copy_code`, the app is also asked to put the login's code on the clipboard, if it
-/// has one, for pasting where nothing asks for it. It is the app that does that, as it does
-/// with its own secrets: what fills logins in has no business with the clipboard.
+/// `wanted` says what the login is filled in for. Filled in for its username and password,
+/// a login that has a code has the code offered by the app to the person at the machine,
+/// for the page that asks for it next: see `nw_snapshot_code_offer`. It is the app that
+/// shows it, and what fills logins in has no business with it once it is gone. Filled in
+/// for its code, the app offers the code no longer.
 ///
 /// Returns null if there is nothing to give, with `problem` saying why. The caller frees
 /// the result with `nw_fill_credential_free`, promptly.
@@ -822,7 +824,7 @@ pub unsafe extern "C" fn nw_filler_credential(
     filler: *const NwFiller,
     id: *const c_char,
     password: *const c_char,
-    copy_code: bool,
+    wanted: NwFillWanted,
     problem: *mut NwProblem,
 ) -> *mut NwFillCredential {
     let (credential, why) = guard((ptr::null_mut(), NwProblem::Internal), || {
@@ -832,7 +834,11 @@ pub unsafe extern "C" fn nw_filler_credential(
         };
         // SAFETY: the caller promises `password` is null or a NUL-terminated string.
         let password = unsafe { str_from(password) };
-        match filler.client().credential(id, password, copy_code) {
+        let wanted = match wanted {
+            NwFillWanted::Password => FillWanted::Password,
+            NwFillWanted::Code => FillWanted::Code,
+        };
+        match filler.client().credential(id, password, wanted) {
             Ok(mut credential) => {
                 // Each is taken over, and wiped where it was: what is left of the answer
                 // wipes itself when it goes.

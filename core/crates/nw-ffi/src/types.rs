@@ -249,6 +249,27 @@ pub enum NwSetting {
     BrowserFillsAtOnce = 16,
 }
 
+/// What an offered code is taken for: see `nw_app_take_code`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwCodeUse {
+    /// To be typed where the cursor is, in whichever program is in front.
+    Type = 0,
+    /// To be put on the clipboard.
+    Copy = 1,
+}
+
+/// What a login is filled in for, as what fills it in says when it asks for the login:
+/// see `nw_filler_credential`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwFillWanted {
+    /// Its username and its password.
+    Password = 0,
+    /// Its code.
+    Code = 1,
+}
+
 /// Where a request to type a login into another program's window has got to: see
 /// `nw_snapshot_typing_stage`.
 #[repr(C)]

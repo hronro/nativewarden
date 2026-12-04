@@ -9,14 +9,11 @@ import XCTest
 ///
 /// The extension's view is the one the system would put up, driven here by a test in the
 /// system's place. The app at the other end of the socket is a core of the test's own.
-/// Nothing of the system's is asked or told, and the general pasteboard is left alone.
+/// Nothing of the system's is asked or told.
 @MainActor
 final class AutoFillTests: XCTestCase {
     private var core: Core!
     private var socket: URL!
-    private var pasteboard: NSPasteboard!
-    /// What the app has for putting on its clipboard what the extension hands over.
-    private var fillClipboard: FillClipboard?
     private var password = ""
     private var outcomes: [FillViewController.Outcome] = []
     private var shown: FillViewController?
@@ -32,11 +29,6 @@ final class AutoFillTests: XCTestCase {
         // A short path of its own, as the place the app shares with its extension is.
         socket = FileManager.default.temporaryDirectory
             .appendingPathComponent("nwf-\(UUID().uuidString.prefix(8)).sock")
-        // The app's clipboard, on a pasteboard of the test's own. The extension has none:
-        // a code it wants copied, it hands to the app.
-        pasteboard = NSPasteboard(name: NSPasteboard.Name("nativewarden-tests-\(UUID().uuidString)"))
-        fillClipboard = FillClipboard(
-            core: core, clipboard: Clipboard(pasteboard: pasteboard, clearsAfter: nil))
         outcomes = []
     }
 
@@ -44,9 +36,6 @@ final class AutoFillTests: XCTestCase {
         window?.close()
         window = nil
         shown = nil
-        fillClipboard = nil
-        pasteboard?.releaseGlobally()
-        pasteboard = nil
         if let socket {
             try? FileManager.default.removeItem(at: socket)
         }
@@ -63,8 +52,7 @@ final class AutoFillTests: XCTestCase {
     /// Asks for a login without anything being shown, as the system does first when a
     /// suggestion was chosen. `nil` is the answer that it takes the user.
     private func quietly(
-        _ filler: Filler, _ wanted: FillViewController.Wanted, record: String,
-        copiesCode: Bool = false
+        _ filler: Filler, _ wanted: FillViewController.Wanted, record: String
     ) -> FillViewController.Outcome? {
         final class Answer {
             var given: FillViewController.Outcome??
@@ -73,7 +61,7 @@ final class AutoFillTests: XCTestCase {
         Task {
             answer.given = .some(
                 await FillViewController.withoutInterface(
-                    filler: filler, wanted: wanted, record: record, copiesCode: copiesCode))
+                    filler: filler, wanted: wanted, record: record))
         }
         waitUntil("the extension answers") { answer.given != nil }
         return answer.given ?? nil
@@ -100,7 +88,6 @@ final class AutoFillTests: XCTestCase {
         ) { [unowned self] outcome in
             outcomes.append(outcome)
         }
-        fill.copiesCode = false
         let window = NSWindow(contentViewController: fill)
         window.isReleasedWhenClosed = false
         self.window?.close()
@@ -169,13 +156,11 @@ final class AutoFillTests: XCTestCase {
         try type("", into: "fill.search")
         waitUntil("the logins for the page are back") { fill.rows.map(\.name) == ["Example"] }
 
-        // Chosen, it is handed over, and nothing is put on the clipboard on a system that
-        // takes the code by itself.
+        // Chosen, it is handed over.
         try click("fill.primary")
         waitUntil("the login is given") { !self.outcomes.isEmpty }
         XCTAssertEqual(
             outcomes, [.password(username: "me@example.com", password: "example-password")])
-        XCTAssertNil(pasteboard.string(forType: .string))
 
         // A page there is no login for says so, and the vault can still be searched.
         let elsewhere = show(try filler(for: "https://example.net"), subject: "example.net")
@@ -227,32 +212,47 @@ final class AutoFillTests: XCTestCase {
         XCTAssertNotNil(field.currentEditor(), "and the cursor is still in the field")
     }
 
-    func testOnASystemWithNoPlaceForCodesTheCodeIsCopiedWhenTheLoginIsFilledIn() throws {
+    func testTheCodeOfALoginThatWasFilledInIsOfferedByTheAppAfterwards() throws {
         try open()
         serve()
+        XCTAssertNil(core.snapshot.code)
         let fill = show(try filler())
-        fill.copiesCode = true
         settled(on: .list, fill)
         try click("fill.primary")
         waitUntil("the login is given") { !self.outcomes.isEmpty }
         XCTAssertEqual(
             outcomes, [.password(username: "me@example.com", password: "example-password")])
-        // The code, to paste where the site asks for it next. It is the app that put it
-        // there, as it puts every secret: as something clipboard managers are asked not to
-        // keep.
-        waitUntil("the app copied the code") { self.isCode(self.pasteboard.string(forType: .string)) }
-        XCTAssertNotNil(pasteboard.string(forType: .concealed))
+        // The system asked for the name and the password, and the login has a code as
+        // well, which the site asks for on its next page as often as not. The extension
+        // is gone by then, and has said what it filled the login in for: it is the app
+        // that offers the code, where the user can have it typed or copy it.
+        waitUntil("the app offers the code") { self.core.snapshot.code != nil }
+        let offered = try XCTUnwrap(core.snapshot.code)
+        XCTAssertEqual(offered.login, "Example")
+        XCTAssertTrue(isCode(core.offeredCode(offer: offered.offer)?.code))
 
-        // A login with no authenticator key leaves the clipboard as it was.
-        pasteboard.clearContents()
+        // A login with no authenticator key has no code to offer, and leaves the offer
+        // that stands as it is.
         let router = show(try filler(for: "http://192.168.1.1/login"), subject: "192.168.1.1")
-        router.copiesCode = true
         settled(on: .list, router)
         XCTAssertEqual(router.selected?.username, nil)
         try click("fill.primary")
         waitUntil("the login is given") { self.outcomes.count == 2 }
         XCTAssertEqual(outcomes.last, .password(username: "", password: "router-password"))
-        XCTAssertNil(pasteboard.string(forType: .string))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(core.snapshot.code, offered)
+
+        // Where the system then asks for the code by itself and is given it, there is no
+        // more use for the offer, and it goes.
+        let code = show(try filler(), wanted: .code)
+        settled(on: .list, code)
+        try click("fill.primary")
+        waitUntil("the code is given") { self.outcomes.count == 3 }
+        guard case .code(let given) = outcomes.last else {
+            return XCTFail("no code was given")
+        }
+        XCTAssertTrue(isCode(given))
+        waitUntil("the offer is over") { self.core.snapshot.code == nil }
     }
 
     func testALockedVaultIsUnlockedRightWhereTheLoginIsAskedFor() throws {
@@ -402,15 +402,18 @@ final class AutoFillTests: XCTestCase {
         serve()
         let filler = try filler(for: nil)
         XCTAssertEqual(
-            quietly(filler, .password, record: FillLogins.example, copiesCode: true),
+            quietly(filler, .password, record: FillLogins.example),
             .password(username: "me@example.com", password: "example-password"))
-        waitUntil("the app copied the code") { self.isCode(self.pasteboard.string(forType: .string)) }
+        // Its code is offered by the app, as when the login was chosen from the list.
+        waitUntil("the app offers the code") { self.core.snapshot.code?.login == "Example" }
 
-        // On a system that asks for the code by itself, that is what it is given.
+        // On a system that asks for the code by itself, that is what it is given, and
+        // the app offers it no longer.
         guard case .code(let code) = quietly(filler, .code, record: FillLogins.example) else {
             return XCTFail("no code was given")
         }
         XCTAssertTrue(isCode(code))
+        waitUntil("the offer is over") { self.core.snapshot.code == nil }
         // A login without an authenticator key has none, and one that is gone is gone.
         XCTAssertEqual(quietly(filler, .code, record: FillLogins.router), .notFound)
         XCTAssertEqual(quietly(filler, .password, record: "no such item"), .notFound)

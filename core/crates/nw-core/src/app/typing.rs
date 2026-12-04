@@ -317,6 +317,9 @@ impl App {
             } else {
                 Stage::Choosing
             };
+            // One thing floats over the person's work at a time: a login's code that was
+            // being offered gives way to this.
+            ui.code = None;
             ui.typing = Some(TypingRequest {
                 id,
                 target,

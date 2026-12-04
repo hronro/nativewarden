@@ -254,14 +254,6 @@ final class Core {
         refresh()
     }
 
-    /// What was handed over for the clipboard since the snapshot's `clipboardAsked` last
-    /// went up, which the core then keeps no longer.
-    func takeForClipboard() -> String? {
-        guard let secret = nw_app_take_for_clipboard(handle.app) else { return nil }
-        defer { nw_string_free(secret) }
-        return String(cString: secret)
-    }
-
     /// Asks whether to log out, which removes the account's data from this Mac. The
     /// snapshot then has the question as `confirm`, and a yes to it is what logs out.
     func logOut() {
@@ -446,6 +438,11 @@ final class Core {
     func takeTyping(request: UInt64, field: Int) -> [UInt16]? {
         guard let text = nw_app_take_typing(handle.app, request, field) else { return nil }
         defer { nw_string_free(text) }
+        return Self.keys(for: text)
+    }
+
+    /// A text of the core's as the keys of a keyboard take text: in UTF-16.
+    private static func keys(for text: UnsafeMutablePointer<CChar>) -> [UInt16] {
         let length = strlen(text)
         var units: [UInt16] = []
         // Room for all of it from the start, so that no shorter copy is left behind.
@@ -455,6 +452,59 @@ final class Core {
             units.append($0)
         }
         return units
+    }
+
+    // MARK: A login's code, offered once the login was filled in
+
+    /// The code that is offered, for now, how many seconds it stays valid, and how many a
+    /// code lasts in all, for the offer with this number. What shows it asks again when
+    /// the time is up, for as long as the offer stands. Like `authenticatorCode`, asking
+    /// does not count as use of the vault. `nil` for any other offer.
+    func offeredCode(offer: UInt64) -> (code: String, secondsLeft: Int, period: Int)? {
+        var secondsLeft: UInt32 = 0
+        var period: UInt32 = 0
+        guard let code = nw_app_offered_code(handle.app, offer, &secondsLeft, &period) else {
+            return nil
+        }
+        defer { nw_string_free(code) }
+        return (String(cString: code), Int(secondsLeft), Int(period))
+    }
+
+    /// The shortcut for what is done with a code while it is offered, wherever it is
+    /// pressed while the code is shown: it is how what shows the code is used from the
+    /// keyboard, which it never has. `nil` for one that has none, which the core says.
+    func codeShortcut(_ use: OfferedCode.Use) -> TypingShortcut? {
+        let number = nw_app_code_shortcut(handle.app, use.raw)
+        return number == 0 ? nil : TypingShortcut(number: number)
+    }
+
+    /// Takes the offered code to type it, as the keys of a keyboard take text, which ends
+    /// the offer. `nil` for any other offer, and where logins are not typed. Whoever
+    /// takes it writes over this copy when it has been typed.
+    func takeCodeToType(offer: UInt64) -> [UInt16]? {
+        guard let text = nw_app_take_code(handle.app, offer, NW_CODE_USE_TYPE) else { return nil }
+        defer {
+            nw_string_free(text)
+            refresh()
+        }
+        return Self.keys(for: text)
+    }
+
+    /// Takes the offered code to put it on the clipboard, which ends the offer. `nil` for
+    /// any other offer.
+    func takeCodeToCopy(offer: UInt64) -> String? {
+        guard let text = nw_app_take_code(handle.app, offer, NW_CODE_USE_COPY) else { return nil }
+        defer {
+            nw_string_free(text)
+            refresh()
+        }
+        return String(cString: text)
+    }
+
+    /// Puts the offered code away, when the user is done with it.
+    func dismissCode() {
+        nw_app_dismiss_code(handle.app)
+        refresh()
     }
 
     // MARK: The password generator
@@ -1031,7 +1081,6 @@ extension Snapshot {
         } else {
             sshRequest = nil
         }
-        clipboardAsked = nw_snapshot_clipboard_asked(raw)
         sshQuestion =
             switch nw_snapshot_ssh_question(raw) {
             case NW_SSH_QUESTION_DEVICE: .device
@@ -1053,6 +1102,13 @@ extension Snapshot {
         }
         notice = nw_snapshot_notice(raw) == NW_NOTICE_SETTINGS_RESET ? .settingsReset : nil
         typing = Typing(readingFrom: raw)
+        let offer = nw_snapshot_code_offer(raw)
+        code =
+            offer == 0
+            ? nil
+            : OfferedCode(
+                offer: offer, login: string(nw_snapshot_code_login(raw)) ?? "",
+                types: nw_snapshot_code_types(raw))
         let ask = nw_snapshot_password_ask(raw)
         passwordAsk =
             ask == NW_PASSWORD_ASK_NONE
@@ -1438,6 +1494,16 @@ extension TwoFactorProvider {
             case .other: NW_TWO_FACTOR_PROVIDER_OTHER
             }
         return provider.rawValue
+    }
+}
+
+extension OfferedCode.Use {
+    /// What the core knows it as.
+    fileprivate var raw: NwCodeUse {
+        switch self {
+        case .type: NW_CODE_USE_TYPE
+        case .copy: NW_CODE_USE_COPY
+        }
     }
 }
 

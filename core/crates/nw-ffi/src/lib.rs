@@ -78,6 +78,7 @@ mod ssh;
 
 mod rules;
 
+mod code;
 mod fill;
 mod typing;
 
@@ -89,6 +90,7 @@ mod types;
 mod tests;
 
 pub use changes::*;
+pub use code::*;
 pub use commands::*;
 pub(crate) use convert::*;
 pub use detail::*;
@@ -136,6 +138,8 @@ pub struct NwSnapshot {
     detail: Option<DetailText>,
     ssh_request: Option<SshRequestText>,
     typing: Option<typing::TypingText>,
+    /// The name of the login whose code is offered.
+    code_login: Option<CString>,
     /// The name of the item the master password is being asked for again.
     password_ask_item: Option<CString>,
     confirm_subject: Option<CString>,

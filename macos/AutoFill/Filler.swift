@@ -179,14 +179,17 @@ final class Filler: @unchecked Sendable {
     }
 
     /// The login with this id, to be filled in. `password` is the master password, for an
-    /// item that asks for it again. With `copyingCode`, the app is asked to put the login's
-    /// code on the clipboard as well, if it has one: the app does that, not this.
+    /// item that asks for it again. `wanted` says what it is filled in for. Filled in for
+    /// its username and password, a login that has a code has the code offered by the app
+    /// to the user afterwards, for the page that asks for it next: the app shows it, not
+    /// this, which is gone by then. Filled in for its code, the app offers it no longer.
     func credential(
-        id: String, password: String? = nil, copyingCode: Bool = false
+        id: String, password: String? = nil, wanted: FillViewController.Wanted
     ) async -> Result<FillCredential, FillProblem> {
         await run { pointer in
             var problem = NW_PROBLEM_NONE
-            guard let given = nw_filler_credential(pointer, id, password, copyingCode, &problem)
+            let filledFor = wanted == .code ? NW_FILL_WANTED_CODE : NW_FILL_WANTED_PASSWORD
+            guard let given = nw_filler_credential(pointer, id, password, filledFor, &problem)
             else {
                 return .failure(Self.problem(problem, on: pointer))
             }

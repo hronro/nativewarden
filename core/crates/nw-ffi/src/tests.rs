@@ -4191,10 +4191,13 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
         nw_fill_candidates_free(with_code);
     }
 
-    // The login is given whole, with the code for now.
+    // The login is given whole, with the code for now. Given for its code, which then
+    // went where it was asked for, nothing of it is offered to the person afterwards.
     let mut problem = NwProblem::Internal;
-    let given =
-        unsafe { nw_filler_credential(filler, id.as_ptr(), ptr::null(), false, &mut problem) };
+    let give = |wanted: NwFillWanted, problem: &mut NwProblem| unsafe {
+        nw_filler_credential(filler, id.as_ptr(), ptr::null(), wanted, problem)
+    };
+    let given = give(NwFillWanted::Code, &mut problem);
     assert_eq!(problem, NwProblem::None);
     unsafe {
         assert_eq!(
@@ -4213,35 +4216,121 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
         );
         nw_fill_credential_free(given);
     }
-    // Nothing was handed over for the clipboard, since nothing asked for that.
-    let handed = || shell.read(|snapshot| unsafe { nw_snapshot_clipboard_asked(snapshot) });
-    assert_eq!(handed(), 0);
-    unsafe { assert!(nw_app_take_for_clipboard(app).is_null()) };
-    // Asked to, the app is handed the code along with the login being given, to put on the
-    // clipboard itself: what fills in never touches one.
-    let given =
-        unsafe { nw_filler_credential(filler, id.as_ptr(), ptr::null(), true, &mut problem) };
+    let offered = || shell.read(|snapshot| unsafe { nw_snapshot_code_offer(snapshot) });
+    assert_eq!(offered(), 0);
+    // Given for its username and password, its code had nowhere to go, and the app offers
+    // it to the person: what fills in shows nothing once it is gone.
+    let is_a_code = |code: &str| {
+        code == nw_testkit::authenticator_code(GITHUB_KEY)
+            || code == nw_testkit::next_authenticator_code(GITHUB_KEY)
+    };
+    let given = give(NwFillWanted::Password, &mut problem);
     assert_eq!(problem, NwProblem::None);
-    shell.until("the code handed over", |snapshot| unsafe {
-        nw_snapshot_clipboard_asked(snapshot) == 1
+    unsafe { nw_fill_credential_free(given) };
+    shell.until("the code to be offered", |snapshot| unsafe {
+        nw_snapshot_code_offer(snapshot) != 0
+    });
+    let offer = offered();
+    shell.read(|snapshot| unsafe {
+        assert_eq!(
+            string(nw_snapshot_code_login(snapshot)).as_deref(),
+            Some("GitHub")
+        );
+        // Logins are not typed as the settings start out, so neither is a code.
+        assert!(!nw_snapshot_code_types(snapshot));
     });
     unsafe {
-        let code = string(nw_fill_credential_code(given)).unwrap();
-        let taken = nw_app_take_for_clipboard(app);
-        assert_eq!(string(taken).as_deref(), Some(code.as_str()));
+        // The code is shown for as long as the offer stands, and for no other offer.
+        let (mut left, mut period) = (0u32, 0u32);
+        let shown = nw_app_offered_code(app, offer, &mut left, &mut period);
+        assert!(is_a_code(&string(shown).unwrap()));
+        assert!(
+            (1..=30).contains(&left) && period == 30,
+            "{left} of {period}"
+        );
+        nw_string_free(shown);
+        let shown = nw_app_offered_code(app, offer, ptr::null_mut(), ptr::null_mut());
+        assert!(!shown.is_null());
+        nw_string_free(shown);
+        assert!(nw_app_offered_code(app, offer + 1, &mut left, &mut period).is_null());
+        assert!(nw_app_offered_code(ptr::null(), offer, &mut left, &mut period).is_null());
+        // What it floats in never has the keyboard: the keys that type a login, with the
+        // digit one for typing the code and the letter C for copying it.
+        let keys = nw_app_typing_shortcut(app) & !0xff;
+        assert_eq!(
+            nw_app_code_shortcut(app, NwCodeUse::Type),
+            keys | u32::from(b'1')
+        );
+        assert_eq!(
+            nw_app_code_shortcut(app, NwCodeUse::Copy),
+            keys | u32::from(b'C')
+        );
+        assert_eq!(nw_app_code_shortcut(ptr::null(), NwCodeUse::Copy), 0);
+        // It is not handed over to be typed where logins are not typed, and the offer
+        // stands. To be copied it is, and that is the end of the offer.
+        assert!(nw_app_take_code(app, offer, NwCodeUse::Type).is_null());
+        assert!(nw_app_take_code(app, offer + 1, NwCodeUse::Copy).is_null());
+        assert!(nw_app_take_code(ptr::null(), offer, NwCodeUse::Copy).is_null());
+        assert_eq!(offered(), offer);
+        let taken = nw_app_take_code(app, offer, NwCodeUse::Copy);
+        assert!(is_a_code(&string(taken).unwrap()));
         nw_string_free(taken);
-        // Taken, it is kept no longer.
-        assert!(nw_app_take_for_clipboard(app).is_null());
-        assert!(nw_app_take_for_clipboard(ptr::null()).is_null());
-        assert_eq!(nw_snapshot_clipboard_asked(ptr::null()), 0);
-        nw_fill_credential_free(given);
+        assert!(nw_app_take_code(app, offer, NwCodeUse::Copy).is_null());
+    }
+    assert_eq!(offered(), 0);
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_code_login(snapshot).is_null());
+        assert!(!nw_snapshot_code_types(snapshot));
+    });
+    // Offered again, it is another offer. Where logins are typed, it is handed over to be
+    // typed as well.
+    unsafe {
+        nw_app_set_setting(app, NwSetting::Autotype as u32, 1);
+        nw_fill_credential_free(give(NwFillWanted::Password, &mut problem));
+    }
+    shell.until("the code to be offered again", |snapshot| unsafe {
+        nw_snapshot_code_offer(snapshot) > offer && nw_snapshot_code_types(snapshot)
+    });
+    let again = offered();
+    unsafe {
+        let taken = nw_app_take_code(app, again, NwCodeUse::Type);
+        assert!(is_a_code(&string(taken).unwrap()));
+        nw_string_free(taken);
+    }
+    assert_eq!(offered(), 0);
+    // An offer ends when the code is given where it was asked for after all, and when
+    // the person puts it away.
+    unsafe { nw_fill_credential_free(give(NwFillWanted::Password, &mut problem)) };
+    shell.until("a third offer", |snapshot| unsafe {
+        nw_snapshot_code_offer(snapshot) > again
+    });
+    unsafe { nw_fill_credential_free(give(NwFillWanted::Code, &mut problem)) };
+    shell.until("the offer to end with the code given", |snapshot| unsafe {
+        nw_snapshot_code_offer(snapshot) == 0
+    });
+    unsafe { nw_fill_credential_free(give(NwFillWanted::Password, &mut problem)) };
+    shell.until("a fourth offer", |snapshot| unsafe {
+        nw_snapshot_code_offer(snapshot) != 0
+    });
+    unsafe {
+        nw_app_dismiss_code(app);
+        nw_app_dismiss_code(ptr::null());
+        nw_app_set_setting(app, NwSetting::Autotype as u32, 0);
+    }
+    shell.until("the offer to be put away", |snapshot| unsafe {
+        nw_snapshot_code_offer(snapshot) == 0
+    });
+    unsafe {
+        assert_eq!(nw_snapshot_code_offer(ptr::null()), 0);
+        assert!(nw_snapshot_code_login(ptr::null()).is_null());
+        assert!(!nw_snapshot_code_types(ptr::null()));
     }
     let missing = unsafe {
         nw_filler_credential(
             filler,
             c("no such item").as_ptr(),
             ptr::null(),
-            false,
+            NwFillWanted::Password,
             &mut problem,
         )
     };
@@ -4267,7 +4356,14 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
         assert_eq!(nw_filler_ask_device_unlock(filler), NwProblem::Unsupported);
         assert!(nw_filler_candidates(filler, ptr::null(), false).is_null());
         assert!(
-            nw_filler_credential(filler, id.as_ptr(), ptr::null(), false, &mut problem).is_null()
+            nw_filler_credential(
+                filler,
+                id.as_ptr(),
+                ptr::null(),
+                NwFillWanted::Password,
+                &mut problem
+            )
+            .is_null()
         );
         assert_eq!(problem, NwProblem::Locked);
         assert_eq!(
@@ -4417,8 +4513,14 @@ fn filling_in_is_answered_with_nulls_where_there_is_nothing_to_ask() {
         nw_fill_candidates_free(ptr::null_mut());
         let mut problem = NwProblem::None;
         assert!(
-            nw_filler_credential(ptr::null(), ptr::null(), ptr::null(), false, &mut problem)
-                .is_null()
+            nw_filler_credential(
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                NwFillWanted::Password,
+                &mut problem
+            )
+            .is_null()
         );
         assert_eq!(problem, NwProblem::InvalidInput);
         assert!(nw_fill_credential_password(ptr::null()).is_null());

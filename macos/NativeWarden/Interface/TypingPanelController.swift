@@ -2,7 +2,7 @@ import AppKit
 
 /// A panel that never takes the keyboard, and whose controls answer the first click: what
 /// is clicked in it leaves the cursor where it was, in another app's window.
-private final class FloatingPanel: NSPanel {
+final class FloatingPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }

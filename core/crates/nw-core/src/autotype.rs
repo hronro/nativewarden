@@ -328,10 +328,14 @@ impl Shortcut {
             .ok()
             .filter(|place| *place <= 9)
             .and_then(|place| char::from_digit(place, 10))?;
-        (digit != self.key).then_some(Shortcut {
-            key: digit,
-            ..*self
-        })
+        self.with_key(digit)
+    }
+
+    /// The shortcut with the same keys held and another key in place of its own: what
+    /// something is done by while the shortcut's own business is on the screen. Nothing
+    /// for the shortcut's own key, which is the shortcut.
+    pub fn with_key(&self, key: char) -> Option<Shortcut> {
+        (key != self.key).then_some(Shortcut { key, ..*self })
     }
 
     /// Whether these keys make a shortcut: see [`Shortcut`].

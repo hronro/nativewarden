@@ -298,26 +298,6 @@ pub unsafe extern "C" fn nw_app_device_answered(
     });
 }
 
-/// Returns what was handed over for the clipboard since `nw_snapshot_clipboard_asked` last
-/// went up, which the core then keeps no longer. A shell puts it on the clipboard as it puts
-/// its own secrets there: marked as one, taken off again after a while, and kept to this
-/// machine. Null if nothing is waiting. The caller frees the result with `nw_string_free`,
-/// promptly.
-///
-/// # Safety
-///
-/// `app` must be null or valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_app_take_for_clipboard(app: *const NwApp) -> *mut c_char {
-    guard(ptr::null_mut(), || {
-        // SAFETY: the caller promises `app` is null or valid.
-        match unsafe { app_of(app) }.and_then(|app| app.take_for_clipboard()) {
-            Some(secret) => SecretText::from(String::clone(&secret)).into_raw(),
-            None => ptr::null_mut(),
-        }
-    })
-}
-
 /// Locks the vault.
 ///
 /// # Safety

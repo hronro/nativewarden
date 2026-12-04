@@ -84,6 +84,17 @@ pub struct FillIdentity {
     pub has_code: bool,
 }
 
+/// What a login is filled in for, as what fills it in says when it asks for the login.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FillWanted {
+    /// Its username and its password. Its code, if it has one, has nowhere to go just
+    /// then, and is offered to the person at the machine for when it is asked for.
+    Password,
+    /// Its code, which went where it was asked for.
+    Code,
+}
+
 /// What is filled in. It holds secrets, so it deliberately has no `Debug` implementation,
 /// and writes itself over when it is let go of.
 #[derive(Clone, Serialize, Deserialize)]

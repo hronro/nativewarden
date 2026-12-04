@@ -16,7 +16,7 @@ use nw_agent::{
     Client, FillClient, FillPeer, FillPeerCheck, FillState, Unanswered,
     protocol::{PROTOCOL, Reply, Request},
 };
-use nw_core::{Core, ErrorCode, FillTarget, Paths, VaultState};
+use nw_core::{Core, ErrorCode, FillTarget, FillWanted, Paths, VaultState};
 
 struct Served {
     socket: PathBuf,
@@ -98,7 +98,7 @@ fn the_socket_for_filling_in_answers_what_filling_in_takes_and_nothing_else() {
         .call(Request::FillCredential {
             id: "an id".into(),
             password: None,
-            copy_code: false,
+            wanted: None,
         })
         .unwrap();
     assert_eq!(refusal(asked).0, ErrorCode::NotLoggedIn);
@@ -159,7 +159,9 @@ fn the_client_for_filling_in_says_how_things_stand_and_why_it_got_nothing() {
     );
     assert!(client.message().is_some());
     assert_eq!(
-        client.credential("an id", None, true).map(|_| ()),
+        client
+            .credential("an id", None, FillWanted::Password)
+            .map(|_| ()),
         Err(Unanswered::Failed(ErrorCode::NotLoggedIn))
     );
     assert_eq!(

@@ -19,6 +19,15 @@ final class TypingTests: XCTestCase {
     private var controller: TypingController!
     /// How often the app's own window was asked to come forward at its lock screen.
     private var lockScreensShown = 0
+    /// The app's clipboard, on a pasteboard of the test's own: never the general one.
+    private var pasteboard: NSPasteboard!
+    /// Where the app and what fills logins in meet, for a test that has a login filled in.
+    private var socket: URL?
+
+    private func clipboard() -> Clipboard {
+        pasteboard = NSPasteboard(name: NSPasteboard.Name("nativewarden-tests-\(UUID().uuidString)"))
+        return Clipboard(pasteboard: pasteboard, clearsAfter: nil)
+    }
 
     private let terminal = TypingFront(
         app: 4242, name: "Terminal",
@@ -32,9 +41,12 @@ final class TypingTests: XCTestCase {
         core = try makeUnlockedCore(in: self, withFillLogins: true)
         system = FakeTyping()
         lockScreensShown = 0
-        controller = TypingController(core: core, system: system) { [weak self] in
+        controller = TypingController(core: core, system: system, clipboard: clipboard()) {
+            [weak self] in
             self?.lockScreensShown += 1
         }
+        // Where the pointer is, is the test's to say: the system is not asked.
+        controller.pointer = { CGPoint(x: 400, y: 300) }
         core.set(.autotype, to: 1)
         system.bring(terminal)
     }
@@ -42,9 +54,41 @@ final class TypingTests: XCTestCase {
     override func tearDown() async throws {
         controller?.chooser.window.close()
         controller?.panel.window.close()
+        controller?.codePanel.window.close()
         controller = nil
         system = nil
+        pasteboard?.releaseGlobally()
+        pasteboard = nil
+        if let socket {
+            try? FileManager.default.removeItem(at: socket)
+        }
+        socket = nil
         core = nil
+    }
+
+    /// Has a login filled in for its name and its password, as AutoFill does, which is
+    /// what has the core offer its code: the extension asks the app over their socket,
+    /// and says what it filled the login in for.
+    private func fillIn(_ record: String = FillLogins.example) throws {
+        if socket == nil {
+            let socket = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nwt-\(UUID().uuidString.prefix(8)).sock")
+            self.socket = socket
+            XCTAssertTrue(core.serveFills(at: socket, allowing: nil))
+            waitUntil("the app listens") { FileManager.default.fileExists(atPath: socket.path) }
+        }
+        let filler = try XCTUnwrap(Filler(socket: try XCTUnwrap(socket).path, peers: nil))
+        let before = core.snapshot.code?.offer ?? 0
+        Task { _ = await filler.credential(id: record, wanted: .password) }
+        waitUntil("the code is offered") { (self.core.snapshot.code?.offer ?? 0) > before }
+    }
+
+    private func offered<View: NSView>(_ name: String, as type: View.Type = View.self) -> View? {
+        find(name, in: controller.codePanel.window, as: type)
+    }
+
+    private func isCode(_ text: String?) -> Bool {
+        text?.count == 6 && text?.allSatisfy(\.isNumber) == true
     }
 
     private func find<View: NSView>(_ name: String, in window: NSWindow, as type: View.Type) -> View? {
@@ -89,7 +133,7 @@ final class TypingTests: XCTestCase {
     func testTheShortcutIsListenedForWhileTheSettingsSaySoAndIsTheOneTheyHave() throws {
         core = try makeUnlockedCore(in: self, withFillLogins: true)
         system = FakeTyping()
-        controller = TypingController(core: core, system: system) {}
+        controller = TypingController(core: core, system: system, clipboard: clipboard()) {}
         let usual = TypingShortcut(control: true, option: true, key: "B")
 
         // Logins are not typed unless that is turned on: no shortcut is listened for,
@@ -724,7 +768,7 @@ final class TypingTests: XCTestCase {
         }
         core = try makeCore(in: self)
         system = FakeTyping()
-        controller = TypingController(core: core, system: system) {}
+        controller = TypingController(core: core, system: system, clipboard: clipboard()) {}
         core.login(server: server, email: email, password: password)
         wait(for: core, toShow: "the open vault", timeout: 60) { snapshot in
             snapshot.screen == .unlocked && snapshot.activity == .idle
@@ -1127,6 +1171,203 @@ final class TypingTests: XCTestCase {
     }
 
     // MARK: Settings
+
+    // MARK: A login's code, offered once the login was filled in
+
+    func testTheCodeOfALoginThatWasFilledInIsShownInAPanelThatCopiesIt() throws {
+        try open()
+        let held = { (key: Character) in TypingShortcut(control: true, option: true, key: key) }
+        XCTAssertFalse(controller.codePanel.isShown)
+        XCTAssertEqual(system.listenedForFields, [:])
+
+        // The login was filled in for its name and password, and has a code as well. The
+        // core offers it, and the panel shows it: whose it is, the code in two halves as
+        // the core says a code is shown, and a button for each thing done with it.
+        try fillIn()
+        XCTAssertTrue(controller.codePanel.isShown)
+        XCTAssertEqual(offered("code.panel.login", as: NSTextField.self)?.stringValue, "Example")
+        let shown = try XCTUnwrap(offered("code.panel.code", as: NSTextField.self)).stringValue
+        XCTAssertEqual(shown.count, 7)
+        XCTAssertTrue(isCode(shown.replacingOccurrences(of: " ", with: "")), shown)
+        XCTAssertEqual(offered("code.panel.copy", as: NSButton.self)?.title, "Copy")
+        XCTAssertEqual(offered("code.panel.type", as: NSButton.self)?.title, "Type")
+        // It never has the keyboard, so each has a shortcut, which is the core's to say
+        // and is listened for while the panel is up: the keys that ask for a login to be
+        // typed, with 1 for typing the code and C for copying it. Each is written out
+        // beside its button, in full, as a menu writes the keys of a command.
+        XCTAssertEqual(core.codeShortcut(.type), held("1"))
+        XCTAssertEqual(core.codeShortcut(.copy), held("C"))
+        XCTAssertEqual(system.listenedForFields, [0: held("1"), 1: held("C")])
+        for (name, keys) in [("copy", "⌃⌥C"), ("type", "⌃⌥1")] {
+            let label = try XCTUnwrap(offered("code.panel.\(name).key", as: NSTextField.self))
+            XCTAssertEqual(label.stringValue, keys)
+            XCTAssertEqual(label.textColor, NSColor.secondaryLabelColor)
+            XCTAssertEqual(offered("code.panel.\(name)", as: NSButton.self)?.toolTip, keys)
+        }
+        XCTAssertFalse(controller.codePanel.window.canBecomeKey, "it takes no keyboard")
+        render(controller.codePanel.window, as: "code-panel")
+
+        // Copied, it is on the app's clipboard as every secret is put there, and the
+        // offer is over: the panel goes, and its shortcuts are other apps' again.
+        try XCTUnwrap(offered("code.panel.copy", as: NSButton.self)).performClick(nil)
+        XCTAssertTrue(isCode(pasteboard.string(forType: .string)))
+        XCTAssertNotNil(pasteboard.string(forType: .concealed))
+        XCTAssertNil(core.snapshot.code)
+        XCTAssertFalse(controller.codePanel.isShown)
+        XCTAssertEqual(system.listenedForFields, [:])
+        XCTAssertEqual(system.typed, [])
+
+        // The shortcut copies it as the button does.
+        pasteboard.clearContents()
+        try fillIn()
+        XCTAssertTrue(system.press(held("C")))
+        XCTAssertTrue(isCode(pasteboard.string(forType: .string)))
+        XCTAssertFalse(controller.codePanel.isShown)
+        system.letGo()
+
+        // And the button that closes the panel puts the code away with nothing done.
+        pasteboard.clearContents()
+        try fillIn()
+        try XCTUnwrap(offered("code.panel.close", as: NSButton.self)).performClick(nil)
+        XCTAssertNil(core.snapshot.code)
+        XCTAssertFalse(controller.codePanel.isShown)
+        XCTAssertNil(pasteboard.string(forType: .string))
+    }
+
+    func testTheOfferedCodeIsTypedWhereTheCursorIsInTheAppInFront() throws {
+        try open()
+        let typeIt = TypingShortcut(control: true, option: true, key: "1")
+
+        // The button types it into the app that is in front, and that is the end of the
+        // offer.
+        try fillIn()
+        let button = try XCTUnwrap(offered("code.panel.type", as: NSButton.self))
+        XCTAssertTrue(button.isEnabled)
+        button.performClick(nil)
+        XCTAssertEqual(system.typed.count, 1)
+        XCTAssertTrue(isCode(system.typed.last))
+        XCTAssertNil(core.snapshot.code)
+        XCTAssertFalse(controller.codePanel.isShown)
+        XCTAssertNil(pasteboard.string(forType: .string), "typing it copies nothing")
+
+        // So does its shortcut, once the keys of the shortcut have been let go of: held,
+        // they would make a command of every digit.
+        try fillIn()
+        XCTAssertTrue(system.press(typeIt))
+        XCTAssertEqual(system.typed.count, 1)
+        XCTAssertNotNil(core.snapshot.code, "nothing is taken from the core while keys are held")
+        system.letGo()
+        XCTAssertEqual(system.typed.count, 2)
+        XCTAssertTrue(isCode(system.typed.last))
+        XCTAssertFalse(controller.codePanel.isShown)
+
+        // With this app itself in front there is nowhere to type it: the button is
+        // greyed, the shortcut types nothing, and the offer stands.
+        try fillIn()
+        system.bring(nil)
+        XCTAssertEqual(offered("code.panel.type", as: NSButton.self)?.isEnabled, false)
+        system.press(typeIt)
+        system.letGo()
+        XCTAssertEqual(system.typed.count, 2)
+        XCTAssertNotNil(core.snapshot.code)
+        system.bring(terminal)
+        XCTAssertEqual(offered("code.panel.type", as: NSButton.self)?.isEnabled, true)
+
+        // Without the system's leave nothing typed here arrives anywhere. The user is
+        // shown where it is given, and the offer stands.
+        system.isTrusted = false
+        try XCTUnwrap(offered("code.panel.type", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(system.trustSettingsShown, 1)
+        XCTAssertEqual(system.typed.count, 2)
+        XCTAssertNotNil(core.snapshot.code)
+        system.isTrusted = true
+        try XCTUnwrap(offered("code.panel.type", as: NSButton.self)).performClick(nil)
+        XCTAssertEqual(system.typed.count, 3)
+    }
+
+    func testWhereLoginsAreNotTypedTheOfferedCodeIsOnlyCopied() throws {
+        try open()
+        core.set(.autotype, to: 0)
+        try fillIn()
+        XCTAssertEqual(core.snapshot.code?.types, false)
+        XCTAssertTrue(controller.codePanel.isShown)
+        XCTAssertNil(offered("code.panel.type", as: NSButton.self), "there is no button to type it")
+        XCTAssertNil(offered("code.panel.type.key", as: NSTextField.self))
+        let copyIt = TypingShortcut(control: true, option: true, key: "C")
+        XCTAssertEqual(system.listenedForFields, [1: copyIt])
+        XCTAssertFalse(system.press(TypingShortcut(control: true, option: true, key: "1")))
+        system.letGo()
+        XCTAssertEqual(system.typed, [])
+        XCTAssertNotNil(core.snapshot.code)
+        // Turned on while the code is offered, it is typed after all.
+        core.set(.autotype, to: 1)
+        XCTAssertNotNil(offered("code.panel.type", as: NSButton.self))
+        XCTAssertEqual(system.listenedForFields.count, 2)
+    }
+
+    func testAnOfferedCodeAndALoginBeingTypedGiveWayToEachOther() throws {
+        try open()
+        let held = { (key: Character) in TypingShortcut(control: true, option: true, key: key) }
+        // A login is listed to be typed, with its shortcuts.
+        try choose(lookingFor: "me@example.com")
+        XCTAssertEqual(stage, .fields)
+        XCTAssertTrue(controller.panel.isShown)
+        XCTAssertEqual(system.listenedForFields, [0: held("1"), 1: held("2"), 2: held("3")])
+
+        // A code is offered: the last thing asked for is the one that floats over the
+        // user's work, and the shortcuts are the code's.
+        try fillIn()
+        XCTAssertNil(core.snapshot.typing)
+        XCTAssertFalse(controller.panel.isShown)
+        XCTAssertTrue(controller.codePanel.isShown)
+        XCTAssertEqual(system.listenedForFields, [0: held("1"), 1: held("C")])
+
+        // And a login asked to be typed takes the code's place in turn.
+        try choose(lookingFor: "me@example.com")
+        XCTAssertEqual(stage, .fields)
+        XCTAssertNil(core.snapshot.code)
+        XCTAssertFalse(controller.codePanel.isShown)
+        XCTAssertTrue(controller.panel.isShown)
+        XCTAssertEqual(system.listenedForFields, [0: held("1"), 1: held("2"), 2: held("3")])
+
+        // A vault that is locked offers nothing.
+        try fillIn()
+        XCTAssertTrue(controller.codePanel.isShown)
+        core.lock()
+        waitUntil("the panel goes with the vault") { !self.controller.codePanel.isShown }
+        XCTAssertEqual(system.listenedForFields, [:])
+    }
+
+    /// Where the panel goes: just below the pointer and to its right, on the screen the
+    /// pointer is on, and wholly on that screen.
+    func testTheCodePanelIsPutWhereThePointerIs() {
+        // A screen of 1440 by 900 with its menu bar, and a larger one to its right.
+        let first = (
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visible: CGRect(x: 0, y: 0, width: 1440, height: 875)
+        )
+        let second = (
+            frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080),
+            visible: CGRect(x: 1440, y: 0, width: 1920, height: 1055)
+        )
+        let panel = CGSize(width: 260, height: 120)
+        // Both are measured as windows are: from the bottom of the main screen upwards.
+        let corner = { (pointer: CGPoint?) in
+            CodePanelController.corner(for: panel, near: pointer, screens: [first, second])
+        }
+        // Below the pointer and to its right.
+        XCTAssertEqual(corner(CGPoint(x: 400, y: 500)), CGPoint(x: 414, y: 486))
+        // At the right edge there is no room to the right, and at the bottom none below.
+        XCTAssertEqual(corner(CGPoint(x: 1400, y: 500)), CGPoint(x: 1400 - 14 - 260, y: 486))
+        XCTAssertEqual(corner(CGPoint(x: 400, y: 60)), CGPoint(x: 414, y: 60 + 14 + 120))
+        // On the screen the pointer is on, and under its menu bar.
+        XCTAssertEqual(corner(CGPoint(x: 2000, y: 1070)), CGPoint(x: 2014, y: 1055))
+        // Where the pointer is not said to be, or is on no screen, in the corner of the
+        // main screen.
+        XCTAssertEqual(corner(nil), CGPoint(x: 1440 - 260 - 24, y: 875 - 24))
+        XCTAssertEqual(corner(CGPoint(x: -500, y: -500)), CGPoint(x: 1440 - 260 - 24, y: 875 - 24))
+        XCTAssertNil(CodePanelController.corner(for: panel, near: nil, screens: []))
+    }
 
     func testTypingLoginsItsShortcutAndTheSystemsLeaveAreInTheSettings() throws {
         core = try makeUnlockedCore(in: self, withFillLogins: true)

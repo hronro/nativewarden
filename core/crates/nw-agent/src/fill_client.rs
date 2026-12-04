@@ -18,7 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nw_core::{ErrorCode, FillCandidate, FillCredential, FillTarget, Status, VaultState};
+use nw_core::{
+    ErrorCode, FillCandidate, FillCredential, FillTarget, FillWanted, Status, VaultState,
+};
 
 use crate::{
     Client, FillPeerCheck,
@@ -184,19 +186,21 @@ impl FillClient {
     }
 
     /// The login with this id, to be filled in. `password` is the master password, for an
-    /// item that asks for it again. With `copy_code`, the app is also asked to put the
-    /// login's code on the clipboard, if it has one: the app does that, as it does with its
-    /// own secrets, and what fills logins in has no business with the clipboard.
+    /// item that asks for it again. `wanted` says what it is filled in for. Filled in for
+    /// its username and password, a login that has a code has the code offered by the app
+    /// to the person at the machine, for the page that asks for it next: the app shows
+    /// it, and what fills logins in has no business with it once it is gone. Filled in
+    /// for its code, the app offers the code no longer.
     pub fn credential(
         &mut self,
         id: &str,
         password: Option<&str>,
-        copy_code: bool,
+        wanted: FillWanted,
     ) -> Result<FillCredential, Unanswered> {
         self.ask(|| Request::FillCredential {
             id: id.to_owned(),
             password: password.map(|password| password.to_owned().into()),
-            copy_code,
+            wanted: Some(wanted),
         })?
         .credential()
         .map_err(unexpected)

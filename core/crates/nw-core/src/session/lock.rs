@@ -72,7 +72,8 @@ impl Core {
         state.ssh.locking();
         state.unlocked = None;
         // What nobody came for is not kept past the vault being open.
-        state.for_clipboard = None;
+        state.code_offered = None;
+        state.code_given = None;
     }
 
     /// Notes that the person is actively using the vault, which postpones the automatic lock.

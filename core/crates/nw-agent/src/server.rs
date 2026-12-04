@@ -502,15 +502,16 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
         Request::FillCredential {
             id,
             password,
-            copy_code,
+            wanted,
         } => core
             .fill_credential(&id, password.as_ref().map(|password| password.as_str()))
             .await
             .map(|credential| {
-                // Whoever holds the vault has the clipboard, and puts the code there as it
-                // puts its own secrets: nothing that fills logins in touches it.
-                if let Some(code) = credential.code.as_deref().filter(|_| copy_code) {
-                    core.hand_to_clipboard(code);
+                // What becomes of the login's code is the core's to say, once it knows
+                // what the login was filled in for: nothing that fills logins in shows
+                // anything to the person afterwards, and whoever holds the vault can.
+                if let Some(wanted) = wanted {
+                    core.note_filled(&id, wanted);
                 }
                 Reply::Credential(credential)
             }),

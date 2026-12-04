@@ -121,6 +121,7 @@ pub unsafe extern "C" fn nw_app_snapshot(app: *const NwApp) -> *mut NwSnapshot {
                     })
                     .collect(),
             }),
+            code_login: view.code.as_ref().map(|code| text(&code.login)),
             password_ask_item: view.password_ask.as_ref().map(|ask| text(&ask.item_name)),
             confirm_subject: view.confirm.as_ref().map(|asked| text(&asked.subject)),
             view,
@@ -797,19 +798,6 @@ pub unsafe extern "C" fn nw_snapshot_asks_device(snapshot: *const NwSnapshot) ->
 pub unsafe extern "C" fn nw_snapshot_device_unlock_asked(snapshot: *const NwSnapshot) -> u64 {
     // SAFETY: the caller promises `snapshot` is null or valid.
     unsafe { read(snapshot, 0, |snapshot| snapshot.view.device_unlock_asked) }
-}
-
-/// How often something has handed over a secret for the clipboard: what fills logins in,
-/// with the code that goes with a password it filled. A shell that sees this go up takes
-/// what there is with `nw_app_take_for_clipboard`.
-///
-/// # Safety
-///
-/// `snapshot` must be null or a snapshot that has not been freed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nw_snapshot_clipboard_asked(snapshot: *const NwSnapshot) -> u64 {
-    // SAFETY: the caller promises `snapshot` is null or valid.
-    unsafe { read(snapshot, 0, |snapshot| snapshot.view.clipboard_asked) }
 }
 
 /// A number that goes up whenever a setting has been changed with `nw_app_set_setting`. A

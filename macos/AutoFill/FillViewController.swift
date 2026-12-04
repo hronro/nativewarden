@@ -62,11 +62,6 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     /// What asks, in a word or two, to say whose logins these are.
     private let subject: String?
 
-    /// Whether the code of a login that was filled in is copied, for the user to paste
-    /// where the site asks for it next. That is for a system whose AutoFill has no place
-    /// for codes of its own. It is the app that copies it, when it gives the login: this
-    /// extension does not touch the clipboard.
-    var copiesCode = FillViewController.systemHasNoCodes
     /// Starts the app, when the user asks for that. The extension knows how.
     var openApp: () -> Void = {}
 
@@ -94,11 +89,6 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     private let spinner = NSProgressIndicator()
     private let primaryButton = NSButton()
     private let cancelButton = NSButton()
-
-    /// Whether this system's AutoFill takes no one-time codes from an app like this one.
-    static var systemHasNoCodes: Bool {
-        if #available(macOS 15.0, *) { false } else { true }
-    }
 
     init(
         filler: Filler, wanted: Wanted, record: String? = nil, subject: String? = nil,
@@ -443,10 +433,10 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
         isGiving = true
         defer { isGiving = false }
         setBusy(true)
-        // With a password, the code that goes with it is copied where the system has no
-        // place for codes: by the app, which is asked to as it gives the login.
-        let copiesCode = wanted == .password && copiesCode
-        switch await filler.credential(id: id, password: password, copyingCode: copiesCode) {
+        // The app is told what the login is filled in for. With a password, it offers the
+        // code that goes with it to the user afterwards, for the page that asks for it
+        // next: this is gone by then, and has nothing to show it in.
+        switch await filler.credential(id: id, password: password, wanted: wanted) {
         case .success(let credential):
             switch wanted {
             case .password:
@@ -521,12 +511,10 @@ final class FillViewController: NSViewController, NSTableViewDataSource, NSTable
     /// app is not there to be asked. The system then asks again, with leave to show
     /// something.
     static func withoutInterface(
-        filler: Filler, wanted: Wanted, record: String,
-        copiesCode: Bool = FillViewController.systemHasNoCodes
+        filler: Filler, wanted: Wanted, record: String
     ) async -> Outcome? {
         guard await filler.state() == .unlocked else { return nil }
-        let copiesCode = wanted == .password && copiesCode
-        switch await filler.credential(id: record, copyingCode: copiesCode) {
+        switch await filler.credential(id: record, wanted: wanted) {
         case .success(let credential):
             switch wanted {
             case .password:

@@ -64,7 +64,7 @@ pub unsafe extern "C" fn nw_app_typing_shortcut(app: *const NwApp) -> u32 {
 }
 
 /// A shortcut as the number it is handed over as.
-fn number_of(shortcut: Shortcut) -> u32 {
+pub(crate) fn number_of(shortcut: Shortcut) -> u32 {
     let mut number = u32::from(shortcut.key);
     for (held, bit) in [
         (shortcut.control, NW_SHORTCUT_CONTROL),

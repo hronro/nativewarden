@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use super::{Commands, Confirmation, Detail, Editing, PasswordAsk, SshQuestion, Typing};
+use super::{
+    Commands, Confirmation, Detail, Editing, OfferedCode, PasswordAsk, SshQuestion, Typing,
+};
 use crate::{
     error::{Error, ErrorCode},
     model::{CollectionView, ItemKind, ItemSummary, TwoFactorProvider},
@@ -298,11 +300,6 @@ pub struct View {
     /// sees this go up while the vault is locked does what it does on its own lock screen,
     /// and need not show a window for it. See [`Core::ask_device_unlock`].
     pub device_unlock_asked: u64,
-    /// How often something has handed over a secret for the clipboard: what fills logins
-    /// in, with the code that goes with a password. A shell that sees this go up takes
-    /// what there is with [`App::take_for_clipboard`] and puts it on the clipboard as it
-    /// puts its own secrets there. See [`Core::hand_to_clipboard`].
-    pub clipboard_asked: u64,
     /// The items in the scope that match the search, sorted by name.
     pub items: Arc<Vec<Row>>,
     /// Goes up whenever `items` changes, so a shell can leave its list alone otherwise.
@@ -361,6 +358,11 @@ pub struct View {
     /// through, from the shortcut being pressed until something is typed or nothing is:
     /// see [`App::type_into`]. A shell shows what its stage calls for.
     pub typing: Option<Arc<Typing>>,
+    /// The code of a login that was just filled in somewhere that had no place for the
+    /// code, offered to the person until it has been used: see [`OfferedCode`]. A shell
+    /// shows it in something that floats over what they are doing, with a way to have it
+    /// typed, to copy it, and to put it away.
+    pub code: Option<OfferedCode>,
 }
 
 /// Something the person is to be told: see [`View::notice`].

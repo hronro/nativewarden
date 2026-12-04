@@ -23,16 +23,31 @@ import AppKit
 ///   field there, where the cursor is, while that app is the one in front. So does the
 ///   shortcut the core has for each, which is listened for while the panel is up, and
 ///   only then: it is how the panel is used from the keyboard.
+///
+/// It also shows a login's code where the core offers one: after the login was filled in
+/// somewhere that had no place for the code, by the browser extension or by AutoFill. That
+/// is a panel of the same kind, with the code and two buttons, one that copies it and one
+/// that types it where the cursor is, in whichever app is in front. Each has a shortcut,
+/// which the core says and which is listened for while that panel is up. The two panels
+/// are never up together, which is the core's doing, so the shortcuts of one are never
+/// taken for the other's.
 @MainActor
 final class TypingController {
     private let core: Core
     private let system: any TypingSystem
+    /// Where the code goes when it is copied: the app's own clipboard, which marks it as
+    /// a secret and takes it off again.
+    private let clipboard: Clipboard
     /// Shows the app's main window, in front, where the vault is unlocked.
     private let showLockScreen: () -> Void
 
     /// The window that asks, and the panel that lists what there is to type.
     let chooser = TypingChooserController()
     let panel = TypingPanelController()
+    /// The panel a login's code is offered in.
+    let codePanel = CodePanelController()
+    /// Where the pointer is, for that panel to be put next to. A test says where.
+    var pointer: () -> CGPoint? = { NSEvent.mouseLocation }
 
     /// Puts the window that asks in front of everything, with the keyboard. A test's
     /// window is never put on the user's screen.
@@ -64,10 +79,19 @@ final class TypingController {
     /// while there is no panel, and none is listened for.
     private var fieldShortcuts: [Int: TypingShortcut]?
     private var fieldsGiven: Set<Int> = []
+    /// The same for what is done with a code while it is offered. They are listened for
+    /// as the shortcuts for a login's fields are, each under the place it has here.
+    private var codeShortcuts: [OfferedCode.Use: TypingShortcut]?
+    private var codeGiven: Set<OfferedCode.Use> = []
+    private static let codeUses: [OfferedCode.Use] = [.type, .copy]
 
-    init(core: Core, system: any TypingSystem, showLockScreen: @escaping () -> Void) {
+    init(
+        core: Core, system: any TypingSystem, clipboard: Clipboard,
+        showLockScreen: @escaping () -> Void
+    ) {
         self.core = core
         self.system = system
+        self.clipboard = clipboard
         self.showLockScreen = showLockScreen
         if isHostingTests {
             present = { _ in }
@@ -80,6 +104,10 @@ final class TypingController {
         chooser.onOpenSettings = { [weak system] in system?.showTrustSettings() }
         panel.onType = { [weak self] in self?.type(field: $0) }
         panel.onClose = { [weak core] in core?.typingCancel() }
+        codePanel.code = { [weak core] in core?.offeredCode(offer: $0) }
+        codePanel.onType = { [weak self] in self?.useCode(.type) }
+        codePanel.onCopy = { [weak self] in self?.useCode(.copy) }
+        codePanel.onClose = { [weak core] in core?.dismissCode() }
         system.changed = { [weak self] in self?.appsChanged() }
         system.keyboardChanged = { [weak self] in self?.keyboardChanged() }
         core.follow(self) { $0.update() }
@@ -127,6 +155,18 @@ final class TypingController {
                 listen()
             }
         }
+        // One panel gives up its shortcuts before the other takes its own: the system
+        // has one set of them at a time.
+        if snapshot.code == nil {
+            hideCodePanel()
+        }
+        updateTyping(snapshot)
+        if let offered = snapshot.code {
+            showCode(offered)
+        }
+    }
+
+    private func updateTyping(_ snapshot: Snapshot) {
         // Only the request that was made here, for the app it is known to be for.
         guard let target, let typing = snapshot.typing, typing.request == target.request else {
             // The question is over without a login to type: the user said no, or it was
@@ -181,6 +221,9 @@ final class TypingController {
     /// in front, so the panel's buttons are for use only while that is the app the
     /// request was made in, and a request whose app has gone is over.
     private func appsChanged() {
+        if codePanel.isShown {
+            codePanel.setCanType(system.front() != nil)
+        }
         guard let target, core.snapshot.typing?.request == target.request else { return }
         if !system.isRunning(target.front.app) {
             core.typingCancel()
@@ -224,8 +267,96 @@ final class TypingController {
             fieldsGiven = system.listen(forFields: fieldShortcuts) { [weak self] in
                 self?.type(field: $0)
             }
+        } else if let codeShortcuts {
+            listenForCode(codeShortcuts)
         }
         update()
+    }
+
+    // MARK: A login's code, offered once the login was filled in
+
+    /// Shows the code the core offers, in its panel, and listens for the shortcuts that
+    /// go with it.
+    private func showCode(_ offered: OfferedCode) {
+        let wasShown = codePanel.isShown
+        codePanel.show(
+            offered, shortcuts: listenForCode(of: offered), canType: system.front() != nil,
+            near: wasShown ? nil : pointer())
+        if !wasShown {
+            float(codePanel.window)
+        }
+    }
+
+    /// Takes that panel off the screen, and listens no longer for the shortcuts that go
+    /// with it.
+    private func hideCodePanel() {
+        codePanel.hide()
+        guard codeShortcuts != nil else { return }
+        codeShortcuts = nil
+        codeGiven = []
+        _ = system.listen(forFields: [:]) { _ in }
+    }
+
+    /// Listens for the shortcut the core has for each thing that is done with the code,
+    /// while the panel shows it, and returns the ones the system gave, which are the ones
+    /// the panel draws. The system is asked again only for other shortcuts.
+    private func listenForCode(of offered: OfferedCode) -> [OfferedCode.Use: TypingShortcut] {
+        var wanted: [OfferedCode.Use: TypingShortcut] = [:]
+        for use in Self.codeUses where use == .copy || offered.types {
+            wanted[use] = core.codeShortcut(use)
+        }
+        if codeShortcuts != wanted {
+            codeShortcuts = wanted
+            listenForCode(wanted)
+        }
+        return wanted.filter { codeGiven.contains($0.key) }
+    }
+
+    private func listenForCode(_ wanted: [OfferedCode.Use: TypingShortcut]) {
+        var byPlace: [Int: TypingShortcut] = [:]
+        for (place, use) in Self.codeUses.enumerated() {
+            byPlace[place] = wanted[use]
+        }
+        let given = system.listen(forFields: byPlace) { [weak self] place in
+            guard Self.codeUses.indices.contains(place) else { return }
+            self?.useCode(Self.codeUses[place])
+        }
+        codeGiven = Set(given.compactMap { Self.codeUses.indices.contains($0) ? Self.codeUses[$0] : nil })
+    }
+
+    /// Copies the code, or types it where the cursor is. A button of the panel asks for
+    /// it, and so does its shortcut. Either is the end of the offer, which is the core's
+    /// to say: the code is taken from it only at the moment it is used.
+    private func useCode(_ use: OfferedCode.Use) {
+        guard let offered = core.snapshot.code, codePanel.isShown else { return }
+        let offer = offered.offer
+        switch use {
+        case .copy:
+            if let code = core.takeCodeToCopy(offer: offer) {
+                clipboard.copy(code, isSecret: true)
+            }
+        case .type:
+            guard offered.types else { return }
+            // What is typed reaches no other app until the user has allowed it. They
+            // are shown where that is done, and the offer stands.
+            guard system.isTrusted else { return system.showTrustSettings() }
+            // It is typed into the app that is in front, which is never this one.
+            guard system.front() != nil else { return codePanel.setCanType(false) }
+            // A shortcut is pressed with keys held that make a command of whatever is
+            // typed with them. So the keys are let go of first, and the code is not
+            // taken from the core until they have been.
+            system.whenModifiersAreUp { [weak self] areUp in
+                guard areUp, let self, self.system.front() != nil,
+                    self.core.snapshot.code?.offer == offer,
+                    var text = self.core.takeCodeToType(offer: offer)
+                else { return }
+                self.system.type(text)
+                // What was typed is not kept: this copy is written over.
+                for index in text.indices {
+                    text[index] = 0
+                }
+            }
+        }
     }
 
     /// Types one of the things the login has, where the cursor is, in the app the request
