@@ -3,6 +3,9 @@
 # click, without taking the keyboard from the window that is typed into; the window that
 # asks which login is meant where there is a choice; a login that asks for the master
 # password; a vault that is locked when the shortcut is pressed; and another shortcut.
+# And the window a login's code is offered in, once a browser's extension had the login
+# filled in at a page that had no field for the code: that it shows the code without
+# taking the keyboard, types it and copies it, by its buttons and by their shortcuts.
 #
 # The other program is a window these tests make, in a process of its own, with a field for
 # a username, one for a password and a button, of the kind that says what each of them is
@@ -31,8 +34,26 @@ using System;
 using System.Runtime.InteropServices;
 public static class NwKeys {
   [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
 }
 "@
+# A key that makes a command of whatever is typed with it, and that something left held,
+# is let go of before anything is tried: Shift, Ctrl, Alt, either Windows key. A virtual
+# machine's window that loses the keyboard in the middle of a shortcut leaves one so, and
+# nothing these tests type would then arrive as it was typed. Alt goes with a key that is
+# no key pressed first, so that letting go of it does not open the menu of whatever
+# window is in front.
+foreach ($key in 0x10, 0x11, 0x5B, 0x5C, 0x12) {
+    if ([NwKeys]::GetAsyncKeyState($key) -band 0x8000) {
+        Write-Host ("A key was held before the tests began, and is let go of: 0x{0:X2}" -f $key)
+        if ($key -eq 0x12) {
+            [NwKeys]::keybd_event(0xE8, 0, 0, [UIntPtr]::Zero)
+            [NwKeys]::keybd_event(0xE8, 0, 2, [UIntPtr]::Zero)
+        }
+        [NwKeys]::keybd_event([byte]$key, 0, 2, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 100
+    }
+}
 
 foreach ($name in 'NW_TEST_SERVER', 'NW_TEST_PLAIN_EMAIL', 'NW_TEST_PLAIN_PASSWORD') {
     if (-not (Get-Item "env:$name" -ErrorAction SilentlyContinue)) {
@@ -287,6 +308,46 @@ function New-Login([string]$Name, [string]$Username, [string]$Secret, [string]$A
     Invoke-Pressed 'Save'
     Wait-Until "the login '$Name' saved" { -not (Find 'Save') -and ((Get-Listed 'Items') -contains $Name) } 30
 }
+# Asks the app what a browser's extension asks it, the way a browser does: by starting nw,
+# which came with the app, as the extension's program, and handing it the question with
+# its length before it. Gives what nw answers.
+function Get-AskedAsBrowser([hashtable]$Asked) {
+    $nw = Join-Path (Split-Path $script:AppPath) 'bin\nw.exe'
+    $start = New-Object Diagnostics.ProcessStartInfo $nw, 'chrome-extension://nmpblgficjcbknpbmeepfeicceocbkcj/'
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.CreateNoWindow = $true
+    $run = [Diagnostics.Process]::Start($start)
+    try {
+        $Asked.protocol = 1
+        $said = [Text.Encoding]::UTF8.GetBytes(($Asked | ConvertTo-Json -Depth 6 -Compress))
+        $to = $run.StandardInput.BaseStream
+        $to.Write([BitConverter]::GetBytes([int]$said.Length), 0, 4)
+        $to.Write($said, 0, $said.Length)
+        $to.Flush()
+        $from = $run.StandardOutput.BaseStream
+        $take = {
+            param([int]$Count)
+            $taken = New-Object byte[] $Count
+            for ($at = 0; $at -lt $Count; ) {
+                $read = $from.Read($taken, $at, $Count - $at)
+                if ($read -le 0) { throw 'nw ended before it had answered.' }
+                $at += $read
+            }
+            , $taken
+        }
+        $length = [BitConverter]::ToInt32((& $take 4), 0)
+        $answer = [Text.Encoding]::UTF8.GetString((& $take $length)) | ConvertFrom-Json
+        $to.Close()
+        [void]$run.WaitForExit(10000)
+        $answer
+    } finally {
+        if (-not $run.HasExited) { $run.Kill() }
+    }
+}
+# Whether a code is offered, in its window, and what that window shows of it.
+function Test-Offering { [bool](Find 'CodePanelCode') -and (Test-Shown 'CodePanelCode') }
 function Show-Setting {
     Select-Control 'SettingsItem'
     Wait-Until 'the settings' { Find $setting } 10
@@ -603,6 +664,83 @@ try {
         Set-Typed 'Password' $password
         Invoke-Pressed 'Submit'
         Wait-Until 'the open vault' { Find 'Items' } 60
+
+        Step 'a login a browser had filled in without its code, whose code is offered and typed'
+        # Browsers are answered, which tells no browser of a test's files, and the login
+        # is found by name, as the extension looks for one.
+        $nw = Join-Path (Split-Path $script:AppPath) 'bin\nw.exe'
+        & $nw settings set browser true | Out-Null
+        Assert-Equal $LASTEXITCODE 0 'What nw says to having browsers answered'
+        $page = 'https://nw-code.example/login'
+        $found = Get-AskedAsBrowser @{ ask = 'logins'; page = $page; search = 'Typing one' }
+        Assert-Equal $found.state 'unlocked' 'How the vault stands for a browser'
+        $login = @($found.logins | Where-Object { $_.name -eq 'Typing one' })[0].id
+        Assert-True ([bool]$login) 'the login is found by its name'
+        # The page has a field for a name and one for a password, and none for a code.
+        $fill = @{
+            ask = 'fill'; id = $login; page = $page; elsewhere = $true
+            fields = @(
+                @{ field = 0; kind = 'text'; shown = $true; editable = $true },
+                @{ field = 1; kind = 'password'; shown = $true; editable = $true }
+            )
+        }
+        Assert-True (-not (Test-Offering)) 'no code is offered before a login was filled in'
+        Start-Target 'A browser - Sign in'
+        Set-TargetFocus 'user'
+        $filled = Get-AskedAsBrowser $fill
+        Assert-Equal @($filled.fills).Count 2 'How many fields the browser is given something for'
+        # The login has a code, which went nowhere: the app offers it, where the pointer
+        # is, in a window that leaves the keyboard where it was.
+        Wait-Until 'the code to be offered' { Test-Offering } 20
+        Assert-Equal (Get-Said 'CodePanelLogin') 'Typing one' 'Whose code is offered'
+        $shown = Get-Said 'CodePanelCode'
+        Assert-True ($shown -match '^\d{3} \d{3}$') "the code is shown, in two halves: $shown"
+        Assert-Equal (@((Get-Said 'CodePanelCopyKey'), (Get-Said 'CodePanelTypeKey')) -join ', ') 'Ctrl+Alt+C, Ctrl+Alt+1' 'The keys that copy and type it, written out beside the buttons'
+        Start-Sleep -Milliseconds 600
+        Assert-True (Test-TargetInFront) 'the other program is still the one in front'
+        Assert-True ((Find-InTarget 'user').Current.HasKeyboardFocus) 'and the cursor is where it was'
+        Save-WindowOf 'CodePanelCode' 'code-panel'
+        # Its button types it where the cursor is, and that is the end of the offer.
+        Wait-Until 'the button that types it to be used' { Test-Enabled 'CodePanelType' } 10
+        Invoke-Clicked (Need 'CodePanelType')
+        Wait-Typed 'the code typed' { (Get-Typed) -match '^\d{6}\|$' } 20
+        Wait-Until 'the offer to be over' { -not (Test-Offering) } 10
+        Assert-True (Test-TargetInFront) 'the other program is still the one in front'
+
+        Step 'the offered code typed and copied from the keyboard, and put away'
+        # The keys that ask for a login, with 1: the code is typed as the button types it.
+        Set-TargetFocus 'user'
+        [void](Get-AskedAsBrowser $fill)
+        Wait-Until 'the code to be offered again' { Test-Offering } 20
+        Send-Shortcut @(0x11, 0x12, 0x31)
+        Wait-Typed 'the code typed by its keys' { (Get-Typed) -match '^\d{6}\|$' } 20
+        Wait-Until 'the offer to be over' { -not (Test-Offering) } 10
+        # With C, it is copied, as a secret is, and nothing is typed.
+        $copiedBefore = Get-Copied
+        Set-TargetFocus 'user'
+        [void](Get-AskedAsBrowser $fill)
+        Wait-Until 'the code to be offered a third time' { Test-Offering } 20
+        Send-Shortcut @(0x11, 0x12, 0x43)
+        Wait-Until 'the code to be on the clipboard' { (Get-Copied) -match '^\d{6}$' } 10
+        Wait-Until 'the offer to be over' { -not (Test-Offering) } 10
+        Start-Sleep -Seconds 1
+        Assert-Equal (Get-Typed) '|' 'What was typed when the code was copied, which is nothing'
+        if ($copiedBefore) { Set-Copied $copiedBefore } else { Set-Copied ' ' }
+        # A page that has a field for the code is given the code, and nothing is offered.
+        $withCode = $fill.Clone()
+        $withCode.fields = @($fill.fields) + @(@{ field = 2; kind = 'text'; autocomplete = 'one-time-code'; shown = $true; editable = $true })
+        $filled = Get-AskedAsBrowser $withCode
+        Assert-Equal @($filled.fills).Count 3 'How many fields a page with one for the code is given something for'
+        Start-Sleep -Seconds 2
+        Assert-True (-not (Test-Offering)) 'a code that went into the page is not offered'
+        # And the button that closes the window puts the code away with nothing done.
+        [void](Get-AskedAsBrowser $fill)
+        Wait-Until 'the code to be offered once more' { Test-Offering } 20
+        Invoke-Clicked (Need 'CodePanelClose')
+        Wait-Until 'the offer to be put away' { -not (Test-Offering) } 10
+        Assert-Equal (Get-Typed) '|' 'What was typed when the code was put away, which is nothing'
+        Stop-Target
+        & $nw settings set browser false | Out-Null
 
         Step 'choosing another shortcut, by pressing it'
         Show-Setting
