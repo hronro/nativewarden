@@ -1735,6 +1735,12 @@ there. So everything that counts a version in numbers says exactly what the core
 becomes `1.0.0` when the apps are ready to be brought out. Until then no package can be
 handed to the Store, which takes none whose version begins with 0.
 
+The parts of this also have numbers of another kind, by which one tells whether another
+speaks as it does: the agent and what asks it, and the browser extension and `nw`. Those
+are not versions, and until there is a first version they all stay at 1, whatever changes
+in what is said: nothing from before is anywhere to be told apart. After that each goes
+up when what it counts changes in a way an older copy would misread.
+
 ## Building and testing
 
 ```sh

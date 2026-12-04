@@ -43,7 +43,10 @@ use zeroize::Zeroizing;
 /// The number of the messages this speaks with the extension. It goes up when a message
 /// changes in a way that an extension or a command line from before would misread, and
 /// not when something is added that either can leave unread.
-pub(crate) const SPOKEN: u32 = 3;
+///
+/// It is 1 until a first version of nativewarden has been brought out, whatever changes
+/// in the messages before that: there is nothing from before to misread them.
+pub(crate) const SPOKEN: u32 = 1;
 
 /// The longest message that is read. What a page has to type into is a few kilobytes;
 /// what goes on past this is not from the extension.
@@ -542,8 +545,8 @@ mod tests {
     fn what_the_extension_says_is_read_and_nothing_else_is() {
         let read = |text: &str| serde_json::from_str::<Message>(text);
         let message =
-            read(r#"{"protocol":3,"ask":"logins","page":"https://example.com/"}"#).unwrap();
-        assert_eq!(message.protocol, 3);
+            read(r#"{"protocol":1,"ask":"logins","page":"https://example.com/"}"#).unwrap();
+        assert_eq!(message.protocol, 1);
         // Saying nothing of what called it is not saying that the browser did.
         assert!(matches!(
             message.asked,
@@ -552,12 +555,12 @@ mod tests {
         ));
         // With something to look for.
         let message =
-            read(r#"{"protocol":3,"ask":"logins","page":"https://example.com/","search":"mail"}"#)
+            read(r#"{"protocol":1,"ask":"logins","page":"https://example.com/","search":"mail"}"#)
                 .unwrap();
         assert!(matches!(message.asked, Asked::Logins { search, .. } if search == "mail"));
         // Called by the browser's own button or keys, at a page that was filled in before.
         let message = read(
-            r#"{"protocol":3,"ask":"logins","page":"https://example.com/","called":"browser","filled_before":true}"#,
+            r#"{"protocol":1,"ask":"logins","page":"https://example.com/","called":"browser","filled_before":true}"#,
         )
         .unwrap();
         assert!(matches!(
@@ -570,7 +573,7 @@ mod tests {
         ));
         // Called by something this knows nothing of, which is not the browser.
         let message = read(
-            r#"{"protocol":3,"ask":"logins","page":"https://example.com/","called":"a page's script"}"#,
+            r#"{"protocol":1,"ask":"logins","page":"https://example.com/","called":"a page's script"}"#,
         )
         .unwrap();
         assert!(matches!(
@@ -581,13 +584,13 @@ mod tests {
             }
         ));
         assert!(matches!(
-            read(r#"{"protocol":3,"ask":"stands"}"#).unwrap().asked,
+            read(r#"{"protocol":1,"ask":"stands"}"#).unwrap().asked,
             Asked::Stands
         ));
         // What the page has to type into, with what is not said of a field left as nothing,
         // and what this knows nothing of left unread.
         let message = read(
-            r#"{"protocol":3,"ask":"fill","page":"https://example.com/","id":"an id",
+            r#"{"protocol":1,"ask":"fill","page":"https://example.com/","id":"an id",
                 "fields":[{"field":4,"kind":"password","shown":true,"editable":true,"new":1},{}]}"#,
         )
         .unwrap();
@@ -604,7 +607,7 @@ mod tests {
         // Nothing said of the person having been asked is their not having been.
         assert!(!elsewhere);
         let message = read(
-            r#"{"protocol":3,"ask":"fill","page":"https://example.com/","id":"an id","elsewhere":true}"#,
+            r#"{"protocol":1,"ask":"fill","page":"https://example.com/","id":"an id","elsewhere":true}"#,
         )
         .unwrap();
         assert!(matches!(
@@ -618,17 +621,17 @@ mod tests {
         assert_eq!((fields[0].field, fields[0].kind.as_str()), (4, "password"));
         assert!(fields[0].shown && !fields[1].shown);
         assert!(matches!(
-            read(r#"{"protocol":3,"ask":"open"}"#).unwrap().asked,
+            read(r#"{"protocol":1,"ask":"open"}"#).unwrap().asked,
             Asked::Open
         ));
         // A message that says no number is from before there were numbers.
         assert_eq!(read(r#"{"ask":"open"}"#).unwrap().protocol, 0);
         // Nothing else is something to ask: not for an item, and not for a list.
         for other in [
-            r#"{"protocol":3,"ask":"get","id":"an id"}"#,
-            r#"{"protocol":3,"ask":"list"}"#,
-            r#"{"protocol":3,"ask":"unlock","password":"x"}"#,
-            r#"{"protocol":2}"#,
+            r#"{"protocol":1,"ask":"get","id":"an id"}"#,
+            r#"{"protocol":1,"ask":"list"}"#,
+            r#"{"protocol":1,"ask":"unlock","password":"x"}"#,
+            r#"{"protocol":1}"#,
             r#"[]"#,
         ] {
             assert!(read(other).is_err(), "{other}");

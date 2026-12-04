@@ -8,8 +8,11 @@
 /** The name browsers know the app's command line by. */
 export const HOST = "app.nativewarden";
 
-/** The number of the messages this speaks with it. */
-export const SPOKEN = 3;
+/**
+ * The number of the messages this speaks with it. It is 1 until a first version has been
+ * brought out, whatever changes in the messages before that.
+ */
+export const SPOKEN = 1;
 
 /** How things stand with the app, as it says. */
 export type State = "not_running" | "incompatible" | "off" | "logged_out" | "locked" | "unlocked";

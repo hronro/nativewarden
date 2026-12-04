@@ -17,7 +17,11 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// The version of the request and reply format. An agent refuses envelopes with another number.
-pub const PROTOCOL: u32 = 16;
+///
+/// It is 1 until a first version of nativewarden has been brought out, whatever changes
+/// in the format before that: there is no agent or client from before to tell apart.
+/// From then on it goes up with every change that one of them would misread.
+pub const PROTOCOL: u32 = 1;
 
 /// The first line an agent sends on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]

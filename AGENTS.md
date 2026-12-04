@@ -40,6 +40,11 @@ The version is written in one place, `core/Cargo.toml`. The apps, `nw`, their in
 packages, and a release all take it from there, and nothing else is given a version of its
 own: see "The version" in the README.
 
+There is no first version yet. Until there is, the numbers that the parts tell each other
+apart by stay at 1, whatever changes: the agent's protocol (`PROTOCOL` in `nw-agent`) and
+the messages between the browser extension and `nw` (`SPOKEN`). Change what they say
+freely, and do not raise a number for it.
+
 ## Design principles
 
 ### 1. A client is a UI layer plus platform integration. All logic lives in the Rust core.
