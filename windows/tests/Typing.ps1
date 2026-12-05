@@ -35,6 +35,7 @@ using System.Runtime.InteropServices;
 public static class NwKeys {
   [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
 }
 "@
 # A key that makes a command of whatever is typed with it, and that something left held,
@@ -268,13 +269,18 @@ function Send-Shortcut([byte[]]$Keys = @(0x11, 0x12, 0x42)) {
 # that lists what a login has is.
 function Test-Asking { [bool](Find 'TypingInto') -and (Test-Shown 'TypingInto') }
 function Test-Listing { [bool](Find 'TypingPanelLogin') -and (Test-Shown 'TypingPanelLogin') }
-# A picture of the window something is in, which is not the app's main one.
-function Save-WindowOf([string]$Id, [string]$Name) {
-    if (-not $env:NW_RENDER_DIR) { return }
+# The window something is in, which is not the app's main one.
+function Find-WindowOf([string]$Id) {
     $shown = Find $Id
     $walker = [Windows.Automation.TreeWalker]::RawViewWalker
     while ($shown -and $shown.Current.NativeWindowHandle -eq 0) { $shown = $walker.GetParent($shown) }
     while ($shown -and [NwWindow]::GetParent([IntPtr]$shown.Current.NativeWindowHandle) -ne [IntPtr]::Zero) { $shown = $walker.GetParent($shown) }
+    $shown
+}
+# A picture of that window.
+function Save-WindowOf([string]$Id, [string]$Name) {
+    if (-not $env:NW_RENDER_DIR) { return }
+    $shown = Find-WindowOf $Id
     if ($shown) { Save-Picture $Name ([IntPtr]$shown.Current.NativeWindowHandle) }
 }
 # What the panel lists: each thing by its name and what is shown of it.
@@ -676,26 +682,42 @@ try {
         Assert-Equal $found.state 'unlocked' 'How the vault stands for a browser'
         $login = @($found.logins | Where-Object { $_.name -eq 'Typing one' })[0].id
         Assert-True ([bool]$login) 'the login is found by its name'
-        # The page has a field for a name and one for a password, and none for a code.
-        $fill = @{
-            ask = 'fill'; id = $login; page = $page; elsewhere = $true
-            fields = @(
-                @{ field = 0; kind = 'text'; shown = $true; editable = $true },
-                @{ field = 1; kind = 'password'; shown = $true; editable = $true }
-            )
-        }
         Assert-True (-not (Test-Offering)) 'no code is offered before a login was filled in'
         Start-Target 'A browser - Sign in'
         Set-TargetFocus 'user'
+        # The page has a field for a name and one for a password, and none for a code. It
+        # says where on the screen the two are, as a browser measures: in the screen's
+        # dots divided by how much the screen enlarges. They are where the other
+        # program's own two fields are.
+        $enlarged = [NwKeys]::GetDpiForWindow([IntPtr]$script:Target.MainWindowHandle) / 96
+        $placed = {
+            param([string]$Control)
+            $at = (Find-InTarget $Control).Current.BoundingRectangle
+            @{ x = [int]($at.Left / $enlarged); y = [int]($at.Top / $enlarged); width = [int]($at.Width / $enlarged); height = [int]($at.Height / $enlarged) }
+        }
+        $fill = @{
+            ask = 'fill'; id = $login; page = $page; elsewhere = $true
+            fields = @(
+                @{ field = 0; kind = 'text'; shown = $true; editable = $true; screen = (& $placed 'user') },
+                @{ field = 1; kind = 'password'; shown = $true; editable = $true; screen = (& $placed 'pass') }
+            )
+        }
         $filled = Get-AskedAsBrowser $fill
         Assert-Equal @($filled.fills).Count 2 'How many fields the browser is given something for'
-        # The login has a code, which went nowhere: the app offers it, where the pointer
-        # is, in a window that leaves the keyboard where it was.
+        # The login has a code, which went nowhere: the app offers it, beside the fields
+        # the login went into, in a window that leaves the keyboard where it was.
         Wait-Until 'the code to be offered' { Test-Offering } 20
         Assert-Equal (Get-Said 'CodePanelLogin') 'Typing one' 'Whose code is offered'
         $shown = Get-Said 'CodePanelCode'
         Assert-True ($shown -match '^\d{3} \d{3}$') "the code is shown, in two halves: $shown"
         Assert-Equal (@((Get-Said 'CodePanelCopyKey'), (Get-Said 'CodePanelTypeKey')) -join ', ') 'Ctrl+Alt+C, Ctrl+Alt+V' 'The keys that copy and type it, written out beside the buttons'
+        # To the right of the two fields, level with the upper one, and not over them.
+        $upper = (Find-InTarget 'user').Current.BoundingRectangle
+        $lower = (Find-InTarget 'pass').Current.BoundingRectangle
+        $panel = (Find-WindowOf 'CodePanelCode').Current.BoundingRectangle
+        Write-Host "  the fields are at $([int]$upper.Left),$([int]$upper.Top) to $([int]$lower.Right),$([int]$lower.Bottom), the code at $([int]$panel.Left),$([int]$panel.Top)"
+        Assert-True ($panel.Left -ge $lower.Right -and $panel.Left -le $lower.Right + 60 * $enlarged) 'the code is just to the right of the fields'
+        Assert-True ([Math]::Abs($panel.Top - $upper.Top) -le 40 * $enlarged) 'and level with the top of them'
         Start-Sleep -Milliseconds 600
         Assert-True (Test-TargetInFront) 'the other program is still the one in front'
         Assert-True ((Find-InTarget 'user').Current.HasKeyboardFocus) 'and the cursor is where it was'
