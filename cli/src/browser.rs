@@ -591,7 +591,8 @@ mod tests {
         // and what this knows nothing of left unread.
         let message = read(
             r#"{"protocol":1,"ask":"fill","page":"https://example.com/","id":"an id",
-                "fields":[{"field":4,"kind":"password","shown":true,"editable":true,"new":1},{}]}"#,
+                "fields":[{"field":4,"kind":"password","shown":true,"editable":true,"new":1,
+                           "screen":{"x":700,"y":340,"width":200,"height":24}},{}]}"#,
         )
         .unwrap();
         let Asked::Fill {
@@ -619,6 +620,13 @@ mod tests {
         ));
         assert_eq!(fields.len(), 2);
         assert_eq!((fields[0].field, fields[0].kind.as_str()), (4, "password"));
+        // Where a field is on the screen, where the page says, for the app to show what
+        // it has to show beside it.
+        assert_eq!(
+            fields[0].screen.map(|at| (at.x, at.y, at.width, at.height)),
+            Some((700, 340, 200, 24))
+        );
+        assert_eq!(fields[1].screen, None);
         assert!(fields[0].shown && !fields[1].shown);
         assert!(matches!(
             read(r#"{"protocol":1,"ask":"open"}"#).unwrap().asked,

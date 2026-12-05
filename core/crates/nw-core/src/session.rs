@@ -27,12 +27,21 @@ use zeroize::Zeroizing;
 
 use self::lock::LastUse;
 
+/// A login whose code is to be offered to the person, and where on the screen the login
+/// was filled in, where that is known: see [`Core::offer_code`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CodeOffered {
+    pub(crate) item: String,
+    pub(crate) near: Option<ScreenBox>,
+}
+
 /// What the key that signs the settings is derived for. Changing this makes every settings
 /// file there is one that was not written by this program.
 const SETTINGS_KEY: &str = "settings";
 use crate::{
     api::{Api, Device, ServerUrls},
     autofill::{Equivalents, FillWanted},
+    browser::ScreenBox,
     crypto::{KdfParams, KeyRing, LocalKey, MasterKey},
     error::{Error, Result},
     model::{Cipher, Directory, FillFacts, ItemSummary, SyncData},
@@ -118,7 +127,7 @@ struct State {
     /// The login whose code is waiting to be offered to the person, and the one whose
     /// code went where it was asked for, each until whoever shows codes takes note. See
     /// [`Core::offer_code`].
-    code_offered: Option<String>,
+    code_offered: Option<CodeOffered>,
     code_given: Option<String>,
     /// Whether the settings were reset and nobody has been told: see
     /// [`Core::settings_were_reset`].
@@ -465,15 +474,22 @@ impl Core {
     /// holds the vault shows the code, where it can be typed or copied from: see
     /// `View::code`. Nothing is handed over here but which login it is.
     ///
+    /// `near` is where on the screen the login was filled in, where what filled it in
+    /// says: the fields it went into. The code is shown beside them, for the person to
+    /// find it where they are looking. Without it, whoever shows the code finds a place.
+    ///
     /// Returns whether anyone is there to show it. The login waiting is the last that was
     /// offered, and a vault that is locked offers none.
-    pub fn offer_code(&self, item: &str) -> bool {
+    pub fn offer_code(&self, item: &str, near: Option<ScreenBox>) -> bool {
         {
             let mut state = self.state();
             if !state.shows_codes || state.unlocked.is_none() {
                 return false;
             }
-            state.code_offered = Some(item.to_owned());
+            state.code_offered = Some(CodeOffered {
+                item: item.to_owned(),
+                near,
+            });
             state.code_given = None;
         }
         self.announce_change();
@@ -488,7 +504,11 @@ impl Core {
             if !state.shows_codes {
                 return;
             }
-            if state.code_offered.as_deref() == Some(item) {
+            if state
+                .code_offered
+                .as_ref()
+                .is_some_and(|offered| offered.item == item)
+            {
                 state.code_offered = None;
             }
             state.code_given = Some(item.to_owned());
@@ -510,7 +530,9 @@ impl Core {
                         .is_some_and(|key| !key.is_empty())
                 });
                 if has_code {
-                    self.offer_code(item);
+                    // What fills logins in for the system is not told where the fields
+                    // are, and so cannot say.
+                    self.offer_code(item, None);
                 }
             }
             FillWanted::Code => self.code_was_given(item),
@@ -519,7 +541,7 @@ impl Core {
 
     /// The login whose code is to be offered, which is then no longer kept here, and the
     /// one whose code was given where it was asked for. For whoever shows codes.
-    pub(crate) fn take_code_offered(&self) -> Option<String> {
+    pub(crate) fn take_code_offered(&self) -> Option<CodeOffered> {
         self.state().code_offered.take()
     }
 

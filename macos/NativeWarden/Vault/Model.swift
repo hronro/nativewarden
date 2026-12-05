@@ -806,6 +806,11 @@ struct OfferedCode: Equatable, Sendable {
     /// Whether the code can be typed: logins are typed into other apps, which is a
     /// setting. It is offered only where this is so.
     var types: Bool
+    /// Where on the screen the login was filled in, where what filled it in said: the
+    /// fields it went into, measured from the top left corner of the main screen,
+    /// downwards. The code is shown beside them. The browser extension says it. AutoFill
+    /// does not, and then the app looks for where the keyboard is.
+    var near: CGRect?
 }
 
 /// A request to type a login into another app's window, as the core has it.

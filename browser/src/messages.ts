@@ -44,6 +44,21 @@ export interface PageField {
   shown: boolean;
   editable: boolean;
   focused: boolean;
+  /**
+   * Where it is on the screen, for a field that is shown: from the top left corner of
+   * the main screen, in the units the browser's windows are placed in. The app shows
+   * what it has to show for a login that was filled in beside the fields it went into,
+   * as it does a code that the page had no field for.
+   */
+  screen: ScreenBox | null;
+}
+
+/** A place on the screen. */
+export interface ScreenBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 /** What goes into a field: the field, and the text. */

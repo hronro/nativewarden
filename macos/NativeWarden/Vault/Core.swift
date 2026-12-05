@@ -1108,7 +1108,7 @@ extension Snapshot {
             ? nil
             : OfferedCode(
                 offer: offer, login: string(nw_snapshot_code_login(raw)) ?? "",
-                types: nw_snapshot_code_types(raw))
+                types: nw_snapshot_code_types(raw), near: Self.codeNear(raw))
         let ask = nw_snapshot_password_ask(raw)
         passwordAsk =
             ask == NW_PASSWORD_ASK_NONE
@@ -1494,6 +1494,21 @@ extension TwoFactorProvider {
             case .other: NW_TWO_FACTOR_PROVIDER_OTHER
             }
         return provider.rawValue
+    }
+}
+
+extension Snapshot {
+    /// Where on the screen the login whose code is offered was filled in, if the core
+    /// was told.
+    fileprivate static func codeNear(_ raw: OpaquePointer?) -> CGRect? {
+        var x: Int32 = 0
+        var y: Int32 = 0
+        var width: UInt32 = 0
+        var height: UInt32 = 0
+        guard nw_snapshot_code_near(raw, &x, &y, &width, &height), width > 0, height > 0 else {
+            return nil
+        }
+        return CGRect(x: Int(x), y: Int(y), width: Int(width), height: Int(height))
     }
 }
 

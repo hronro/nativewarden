@@ -224,7 +224,12 @@ impl Core {
             if plan.iter().any(|(_, part)| *part == Part::Code) {
                 self.code_was_given(id);
             } else {
-                self.offer_code(id);
+                // Beside the fields the login went into, where the extension said where
+                // on the screen they are: that is where the person is looking.
+                let filled = plan
+                    .iter()
+                    .filter_map(|(field, _)| fields.iter().find(|one| one.field == *field)?.screen);
+                self.offer_code(id, browser::ScreenBox::around(filled));
             }
         }
         Ok(plan
@@ -812,13 +817,43 @@ mod tests {
         // The login has a code and the page no field for one. With nobody to show it to
         // the person, as where the command line holds the vault, nothing comes of that.
         assert_eq!(core.take_code_offered(), None);
-        // An app shows it, and is told which login's code to offer.
+        // An app shows it, and is told which login's code to offer. The page did not say
+        // where its fields are, so nothing is said of where to show it.
         core.set_shows_codes(true);
         core.browser_fill(EXAMPLE, PAGE, &login_page(), false)
             .await
             .unwrap();
-        assert_eq!(core.take_code_offered().as_deref(), Some(EXAMPLE));
+        let offered = core.take_code_offered().unwrap();
+        assert_eq!((offered.item.as_str(), offered.near), (EXAMPLE, None));
         assert_eq!(core.take_code_given(), None);
+        // Where the page says where its fields are on the screen, the code is to be
+        // shown beside the ones the login went into, and no others.
+        let at = |x, y, width, height| {
+            Some(crate::ScreenBox {
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        let mut placed = login_page();
+        placed[0].screen = at(700, 300, 200, 24);
+        placed[1].screen = at(700, 340, 220, 24);
+        placed.push(PageField {
+            field: 9,
+            kind: "search".into(),
+            shown: true,
+            editable: true,
+            screen: at(40, 20, 300, 24),
+            ..PageField::default()
+        });
+        core.browser_fill(EXAMPLE, PAGE, &placed, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            core.take_code_offered().unwrap().near,
+            at(700, 300, 220, 64)
+        );
         // A page that asks for the code is given the code, and nothing else of the login.
         let mut code_page = login_page();
         code_page.truncate(1);
@@ -853,7 +888,12 @@ mod tests {
         // What fills logins in for the system says what it filled one in for: with the
         // name and the password, the code is offered, and with the code it is not.
         core.note_filled(EXAMPLE, FillWanted::Password);
-        assert_eq!(core.take_code_offered().as_deref(), Some(EXAMPLE));
+        assert_eq!(
+            core.take_code_offered()
+                .map(|offered| offered.item)
+                .as_deref(),
+            Some(EXAMPLE)
+        );
         core.note_filled(ADMIN, FillWanted::Password);
         core.note_filled("no such item", FillWanted::Password);
         assert_eq!(core.take_code_offered(), None);

@@ -4238,6 +4238,24 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
         );
         // Logins are not typed as the settings start out, so neither is a code.
         assert!(!nw_snapshot_code_types(snapshot));
+        // What fills logins in for the system does not say where the fields are, and
+        // nothing is stored where nothing is known.
+        let (mut x, mut y, mut width, mut height) = (7i32, 7i32, 7u32, 7u32);
+        assert!(!nw_snapshot_code_near(
+            snapshot,
+            &mut x,
+            &mut y,
+            &mut width,
+            &mut height
+        ));
+        assert_eq!((x, y, width, height), (7, 7, 7, 7));
+        assert!(!nw_snapshot_code_near(
+            ptr::null(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut()
+        ));
     });
     unsafe {
         // The code is shown for as long as the offer stands, and for no other offer.

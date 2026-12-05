@@ -26,7 +26,8 @@ fn use_of(to: NwCodeUse) -> CodeUse {
 /// there is one, a shell shows the code in something that floats over the other programs'
 /// windows and does not take the keyboard from them: the code, which it asks for with
 /// `nw_app_offered_code`, the name of the login from `nw_snapshot_code_login`, and what
-/// can be done with it.
+/// can be done with it. It shows it beside the fields the login went into, where
+/// `nw_snapshot_code_near` says where those are.
 ///
 /// An offer is made when a login that has a code was filled in and nothing took the code:
 /// by the browser extension, at a page that had no field for one, and by what fills
@@ -81,6 +82,55 @@ pub unsafe extern "C" fn nw_snapshot_code_types(snapshot: *const NwSnapshot) -> 
             snapshot.view.code.as_ref().is_some_and(|code| code.types)
         })
     }
+}
+
+/// Where on the screen the login was filled in, for the code to be shown beside: the
+/// fields it went into, as what filled it in measured them, which is from the top left
+/// corner of the main screen, rightwards and downwards, in the units a browser's windows
+/// are placed in. Stored in `x`, `y`, `width` and `height`, each if it is not null.
+///
+/// Returns whether that is known. The browser extension says it where it can. What fills
+/// logins in for the system does not, and then, and when no code is offered, this is
+/// false and nothing is stored: a shell finds a place of its own, where the keyboard is
+/// if the system says, or where the pointer is.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a snapshot that has not been freed; `x`, `y`, `width` and
+/// `height` must each be null or point to writable storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_code_near(
+    snapshot: *const NwSnapshot,
+    x: *mut i32,
+    y: *mut i32,
+    width: *mut u32,
+    height: *mut u32,
+) -> bool {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    let near = unsafe {
+        read(snapshot, None, |snapshot| {
+            snapshot.view.code.as_ref().and_then(|code| code.near)
+        })
+    };
+    let Some(near) = near else {
+        return false;
+    };
+    // SAFETY: the caller promises each is null or writable.
+    unsafe {
+        if !x.is_null() {
+            *x = near.x;
+        }
+        if !y.is_null() {
+            *y = near.y;
+        }
+        if !width.is_null() {
+            *width = near.width;
+        }
+        if !height.is_null() {
+            *height = near.height;
+        }
+    }
+    true
 }
 
 /// Returns the code that is offered, for this moment, for the offer with this number, and

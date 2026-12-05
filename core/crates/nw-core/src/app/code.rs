@@ -37,7 +37,7 @@ use zeroize::Zeroizing;
 
 use super::{App, Screen, TotpCode, Ui};
 use crate::{
-    Core, Shortcut,
+    Core, ScreenBox, Shortcut,
     error::{Error, Result},
     store::unix_now,
     totp,
@@ -55,6 +55,8 @@ pub(super) struct CodeOffer {
     id: u64,
     /// The login whose code it is.
     item: String,
+    /// Where on the screen the login was filled in, where that was said.
+    near: Option<ScreenBox>,
     made: Instant,
 }
 
@@ -79,6 +81,11 @@ pub struct OfferedCode {
     /// Whether the code can be typed: logins are typed into other programs, which is a
     /// setting. A shell offers that only where this is so.
     pub types: bool,
+    /// Where on the screen the login was filled in, where what filled it in said: the
+    /// fields it went into, as a browser measures its screens. A shell shows the code
+    /// beside them. Where this is nothing, it finds a place of its own: where the
+    /// keyboard is, if the system says, or where the pointer is.
+    pub near: Option<ScreenBox>,
 }
 
 /// The name of a login and the key its codes are made from, for one that is there and
@@ -94,11 +101,12 @@ fn key_of(core: &Core, item: &str) -> Option<(String, String)> {
 /// vault, and says how a shell is to show it. Called with every working out of the view,
 /// before a request to type a login is looked at.
 pub(super) fn settle(ui: &mut Ui, core: &Core, screen: Screen) -> Option<OfferedCode> {
-    if let Some(item) = core.take_code_offered() {
+    if let Some(offered) = core.take_code_offered() {
         ui.code_count += 1;
         ui.code = Some(CodeOffer {
             id: ui.code_count,
-            item,
+            item: offered.item,
+            near: offered.near,
             made: Instant::now(),
         });
         // One thing floats over the person's work at a time, and it is the last that was
@@ -121,6 +129,7 @@ pub(super) fn settle(ui: &mut Ui, core: &Core, screen: Screen) -> Option<Offered
         offer: offer.id,
         login,
         types: core.settings().autotype,
+        near: offer.near,
     })
 }
 
@@ -284,6 +293,8 @@ mod tests {
                 login: "With a code".into(),
                 // Logins are not typed as the settings start out, so neither is a code.
                 types: false,
+                // What fills logins in for the system does not say where the fields are.
+                near: None,
             }
         );
 
@@ -308,15 +319,32 @@ mod tests {
         assert_eq!(app.take_code(1, CodeUse::Copy), None);
         assert!(app.offered_code(1).is_err());
 
+        // What filled the login in may say where on the screen its fields are, which is
+        // what the code is shown beside. A shell is told as it was said.
+        let fields = ScreenBox {
+            x: 700,
+            y: 300,
+            width: 220,
+            height: 64,
+        };
+        app.core.offer_code(&ids[1], Some(fields));
+        until(&app, "that another code is offered", |code| {
+            code.is_some_and(|code| code.login == "With another")
+        })
+        .await;
+        assert_eq!(app.view().code.as_ref().unwrap().near, Some(fields));
+        app.dismiss_code();
+
         // Offered again, it is another offer, and copying it ends that one as well:
         // also where logins are not typed.
         app.set_setting(Setting::Autotype, 0);
         app.core.note_filled(&ids[0], FillWanted::Password);
         until(&app, "that it is offered again", |code| {
-            code.is_some_and(|code| code.offer == 2)
+            code.is_some_and(|code| code.offer == 3)
         })
         .await;
-        let copied = app.take_code(2, CodeUse::Copy).unwrap();
+        assert_eq!(app.view().code.as_ref().unwrap().near, None);
+        let copied = app.take_code(3, CodeUse::Copy).unwrap();
         assert!(is_a_code(&copied));
         assert_eq!(app.view().code, None);
     }

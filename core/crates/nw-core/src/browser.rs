@@ -93,6 +93,50 @@ pub fn looks_like_a_browser(arguments: &[String]) -> bool {
         .is_some_and(|first| first.starts_with("chrome-extension://"))
 }
 
+/// Where something is on the screen, as a browser measures its screens: from the top left
+/// corner of the main one, rightwards and downwards, in the units its windows are placed
+/// in. The extension says it of a page's fields, so that what the app shows for a login
+/// that was just filled in can be put beside them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenBox {
+    /// Its left edge.
+    pub x: i32,
+    /// Its top edge.
+    pub y: i32,
+    /// How wide it is.
+    pub width: u32,
+    /// How high it is.
+    pub height: u32,
+}
+
+impl ScreenBox {
+    /// The smallest box that has all of these in it. Nothing for none.
+    pub(crate) fn around(boxes: impl IntoIterator<Item = ScreenBox>) -> Option<ScreenBox> {
+        let edges = |one: ScreenBox| {
+            (
+                i64::from(one.x),
+                i64::from(one.y),
+                i64::from(one.x) + i64::from(one.width),
+                i64::from(one.y) + i64::from(one.height),
+            )
+        };
+        let (left, top, right, bottom) = boxes.into_iter().map(edges).reduce(|all, one| {
+            (
+                all.0.min(one.0),
+                all.1.min(one.1),
+                all.2.max(one.2),
+                all.3.max(one.3),
+            )
+        })?;
+        Some(ScreenBox {
+            x: i32::try_from(left).ok()?,
+            y: i32::try_from(top).ok()?,
+            width: u32::try_from(right - left).ok()?,
+            height: u32::try_from(bottom - top).ok()?,
+        })
+    }
+}
+
 /// A field of a page, as the extension found it. Everything here is the page's to say, and
 /// none of it is taken for more than that: it decides which field gets what, and never
 /// whether anything is given.
@@ -119,6 +163,8 @@ pub struct PageField {
     pub editable: bool,
     /// Whether it is where the cursor is.
     pub focused: bool,
+    /// Where it is on the screen, where the extension says.
+    pub screen: Option<ScreenBox>,
 }
 
 /// A login that a browser's extension is told of. Nothing in it is secret.
@@ -592,6 +638,38 @@ mod tests {
         assert_eq!(at_once(&only, true, CalledBy::Browser, true, false), None);
         assert_eq!(at_once(&only, true, CalledBy::Browser, false, true), None);
         assert_eq!(at_once(&only, false, CalledBy::Browser, false, false), None);
+    }
+
+    #[test]
+    fn the_box_around_several_fields_has_all_of_them_in_it() {
+        let at = |x, y, width, height| ScreenBox {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert_eq!(ScreenBox::around([]), None);
+        assert_eq!(
+            ScreenBox::around([at(700, 300, 200, 24)]),
+            Some(at(700, 300, 200, 24))
+        );
+        // A name above a password, and a field off to the left on another screen.
+        assert_eq!(
+            ScreenBox::around([at(700, 300, 200, 24), at(700, 340, 220, 24)]),
+            Some(at(700, 300, 220, 64))
+        );
+        assert_eq!(
+            ScreenBox::around([at(-300, 50, 100, 20), at(10, -5, 30, 10)]),
+            Some(at(-300, -5, 340, 75))
+        );
+        // What the page says of a field is read with the rest, and need not be said.
+        let field: PageField = serde_json::from_str(
+            r#"{"field":1,"kind":"password","screen":{"x":700,"y":340,"width":200,"height":24}}"#,
+        )
+        .unwrap();
+        assert_eq!(field.screen, Some(at(700, 340, 200, 24)));
+        let field: PageField = serde_json::from_str(r#"{"field":1}"#).unwrap();
+        assert_eq!(field.screen, None);
     }
 
     #[test]

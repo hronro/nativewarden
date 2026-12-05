@@ -822,6 +822,8 @@ final class FakeTyping: TypingSystem {
     /// The places, among the things a login has to type, whose shortcut the system does
     /// not give the app.
     var refusedFields: Set<Int> = []
+    /// Where what has the keyboard is on the screens, where the system says.
+    var focused: CGRect?
     /// What is in front, and which apps are running.
     var inFront: TypingFront?
     var running: Set<pid_t> = []
@@ -884,6 +886,10 @@ final class FakeTyping: TypingSystem {
 
     func front() -> TypingFront? {
         inFront
+    }
+
+    func focusedFrame() -> CGRect? {
+        focused
     }
 
     func isInFront(_ app: pid_t) -> Bool {

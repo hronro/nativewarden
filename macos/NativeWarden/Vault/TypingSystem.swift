@@ -71,6 +71,12 @@ protocol TypingSystem: AnyObject {
     var keyboardChanged: (@MainActor () -> Void)? { get set }
     /// What is in front now. `nil` for nothing, and for this app itself.
     func front() -> TypingFront?
+    /// Where what has the keyboard is on the screens, in whichever app is in front, as
+    /// the Accessibility interface says it: measured from the top left of the main
+    /// screen, downwards. `nil` where the system would not say, which it does only to an
+    /// app its user has allowed to ask. It is what something shown for a field that was
+    /// just filled in is put beside.
+    func focusedFrame() -> CGRect?
     /// Whether this app is the one in front now, which is where what is typed goes.
     func isInFront(_ app: pid_t) -> Bool
     /// Whether this app is still running.
@@ -332,8 +338,23 @@ final class SystemTyping: TypingSystem {
         return (hasTitle ? title as? String : nil, frame(of: focused))
     }
 
-    /// Where a window is: its top left corner and its size, which the interface hands
-    /// over as two values of its own kind.
+    func focusedFrame() -> CGRect? {
+        guard !isHostingTests, AXIsProcessTrusted() else { return nil }
+        let everything = AXUIElementCreateSystemWide()
+        // An app that takes long to answer is not waited for.
+        AXUIElementSetMessagingTimeout(everything, 0.3)
+        var focused: CFTypeRef?
+        guard
+            AXUIElementCopyAttributeValue(
+                everything, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+            let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
+        else { return nil }
+        // Checked to be one just above.
+        return Self.frame(of: focused as! AXUIElement)
+    }
+
+    /// Where a window is, or anything else the interface knows of: its top left corner
+    /// and its size, which the interface hands over as two values of its own kind.
     private static func frame(of window: AXUIElement) -> CGRect? {
         var position: CFTypeRef?
         var size: CFTypeRef?

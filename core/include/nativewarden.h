@@ -3874,7 +3874,8 @@ enum NwCharacterKind nw_character_kind(uint32_t character);
  * there is one, a shell shows the code in something that floats over the other programs'
  * windows and does not take the keyboard from them: the code, which it asks for with
  * `nw_app_offered_code`, the name of the login from `nw_snapshot_code_login`, and what
- * can be done with it.
+ * can be done with it. It shows it beside the fields the login went into, where
+ * `nw_snapshot_code_near` says where those are.
  *
  * An offer is made when a login that has a code was filled in and nothing took the code:
  * by the browser extension, at a page that had no field for one, and by what fills
@@ -3911,6 +3912,28 @@ const char *nw_snapshot_code_login(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a snapshot that has not been freed.
  */
 bool nw_snapshot_code_types(const struct NwSnapshot *snapshot);
+
+/**
+ * Where on the screen the login was filled in, for the code to be shown beside: the
+ * fields it went into, as what filled it in measured them, which is from the top left
+ * corner of the main screen, rightwards and downwards, in the units a browser's windows
+ * are placed in. Stored in `x`, `y`, `width` and `height`, each if it is not null.
+ *
+ * Returns whether that is known. The browser extension says it where it can. What fills
+ * logins in for the system does not, and then, and when no code is offered, this is
+ * false and nothing is stored: a shell finds a place of its own, where the keyboard is
+ * if the system says, or where the pointer is.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a snapshot that has not been freed; `x`, `y`, `width` and
+ * `height` must each be null or point to writable storage.
+ */
+bool nw_snapshot_code_near(const struct NwSnapshot *snapshot,
+                           int32_t *x,
+                           int32_t *y,
+                           uint32_t *width,
+                           uint32_t *height);
 
 /**
  * Returns the code that is offered, for this moment, for the offer with this number, and

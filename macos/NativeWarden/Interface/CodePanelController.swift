@@ -3,10 +3,10 @@ import AppKit
 /// The panel a login's code is offered in, once the login was filled in somewhere that
 /// had no place for the code.
 ///
-/// It floats over everything where the pointer is, and takes neither the keyboard nor the
-/// front: the user's cursor stays where they are logging in. It shows the code, large
-/// enough to read across, with how long it has left, and two buttons: one puts the code
-/// on the clipboard, and one types it where the cursor is.
+/// It floats over everything, beside the fields the login went into, and takes neither
+/// the keyboard nor the front: the user's cursor stays where they are logging in. It
+/// shows the code, large enough to read across, with how long it has left, and two
+/// buttons: one puts the code on the clipboard, and one types it where the cursor is.
 ///
 /// It never has the keyboard, so both are also done by shortcuts that are listened for
 /// wherever they are pressed while it is up, each written out beside its button as a menu
@@ -135,11 +135,13 @@ final class CodePanelController {
 
     /// Draws the offer. `shortcuts` are the shortcuts that are listened for, for what is
     /// done with the code. `canType` says whether another app is in front for it to be
-    /// typed into. `near` is where the pointer is, for a panel that is not on the screen
-    /// yet to be put next to.
+    /// typed into. `fields` is where the fields the login went into are, measured from
+    /// the top left of the main screen downwards, and `pointer` where the pointer is: a
+    /// panel that is not on the screen yet is put beside the first, and next to the
+    /// second where the first is not known.
     func show(
         _ offered: OfferedCode, shortcuts: [OfferedCode.Use: TypingShortcut] = [:],
-        canType: Bool, near pointer: CGPoint? = nil
+        canType: Bool, beside fields: CGRect? = nil, near pointer: CGPoint? = nil
     ) {
         let isAnother = offer != offered.offer || !isShown
         offer = offered.offer
@@ -167,7 +169,7 @@ final class CodePanelController {
             let top = window.frame.maxY
             window.setContentSize(content.fittingSize)
             if isAnother {
-                place(near: pointer)
+                place(beside: fields, near: pointer)
             } else {
                 // The top stays where the user has it, and the bottom moves.
                 window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: top))
@@ -226,13 +228,69 @@ final class CodePanelController {
         }
     }
 
-    /// Puts the panel where the pointer is. It is its user's to drag from there.
-    private func place(near pointer: CGPoint?) {
+    /// Puts the panel beside the fields, or where the pointer is. It is its user's to
+    /// drag from there.
+    private func place(beside fields: CGRect?, near pointer: CGPoint?) {
         let screens = NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) }
         guard
-            let corner = Self.corner(for: window.frame.size, near: pointer, screens: screens)
+            let corner = Self.corner(
+                for: window.frame.size, beside: fields, near: pointer, screens: screens)
         else { return }
         window.setFrameTopLeftPoint(corner)
+    }
+
+    /// Where the top left corner of a panel of this size goes, in the system's own
+    /// measure for windows, which is from the bottom left of the main screen upwards.
+    ///
+    /// Beside the fields the login went into, level with the top of them, on the screen
+    /// they are on: to their right where there is room, which is where a form leaves
+    /// the page empty more often than not, and else to their left. Where there is room
+    /// on neither side, below them, and where there is none there either, above. The
+    /// fields themselves are never covered: the next thing the person does is in or
+    /// under them. Where the fields are not known, or are on no screen, the panel goes
+    /// where the pointer is: see the other `corner`.
+    ///
+    /// `fields` is measured as the Accessibility interface and a browser measure: from
+    /// the top left of the main screen, downwards. `screens` are the screens there are,
+    /// the main one first, each with the part of it that is free of the menu bar and the
+    /// Dock.
+    static func corner(
+        for panel: CGSize, beside fields: CGRect?, near pointer: CGPoint?,
+        screens: [(frame: CGRect, visible: CGRect)]
+    ) -> CGPoint? {
+        let gap: CGFloat = 12
+        guard let main = screens.first else { return nil }
+        guard let fields, fields.width > 0, fields.height > 0 else {
+            return corner(for: panel, near: pointer, screens: screens)
+        }
+        // The same fields, measured as windows are: upwards, from the bottom of the
+        // main screen.
+        let target = CGRect(
+            x: fields.minX, y: main.frame.maxY - fields.maxY, width: fields.width,
+            height: fields.height)
+        // The screen that has most of them on it.
+        let best = screens.max { one, other in
+            one.frame.intersection(target).area < other.frame.intersection(target).area
+        }
+        guard let area = best.flatMap({ $0.frame.intersects(target) ? $0.visible : nil }) else {
+            return corner(for: panel, near: pointer, screens: screens)
+        }
+        // Level with the top of the fields, and wholly on the screen.
+        let level = min(max(target.maxY, area.minY + panel.height), area.maxY)
+        if target.maxX + gap + panel.width <= area.maxX {
+            return CGPoint(x: target.maxX + gap, y: level)
+        }
+        if target.minX - gap - panel.width >= area.minX {
+            return CGPoint(x: target.minX - gap - panel.width, y: level)
+        }
+        let left = min(max(target.minX, area.minX), area.maxX - panel.width)
+        if target.minY - gap - panel.height >= area.minY {
+            return CGPoint(x: left, y: target.minY - gap)
+        }
+        if target.maxY + gap + panel.height <= area.maxY {
+            return CGPoint(x: left, y: target.maxY + gap + panel.height)
+        }
+        return corner(for: panel, near: pointer, screens: screens)
     }
 
     /// Where the top left corner of a panel of this size goes, in the system's own
@@ -284,5 +342,12 @@ final class CodePanelController {
 
     @objc private func closeClicked() {
         onClose()
+    }
+}
+
+extension CGRect {
+    /// How much of the plane it covers. Nothing for a rectangle that is none.
+    fileprivate var area: CGFloat {
+        isNull || isEmpty ? 0 : width * height
     }
 }

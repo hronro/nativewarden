@@ -26,8 +26,9 @@ import AppKit
 ///
 /// It also shows a login's code where the core offers one: after the login was filled in
 /// somewhere that had no place for the code, by the browser extension or by AutoFill. That
-/// is a panel of the same kind, with the code and two buttons, one that copies it and one
-/// that types it where the cursor is, in whichever app is in front. Each has a shortcut,
+/// is a panel of the same kind, put beside the fields the login went into, with the code
+/// and two buttons, one that copies it and one that types it where the cursor is, in
+/// whichever app is in front. Each has a shortcut,
 /// which the core says and which is listened for while that panel is up. The two panels
 /// are never up together, which is the core's doing, so the shortcuts of one are never
 /// taken for the other's.
@@ -279,8 +280,13 @@ final class TypingController {
     /// go with it.
     private func showCode(_ offered: OfferedCode) {
         let wasShown = codePanel.isShown
+        // Beside the fields the login went into, which the browser extension says. What
+        // fills logins in for the system does not: there the field that was filled in is
+        // the one with the keyboard, which the system is asked for. And where neither is
+        // known, where the pointer is.
         codePanel.show(
             offered, shortcuts: listenForCode(of: offered), canType: system.front() != nil,
+            beside: wasShown ? nil : offered.near ?? system.focusedFrame(),
             near: wasShown ? nil : pointer())
         if !wasShown {
             float(codePanel.window)

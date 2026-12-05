@@ -283,10 +283,18 @@ async function start(): Promise<void> {
    */
   const fillIn = async (login: Login, atOnce: boolean): Promise<"filled" | "not" | "over"> => {
     try {
+      // How much the browser has the page enlarged, which the page cannot tell by
+      // itself: where its fields are on the screen is worked out with it.
+      let zoom = 1;
+      try {
+        zoom = await api.tabs.getZoom(tabId);
+      } catch {
+        // A browser that does not say has the page at its own size, as far as this goes.
+      }
       const [looked] = await api.scripting.executeScript({
         target: { tabId },
         func: look,
-        args: [MOST_FIELDS],
+        args: [MOST_FIELDS, zoom],
       });
       const saw = looked?.result;
       if (!saw) {

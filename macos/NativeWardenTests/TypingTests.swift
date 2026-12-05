@@ -1338,6 +1338,71 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(system.listenedForFields, [:])
     }
 
+    /// Where the panel goes where the fields are known: beside them, level with their
+    /// top, without covering them, and where they are not, where the pointer is.
+    func testTheCodePanelIsPutBesideTheFieldsTheLoginWentInto() throws {
+        // A screen of 1440 by 900 with its menu bar, and a larger one to its right.
+        let first = (
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visible: CGRect(x: 0, y: 0, width: 1440, height: 875)
+        )
+        let second = (
+            frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080),
+            visible: CGRect(x: 1440, y: 0, width: 1920, height: 1055)
+        )
+        let panel = CGSize(width: 260, height: 120)
+        let pointer = CGPoint(x: 100, y: 500)
+        // Fields are measured from the top of the main screen downwards, as a browser
+        // and the Accessibility interface measure. A panel is put by its top left
+        // corner, measured from the bottom upwards.
+        let corner = { (fields: CGRect?) in
+            CodePanelController.corner(
+                for: panel, beside: fields, near: pointer, screens: [first, second])
+        }
+        // A name and a password in the middle of a page: to their right, level with
+        // their top.
+        XCTAssertEqual(
+            corner(CGRect(x: 500, y: 300, width: 300, height: 80)), CGPoint(x: 812, y: 600))
+        // Fields at the right edge of the screen: to their left.
+        XCTAssertEqual(
+            corner(CGRect(x: 1100, y: 300, width: 300, height: 80)),
+            CGPoint(x: 1100 - 12 - 260, y: 600))
+        // A form as wide as the screen: below it, and above where there is no room below.
+        XCTAssertEqual(
+            corner(CGRect(x: 100, y: 300, width: 1300, height: 80)),
+            CGPoint(x: 100, y: 900 - 380 - 12))
+        XCTAssertEqual(
+            corner(CGRect(x: 100, y: 780, width: 1300, height: 80)),
+            CGPoint(x: 100, y: 900 - 780 + 12 + 120))
+        // On the screen the fields are on.
+        XCTAssertEqual(
+            corner(CGRect(x: 1640, y: 100, width: 300, height: 80)), CGPoint(x: 1952, y: 800))
+        // Fields that are not known, that are nothing, or that are on no screen: where the
+        // pointer is.
+        let atThePointer = CGPoint(x: 114, y: 486)
+        XCTAssertEqual(corner(nil), atThePointer)
+        XCTAssertEqual(corner(CGRect(x: 500, y: 300, width: 0, height: 0)), atThePointer)
+        XCTAssertEqual(corner(CGRect(x: -5000, y: 300, width: 300, height: 80)), atThePointer)
+
+        // What fills logins in for the system does not say where the fields are. The
+        // panel is then put beside what has the keyboard, which the system is asked for,
+        // and that is the field that was filled in.
+        try open()
+        system.focused = CGRect(x: 500, y: 300, width: 300, height: 24)
+        var placed: [NSRect] = []
+        controller.float = { placed.append($0.frame) }
+        try fillIn()
+        XCTAssertNil(core.snapshot.code?.near)
+        let screens = NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) }
+        let size = controller.codePanel.window.frame.size
+        let expected = try XCTUnwrap(
+            CodePanelController.corner(
+                for: size, beside: system.focused, near: CGPoint(x: 400, y: 300), screens: screens))
+        XCTAssertEqual(placed.count, 1)
+        XCTAssertEqual(placed.first?.minX, expected.x)
+        XCTAssertEqual(placed.first?.maxY, expected.y)
+    }
+
     /// Where the panel goes: just below the pointer and to its right, on the screen the
     /// pointer is on, and wholly on that screen.
     func testTheCodePanelIsPutWhereThePointerIs() {

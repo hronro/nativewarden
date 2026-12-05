@@ -7,6 +7,10 @@
 // Neither decides anything. The first says what is there; which field is for a username
 // or a password is decided by the NativeWarden app, which is told what was seen. The
 // second puts where it is told what it is given.
+//
+// What is said of a field includes where it is on the screen. The app has things to show
+// after a login was filled in, such as the code that goes with it where the page asked
+// for none, and shows them beside the fields: it cannot see into a browser, and is told.
 
 import type { Fill, PageField } from "./messages.js";
 
@@ -23,19 +27,43 @@ export interface Seen {
  * Says what the page has to type into: every input, with what the page says of it. The
  * inputs themselves are kept, in this page and for this extension only, so that `fill` can
  * be told of them by number.
+ *
+ * `zoom` is how much the browser has the page enlarged, which the page cannot tell by
+ * itself, and which where its fields are on the screen is worked out with.
  */
-export function look(most: number): Seen {
+export function look(most: number, zoom: number): Seen {
   const inputs = Array.from(document.querySelectorAll("input")).slice(0, most);
   const forms = Array.from(document.forms);
   const text = (value: string | null): string => String(value ?? "").slice(0, 200);
-  const shown = (input: HTMLInputElement): boolean => {
-    if (input.type === "hidden") return false;
+  // Where an input is in the page, if it is shown at all.
+  const boxOf = (input: HTMLInputElement): DOMRect | null => {
+    if (input.type === "hidden") return null;
     const box = input.getBoundingClientRect();
-    if (box.width === 0 || box.height === 0) return false;
-    return typeof input.checkVisibility === "function"
-      ? input.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true })
-      : getComputedStyle(input).visibility === "visible";
+    if (box.width === 0 || box.height === 0) return null;
+    const isShown =
+      typeof input.checkVisibility === "function"
+        ? input.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true })
+        : getComputedStyle(input).visibility === "visible";
+    return isShown ? box : null;
   };
+  // Where the page's own top left corner is on the screen. Firefox says. The others say
+  // where the window is and how large, and the page is taken to be at its bottom, under
+  // the browser's own bars, with as much of a border beside it as is left over.
+  const enlarged = zoom > 0 ? zoom : 1;
+  const says = window as Window & { mozInnerScreenX?: number; mozInnerScreenY?: number };
+  const border = Math.max(0, (window.outerWidth - window.innerWidth * enlarged) / 2);
+  const left =
+    typeof says.mozInnerScreenX === "number" ? says.mozInnerScreenX * enlarged : window.screenX + border;
+  const top =
+    typeof says.mozInnerScreenY === "number"
+      ? says.mozInnerScreenY * enlarged
+      : window.screenY + Math.max(0, window.outerHeight - window.innerHeight * enlarged - border);
+  const onScreen = (box: DOMRect) => ({
+    x: Math.round(left + box.left * enlarged),
+    y: Math.round(top + box.top * enlarged),
+    width: Math.round(box.width * enlarged),
+    height: Math.round(box.height * enlarged),
+  });
   const focused = document.activeElement;
   (globalThis as { nativewardenSaw?: { page: string; inputs: HTMLInputElement[] } }).nativewardenSaw = {
     page: location.href,
@@ -45,6 +73,7 @@ export function look(most: number): Seen {
     page: location.href,
     fields: inputs.map((input, field) => {
       const form = input.form ? forms.indexOf(input.form) : -1;
+      const box = boxOf(input);
       return {
         field,
         kind: text(input.type).toLowerCase(),
@@ -52,9 +81,10 @@ export function look(most: number): Seen {
         name: text(input.getAttribute("name")),
         id: text(input.id),
         form: form >= 0 ? form : null,
-        shown: shown(input),
+        shown: box !== null,
         editable: !input.disabled && !input.readOnly,
         focused: input === focused,
+        screen: box ? onScreen(box) : null,
       };
     }),
   };
