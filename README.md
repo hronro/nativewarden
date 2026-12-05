@@ -849,7 +849,7 @@ held three seconds later. On Windows the app lets go of them for the typing itse
 A website asks for the name and the password on one page, and for the authenticator's
 code on the next as often as not. What filled the login in is gone by then. So where a
 login that has a code was filled in and nothing took the code, the app shows the code
-itself, in a small panel that floats where the pointer is:
+itself, in a small panel that floats beside the fields the login went into:
 
 - after [the browser extension](#the-browser-extension) filled the login in at a page
   that has no field the page says is for a code, and
@@ -865,6 +865,15 @@ so each button also has keys, written out beside it: the keys you hold for the t
 shortcut, with V to type the code and C to copy it. With Ctrl+Alt+B as the shortcut that
 is Ctrl+Alt+V and Ctrl+Alt+C, and on a Mac ⌃⌥V and ⌃⌥C. They are listened for only while
 the panel is there.
+
+The panel comes up next to the fields: to their right where there is room, level with
+the top of them, and else to their left, below them or above, and never over them, since
+what you do next is in them or under them. The browser extension says where on the
+screen the fields are that it filled in. AutoFill on a Mac is not told that by the
+system, so there the app asks the system where the keyboard is, which is the field that
+was filled in, if it has the system's leave to ask: the same leave that typing into
+other apps takes. Where neither is known, the panel comes up where the pointer is. It is
+yours to drag from wherever it comes up.
 
 Either is the end of it: the panel goes once the code was typed or copied, and its close
 button puts it away with nothing done. It also goes by itself: after two minutes, when
@@ -1996,8 +2005,16 @@ NW_UPDATE_HEADER=1 cargo test -p nw-ffi
   and by their keys. The browser there is the test, asking through `nw` as an extension
   does, and not a browser with the extension in it. On a Mac the panel is tried by the
   app's tests with the system stood in for, so no shortcut was listened for and nothing
-  typed for real, and it was not tried by hand, nor with Safari filling a login in. The panel does not know where the field for the code is, and is put where the
-  pointer is. The extension gives a code only to a field that says it is for one, which
+  typed for real, and it was not tried by hand, nor with Safari filling a login in. The panel is put beside the fields the login went into, and not where the
+  field for the code will be, which nobody knows before the next page is there. Where
+  the fields are on the screen is the extension's reckoning from what a page can see of
+  its window. It was held against where Edge really has a page, on Windows with the
+  screen not enlarged, and was exact there; it was not checked in Chrome or Firefox, on
+  a Mac, or on a screen that enlarges. It is off by whatever a browser has open beside
+  or under the page, such as its tools for developers, and on Windows the fields are
+  taken not to be known where the screens enlarge by different amounts. That the system
+  says where the keyboard is after AutoFill was not tried with Safari: the test stands
+  in for the system. The extension gives a code only to a field that says it is for one, which
   many pages' fields do not say: that is what the panel is for, and the extension does
   not look for such a field by its name. A code is offered for two minutes. On macOS 14
   the code is no longer put on the clipboard by itself when a login is filled in: it is
