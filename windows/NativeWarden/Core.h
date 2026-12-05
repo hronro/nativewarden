@@ -99,6 +99,20 @@ namespace nw
         uint64_t CodeOffer() const noexcept { return nw_snapshot_code_offer(m_snapshot); }
         std::wstring CodeLogin() const { return Wide(nw_snapshot_code_login(m_snapshot)); }
         bool CodeTypes() const noexcept { return nw_snapshot_code_types(m_snapshot); }
+        // Where on the screen the login was filled in, as the browser that filled it in
+        // measures: the fields it went into. Nothing where that is not known.
+        std::optional<RECT> CodeNear() const noexcept
+        {
+            int32_t x = 0;
+            int32_t y = 0;
+            uint32_t width = 0;
+            uint32_t height = 0;
+            if (!nw_snapshot_code_near(m_snapshot, &x, &y, &width, &height) || width == 0 || height == 0)
+            {
+                return std::nullopt;
+            }
+            return RECT{ x, y, x + static_cast<LONG>(width), y + static_cast<LONG>(height) };
+        }
         // The item that is selected, if one is: what the detail shows.
         bool HasDetail() const noexcept { return nw_snapshot_has_detail(m_snapshot); }
         std::wstring DetailId() const { return Wide(nw_snapshot_detail_id(m_snapshot)); }

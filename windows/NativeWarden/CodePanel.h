@@ -16,8 +16,8 @@ namespace nw
     // front, and that is how it is used from the keyboard.
     //
     // When a code is offered, whether it can be typed, which shortcut does what, and when
-    // the offer is over are the core's. This shows what the core says, where the pointer
-    // is, and asks for the code again each time one has run out.
+    // the offer is over are the core's. This shows what the core says, beside the fields
+    // the login went into, and asks for the code again each time one has run out.
     class CodePanel
     {
     public:
@@ -26,16 +26,17 @@ namespace nw
         CodePanel(CodePanel const&) = delete;
         CodePanel& operator=(CodePanel const&) = delete;
 
-        // Draws the offer the snapshot has. One it has not shown yet is shown where the
-        // pointer is.
+        // Draws the offer the snapshot has. One it has not shown yet is shown beside the
+        // fields the login went into, or where the pointer is where those are not known.
         void Show(Snapshot const& snapshot);
         void Hide();
         bool IsShown() const noexcept { return m_isShown; }
 
     private:
         void Build();
-        // Puts it where the pointer is, wholly on that screen.
-        void Place();
+        // Puts it beside the fields, as the browser said where they are, or where the
+        // pointer is, wholly on that screen.
+        void Place(std::optional<RECT> const& fields);
         // Asks the core for the code as it is now, and shows it.
         void ShowCode();
         // Looks at what is in front and at how long the code has left.

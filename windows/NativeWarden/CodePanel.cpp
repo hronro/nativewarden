@@ -29,8 +29,9 @@ namespace nw
         constexpr int Width = 300;
         constexpr int Height = 168;
         constexpr int HeaderHeight = 40;
-        // How far from the pointer it is put.
+        // How far from the pointer it is put, and how far from the fields.
         constexpr int Away = 16;
+        constexpr int Beside = 12;
 
         // Whether a window is one of this program's own.
         bool IsOwn(HWND window)
@@ -258,12 +259,71 @@ namespace nw
         source.SetRegionRects(Microsoft::UI::Input::NonClientRegionKind::Caption, regions);
     }
 
-    void CodePanel::Place()
+    void CodePanel::Place(std::optional<RECT> const& fields)
     {
-        // Just below the pointer and to its right, on the screen the pointer is on:
-        // that is where its user was looking when they had the login filled in. Where
-        // there is no room to the right it goes to the pointer's left, and where there
-        // is none below, above it. It is its user's to move from there.
+        // Beside the fields the login went into, level with the top of them: to their
+        // right where there is room, which is where a form leaves the page empty more
+        // often than not, and else to their left. Where there is room on neither side,
+        // below them, and else above. The fields are never covered: what its user does
+        // next is in them or under them.
+        //
+        // A browser measures in units that are the screen's own dots divided by how
+        // much that screen enlarges. The window in front is the browser's, and its
+        // screen says by how much. Where that does not put the fields on that screen,
+        // as with screens that enlarge differently, they are taken not to be known.
+        if (fields)
+        {
+            auto front = GetForegroundWindow();
+            auto on = MonitorFromWindow(front ? front : Handle(), MONITOR_DEFAULTTONEAREST);
+            MONITORINFO there{};
+            there.cbSize = sizeof(there);
+            UINT wide = 96;
+            UINT tall = 96;
+            if (GetMonitorInfoW(on, &there) && SUCCEEDED(GetDpiForMonitor(on, MDT_EFFECTIVE_DPI, &wide, &tall)))
+            {
+                RECT at{
+                    MulDiv(fields->left, static_cast<int>(wide), 96), MulDiv(fields->top, static_cast<int>(tall), 96),
+                    MulDiv(fields->right, static_cast<int>(wide), 96), MulDiv(fields->bottom, static_cast<int>(tall), 96)
+                };
+                POINT middle{ (at.left + at.right) / 2, (at.top + at.bottom) / 2 };
+                auto width = MulDiv(Width, static_cast<int>(wide), 96);
+                auto height = MulDiv(Height, static_cast<int>(tall), 96);
+                auto gap = MulDiv(Beside, static_cast<int>(wide), 96);
+                auto const& room = there.rcWork;
+                if (PtInRect(&there.rcMonitor, middle))
+                {
+                    auto level = (std::max)(static_cast<int>(room.top), (std::min)(static_cast<int>(at.top), static_cast<int>(room.bottom) - height));
+                    auto along = (std::max)(static_cast<int>(room.left), (std::min)(static_cast<int>(at.left), static_cast<int>(room.right) - width));
+                    std::optional<POINT> corner;
+                    if (at.right + gap + width <= room.right)
+                    {
+                        corner = POINT{ at.right + gap, level };
+                    }
+                    else if (at.left - gap - width >= room.left)
+                    {
+                        corner = POINT{ at.left - gap - width, level };
+                    }
+                    else if (at.bottom + gap + height <= room.bottom)
+                    {
+                        corner = POINT{ along, at.bottom + gap };
+                    }
+                    else if (at.top - gap - height >= room.top)
+                    {
+                        corner = POINT{ along, at.top - gap - height };
+                    }
+                    if (corner)
+                    {
+                        m_window.AppWindow().MoveAndResize(Windows::Graphics::RectInt32{ corner->x, corner->y, width, height });
+                        return;
+                    }
+                }
+            }
+        }
+        // Where the fields are not known: just below the pointer and to its right, on
+        // the screen the pointer is on, which is where its user was looking when they
+        // had the login filled in. Where there is no room to the right it goes to the
+        // pointer's left, and where there is none below, above it. It is its user's to
+        // move from wherever it is put.
         POINT pointer{};
         if (!GetCursorPos(&pointer))
         {
@@ -359,7 +419,7 @@ namespace nw
         if (isAnother)
         {
             ShowCode();
-            Place();
+            Place(snapshot.CodeNear());
         }
         if (!m_isShown)
         {
