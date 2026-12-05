@@ -1193,12 +1193,12 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(offered("code.panel.type", as: NSButton.self)?.title, "Type")
         // It never has the keyboard, so each has a shortcut, which is the core's to say
         // and is listened for while the panel is up: the keys that ask for a login to be
-        // typed, with 1 for typing the code and C for copying it. Each is written out
+        // typed, with V for typing the code and C for copying it. Each is written out
         // beside its button, in full, as a menu writes the keys of a command.
-        XCTAssertEqual(core.codeShortcut(.type), held("1"))
+        XCTAssertEqual(core.codeShortcut(.type), held("V"))
         XCTAssertEqual(core.codeShortcut(.copy), held("C"))
-        XCTAssertEqual(system.listenedForFields, [0: held("1"), 1: held("C")])
-        for (name, keys) in [("copy", "⌃⌥C"), ("type", "⌃⌥1")] {
+        XCTAssertEqual(system.listenedForFields, [0: held("V"), 1: held("C")])
+        for (name, keys) in [("copy", "⌃⌥C"), ("type", "⌃⌥V")] {
             let label = try XCTUnwrap(offered("code.panel.\(name).key", as: NSTextField.self))
             XCTAssertEqual(label.stringValue, keys)
             XCTAssertEqual(label.textColor, NSColor.secondaryLabelColor)
@@ -1236,7 +1236,7 @@ final class TypingTests: XCTestCase {
 
     func testTheOfferedCodeIsTypedWhereTheCursorIsInTheAppInFront() throws {
         try open()
-        let typeIt = TypingShortcut(control: true, option: true, key: "1")
+        let typeIt = TypingShortcut(control: true, option: true, key: "V")
 
         // The button types it into the app that is in front, and that is the end of the
         // offer.
@@ -1295,7 +1295,7 @@ final class TypingTests: XCTestCase {
         XCTAssertNil(offered("code.panel.type.key", as: NSTextField.self))
         let copyIt = TypingShortcut(control: true, option: true, key: "C")
         XCTAssertEqual(system.listenedForFields, [1: copyIt])
-        XCTAssertFalse(system.press(TypingShortcut(control: true, option: true, key: "1")))
+        XCTAssertFalse(system.press(TypingShortcut(control: true, option: true, key: "V")))
         system.letGo()
         XCTAssertEqual(system.typed, [])
         XCTAssertNotNil(core.snapshot.code)
@@ -1320,7 +1320,7 @@ final class TypingTests: XCTestCase {
         XCTAssertNil(core.snapshot.typing)
         XCTAssertFalse(controller.panel.isShown)
         XCTAssertTrue(controller.codePanel.isShown)
-        XCTAssertEqual(system.listenedForFields, [0: held("1"), 1: held("C")])
+        XCTAssertEqual(system.listenedForFields, [0: held("V"), 1: held("C")])
 
         // And a login asked to be typed takes the code's place in turn.
         try choose(lookingFor: "me@example.com")

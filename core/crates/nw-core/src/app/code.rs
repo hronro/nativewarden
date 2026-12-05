@@ -173,13 +173,14 @@ impl App {
 
     /// The shortcut for what is done with a code while it is offered, for a shell to
     /// listen for while it shows the code, and to show beside what it does: the keys of
-    /// [`App::typing_shortcut`], with the digit one for typing the code, as the first of
-    /// the things a login has is typed, and with the letter C for copying it. `None` for
-    /// the one whose key is that shortcut's own.
+    /// [`App::typing_shortcut`], with the letter V for typing the code, as what is
+    /// pasted is put where the cursor is, and with the letter C for copying it. As the
+    /// shortcut starts out, that is Ctrl+Alt+V and Ctrl+Alt+C. `None` for the one whose
+    /// key is that shortcut's own.
     pub fn code_shortcut(&self, to: CodeUse) -> Option<Shortcut> {
         let keys = self.typing_shortcut();
         match to {
-            CodeUse::Type => keys.for_field(0),
+            CodeUse::Type => keys.with_key('V'),
             CodeUse::Copy => keys.with_key('C'),
         }
     }
@@ -326,7 +327,7 @@ mod tests {
         let keys = app.typing_shortcut();
         assert_eq!(
             app.code_shortcut(CodeUse::Type),
-            Some(Shortcut { key: '1', ..keys })
+            Some(Shortcut { key: 'V', ..keys })
         );
         assert_eq!(
             app.code_shortcut(CodeUse::Copy),
@@ -336,7 +337,7 @@ mod tests {
         app.set_typing_shortcut(Shortcut { key: 'C', ..keys });
         assert_eq!(app.code_shortcut(CodeUse::Copy), None);
         assert!(app.code_shortcut(CodeUse::Type).is_some());
-        app.set_typing_shortcut(Shortcut { key: '1', ..keys });
+        app.set_typing_shortcut(Shortcut { key: 'V', ..keys });
         assert_eq!(app.code_shortcut(CodeUse::Type), None);
         assert_eq!(
             app.code_shortcut(CodeUse::Copy),

@@ -695,7 +695,7 @@ try {
         Assert-Equal (Get-Said 'CodePanelLogin') 'Typing one' 'Whose code is offered'
         $shown = Get-Said 'CodePanelCode'
         Assert-True ($shown -match '^\d{3} \d{3}$') "the code is shown, in two halves: $shown"
-        Assert-Equal (@((Get-Said 'CodePanelCopyKey'), (Get-Said 'CodePanelTypeKey')) -join ', ') 'Ctrl+Alt+C, Ctrl+Alt+1' 'The keys that copy and type it, written out beside the buttons'
+        Assert-Equal (@((Get-Said 'CodePanelCopyKey'), (Get-Said 'CodePanelTypeKey')) -join ', ') 'Ctrl+Alt+C, Ctrl+Alt+V' 'The keys that copy and type it, written out beside the buttons'
         Start-Sleep -Milliseconds 600
         Assert-True (Test-TargetInFront) 'the other program is still the one in front'
         Assert-True ((Find-InTarget 'user').Current.HasKeyboardFocus) 'and the cursor is where it was'
@@ -708,11 +708,11 @@ try {
         Assert-True (Test-TargetInFront) 'the other program is still the one in front'
 
         Step 'the offered code typed and copied from the keyboard, and put away'
-        # The keys that ask for a login, with 1: the code is typed as the button types it.
+        # The keys that ask for a login, with V: the code is typed as the button types it.
         Set-TargetFocus 'user'
         [void](Get-AskedAsBrowser $fill)
         Wait-Until 'the code to be offered again' { Test-Offering } 20
-        Send-Shortcut @(0x11, 0x12, 0x31)
+        Send-Shortcut @(0x11, 0x12, 0x56)
         Wait-Typed 'the code typed by its keys' { (Get-Typed) -match '^\d{6}\|$' } 20
         Wait-Until 'the offer to be over' { -not (Test-Offering) } 10
         # With C, it is copied, as a secret is, and nothing is typed.

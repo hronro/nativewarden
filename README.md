@@ -862,8 +862,8 @@ time it has left, and the next code when that one has run out. It has two button
 **Type** types it where your cursor is, in whichever program is in front, as you would
 have typed it. Like the panel a login is typed from, this one never takes the keyboard,
 so each button also has keys, written out beside it: the keys you hold for the typing
-shortcut, with 1 to type the code and C to copy it. With Ctrl+Alt+B as the shortcut that
-is Ctrl+Alt+1 and Ctrl+Alt+C, and on a Mac ⌃⌥1 and ⌃⌥C. They are listened for only while
+shortcut, with V to type the code and C to copy it. With Ctrl+Alt+B as the shortcut that
+is Ctrl+Alt+V and Ctrl+Alt+C, and on a Mac ⌃⌥V and ⌃⌥C. They are listened for only while
 the panel is there.
 
 Either is the end of it: the panel goes once the code was typed or copied, and its close

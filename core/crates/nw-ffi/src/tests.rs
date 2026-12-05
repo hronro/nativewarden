@@ -4255,11 +4255,11 @@ fn what_fills_logins_in_is_a_client_of_the_app_through_the_c_abi() {
         assert!(nw_app_offered_code(app, offer + 1, &mut left, &mut period).is_null());
         assert!(nw_app_offered_code(ptr::null(), offer, &mut left, &mut period).is_null());
         // What it floats in never has the keyboard: the keys that type a login, with the
-        // digit one for typing the code and the letter C for copying it.
+        // letter V for typing the code and the letter C for copying it.
         let keys = nw_app_typing_shortcut(app) & !0xff;
         assert_eq!(
             nw_app_code_shortcut(app, NwCodeUse::Type),
-            keys | u32::from(b'1')
+            keys | u32::from(b'V')
         );
         assert_eq!(
             nw_app_code_shortcut(app, NwCodeUse::Copy),

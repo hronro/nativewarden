@@ -121,9 +121,9 @@ pub unsafe extern "C" fn nw_app_offered_code(
 }
 
 /// The shortcut for what is done with a code while it is offered: the keys of
-/// `nw_app_typing_shortcut`, with the digit one for typing the code, as the first of the
-/// things a login has is typed, and with the letter C for copying it, as a number of the
-/// same kind. A shell listens for these while it shows the code, and only then, and shows
+/// `nw_app_typing_shortcut`, with the letter V for typing the code and with the letter C
+/// for copying it, as a number of the same kind. As that shortcut starts out, they are
+/// Ctrl+Alt+V and Ctrl+Alt+C. A shell listens for these while it shows the code, and only then, and shows
 /// each beside what it does: what the code floats in never has the keyboard, and this is
 /// how it is used from it. Zero for the one whose key is that shortcut's own.
 ///
