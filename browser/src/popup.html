@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="color-scheme" content="light dark">
+    <title>NativeWarden</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <h1 id="heading" hidden></h1>
+      <!-- Vault-wide search for logins not matched to the current page. Label text is set
+           by popup.ts. -->
+      <search id="looking" hidden>
+        <form id="look">
+          <label for="search"></label>
+          <input type="search" id="search" name="search" autocomplete="off" autocorrect="off"
+            autocapitalize="none" spellcheck="false" enterkeyhint="search">
+        </form>
+      </search>
+      <!-- Arrow-key menu for matching logins. Uses native focusgroup where supported, with
+           a keyboard fallback in popup.ts. -->
+      <div id="logins" focusgroup="menu nomemory" aria-labelledby="heading" hidden></div>
+      <p id="said" role="status"></p>
+      <button id="open" type="button" hidden></button>
+    </main>
+    <!-- Confirmation dialog shown before filling a login on a site it isn't saved for.
+         Focus starts on the safe "Go back" button. -->
+    <dialog id="elsewhere" aria-labelledby="elsewhere-title" aria-describedby="elsewhere-said">
+      <h1 id="elsewhere-title"></h1>
+      <p id="elsewhere-said"></p>
+      <form method="dialog">
+        <button id="elsewhere-back" value="back" autofocus></button>
+        <button id="elsewhere-fill" value="fill"></button>
+      </form>
+    </dialog>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,266 @@
+{
+  "language": {
+    "message": "en",
+    "description": "BCP 47 language tag for this locale (for example, en, de, or pt-BR). Used for the HTML lang attribute; not shown to users."
+  },
+  "name": {
+    "message": "NativeWarden",
+    "description": "Name of the browser extension."
+  },
+  "description": {
+    "message": "Auto-fill logins saved in the NativeWarden desktop app. Requires NativeWarden to be installed on this computer.",
+    "description": "Extension description shown in the browser's extensions list and store listings."
+  },
+  "action": {
+    "message": "Fill login with NativeWarden",
+    "description": "Tooltip for the extension's toolbar button and in-page field button."
+  },
+  "loginsFor": {
+    "message": "Logins for $SITE$",
+    "description": "Heading above the list of matching logins for the current site.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "noLogins": {
+    "message": "No logins saved for $SITE$.",
+    "description": "Shown when the vault is unlocked and no logins match the current site.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "noUsername": {
+    "message": "No username",
+    "description": "Secondary text under a login that has no username."
+  },
+  "asksAgain": {
+    "message": "Requires master password",
+    "description": "Secondary text under a login that requires master password reprompt and cannot be auto-filled in the browser."
+  },
+  "asksAgainSaid": {
+    "message": "This login requires your master password, so it cannot be filled in the browser. Copy it from the NativeWarden app instead.",
+    "description": "Shown when the user clicks a login that requires master password reprompt."
+  },
+  "notAPage": {
+    "message": "Nothing to fill on this page. NativeWarden only works on web pages.",
+    "description": "Shown on internal browser pages or local files."
+  },
+  "nothingToFill": {
+    "message": "No login fields found on this page.",
+    "description": "Shown when the user picks a login but the page has no matching input fields."
+  },
+  "gone": {
+    "message": "This page changed before the login could be filled. Try again.",
+    "description": "Shown when the page navigates or changes between listing logins and filling one."
+  },
+  "notSetUp": {
+    "message": "Couldn't find NativeWarden. Open the NativeWarden app and enable browser extension integration in Settings. If it's already enabled and you just installed this browser, wait up to a minute and try again.",
+    "description": "Shown when native messaging is not configured for this browser or the app is not installed."
+  },
+  "notRunning": {
+    "message": "NativeWarden is not running.",
+    "description": "Shown when the NativeWarden desktop app needs to be launched first."
+  },
+  "off": {
+    "message": "Browser extension integration is turned off in NativeWarden's settings.",
+    "description": "Shown when the app responds that browser integration is disabled."
+  },
+  "loggedOut": {
+    "message": "You are not logged in to NativeWarden.",
+    "description": "Shown when no account is logged in to the NativeWarden app."
+  },
+  "locked": {
+    "message": "NativeWarden is locked.",
+    "description": "Shown when the vault needs to be unlocked in the NativeWarden app."
+  },
+  "open": {
+    "message": "Open NativeWarden",
+    "description": "Button that launches or brings the NativeWarden desktop app to the front."
+  },
+  "noApp": {
+    "message": "Couldn't open NativeWarden automatically. Please open the app yourself.",
+    "description": "Shown when launching or focusing the NativeWarden app fails."
+  },
+  "updateApp": {
+    "message": "This extension is newer than the NativeWarden app on this computer. Please update the app.",
+    "description": "Shown when the desktop app does not support the extension's protocol version."
+  },
+  "updateExtension": {
+    "message": "The NativeWarden app on this computer is newer than this extension. Please update the extension.",
+    "description": "Shown when the extension does not support the desktop app's protocol version."
+  },
+  "updateEither": {
+    "message": "This extension and the NativeWarden app are not compatible. Please update both.",
+    "description": "Shown when the extension and app versions are incompatible and it's unclear which one is out of date."
+  },
+  "search": {
+    "message": "Search all logins",
+    "description": "Label for the search input that searches across the entire vault."
+  },
+  "found": {
+    "message": "Search results for “$SEARCH$”",
+    "description": "Heading above the list of logins matching a search query.",
+    "placeholders": {
+      "search": {
+        "content": "$1",
+        "example": "mail"
+      }
+    }
+  },
+  "noneFound": {
+    "message": "No logins match “$SEARCH$”.",
+    "description": "Shown when a vault search returns no matching logins.",
+    "placeholders": {
+      "search": {
+        "content": "$1",
+        "example": "mail"
+      }
+    }
+  },
+  "elsewhereTitle": {
+    "message": "Not saved for $SITE$",
+    "description": "Title of the confirmation dialog shown before filling a login on a site it isn't saved for.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "elsewhereSaid": {
+    "message": "“$NAME$” is saved for a different site. Fill it on $SITE$ only if you're sure it belongs here.",
+    "description": "Body of the confirmation dialog shown before filling a login on a site it isn't saved for.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "My bank"
+      },
+      "site": {
+        "content": "$2",
+        "example": "example.com"
+      }
+    }
+  },
+  "elsewhereBack": {
+    "message": "Go back",
+    "description": "Button that cancels filling the login and returns to the list."
+  },
+  "elsewhereFill": {
+    "message": "Fill here",
+    "description": "Button that confirms filling a login on a site it isn't saved for."
+  },
+  "options": {
+    "message": "NativeWarden",
+    "description": "Title of the extension's options page."
+  },
+  "shortcutTitle": {
+    "message": "Keyboard shortcut",
+    "description": "Section heading for the extension's keyboard shortcut."
+  },
+  "shortcutSet": {
+    "message": "Press $KEYS$ to open NativeWarden on the current page.",
+    "description": "Shows the currently assigned keyboard shortcut for opening the extension.",
+    "placeholders": {
+      "keys": {
+        "content": "$1",
+        "example": "Ctrl+Shift+L"
+      }
+    }
+  },
+  "shortcutNone": {
+    "message": "No keyboard shortcut is set. The default shortcut may already be used by your browser or another extension.",
+    "description": "Shown when no keyboard shortcut is assigned to the extension."
+  },
+  "shortcutChange": {
+    "message": "Change shortcut…",
+    "description": "Button that opens the browser's extension keyboard shortcuts page."
+  },
+  "shortcutHow": {
+    "message": "Extension shortcuts are managed by your browser. Open your browser's Extensions page and look for Keyboard Shortcuts.",
+    "description": "Fallback instructions shown when the browser's shortcuts page could not be opened automatically."
+  },
+  "fillingIn": {
+    "message": "Filling “$NAME$”…",
+    "description": "Brief status heading shown while auto-filling a single matching login immediately.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "My bank"
+      }
+    }
+  },
+  "atOnceTitle": {
+    "message": "Auto-fill",
+    "description": "Section heading for the auto-fill behavior setting."
+  },
+  "atOnceOn": {
+    "message": "Auto-fill single match immediately is turned on. Open the extension again on the same page to pick a different login or search your vault.",
+    "description": "Shown when auto-filling a single matching login immediately is enabled in the app."
+  },
+  "atOnceOff": {
+    "message": "Always show the list of logins before filling, even when only one matches.",
+    "description": "Shown when auto-filling a single matching login immediately is disabled in the app."
+  },
+  "atOnceUnknown": {
+    "message": "Unlock NativeWarden to see your current auto-fill setting.",
+    "description": "Shown when the extension cannot read the auto-fill setting from the desktop app."
+  },
+  "atOnceWhere": {
+    "message": "You can change this in the NativeWarden app's settings.",
+    "description": "Explains where to change the auto-fill behavior."
+  },
+  "fieldTitle": {
+    "message": "In-page button",
+    "description": "Section heading for showing a NativeWarden button inside login fields."
+  },
+  "fieldLabel": {
+    "message": "Show a NativeWarden button in login fields",
+    "description": "Checkbox label for toggling the in-page NativeWarden button."
+  },
+  "fieldWhat": {
+    "message": "Shows a small button inside empty username and password fields when focused. Clicking it opens the extension popup, where you always pick a login from the list; nothing is auto-filled automatically from inside a page. Enabling this requires permission to access web pages, which your browser will ask you to approve. The extension only inspects the focused field, never shares what it sees, and never fills anything until you pick a login.",
+    "description": "Explanation under the in-page button checkbox describing how it works and why it needs site access."
+  },
+  "fieldRefused": {
+    "message": "Site access was not granted, so the in-page button is turned off.",
+    "description": "Shown when the user declines the browser's site access permission prompt for the in-page button."
+  },
+  "fieldCannot": {
+    "message": "Your browser doesn't support opening the extension popup from inside a page, so this option isn't available. Requires Chrome or Edge 127+, or Firefox 149+.",
+    "description": "Shown instead of the setting when the browser version is too old to support opening the popup from a page."
+  },
+  "fieldSomePages": {
+    "message": "This extension only has access to some sites, so the button will only appear on those pages. You can adjust site access in your browser's extension settings.",
+    "description": "Shown when the in-page button is enabled but site access has been restricted or revoked in browser settings."
+  },
+  "saveTitle": {
+    "message": "Save logins",
+    "description": "Section heading for offering to save newly typed logins."
+  },
+  "saveLabel": {
+    "message": "Offer to save logins you type",
+    "description": "Checkbox label for toggling save-login detection."
+  },
+  "saveWhat": {
+    "message": "When you log in with a new login or a changed password, the NativeWarden app will offer to save it in a small panel beside the page once the login succeeds. Nothing is saved unless you confirm. Enabling this requires permission to access web pages, which your browser will ask you to approve. When you submit a form with a password, the extension sends the form's values only to the NativeWarden app on this computer.",
+    "description": "Explanation under the save logins checkbox describing how it works and what data is read."
+  },
+  "saveRefused": {
+    "message": "Site access was not granted, so save prompts are turned off.",
+    "description": "Shown when the user declines the browser's site access permission prompt for saving logins."
+  },
+  "saveCannot": {
+    "message": "Your browser doesn't support registering dynamic content scripts, so save prompts aren't available.",
+    "description": "Shown instead of the setting when the browser is too old to support dynamic content script registration."
+  },
+  "saveSomePages": {
+    "message": "This extension only has access to some sites, so save prompts will only appear on those pages. You can adjust site access in your browser's extension settings.",
+    "description": "Shown when save prompts are enabled but site access has been restricted or revoked in browser settings."
+  }
+}

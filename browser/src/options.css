@@ -1,0 +1,60 @@
+/* Extension options page, shown inside the browser's settings. Uses system colors and
+   the system menu font to match the popup. */
+
+:root {
+  color-scheme: light dark;
+  font: menu;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+body {
+  margin: 0;
+  padding: 12px 16px 16px;
+  min-inline-size: 320px;
+  box-sizing: border-box;
+  background: Canvas;
+  color: CanvasText;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 1.25em;
+  font-weight: 600;
+}
+
+section + section {
+  margin-block-start: 16px;
+}
+
+h2 {
+  margin: 0 0 4px;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+p {
+  margin: 0 0 8px;
+  max-inline-size: 60ch;
+}
+
+p:empty {
+  display: none;
+}
+
+button {
+  padding: 5px 12px;
+  font: inherit;
+}
+
+label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+label > input {
+  margin: 0;
+  flex: none;
+}

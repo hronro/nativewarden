@@ -1,0 +1,156 @@
+/* Uses browser system colors and the system menu font so the popup adapts to light and
+   dark mode and feels native to the browser, without hard-coded colors. */
+
+:root {
+  color-scheme: light dark;
+  font: menu;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+body {
+  margin: 0;
+  padding: 8px;
+  inline-size: 320px;
+  box-sizing: border-box;
+  background: Canvas;
+  color: CanvasText;
+}
+
+h1 {
+  margin: 4px 8px 6px;
+  font-size: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Search field for searching across the entire vault. */
+search {
+  display: block;
+  margin: 2px 8px 8px;
+}
+
+search label {
+  display: block;
+  margin-block-end: 3px;
+  color: color-mix(in srgb, CanvasText 72%, Canvas);
+}
+
+search input {
+  display: block;
+  inline-size: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+#logins {
+  max-block-size: 320px;
+  overflow-y: auto;
+}
+
+#logins button {
+  display: block;
+  inline-size: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: default;
+}
+
+/* Keep pointer hover and keyboard focus highlighted identically. */
+#logins button:hover,
+#logins button:focus {
+  background: color-mix(in srgb, CanvasText 10%, Canvas);
+}
+
+#logins button:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: -2px;
+}
+
+.name,
+.username {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font-weight: 600;
+}
+
+/* Keep the username readable, since it helps distinguish logins with the same name. */
+.username {
+  color: color-mix(in srgb, CanvasText 72%, Canvas);
+}
+
+p {
+  margin: 8px;
+  overflow-wrap: anywhere;
+}
+
+p:empty {
+  display: none;
+}
+
+#open {
+  display: block;
+  margin: 8px;
+  padding: 5px 12px;
+  font: inherit;
+}
+
+/* Confirmation dialog shown before filling a login on a different site. Ensure the popup
+   has enough height while the modal dialog is open. */
+body.asking {
+  min-block-size: 200px;
+}
+
+dialog {
+  inline-size: calc(100% - 32px);
+  box-sizing: border-box;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, CanvasText 30%, Canvas);
+  border-radius: 8px;
+  background: Canvas;
+  color: CanvasText;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: color-mix(in srgb, CanvasText 35%, transparent);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog h1 {
+  margin: 0 0 6px;
+}
+
+dialog p {
+  margin: 0 0 12px;
+}
+
+dialog form {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+dialog button {
+  padding: 5px 12px;
+  font: inherit;
+}
+
+[hidden] {
+  display: none !important;
+}

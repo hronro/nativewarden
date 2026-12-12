@@ -1,0 +1,20 @@
+{
+  // What makes and checks the extension. Node runs these as they are, so nothing is
+  // written out for them, and they keep to what Node can run without a compiler: types
+  // that are only taken away.
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "nodenext",
+    "lib": ["es2023"],
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitReturns": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": ["build.ts", "check.ts", "publish.ts"]
+}
