@@ -1,0 +1,25 @@
+{
+  "about": "An SSH key item for the vault of v1-pbkdf2-password.json, for tests. The key guards nothing.",
+  "encrypted": {
+    "encryptedFor": "user",
+    "favorite": false,
+    "fields": [],
+    "folderId": null,
+    "id": "5f0e5d3c-7a3b-4c1d-9e2f-000000000005",
+    "key": null,
+    "name": "2.tBJ6gwWC945ht1czaV09og==|1NLJeFauV2m+Pyt6OIp5og==|Qg0cEsb/I5tndt2BEMyFQP6BsNNcdzrB6fvkZNjtGVU=",
+    "notes": null,
+    "organizationId": null,
+    "reprompt": 0,
+    "revisionDate": "2026-01-02T03:04:05.000Z",
+    "sshKey": {
+      "keyFingerprint": "2.c/EH3Ef2+HCo9uP4+jOKog==|1frAr9R/ieIHPQVeYtriCEIgFRUFO18udyl54IOUzsIn784JFvLwGjIFBLKDZp/OkzVfyNpRI4+KQa8B4H2U8w==|49y8pYac5H4ggEDz1uTuxzGNk6S8IKFtUeV+uahfs/A=",
+      "privateKey": "2.bIY3Iewc79gOrwxLPt6RGA==|A0AHEJXcndOTutvV6vvvrgPsLDS1a/b3Kqrn9P9EeUa7kbIc4hbpTk+sUmnlQzbKMBOt+su0gRSiiNhfEUrSmcRGL5GOf2RHJsA3GZt/QZ8tzsU9QDHHfbXnHnDL11DMjjoE43qOairc6QtT0ZYnsAcCJiCxKbMnEkUmjyxiektBRpd4uQWpZ1JtT5DNuscgOH69LdNdSE6KVPY6ZrxIDMuHZX1ZVbcZa5Q6FJgRxl7d2Qr/Qlcumb/1/5P8pgnyYlnLjG1PbElCFyWZO7Zvxstvpp8sTbLDGfwJxdH/ru9Us3ccfOwpvtSyioTke7SdjIc2r5W6XKkBIKA0nXimG0KAPvDveZi1vBM2bNS1j64uB9ndc1d5HtJBwW0/lfxPuvoXurxZavPeQZfRFcR7cU0vXaMajLStMv6+2TX7bfqvcbuEiK5zE+YruaeuPvy2lefktF/Y0b4hBk5zZRHudp2wBkOdRbazjRVfbvGE3Ol2J0VFn/goLx4QwJ0V82SoPdc1Ppj2pDkGYH8d9vZF/A==|+x75JqsFRK0lMN6p8HyrDYFrxj8aun9yQc12EgOpp+I=",
+      "publicKey": "2.5QBhMhvyQ8lYfIFrEOWTHQ==|EKX6kp7Kc7hm5X3gIZLVWE39IAgJzZt6aqNWXTRMVBY7GPmSGDCUIkeFZXnkuCTCbJdaXzZaVfHhTTJQP5ugUw0iEMz9HQd+RTrSYs22puGH4/jUTbZUkkt5HDbTfIO+|aA7kN2xK75073won985cLGpXpG0HNtTfaa1gG+T9ySI="
+    },
+    "type": 5
+  },
+  "fingerprint": "SHA256:+yY+gEZXxYgCus7YeIfjZy8wOC/IrinIfwp/wAzOajo",
+  "name": "Deploy key",
+  "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILEQiFbgT7LhKFf6VzVUUkOw7FIReolpTJvMUDMl8ygF"
+}

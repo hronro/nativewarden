@@ -1,0 +1,9 @@
+# On Windows, `ring` still depends on an older `windows-sys` that links against an import library
+# inside the Cargo registry. Rust finds it automatically, but external linkers consuming our static
+# library fail with "cannot open input file 'windows.0.52.0.lib'". Enabling `windows_raw_dylib`
+# makes it import those Windows APIs directly (matching newer `windows-sys` crates), so the static
+# library has no external registry dependency.
+#
+# Cargo only reads this file when invoked from core/ or a subdirectory.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["--cfg", "windows_raw_dylib"]

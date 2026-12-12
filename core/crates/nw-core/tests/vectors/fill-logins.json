@@ -1,0 +1,136 @@
+{
+  "about": "Logins for the vault of v1-pbkdf2-password.json, for tests of filling them in. Their passwords guard nothing.",
+  "encrypted": [
+    {
+      "encryptedFor": "user",
+      "favorite": false,
+      "fields": [],
+      "folderId": null,
+      "id": "f1110000-0000-4000-8000-000000000001",
+      "key": null,
+      "login": {
+        "password": "2.L+xfPMEA3qW1WZO+tpVTsg==|t8Ov8vzvoPkIdDTg4m2RF6bod02IGairZTP3sv+b4uM=|cYODje3aaUriN0rRc5FZ4cJEt/mCjo99FtWIBNQrhJc=",
+        "totp": "2.X62r15BTb1AYNGbpc53Tnw==|7iGjJaJBayl9J/zOmAFEtJtArn+6aiITPmDuT7V6fMI=|o2Ydv8jL3fovrXkA4g5jZ7n/3gYnXeenDGUzrqlGm8E=",
+        "uris": [
+          {
+            "match": null,
+            "uri": "2.XO1PfshKrLv5WbwE5B/N1Q==|KltA/EtQlPvJGquVi+pyOoXMFuraBnxZeEwtA7cwcRg=|rPYsxMimBK6Mq/g/EogMcSm5AhIkCrMc6IT7ZHU5/CM=",
+            "uriChecksum": "2.9or0HDSj7dTfTV2cklgFMg==|uQe0moelegWgUhY3b4/hv7PAgrV5fU+07Ou53WTgSe8ldsq3kWbTPdUdE7nk2KsR|Yc3pwAOoDGXLlVChKhCH3z/9Hbegl1wM54QHw0Rv4d0="
+          }
+        ],
+        "username": "2.Sfw1rOwVCij9zu4erERDpw==|WFoSOgWNLzTGpd8C+TO6YQ==|FtdkA6S920pRxkRcR21uaw28zNB/mFE+b+XbSZKPSxI="
+      },
+      "name": "2.KrisBky0ccmKdZ1xc43QJA==|/F0ZpMxJpeJOFA2TGz10zQ==|vlPQlh+/CCni1F4GE7/UJPgea1NQKwf5Vk4GjLjTVWg=",
+      "notes": null,
+      "organizationId": null,
+      "reprompt": 0,
+      "revisionDate": "2026-01-02T03:04:05.000Z",
+      "type": 1
+    },
+    {
+      "encryptedFor": "user",
+      "favorite": false,
+      "fields": [],
+      "folderId": null,
+      "id": "f1110000-0000-4000-8000-000000000002",
+      "key": null,
+      "login": {
+        "password": "2.X7TMGrg+PeX5n8xrSMGyFw==|YWMCsL5DtHc+x5f1bgIo0Q==|+i0qkOMbGzJr7S/EvH30vBcEGP5Nt7Ak7aSwwrR4Aso=",
+        "totp": null,
+        "uris": [
+          {
+            "match": 1,
+            "uri": "2.RI09Sm26YvxQOBpdCpZAKA==|Vz/dfAE2WAu/tXWTOGvTJt6X6/MZN7a3VujG5RdnTuc=|iuHM2eM46gXuDBFqM9Xa0l8hyDX7if4gVGWxnJtt9T0=",
+            "uriChecksum": "2.aMm2fbsem1QCgLHrrZN8Gg==|P7OqQ8PfoqIjE9XcAAugMhPd4Kik3m3K4V6nMxYCQoadn2f5qJ+iBQ/BkPPyClJp|DqP2UsuFW2qozFWHbsnXDn/3LPu1n0ZqdNW+5vvlGfQ="
+          }
+        ],
+        "username": "2.Nzy1SAeVMV6BBjIXpi0Mqw==|W+lU2MpGALJih+gik/aoPw==|jY3TWvjCGANXDs3RMHMUIko5+uxZNY9YYTvvTzK7Eb8="
+      },
+      "name": "2.wY6i1x7M73wMiHRUq0Qemw==|7Imkr2mTT09yhTqBEZPmuw==|P9hZZ+K7f0o5RFiLXJvNryY8Ev4yaTGStawiPTyuitQ=",
+      "notes": null,
+      "organizationId": null,
+      "reprompt": 0,
+      "revisionDate": "2026-01-02T03:04:05.000Z",
+      "type": 1
+    },
+    {
+      "encryptedFor": "user",
+      "favorite": false,
+      "fields": [],
+      "folderId": null,
+      "id": "f1110000-0000-4000-8000-000000000003",
+      "key": null,
+      "login": {
+        "password": "2.4Cz5c3/zZDAFRGV73HRE+g==|SpxcO+tIi3cy2aAfofzPx43q4gSFEsJynPdE50KQfZw=|zElkwM3EaFsgdDC0Fxam/rU7EX78dYs5qIvyZe4x89A=",
+        "totp": null,
+        "uris": [
+          {
+            "match": null,
+            "uri": "2.gKo1cnXHZAq8+aODE4hT3Q==|JDDxarh+/mqV27YGO1pVlw==|Wl5xmX96tnlzZtyetrd5uvGexMFqjPW5QhqhzeYtnyo=",
+            "uriChecksum": "2.ebO77COubkG3xAipfQD2CA==|7m1opI1VcNsBTbHcbJjyWTrvp9a9DzvIeHq8Lp5wJv3nGeK8oripE+rJQBSYJnsa|mOC63pKvjTGLmT7IdmYxs0h68/sdcGvHhffqbxNxGYE="
+          }
+        ],
+        "username": "2.XNEn2HYcSJr/t9VjIxVFqg==|XxQpKeVH+D5xsgHuOAzX2+d6P9kLVDjQTLTyy24DyBA=|i5Z/i87mH1RVVc2suDox7Zbtn5EBogFcBW0zPjRO1hA="
+      },
+      "name": "2.WjDuArVlMyO/GM5EOxQMIw==|tfjILmrNdi1HwRC2axn3XQ==|sG8EGPd5ryBeooNL8XAmv1MWYkLcittMnEJPfHcQydA=",
+      "notes": null,
+      "organizationId": null,
+      "reprompt": 1,
+      "revisionDate": "2026-01-02T03:04:05.000Z",
+      "type": 1
+    },
+    {
+      "deletedDate": "2026-02-03T04:05:06.000Z",
+      "encryptedFor": "user",
+      "favorite": false,
+      "fields": [],
+      "folderId": null,
+      "id": "f1110000-0000-4000-8000-000000000004",
+      "key": null,
+      "login": {
+        "password": "2.Sh06prvfUCFz3He6XajYeQ==|/qIm9SQAXhYKdh3S7RKgyA==|xfbcImpCL9D0WOun1evjF7Zfuq3TB9WZhODq2FZlXo8=",
+        "totp": null,
+        "uris": [
+          {
+            "match": null,
+            "uri": "2.an3VSl9HwAYETEJ4Rtqf/A==|D0np4tXMu2kwgyKNHk+KPX/pHdBpH16c0qe978qTetg=|OIJBMBxYIns4DFHKhYcEqGVE5xL4vzKiEtrsPYwQGc4=",
+            "uriChecksum": "2.XMVmKisSMZTW1a68tmxYgw==|iSql7SaHde1cv/nmakfqoELwA7hS5kc51P8FY6dI/8rNcN+NvmhuHyU8nEz6Z+gj|2x2Fd1Vgbnl77kPR4VD5XiwayQlSggownuuDtD+6EiQ="
+          }
+        ],
+        "username": "2.SzvPQrw61AocUIFDYKfixA==|rg1pmC6gsEKWArTP0MR5Vg==|bWliQqwRyMX8GZg7NVRCjZgVZrJALXNsw5ZnA5xPSz4="
+      },
+      "name": "2.mGOWCVLbYhtJKxreFK8GIg==|rurAQpmiPKSooJS7zPxexA==|ThMHc4ZuR9iAYo0BQZYpO0S/iL1iBO+Ot7eRwejY+Zs=",
+      "notes": null,
+      "organizationId": null,
+      "reprompt": 0,
+      "revisionDate": "2026-01-02T03:04:05.000Z",
+      "type": 1
+    },
+    {
+      "encryptedFor": "user",
+      "favorite": false,
+      "fields": [],
+      "folderId": null,
+      "id": "f1110000-0000-4000-8000-000000000005",
+      "key": null,
+      "login": {
+        "password": "2.4tNnUjghvsS1qxhjIEOYRw==|lcXf3R3QISBXpcIP9SfBiQ==|eKOtoGM7sSMIeH/MXkM12OcxpFRyxW4jQ5iJ1+QRkpc=",
+        "totp": null,
+        "uris": [
+          {
+            "match": null,
+            "uri": "2.WltFXRVJPWdk4QjHVP7UBA==|HN1unMnSPsK2QFwrqWP47152gFA6xzQULZ5NtV6VETY=|Hm6qogTzwu5Q0jY4Up4R0Nl7bWaBS97f5eQNBtIL7GQ=",
+            "uriChecksum": "2.keweVJqc/DrSPiGxtyzGtQ==|e5l4ClJ1BOOpHDAIZbfwVaQ6OzCuTtg76bW0/xP7oSTVdBGc+2LjnOqSBc6sN63l|FJco9hu2vlXBxJWna++kczFN9+AwZdeEObqhHGTuu88="
+          }
+        ],
+        "username": null
+      },
+      "name": "2.zEQKSqMsXa/tAghQ2HdJfg==|7pKXo0yOmGfax3UfeaI1ZA==|4luCfwB7NgH26xkjAlzQ47StbhYUpTvMnP3gtVYRqBk=",
+      "notes": null,
+      "organizationId": null,
+      "reprompt": 0,
+      "revisionDate": "2026-01-02T03:04:05.000Z",
+      "type": 1
+    }
+  ]
+}

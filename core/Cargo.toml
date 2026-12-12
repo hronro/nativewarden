@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+# `../cli` sits outside this directory intentionally: it is the fourth shell and lives
+# alongside the desktop clients. It opts in with `workspace = "../core"` in its Cargo.toml.
+members = ["crates/*", "../cli"]
+
+[workspace.package]
+# Single source of truth for the version. `nw`, the desktop apps, installers, packages,
+# and releases all read it from here (see version.sh). Must be three numbers (e.g., 1.2.0),
+# matching release tags like v1.2.0.
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+nw-agent = { path = "crates/nw-agent" }
+nw-core = { path = "crates/nw-core" }
+nw-crypto = { path = "crates/nw-crypto" }
+nw-testkit = { path = "crates/nw-testkit" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = "1"
+uuid = { version = "1", features = ["v4"] }
+
+# Key derivation and RSA are unusably slow in unoptimized debug builds, so always
+# optimize dependencies while keeping our own crates fast to compile.
+[profile.dev.package."*"]
+opt-level = 3
+
+# Optimize our crypto crate too, since generic dependency loops get monomorphized here.
+[profile.dev.package.nw-crypto]
+opt-level = 3

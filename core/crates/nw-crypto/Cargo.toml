@@ -1,0 +1,44 @@
+[package]
+name = "nw-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Cryptographic primitives. This crate does not implement ciphers itself; it combines these
+# primitives according to Bitwarden's encryption formats.
+aes = { version = "0.9", features = ["zeroize"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+# `zeroize` wipes sensitive working state on drop: Argon2's memory buffer and key state in
+# the other crates.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+cbc = { version = "0.2", features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+data-encoding = "2"
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+hkdf = "0.13"
+hmac = { version = "0.13", features = ["zeroize"] }
+pbkdf2 = "0.13"
+# `pkcs1v15` is used only for SSH agent signing with RSA keys, never for encryption.
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+sha1 = { version = "0.11", features = ["zeroize"] }
+sha2 = { version = "0.11", features = ["zeroize"] }
+thiserror = { workspace = true }
+zeroize = "1"
+
+[dev-dependencies]
+# Tests use these primitives directly to construct formats this crate only reads and to
+# inspect ciphertexts in ways the public API does not expose. `cmac` provides an independent
+# reference derivation for XAES-256-GCM subkeys alongside this crate's direct implementation.
+aes = "0.9"
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+cmac = "0.8"
+data-encoding = "2"
+getrandom = { version = "0.4", features = ["sys_rng"] }
+rsa = "0.10"
+serde_json = { workspace = true }
+sha1 = "0.11"
+tempfile = "3"
