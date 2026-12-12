@@ -1,0 +1,35 @@
+# The cryptography
+
+Cryptography is the part of a password manager that must never be wrong, so this document explains exactly what `nw-crypto` implements, what it omits, and how it is verified.
+
+`nw-crypto` does not implement any cryptographic primitives itself. AES, HMAC, PBKDF2, Argon2, HKDF, RSA, AES-GCM, and XChaCha20-Poly1305 all come from the [RustCrypto](https://github.com/RustCrypto) crates. `nw-crypto` implements Bitwarden's encryption formats on top of those primitives, covering both schemes currently in use:
+
+The **classic encryption format** (used by most accounts): derives the master key from the master password, unwraps the user key, encrypts vault values with AES-256-CBC plus HMAC-SHA256 authentication, and wraps shared keys with RSA. NativeWarden both reads and writes this format, implemented from Bitwarden's documented specifications and cross-checked against [rbw](https://github.com/doy/rbw) and Bitwarden's own code.
+
+The **newer encryption format** (Bitwarden's v2 format): wraps keys and values in [COSE](https://www.rfc-editor.org/rfc/rfc9052) envelopes specifying the key, algorithm, and content type, using XChaCha20-Poly1305 or [XAES-256-GCM](https://c2sp.org/XAES-256-GCM), and seals vault item contents as a single document instead of individual fields. NativeWarden **reads this format only**—you can log in, search, and view items, but cannot create or edit them. Cryptographic signatures carried by v2 accounts are not verified, as reading a vault does not require them.
+
+Two caveats specific to the newer encryption implementation:
+
+- Unlike the classic format, it was not implemented from a standalone external specification. Field layout, identifiers, and validation order were derived from Bitwarden's reference implementation and test vectors, then implemented cleanly from scratch in `nw-crypto` with our own minimal CBOR/COSE parser and zero copied code.
+- XAES-256-GCM (AES-256-GCM with per-message key derivation) had no stable published Rust crate at the time of writing, so it is implemented in roughly a dozen lines on top of RustCrypto's AES primitives and verified directly against the official XAES-256-GCM specification test vectors.
+
+Where design choices existed, `nw-crypto` takes the stricter option:
+
+- **Authenticate before decrypting.** Unauthenticated ciphertexts are rejected outright—including Bitwarden's two legacy unauthenticated formats—to prevent a malicious server from downgrading authenticated ciphertexts to unauthenticated ones.
+- **Strict COSE validation.** In the newer format, values are decrypted only with the key ID they declare, keys are unwrapped only from envelopes typed as keys, and domain-separated envelopes cannot be cross-substituted. In five edge cases (such as non-canonical padding), `nw-crypto` intentionally rejects malformed inputs that Bitwarden's reference implementation accepts but never writes; a dedicated test tracks these cases.
+- **KDF parameter bounds.** Because the server sends KDF parameters before authentication, dangerously weak parameters are rejected, and excessively expensive parameters are capped to prevent denial-of-service attacks.
+- **Key zeroization and crash hardening.** Keys, KDF intermediates, and cipher state are zeroized on drop. Memory is not `mlock`ed, so pages could still swap to disk. Processes holding vault keys disable core dumps (`RLIMIT_CORE = 0`), and on Linux set `PR_SET_DUMPABLE = 0` so crash reporters cannot collect memory dumps and other same-user processes cannot attach debuggers.
+
+The server is trusted only with ciphertext and access control. Additional server-tampering protections:
+
+- **Edits preserve the item's encryption key scope.** Before saving an edit, NativeWarden fetches the latest item from the server. Because organization keys are wrapped to your account's public key (which the server knows), a malicious server could swap an item into a fake server-controlled organization to capture newly edited fields. NativeWarden refuses to save if the fetched item's organization key or per-item key differs from the copy originally displayed; the same check applies to Sends. Duplicate item IDs are also dropped completely so the displayed item and edited item can never diverge.
+- **URI checksums are enforced.** Because classic vault fields are encrypted independently without field labels, a malicious server could move an encrypted password into a URI field so the client displays it in plaintext. Bitwarden mitigates this by storing an encrypted URI hash alongside each URI. For items with a per-item key, URIs missing a valid matching hash are discarded; legacy items without per-item keys have no hashes and are read as-is. Newly created items always receive a per-item key whenever the server reports version 2024.2 or later (including Vaultwarden).
+- **Signed settings file.** `settings.json` is readable plaintext, but only the vault owner should modify it. It carries an HMAC-SHA256 tag over canonicalized key-value pairs using an HKDF subkey derived from the user key. Invalid signatures on unlock wipe the file and reset defaults; another account's settings file is also rejected.
+- **Master password verification checks the open vault key.** When verifying a master password for reprompt or biometric unlock setup, the derived master key must unwrap the exact user key currently open in memory—not merely whatever wrapped key the server last returned.
+- **Response size limits and no blind redirects.** API responses are capped at 256 MB and push messages at 256 KB. HTTP redirects are not followed on API calls so credentials are never forwarded elsewhere; only attachment/Send file downloads follow server-provided storage URLs, using an unauthenticated client and rejecting HTTP downgrades when the main server uses HTTPS.
+
+Some server-controlled plaintext metadata is still trusted, matching official Bitwarden clients: equivalent domain lists, URI match types, and the master password reprompt flag. A malicious server altering those could influence autofill matching or suppress a reprompt dialog, though it still cannot decrypt vault contents.
+
+**What is zeroized and what is not.** Secrets leaving the core are zeroized on drop: revealed field values, generated passwords, TOTP codes, editor drafts, AutoFill credentials, master passwords during key derivation, and IPC JSON lines at both ends of the socket/pipe. In-memory decrypted vault item fields while unlocked are standard `String`s freed on lock without explicit zeroing, and copies handed to OS UI text controls remain managed by the platform toolkit.
+
+**Audit status:** `nw-crypto` has not undergone an independent security audit. Previously this project linked Bitwarden's audited `bitwarden-crypto` crate, which was replaced so NativeWarden can use its own license structure (see [CONTRIBUTING.md](../CONTRIBUTING.md)). Confidence currently rests on keeping the crate small and readable alongside the multi-layered test suite described in [what is missing](what-is-missing.md#what-is-missing).
