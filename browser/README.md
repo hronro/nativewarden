@@ -6,7 +6,7 @@ This is the browser extension for Chromium-based browsers and Firefox. It does n
 
 Follow these steps to verify that store packages match the source in this repository, as Mozilla's add-on reviewers do. The extension scripts are compiled directly from `src/` by the TypeScript compiler, one file per source, with no bundling, minification, or tree-shaking.
 
-Building requires [Node.js](https://nodejs.org) 22.18 or newer, which runs TypeScript build scripts directly. Official builds use Node.js 24.22.3 on Ubuntu. From this directory, run:
+Building requires [Node.js](https://nodejs.org) 22.18 or newer, which runs TypeScript build scripts directly. Official builds use Node.js 26.15.0 on Ubuntu. From this directory, run:
 
 ```
 npm ci
