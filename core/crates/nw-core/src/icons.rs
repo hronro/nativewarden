@@ -157,6 +157,8 @@ impl Icons {
     fn http(&self) -> Option<&reqwest::Client> {
         self.http
             .get_or_init(|| {
+                // The same ring provider as the API client: see `Api::new`.
+                #[allow(deprecated)]
                 let _ = rustls::crypto::ring::default_provider().install_default();
                 reqwest::Client::builder()
                     .user_agent(concat!("nativewarden/", env!("CARGO_PKG_VERSION")))

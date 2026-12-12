@@ -295,7 +295,9 @@ async fn connect(url: &str) -> Result<Socket> {
         .await
         .map_err(|error| unreachable(error.to_string()))?;
     let wire: Box<dyn Wire> = if parsed.scheme() == "wss" {
-        // Match HTTP TLS settings: rustls with the platform certificate verifier.
+        // Match HTTP TLS settings: rustls with the platform certificate verifier, and the same
+        // ring provider as the API client (see `Api::new`).
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         use rustls_platform_verifier::ConfigVerifierExt;
         let config = rustls::ClientConfig::with_platform_verifier()

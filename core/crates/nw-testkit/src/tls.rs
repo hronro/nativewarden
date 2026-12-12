@@ -23,7 +23,10 @@ pub struct TlsFront {
 impl TlsFront {
     /// Starts a self-signed HTTPS proxy forwarding to `server` (an `http://host:port` URL).
     pub fn start(server: &str) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // The same ring provider as nw-core uses: see `nw_core::api::Api::new`.
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let _ = provider.as_ref().clone().install_default();
         let certified = rcgen::generate_simple_self_signed(vec![
             "127.0.0.1".to_owned(),
             "localhost".to_owned(),
@@ -34,7 +37,9 @@ impl TlsFront {
         fs::write(&certificate, certified.cert.pem()).expect("write PEM certificate");
 
         let key = PrivateKeyDer::Pkcs8(certified.signing_key.serialize_der().into());
-        let config = rustls::ServerConfig::builder()
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("TLS protocol versions")
             .with_no_client_auth()
             .with_single_cert(vec![certified.cert.der().clone()], key)
             .expect("build TLS server config");

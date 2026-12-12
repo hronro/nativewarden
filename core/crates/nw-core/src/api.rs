@@ -223,6 +223,9 @@ pub(crate) struct Api {
 impl Api {
     pub(crate) fn new(urls: ServerUrls, device: Device) -> Result<Self> {
         // Install rustls's ring provider once per process (ignore if already installed).
+        // rustls deprecates its ring provider for lacking post-quantum key exchange; ring is
+        // still what this crate is built and tested with, so it is kept on purpose.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
 
         let mut headers = reqwest::header::HeaderMap::new();

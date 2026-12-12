@@ -102,6 +102,8 @@ pub struct TestAccount {
 impl TestAccount {
     /// Registers a new account with a random email address and logs in.
     pub async fn register(server: &str, kdf: TestKdf) -> Self {
+        // The same ring provider as nw-core uses: see `nw_core::api::Api::new`.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let http = reqwest::Client::new();
         let email = format!("nw-test-{}@example.com", uuid::Uuid::new_v4().simple());
