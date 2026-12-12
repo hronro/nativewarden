@@ -57,9 +57,9 @@ jobs:
           echo "Building version $version."
 
       # Node runs the TypeScript build/check scripts directly; npm ci installs the locked compiler and types.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.3
+          node-version: 26.15.0
           cache: npm
           cache-dependency-path: browser/package-lock.json
 

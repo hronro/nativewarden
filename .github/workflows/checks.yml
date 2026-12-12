@@ -67,6 +67,9 @@ jobs:
       # Live integration tests against Vaultwarden, official `bw` CLI interop, and
       # `bitwarden-crypto` cross-checks run on Linux where Docker is readily available.
       # Tool versions are pinned for reproducible CI runs.
+      # Held at 2026.11.1: 2026.11.2 fails to upload a file Send to the plain-HTTP test
+      # server ("UploadSendFileError: error in reqwest-middleware: builder error"), which
+      # this_client_reads_and_changes_what_the_official_client_sends needs.
       - name: Install official Bitwarden CLI
         if: runner.os == 'Linux'
         run: npm install --global @bitwarden/cli@2026.11.1
