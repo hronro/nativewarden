@@ -139,7 +139,10 @@ async fn a_text_send_is_made_opened_changed_and_deleted() {
     other[5] = if other[5] == 'A' { 'B' } else { 'A' };
     let wrong_link = format!("{address}/{}", other.into_iter().collect::<String>());
     let refused = receive_send(&server, &wrong_link, None).await.unwrap_err();
-    assert!(refused.contains("does not decrypt"), "{refused}");
+    assert!(
+        refused.contains("failed to decrypt Send field"),
+        "{refused}"
+    );
 
     // Both accesses count toward `max_access_count`, blocking further downloads at the limit.
     core.sync().await.unwrap();
