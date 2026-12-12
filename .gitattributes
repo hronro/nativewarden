@@ -1,0 +1,6 @@
+# Enforce LF line endings across all platforms. CRLF checkouts on Windows break two things:
+#
+# - The generated C header test compares nativewarden.h byte-for-byte against cbindgen output,
+#   which requires LF in both nativewarden.h and cbindgen.toml.
+# - Shell scripts fail to execute with CRLF line endings.
+* text=auto eol=lf

@@ -1,0 +1,547 @@
+# Builds the universal (arm64 + x86_64) release macOS app inside NativeWarden.dmg.
+# Reusable workflow called by build-on-push.yml (ad-hoc signed on push, Developer ID signed
+# on manual dispatch) and release.yml (Developer ID signed and notarized). Uploads
+# `nativewarden-macos` (.dmg) and `nw-macos` (standalone signed `nw` tarball extracted from
+# the notarized app bundle).
+name: Build macOS app
+
+on:
+  workflow_call:
+    inputs:
+      sign:
+        description: Sign with Developer ID Application certificate and notarize with Apple.
+        type: boolean
+        required: true
+    outputs:
+      sha256:
+        description: SHA-256 digest of NativeWarden.dmg.
+        value: ${{ jobs.build.outputs.sha256 }}
+      sha256-cli:
+        description: SHA-256 digest of the standalone `nw` CLI tarball.
+        value: ${{ jobs.build.outputs.sha256-cli }}
+      version:
+        description: Built version string used in the CLI tarball filename.
+        value: ${{ jobs.build.outputs.version }}
+    # Required only when `sign: true` (validated below). Team ID stays in secrets rather
+    # than in the repository.
+    secrets:
+      APPLE_TEAM_ID:
+        required: false
+      DEVELOPER_ID_CERTIFICATE_P12:
+        required: false
+      DEVELOPER_ID_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_ISSUER_ID:
+        required: false
+      # Optional base64-encoded Developer ID provisioning profiles for macOS AutoFill.
+      # When omitted, signed builds proceed without the AutoFill extension.
+      PROVISIONING_PROFILE_APP:
+        required: false
+      PROVISIONING_PROFILE_AUTOFILL:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: macOS app${{ inputs.sign && ' (signed & notarized)' || '' }}
+    runs-on: xcode-27
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+      sha256-cli: ${{ steps.digest.outputs.cli }}
+      version: ${{ steps.version.outputs.text }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Verify that a release tag matches core/Cargo.toml before building and notarizing.
+      - name: Read version
+        id: version
+        run: |
+          version=$(core/version.sh)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in core/Cargo.toml (expected v$version)."
+            exit 1
+          fi
+          echo "text=$version" >> "$GITHUB_OUTPUT"
+          echo "Building version $version."
+
+      # Signed builds always compile cleanly from source with caching disabled.
+      - uses: ./.github/actions/rust
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          cache: ${{ !inputs.sign && 'build' || '' }}
+
+      - name: Validate signing secrets
+        if: ${{ inputs.sign }}
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
+          DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          PROVISIONING_PROFILE_APP: ${{ secrets.PROVISIONING_PROFILE_APP }}
+          PROVISIONING_PROFILE_AUTOFILL: ${{ secrets.PROVISIONING_PROFILE_AUTOFILL }}
+        run: |
+          missing=0
+          for name in APPLE_TEAM_ID DEVELOPER_ID_CERTIFICATE_P12 DEVELOPER_ID_CERTIFICATE_PASSWORD \
+            APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required signing secret: $name."
+              missing=1
+            fi
+          done
+          # Require both AutoFill profiles or neither—having only one is a configuration error.
+          if [ -n "$PROVISIONING_PROFILE_APP" ] && [ -n "$PROVISIONING_PROFILE_AUTOFILL" ]; then
+            echo "AUTOFILL=YES" >> "$GITHUB_ENV"
+            echo "Both provisioning profiles found; enabling AutoFill extension."
+          elif [ -z "$PROVISIONING_PROFILE_APP" ] && [ -z "$PROVISIONING_PROFILE_AUTOFILL" ]; then
+            echo "AUTOFILL=NO" >> "$GITHUB_ENV"
+            echo "::notice::No AutoFill provisioning profiles configured; building without AutoFill. See docs/macos.md."
+          else
+            echo "::error::Only one of PROVISIONING_PROFILE_APP and PROVISIONING_PROFILE_AUTOFILL is set; AutoFill requires both."
+            missing=1
+          fi
+          exit "$missing"
+
+      # Compile the Rust core before importing any signing credentials so third-party Cargo
+      # build scripts and proc macros never execute while certificates or API keys are present.
+      # Xcode later links the prebuilt libraries via NW_CORE_PREBUILT=YES without running Cargo.
+      - name: Prebuild Rust core before loading signing secrets
+        if: ${{ inputs.sign }}
+        working-directory: macos
+        run: |
+          oldest=$(xcodebuild -project NativeWarden.xcodeproj -scheme NativeWarden \
+            -configuration Release -showBuildSettings 2> /dev/null |
+            awk '$1 == "MACOSX_DEPLOYMENT_TARGET" { print $3; exit }')
+          if [ -z "$oldest" ]; then
+            echo "::error::Could not determine MACOSX_DEPLOYMENT_TARGET from the Xcode project."
+            exit 1
+          fi
+          SRCROOT="$PWD" DERIVED_FILE_DIR="$RUNNER_TEMP/core" CONFIGURATION=Release \
+            ARCHS="arm64 x86_64" MACOSX_DEPLOYMENT_TARGET="$oldest" ./build-core.sh
+
+      # Import the Developer ID certificate and notarytool API key into an ephemeral keychain
+      # with a random password and non-exportable private key.
+      - name: Configure signing keychain
+        if: ${{ inputs.sign }}
+        env:
+          DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
+          DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          # Always clean up decoded credential files when this step exits.
+          trap 'rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/api-key.p8"' EXIT
+          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
+          # Create a temporary keychain and prepend it to the user keychain search list.
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user | xargs security list-keychains -d user -s "$KEYCHAIN_PATH"
+
+          # Import Developer ID Application certificate (non-exportable, authorized for codesign).
+          echo "$DEVELOPER_ID_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN_PATH" \
+            -P "$DEVELOPER_ID_CERTIFICATE_PASSWORD" -f pkcs12 -x -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" \
+            "$KEYCHAIN_PATH" > /dev/null
+
+          # Store App Store Connect API credentials for notarytool.
+          echo "$APPLE_API_KEY" > "$RUNNER_TEMP/api-key.p8"
+          xcrun notarytool store-credentials notarytool \
+            --key "$RUNNER_TEMP/api-key.p8" \
+            --key-id "$APPLE_API_KEY_ID" \
+            --issuer "$APPLE_API_ISSUER_ID" \
+            --keychain "$KEYCHAIN_PATH"
+
+      # Validate provisioning profiles up front for clear error messages (without logging the Team ID).
+      - name: Install provisioning profiles
+        if: ${{ inputs.sign && env.AUTOFILL == 'YES' }}
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          PROVISIONING_PROFILE_APP: ${{ secrets.PROVISIONING_PROFILE_APP }}
+          PROVISIONING_PROFILE_AUTOFILL: ${{ secrets.PROVISIONING_PROFILE_AUTOFILL }}
+        run: |
+          capability=com.apple.developer.authentication-services.autofill-credential-provider
+          read_profile() {
+            /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2> /dev/null || true
+          }
+          # install <secret_name> <expected_bundle_id> <output_env_var>
+          install() {
+            secret=$1 bundle=$2 variable=$3
+            file="$RUNNER_TEMP/$bundle.provisionprofile"
+            plist="$RUNNER_TEMP/$bundle.profile.plist"
+            if ! echo "${!secret}" | base64 --decode > "$file" 2> /dev/null ||
+              ! security cms -D -i "$file" -o "$plist" 2> /dev/null; then
+              echo "::error::$secret is not a valid base64-encoded provisioning profile. Encode it with: base64 -i <file>.provisionprofile"
+              exit 1
+            fi
+            uuid=$(read_profile "$plist" UUID)
+            echo "$secret: profile \"$(read_profile "$plist" Name)\" ($uuid)"
+
+            problems=0
+            if [ "$(read_profile "$plist" TeamIdentifier:0)" != "$APPLE_TEAM_ID" ]; then
+              echo "::error::$secret belongs to a different team than APPLE_TEAM_ID."
+              problems=1
+            fi
+            if [ "$(read_profile "$plist" Entitlements:com.apple.application-identifier)" != "$APPLE_TEAM_ID.$bundle" ]; then
+              echo "::error::$secret is not for App ID $bundle (app and extension each need their own profile)."
+              problems=1
+            fi
+            if [ "$(read_profile "$plist" "Entitlements:$capability")" != true ]; then
+              echo "::error::$secret does not include the AutoFill Credential Provider capability. Enable it on App ID $bundle and regenerate the profile."
+              problems=1
+            fi
+            if [ "$(read_profile "$plist" ProvisionsAllDevices)" != true ]; then
+              echo "::error::$secret is not a Developer ID distribution profile (development profiles only work on registered devices)."
+              problems=1
+            fi
+            expires=$(plutil -extract ExpirationDate raw -o - "$plist" 2> /dev/null || true)
+            if [ -n "$expires" ] && [[ "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$expires" ]]; then
+              echo "::error::$secret expired on $expires. Please regenerate the profile."
+              problems=1
+            fi
+            [ "$problems" = 0 ] || exit 1
+
+            # Install into both legacy and current Xcode provisioning profile directories.
+            for directory in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+              "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+              mkdir -p "$directory"
+              cp "$file" "$directory/$uuid.provisionprofile"
+            done
+            echo "$variable=$uuid" >> "$GITHUB_ENV"
+            rm "$file" "$plist"
+          }
+          install PROVISIONING_PROFILE_APP app.nativewarden APP_PROFILE
+          install PROVISIONING_PROFILE_AUTOFILL app.nativewarden.autofill AUTOFILL_PROFILE
+
+      - name: Build (ad-hoc signed)
+        if: ${{ !inputs.sign }}
+        working-directory: macos
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+        run: |
+          xcodebuild -version
+          xcodebuild archive \
+            -project NativeWarden.xcodeproj \
+            -scheme NativeWarden \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$RUNNER_TEMP/NativeWarden.xcarchive" \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM=
+          mkdir -p "$RUNNER_TEMP/export"
+          ditto "$RUNNER_TEMP/NativeWarden.xcarchive/Products/Applications/NativeWarden.app" \
+            "$RUNNER_TEMP/export/NativeWarden.app"
+
+      - name: Build and sign
+        if: ${{ inputs.sign }}
+        working-directory: macos
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          xcodebuild -version
+          xcodebuild archive \
+            -project NativeWarden.xcodeproj \
+            -scheme NativeWarden \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$RUNNER_TEMP/NativeWarden.xcarchive" \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Developer ID Application" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            NW_AUTOFILL="$AUTOFILL" \
+            NW_APP_PROFILE="${APP_PROFILE:-}" \
+            NW_AUTOFILL_PROFILE="${AUTOFILL_PROFILE:-}" \
+            NW_CORE_PREBUILT=YES
+
+          # When AutoFill is enabled, generate a temporary ExportOptions.plist mapping both
+          # bundle IDs to their provisioning profiles (kept out of git since it includes Team ID).
+          options=ExportOptions.plist
+          if [ "$AUTOFILL" = YES ]; then
+            options="$RUNNER_TEMP/ExportOptions.plist"
+            cp ExportOptions.plist "$options"
+            /usr/libexec/PlistBuddy \
+              -c "Add :signingStyle string manual" \
+              -c "Add :signingCertificate string Developer ID Application" \
+              -c "Add :teamID string $APPLE_TEAM_ID" \
+              -c "Add :provisioningProfiles dict" \
+              -c "Add :provisioningProfiles:app.nativewarden string $APP_PROFILE" \
+              -c "Add :provisioningProfiles:app.nativewarden.autofill string $AUTOFILL_PROFILE" \
+              "$options"
+          fi
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/NativeWarden.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$options"
+
+      # Verify architectures, minimum macOS deployment targets, bundled CLI, code signatures,
+      # hardened runtime, timestamps, and AutoFill entitlements.
+      - name: Verify app bundle
+        env:
+          SIGNED: ${{ inputs.sign }}
+          VERSION: ${{ steps.version.outputs.text }}
+        run: |
+          app="$RUNNER_TEMP/export/NativeWarden.app"
+          binary="$app/Contents/MacOS/NativeWarden"
+
+          architectures=$(lipo -archs "$binary")
+          echo "Architectures: $architectures"
+          for wanted in arm64 x86_64; do
+            case " $architectures " in
+              *" $wanted "*) ;;
+              *) echo "::error::App binary is missing architecture $wanted."; exit 1 ;;
+            esac
+          done
+
+          # Ensure neither the app nor any object file in libnativewarden.a requires a newer
+          # macOS version than LSMinimumSystemVersion (the linker only emits a warning).
+          oldest=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
+          newest_needed() {
+            awk '$1 == "minos" { print $2 }' | sort -t. -k1,1n -k2,2n | tail -n 1
+          }
+          app_needs=$(otool -l "$binary" | newest_needed)
+          libraries=(core/target/xcode/macos-"$oldest"/*/release/libnativewarden.a)
+          if [ ! -e "${libraries[0]}" ]; then
+            echo "::error::Expected libnativewarden.a was not found; cannot verify minimum macOS version."
+            exit 1
+          fi
+          core_needs=$(for library in "${libraries[@]}"; do otool -l "$library"; done | newest_needed)
+          echo "Minimum macOS target: $oldest (app minos: $app_needs, core minos: $core_needs)."
+          for needs in "$app_needs" "$core_needs"; do
+            # Reject empty values explicitly so they don't accidentally compare as older.
+            if [ -z "$needs" ] || [ -z "$oldest" ]; then
+              echo "::error::Failed to read minimum macOS version from binary or Info.plist."
+              exit 1
+            fi
+            if [ "$(printf '%s\n%s\n' "$needs" "$oldest" | sort -t. -k1,1n -k2,2n | tail -n 1)" != "$oldest" ]; then
+              echo "::error::Binary requires macOS $needs, which is newer than LSMinimumSystemVersion ($oldest)."
+              exit 1
+            fi
+          done
+
+          # Verify the bundled `nw` CLI is universal, targets <= LSMinimumSystemVersion, and matches VERSION.
+          cli="$app/Contents/MacOS/nw"
+          if [ ! -x "$cli" ]; then
+            echo "::error::Bundled nw CLI is missing from the app bundle."
+            exit 1
+          fi
+          cli_architectures=$(lipo -archs "$cli")
+          for wanted in arm64 x86_64; do
+            case " $cli_architectures " in
+              *" $wanted "*) ;;
+              *) echo "::error::Bundled nw CLI is missing architecture $wanted."; exit 1 ;;
+            esac
+          done
+          cli_needs=$(otool -l "$cli" | newest_needed)
+          if [ -z "$cli_needs" ] || [ "$(printf '%s\n%s\n' "$cli_needs" "$oldest" | sort -t. -k1,1n -k2,2n | tail -n 1)" != "$oldest" ]; then
+            echo "::error::Bundled nw CLI requires macOS ${cli_needs:-unknown}, exceeding LSMinimumSystemVersion ($oldest)."
+            exit 1
+          fi
+          said=$("$cli" --version)
+          if [ "$said" != "nw $VERSION" ]; then
+            echo "::error::Bundled nw CLI reported \"$said\", expected \"nw $VERSION\"."
+            exit 1
+          fi
+          echo "Verified bundled CLI ($cli_architectures, minos $cli_needs, $said)."
+
+          codesign --verify --deep --strict --verbose=2 "$app"
+          signature=$(codesign --display --verbose=4 "$app" 2>&1)
+          cli_signature=$(codesign --display --verbose=4 "$cli" 2>&1)
+          if [ "$SIGNED" = true ]; then
+            for wanted in 'Authority=Developer ID Application' 'flags=0x10000(runtime)' 'Timestamp='; do
+              case "$signature" in
+                *"$wanted"*) ;;
+                *) echo "::error::App signature is missing \"$wanted\"."; exit 1 ;;
+              esac
+              # `nw` is also distributed standalone, so verify its own notarization-ready signature.
+              case "$cli_signature" in
+                *"$wanted"*) ;;
+                *) echo "::error::Bundled nw signature is missing \"$wanted\"."; exit 1 ;;
+              esac
+            done
+            echo "Verified Developer ID signature, hardened runtime, and timestamp on app and nw."
+
+            # Verify AutoFill extension presence, entitlements, profiles, sandbox, and matching
+            # signing identifiers (avoiding printing raw entitlements that contain Team ID).
+            extension="$app/Contents/PlugIns/NativeWardenAutoFill.appex"
+            capability=com.apple.developer.authentication-services.autofill-credential-provider
+            claims() {
+              claimed=$(codesign --display --entitlements - --xml "$1" 2> /dev/null || true)
+              case "$claimed" in
+                *"<key>$2</key>"*) return 0 ;;
+                *) return 1 ;;
+              esac
+            }
+            if [ "$AUTOFILL" = YES ]; then
+              if [ ! -d "$extension" ]; then
+                echo "::error::AutoFill extension is missing from the app bundle."
+                exit 1
+              fi
+              for part in "$app" "$extension"; do
+                if ! claims "$part" "$capability"; then
+                  echo "::error::$(basename "$part") is missing the AutoFill entitlement."
+                  exit 1
+                fi
+                if ! claims "$part" com.apple.security.application-groups; then
+                  echo "::error::$(basename "$part") is missing the App Groups entitlement."
+                  exit 1
+                fi
+                if [ ! -f "$part/Contents/embedded.provisionprofile" ]; then
+                  echo "::error::$(basename "$part") is missing embedded.provisionprofile."
+                  exit 1
+                fi
+              done
+              if ! claims "$extension" com.apple.security.app-sandbox; then
+                echo "::error::AutoFill extension is missing the App Sandbox entitlement."
+                exit 1
+              fi
+              extension_signature=$(codesign --display --verbose=4 "$extension" 2>&1)
+              for wanted in 'Authority=Developer ID Application' 'flags=0x10000(runtime)' 'Timestamp='; do
+                case "$extension_signature" in
+                  *"$wanted"*) ;;
+                  *) echo "::error::AutoFill extension signature is missing \"$wanted\"."; exit 1 ;;
+                esac
+              done
+              # The app and extension authenticate each other over IPC by verifying that the
+              # extension's signing identifier equals "<app_id>.autofill".
+              signed_as() {
+                codesign --display --verbose=2 "$1" 2>&1 | awk -F= '$1 == "Identifier" { print $2; exit }'
+              }
+              app_name=$(signed_as "$app")
+              extension_name=$(signed_as "$extension")
+              if [ -z "$app_name" ] || [ "$extension_name" != "$app_name.autofill" ]; then
+                echo "::error::Signing identifier mismatch: app is \"$app_name\", extension is \"$extension_name\" (expected \"$app_name.autofill\")."
+                exit 1
+              fi
+              echo "Verified AutoFill extension and entitlements ($app_name / $extension_name)."
+            elif [ -e "$extension" ] || claims "$app" "$capability"; then
+              echo "::error::Build without provisioning profiles unexpectedly contains AutoFill components or entitlements."
+              exit 1
+            else
+              echo "AutoFill disabled (no provisioning profiles)."
+            fi
+          else
+            case "$signature" in
+              *'Signature=adhoc'*) echo "Verified ad-hoc signature." ;;
+              *) echo "::error::Unsigned build does not have an ad-hoc signature."; exit 1 ;;
+            esac
+          fi
+
+      - name: Create disk image
+        run: |
+          mkdir "$RUNNER_TEMP/image"
+          ditto "$RUNNER_TEMP/export/NativeWarden.app" "$RUNNER_TEMP/image/NativeWarden.app"
+          ln -s /Applications "$RUNNER_TEMP/image/Applications"
+          # Prefer `diskutil image create` on newer macOS versions where `hdiutil create` is deprecated.
+          if diskutil image create from --help > /dev/null 2>&1; then
+            diskutil image create from --format UDZO --volumeName NativeWarden \
+              "$RUNNER_TEMP/image" NativeWarden.dmg
+          else
+            hdiutil create -volname NativeWarden -srcfolder "$RUNNER_TEMP/image" -ov -format UDZO \
+              NativeWarden.dmg
+          fi
+
+      - name: Sign and submit disk image for notarization
+        if: ${{ inputs.sign }}
+        run: |
+          codesign --sign 'Developer ID Application' --timestamp NativeWarden.dmg
+          xcrun notarytool submit NativeWarden.dmg \
+            --keychain-profile notarytool \
+            --keychain "$KEYCHAIN_PATH" \
+            --output-format json > submission.json
+          cat submission.json
+          echo "NOTARIZATION_ID=$(plutil -extract id raw -o - submission.json)" >> "$GITHUB_ENV"
+
+      # Wait for Apple notarization (can take longer on a new team) and always print the log.
+      - name: Wait for notarization and staple
+        if: ${{ inputs.sign }}
+        run: |
+          xcrun notarytool wait "$NOTARIZATION_ID" \
+            --keychain-profile notarytool \
+            --keychain "$KEYCHAIN_PATH" || true
+          xcrun notarytool log "$NOTARIZATION_ID" \
+            --keychain-profile notarytool \
+            --keychain "$KEYCHAIN_PATH" || true
+          xcrun notarytool info "$NOTARIZATION_ID" \
+            --keychain-profile notarytool \
+            --keychain "$KEYCHAIN_PATH" \
+            --output-format json > notarization.json
+          cat notarization.json
+          test "$(plutil -extract status raw -o - notarization.json)" = Accepted
+          xcrun stapler staple NativeWarden.dmg
+          spctl --assess --type open --context context:primary-signature --verbose NativeWarden.dmg
+
+      - name: Clean up signing keychain and profiles
+        if: ${{ always() && inputs.sign }}
+        run: |
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          for uuid in "${APP_PROFILE:-}" "${AUTOFILL_PROFILE:-}"; do
+            [ -n "$uuid" ] || continue
+            rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$uuid.provisionprofile" \
+              "$HOME/Library/MobileDevice/Provisioning Profiles/$uuid.provisionprofile"
+          done
+
+      # Package the signed `nw` binary extracted from the app bundle alongside LICENSE.
+      # In signed builds, Apple notarized this binary's CDHash inside the .dmg, so Gatekeeper
+      # recognizes it online even though standalone Mach-O binaries cannot be stapled.
+      - name: Package standalone CLI tarball
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+        run: |
+          mkdir "$RUNNER_TEMP/cli"
+          cp "$RUNNER_TEMP/export/NativeWarden.app/Contents/MacOS/nw" "$RUNNER_TEMP/cli/nw"
+          cp LICENSE "$RUNNER_TEMP/cli/LICENSE"
+          cmp "$RUNNER_TEMP/cli/nw" "$RUNNER_TEMP/export/NativeWarden.app/Contents/MacOS/nw"
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/cli/nw"
+          tar -czf "nw-$VERSION-macos-universal.tar.gz" -C "$RUNNER_TEMP/cli" nw LICENSE
+          tar -tzf "nw-$VERSION-macos-universal.tar.gz"
+
+      # Export SHA-256 digests so downstream release jobs can verify artifact integrity.
+      - name: Compute SHA-256 digests
+        id: digest
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+        run: |
+          sha256=$(shasum -a 256 NativeWarden.dmg | cut -d ' ' -f 1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "NativeWarden.dmg: $sha256"
+          cli=$(shasum -a 256 "nw-$VERSION-macos-universal.tar.gz" | cut -d ' ' -f 1)
+          echo "cli=$cli" >> "$GITHUB_OUTPUT"
+          echo "nw-$VERSION-macos-universal.tar.gz: $cli"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nativewarden-macos
+          path: NativeWarden.dmg
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nw-macos
+          path: nw-*-macos-universal.tar.gz
+          if-no-files-found: error

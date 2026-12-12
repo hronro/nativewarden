@@ -1,0 +1,126 @@
+# Builds a standalone statically linked `nw` CLI archive for Linux (bundled with LICENSE).
+# Reusable workflow called by build-on-push.yml and release.yml.
+#
+# Compiled against musl so the binary has no glibc version dependency across Linux distros,
+# and built on a matching native runner so we can execute smoke tests on the result.
+name: Build Linux CLI
+
+on:
+  workflow_call:
+    inputs:
+      arch:
+        description: Target Linux architecture (x86_64 or aarch64).
+        type: string
+        required: true
+      runner:
+        description: GitHub Actions runner label matching the target architecture.
+        type: string
+        required: true
+      from-sources-only:
+        description: Disable Cargo cache and build cleanly from source (used for releases).
+        type: boolean
+        required: true
+    outputs:
+      sha256:
+        description: SHA-256 digest of the uploaded tarball artifact.
+        value: ${{ jobs.build.outputs.sha256 }}
+      version:
+        description: Built version string used in the archive filename.
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: nw CLI for Linux (${{ inputs.arch }})
+    runs-on: ${{ inputs.runner }}
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+      version: ${{ steps.version.outputs.text }}
+    env:
+      TARGET: ${{ inputs.arch }}-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Verify that a release tag matches core/Cargo.toml before naming build artifacts.
+      - name: Read version
+        id: version
+        run: |
+          version=$(core/version.sh)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in core/Cargo.toml (expected v$version)."
+            exit 1
+          fi
+          echo "text=$version" >> "$GITHUB_OUTPUT"
+          echo "Building version $version."
+
+      # Install musl C compiler toolchain for dependencies with C components.
+      - name: Install musl-tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+
+      - uses: ./.github/actions/rust
+        with:
+          targets: ${{ env.TARGET }}
+          cache: ${{ !inputs.from-sources-only && format('cli-linux-{0}', inputs.arch) || '' }}
+
+      - name: Build nw
+        working-directory: core
+        run: cargo build --package nw-cli --bin nw --locked --release --target "$TARGET"
+
+      # Smoke-test the built binary: check its reported version, verify static linking,
+      # and confirm it can spawn the agent and report logged-out status.
+      - name: Smoke-test nw
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+        run: |
+          nw="core/target/$TARGET/release/nw"
+          said=$("$nw" --version)
+          if [ "$said" != "nw $VERSION" ]; then
+            echo "::error::nw reported \"$said\", expected \"nw $VERSION\"."
+            exit 1
+          fi
+          file "$nw"
+          # Confirm the binary has no dynamic shared library dependencies.
+          if needs=$(ldd "$nw" 2>&1) && ! printf '%s' "$needs" | grep -Eq 'statically linked|not a dynamic executable'; then
+            echo "::error::nw is dynamically linked against system libraries: $needs"
+            exit 1
+          fi
+          profile=$(mktemp -d)
+          status=$(NW_DATA_DIR="$profile" "$nw" status --no-prompt)
+          NW_DATA_DIR="$profile" "$nw" agent stop --no-prompt
+          rm -r "$profile"
+          echo "$status"
+          case "$status" in
+            *"not logged in"*) ;;
+            *) echo "::error::Expected logged-out status message from nw status."; exit 1 ;;
+          esac
+          echo "Verified $said: statically linked and starts the agent cleanly."
+
+      - name: Package tarball
+        id: digest
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+          ARCH: ${{ inputs.arch }}
+        run: |
+          mkdir "$RUNNER_TEMP/cli"
+          cp "core/target/$TARGET/release/nw" LICENSE "$RUNNER_TEMP/cli/"
+          archive="nw-$VERSION-linux-$ARCH.tar.gz"
+          tar -czf "$archive" -C "$RUNNER_TEMP/cli" nw LICENSE
+          tar -tzf "$archive"
+          # Export SHA-256 so downstream release jobs can verify the artifact.
+          sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "$archive: $sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nw-linux-${{ inputs.arch }}
+          path: nw-*-linux-*.tar.gz
+          if-no-files-found: error

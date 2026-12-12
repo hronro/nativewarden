@@ -1,0 +1,16 @@
+name: Pull request checks
+
+on:
+  pull_request:
+
+# Cancel superseded runs when new commits are pushed to the same PR.
+concurrency:
+  group: pull-request-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml

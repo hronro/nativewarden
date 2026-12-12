@@ -1,0 +1,75 @@
+name: Build on push
+
+on:
+  push:
+    branches: [master]
+  # Manual dispatch runs a full clean release dry-run—including macOS signing and
+  # notarization, Windows builds, standalone `nw`, and the browser extension—without
+  # publishing a release.
+  workflow_dispatch:
+
+# Cancel superseded runs on the same branch/event.
+concurrency:
+  group: build-on-push-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Run the full test and lint suite on pushes to master.
+  checks:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/checks.yml
+
+  # Push builds are ad-hoc signed and receive no signing secrets.
+  build:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build.yml
+    with:
+      sign: false
+
+  # The remaining jobs run on both pushes and manual dispatches. Manual dispatches build
+  # cleanly from source (no cache) to mirror release builds without publishing anything.
+
+  # Build and test Windows artifacts (unsigned) on native x64 and ARM64 runners.
+  windows-x64:
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      platform: x64
+      runner: windows-latest
+      from-sources-only: ${{ github.event_name == 'workflow_dispatch' }}
+
+  windows-arm64:
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      platform: ARM64
+      runner: windows-11-arm
+      from-sources-only: ${{ github.event_name == 'workflow_dispatch' }}
+
+  # Standalone `nw` CLI builds for Linux (macOS and Windows CLIs are produced by their app builds).
+  cli-linux-x86_64:
+    uses: ./.github/workflows/build-cli-linux.yml
+    with:
+      arch: x86_64
+      runner: ubuntu-latest
+      from-sources-only: ${{ github.event_name == 'workflow_dispatch' }}
+
+  cli-linux-aarch64:
+    uses: ./.github/workflows/build-cli-linux.yml
+    with:
+      arch: aarch64
+      runner: ubuntu-24.04-arm
+      from-sources-only: ${{ github.event_name == 'workflow_dispatch' }}
+
+  # Browser extension packages for Chromium and Firefox.
+  browser:
+    uses: ./.github/workflows/build-browser.yml
+
+  # Signed and notarized macOS build on manual workflow_dispatch only.
+  signed-build:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/build.yml
+    with:
+      sign: true
+    secrets: inherit

@@ -1,0 +1,149 @@
+# Reusable CI checks workflow: formatting, Clippy, Rust offline/integration tests,
+# macOS app tests, and Windows app build + offline tests. Called by pull request,
+# push-to-master, and release workflows.
+name: Checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Incremental compilation adds no value on fresh CI runners and bloats the cache.
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    # The Rust workspace lives in core/; there is intentionally no root Cargo.toml.
+    working-directory: core
+
+jobs:
+  lint:
+    name: Lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust
+        with:
+          components: rustfmt,clippy
+          cache: lint
+      # Format checks are platform-independent, so running on Linux is sufficient.
+      # `core/reference` is a separate workspace and checked separately.
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --all --check
+          cd reference && cargo fmt --check
+      # Run Clippy on every OS to cover platform-specific agent and CLI modules.
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust
+        with:
+          cache: test
+
+      # Offline tests: Bitwarden vectors, C header freshness check, and C/C++ ABI harnesses.
+      - name: Run offline tests
+        env:
+          # Require the C++ ABI test instead of silently skipping if a C++ compiler is missing.
+          NW_TEST_REQUIRE_CXX: "1"
+        run: cargo test --workspace --locked
+
+      # Live integration tests against Vaultwarden, official `bw` CLI interop, and
+      # `bitwarden-crypto` cross-checks run on Linux where Docker is readily available.
+      # Tool versions are pinned for reproducible CI runs.
+      - name: Install official Bitwarden CLI
+        if: runner.os == 'Linux'
+        run: npm install --global @bitwarden/cli@2026.11.1
+      - name: Start test Vaultwarden server
+        if: runner.os == 'Linux'
+        run: |
+          eval "$(./test-server.sh start)"
+          echo "NW_TEST_SERVER=$NW_TEST_SERVER" >> "$GITHUB_ENV"
+          echo "NW_TEST_MAIL_PORT=$NW_TEST_MAIL_PORT" >> "$GITHUB_ENV"
+      - name: Run server and official-CLI integration tests
+        if: runner.os == 'Linux'
+        env:
+          # Fail instead of skipping if the official `bw` CLI cannot be invoked.
+          NW_TEST_REQUIRE_OFFICIAL: "1"
+        run: cargo test --workspace --locked -- --ignored
+      - name: Print Vaultwarden server logs
+        if: failure() && runner.os == 'Linux'
+        run: docker logs nw-test-vaultwarden
+
+  macos-app:
+    name: macOS app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Xcode compiles the core into its own target directory, so use a separate cache key.
+      - uses: ./.github/actions/rust
+        with:
+          cache: app
+      # Build and run the offline macOS test suite (the live server test skips itself).
+      - name: Build and test macOS app
+        working-directory: macos
+        run: xcodebuild test -project NativeWarden.xcodeproj -scheme NativeWarden -destination 'platform=macOS'
+
+  windows-app:
+    name: Windows app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # MSBuild builds the core for an explicit target triple, so use a separate cache key.
+      - uses: ./.github/actions/rust
+        with:
+          cache: windows-app
+      # Restore NuGet packages and build the Windows app for x64 (including the Rust core).
+      - name: Build Windows app
+        working-directory: windows
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          # Locate the native 64-bit MSBuild for this runner; see msbuild.ps1.
+          $msbuild = & ./msbuild.ps1
+          if (-not $msbuild) {
+            Write-Host '::error::MSBuild was not found on this runner.'
+            exit 1
+          }
+          Write-Host "Building with $(& $vswhere -latest -products * -property displayName) $(& $vswhere -latest -products * -property catalog_productDisplayVersion) via $msbuild."
+          & $msbuild NativeWarden.slnx -t:Restore -p:RestorePackagesConfig=true -nologo -v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=x64 -m -nologo -v:minimal
+          exit $LASTEXITCODE
+      # Ensure the Windows App Runtime is installed on the runner before launching the app.
+      - name: Install Windows App Runtime
+        working-directory: windows
+        shell: pwsh
+        run: |
+          . ./runtime.ps1
+          Install-NwRuntime -Platform x64
+      # Run offline UI Automation tests to verify the app launches and renders properly.
+      - name: Run offline tests
+        working-directory: windows
+        shell: pwsh
+        run: ./tests/Offline.ps1 -Platform x64
+      # Verify the Windows Hello / Startup stand-in test configuration still compiles.
+      - name: Build stand-in test variant
+        working-directory: windows
+        shell: pwsh
+        run: |
+          $msbuild = & ./msbuild.ps1
+          & $msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=x64 -p:NwStandIns=true -m -nologo -v:minimal
+          exit $LASTEXITCODE
+      # Distributable packages (zip, installer, MSIX) are built and tested in build-windows.yml.

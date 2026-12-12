@@ -1,0 +1,39 @@
+name: Set up Rust
+description: >-
+  Installs the stable Rust toolchain and, when a cache name is provided, restores Cargo
+  registries and build artifacts. Shared across all jobs that build the Rust core.
+
+inputs:
+  components:
+    description: Extra rustup components to install (comma-separated).
+    default: ""
+  targets:
+    description: Additional compilation targets to install (comma-separated).
+    default: ""
+  cache:
+    description: >-
+      Cache key namespace to isolate this job's build cache from other jobs. Leave empty to
+      disable caching for clean builds from source.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust
+      shell: bash
+      env:
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        rustup toolchain install stable --profile minimal --no-self-update \
+          ${COMPONENTS:+--component "$COMPONENTS"} ${TARGETS:+--target "$TARGETS"}
+        rustup default stable
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache != ''
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          core/target
+        key: cargo-${{ runner.os }}-${{ inputs.cache }}-${{ hashFiles('core/Cargo.lock') }}
+        restore-keys: cargo-${{ runner.os }}-${{ inputs.cache }}-

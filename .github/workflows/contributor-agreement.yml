@@ -1,0 +1,37 @@
+name: Check Contributor License Agreement
+
+# Verifies that external pull request authors have checked the CLA checkbox in the PR
+# description (see CLA.md). Re-runs automatically when the PR description is edited.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: contributor-agreement-${{ github.ref }}
+  cancel-in-progress: true
+
+# Needs no repository permissions.
+permissions: {}
+
+jobs:
+  agreement:
+    name: Contributor License Agreement
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify CLA checkbox
+        # Pass untrusted PR text via environment variables rather than inline interpolation.
+        env:
+          DESCRIPTION: ${{ github.event.pull_request.body }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          MAINTAINER: ${{ github.repository_owner }}
+        run: |
+          if [ "$AUTHOR" = "$MAINTAINER" ]; then
+            echo "Pull request opened by the repository maintainer; CLA check skipped."
+            exit 0
+          fi
+          if printf '%s\n' "$DESCRIPTION" | grep -Eiq '^[[:space:]]*[-*][[:space:]]+\[x\][[:space:]].*Contributor License Agreement'; then
+            echo "Contributor License Agreement checkbox is checked."
+            exit 0
+          fi
+          echo "::error::The Contributor License Agreement (CLA.md) checkbox is not checked in this pull request description. Edit the description and check the box: - [x] I have read and agree to the Contributor License Agreement ..."
+          exit 1

@@ -1,0 +1,38 @@
+# Rust build output (workspace root is core/)
+/core/target/
+
+# macOS
+.DS_Store
+
+# Xcode user-specific state and build output (project and shared scheme are committed)
+xcuserdata/
+*.xcuserstate
+/macos/build/
+
+# Machine-specific macOS signing and version configs (see macos/Signing.xcconfig)
+/macos/Signing.detected.xcconfig
+/macos/Version.detected.xcconfig
+/macos/Signing.local.xcconfig
+
+# Windows build output, NuGet packages, and Visual Studio user files
+/windows/packages/
+/windows/build/
+/windows/dist/
+/windows/NativeWarden/ARM64/
+/windows/NativeWarden/x64/
+/windows/NativeWarden/Generated Files/
+/windows/.vs/
+*.vcxproj.user
+/windows/ARM64/
+/windows/x64/
+
+# Python bytecode cache (from icons/generate.py)
+__pycache__/
+
+# Browser extension build output (see browser/build.ts)
+/browser/dist/
+/browser/dist-store/
+
+# Browser extension dependencies and intermediate build files
+/browser/node_modules/
+/browser/build/
