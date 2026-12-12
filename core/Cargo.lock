@@ -1161,7 +1161,7 @@ dependencies = [
 
 [[package]]
 name = "nw-agent"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "nw-core",
@@ -1176,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "nw-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "clap",
  "libc",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "nw-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -1224,7 +1224,7 @@ dependencies = [
 
 [[package]]
 name = "nw-crypto"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "nw-ffi"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cbindgen",
  "cc",
@@ -1265,7 +1265,7 @@ dependencies = [
 
 [[package]]
 name = "nw-testkit"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "data-encoding",
  "hmac",
