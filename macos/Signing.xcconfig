@@ -1,0 +1,55 @@
+// Code signing configuration.
+//
+// Default repository settings use ad-hoc signing ("Sign to Run Locally"), which requires no
+// certificate or Apple Developer account so anyone (including CI) can build and run the app.
+//
+// If an Apple Development certificate is available in your keychain, detect-signing.sh detects it
+// automatically before each build and writes Signing.detected.xcconfig (gitignored). The team ID is
+// read directly from the certificate, so no team ID is committed to the repository.
+//
+// Use Signing.local.xcconfig (also gitignored) to override auto-detected settings—for example, if
+// you have certificates from multiple teams:
+//
+//     DEVELOPMENT_TEAM = ABCDE12345
+//
+// Settings in Signing.local.xcconfig take precedence over Signing.detected.xcconfig.
+
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+// macOS AutoFill Credential Provider extension.
+//
+// macOS only loads AutoFill extensions from apps signed with provisioning profiles that grant the
+// AutoFill entitlement to both the host app and the extension. Because provisioning profiles are
+// tied to a specific team, they are not committed here. By default, the extension target is still
+// compiled to verify it builds, but is not embedded in the app, and Settings notes that AutoFill is
+// not included in this build.
+//
+// To build with AutoFill enabled, configure Signing.local.xcconfig with your installed profiles:
+//
+//     NW_AUTOFILL = YES
+//     NW_APP_PROFILE = <name or UUID of the profile for app.nativewarden>
+//     NW_AUTOFILL_PROFILE = <name or UUID of the profile for app.nativewarden.autofill>
+//
+// See docs/macos.md for profile setup instructions.
+NW_AUTOFILL = NO
+NW_APP_PROFILE =
+NW_AUTOFILL_PROFILE =
+NW_APP_ENTITLEMENTS_NO =
+NW_APP_ENTITLEMENTS_YES = AutoFillExtension/NativeWarden.entitlements
+NW_APP_ENTITLEMENTS = $(NW_APP_ENTITLEMENTS_$(NW_AUTOFILL))
+NW_AUTOFILL_ENTITLEMENTS_NO = AutoFillExtension/AutoFill.sandbox.entitlements
+NW_AUTOFILL_ENTITLEMENTS_YES = AutoFillExtension/AutoFill.entitlements
+NW_AUTOFILL_ENTITLEMENTS = $(NW_AUTOFILL_ENTITLEMENTS_$(NW_AUTOFILL))
+
+#include? "Signing.detected.xcconfig"
+#include? "Signing.local.xcconfig"
+
+// App version.
+//
+// The single source of truth for the version is core/Cargo.toml. Before each build,
+// write-version.sh reads it and writes Version.detected.xcconfig (gitignored). The fallback value
+// below is only seen if a build bypasses the pre-build script.
+MARKETING_VERSION = unknown
+#include? "Version.detected.xcconfig"

@@ -1,0 +1,41 @@
+#!/bin/bash
+# Embeds and signs the `nw` CLI binary inside `NativeWarden.app/Contents/MacOS/nw`.
+# Invoked by Xcode before signing the app bundle; not intended to be run manually.
+#
+# Bundling `nw` beside the main executable guarantees that the app and CLI always share the
+# same version and IPC protocol. Nested executables must be signed individually before the
+# enclosing app bundle is signed, using matching identity, hardened runtime, and timestamp
+# settings for notarized release archives.
+set -euo pipefail
+
+: "${TARGET_BUILD_DIR:?}" "${EXECUTABLE_FOLDER_PATH:?}" "${DERIVED_FILE_DIR:?}"
+built="$DERIVED_FILE_DIR/nw"
+inside="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/nw"
+
+if [ ! -f "$built" ]; then
+  echo "error: expected built nw binary at $built, but it was not found." >&2
+  exit 1
+fi
+mkdir -p "$(dirname "$inside")"
+cp -f "$built" "$inside"
+chmod 755 "$inside"
+
+identity=${EXPANDED_CODE_SIGN_IDENTITY:-}
+if [ -z "$identity" ]; then
+  identity=-
+fi
+arguments=(--force --sign "$identity" --identifier "${PRODUCT_BUNDLE_IDENTIFIER:-app.nativewarden}.nw")
+if [ "${ENABLE_HARDENED_RUNTIME:-NO}" = YES ]; then
+  arguments+=(--options runtime)
+fi
+# Request a secure timestamp only for signed archive/install builds so local development builds
+# work offline without contacting Apple's timestamp server.
+if [ "$identity" != - ] && [ "${ACTION:-}" = install ]; then
+  arguments+=(--timestamp)
+else
+  arguments+=(--timestamp=none)
+fi
+# Forward any extra codesign flags configured by the build (such as a custom keychain).
+# shellcheck disable=SC2086
+codesign "${arguments[@]}" ${OTHER_CODE_SIGN_FLAGS:-} "$inside"
+echo "Embedded and signed nw CLI binary."
