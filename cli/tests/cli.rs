@@ -1129,7 +1129,7 @@ async fn wrong_passwords_and_two_step_login() {
         .nw_with_input(&with_wrong_code, &format!("{}\n", account.password))
         .failed_with(7);
     assert!(
-        run.stderr.contains("the code was not accepted"),
+        run.stderr.contains("invalid verification code"),
         "{}",
         run.stderr
     );
@@ -2024,7 +2024,7 @@ async fn openssh_uses_the_keys_in_the_vault() {
     let before = profile.nw(&["ssh-agent", "--json"]).ok().json();
     let locked = profile.nw(&["ssh-agent", "off"]).failed_with(5);
     assert!(
-        locked.stderr.contains("the vault is locked"),
+        locked.stderr.contains("vault is locked"),
         "{}",
         locked.stderr
     );
@@ -2583,11 +2583,7 @@ async fn attachments_from_the_command_line() {
     let run = profile
         .nw(&["attachment", "Papers", "--add", nowhere.to_str().unwrap()])
         .failed_with(2);
-    assert!(
-        run.stderr.contains("there is no such file"),
-        "{}",
-        run.stderr
-    );
+    assert!(run.stderr.contains("file does not exist"), "{}", run.stderr);
     let run = profile
         .nw(&[
             "attachment",
@@ -2596,7 +2592,11 @@ async fn attachments_from_the_command_line() {
             downloads.path().to_str().unwrap(),
         ])
         .failed_with(2);
-    assert!(run.stderr.contains("only a single file"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("only a regular file can be attached"),
+        "{}",
+        run.stderr
+    );
     profile
         .nw(&["attachment", "Nobody", "--add", back.to_str().unwrap()])
         .failed_with(3);
@@ -3917,8 +3917,11 @@ async fn a_file_is_sent_from_the_command_line() {
     // Missing paths and directories are rejected.
     let missing = directory.path().join("missing.bin");
     for (not_a_file, why) in [
-        (missing.to_str().unwrap(), "no such file"),
-        (directory.path().to_str().unwrap(), "only a single file"),
+        (missing.to_str().unwrap(), "file does not exist"),
+        (
+            directory.path().to_str().unwrap(),
+            "only a regular file can be sent",
+        ),
     ] {
         let refused = profile.nw(&["send", "file", not_a_file]).failed_with(2);
         assert!(refused.stderr.contains(why), "{}", refused.stderr);
