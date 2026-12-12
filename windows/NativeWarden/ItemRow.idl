@@ -1,0 +1,23 @@
+namespace NativeWarden
+{
+    // View model for a single row in the vault item list. ToString() returns Name for
+    // screen reader announcements, and INotifyPropertyChanged updates the row when its
+    // website icon loads asynchronously.
+    [bindable]
+    [default_interface]
+    runtimeclass ItemRow : Windows.Foundation.IStringable, Microsoft.UI.Xaml.Data.INotifyPropertyChanged
+    {
+        ItemRow(String id, String name, String secondLine, String glyph, Microsoft.UI.Xaml.Media.Brush tile, String iconHost, Microsoft.UI.Xaml.Media.ImageSource icon);
+        String Id{ get; };
+        String Name{ get; };
+        String SecondLine{ get; };
+        String Glyph{ get; };
+        Microsoft.UI.Xaml.Media.Brush Tile{ get; };
+        // Optional website hostname for fetching a favicon, the loaded icon bitmap, and
+        // visibility helpers that fall back to the item-type glyph tile when no icon is set.
+        String IconHost{ get; };
+        Microsoft.UI.Xaml.Media.ImageSource Icon;
+        Boolean HasIcon{ get; };
+        Boolean HasNoIcon{ get; };
+    }
+}

@@ -1,0 +1,14 @@
+namespace NativeWarden
+{
+    [default_interface]
+    runtimeclass SettingsView : Microsoft.UI.Xaml.Controls.UserControl
+    {
+        SettingsView();
+        // When true, renders the standalone Password Generator page instead of the
+        // Settings pages (reusing the same layout since generator options are core settings).
+        Boolean ShowsGenerator;
+        // Navigates back from a settings subpage to the top-level category list,
+        // triggered when re-selecting Settings in the navigation pane.
+        void ShowHome();
+    }
+}

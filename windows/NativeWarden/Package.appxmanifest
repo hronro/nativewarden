@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSIX package manifest for Microsoft Store builds (used only when building with -p:NwPackaged=true).
+
+  The Identity Name and Publisher below are placeholders for local development testing.
+  For Store releases, ..\package.ps1 substitutes the Store-assigned identity, publisher,
+  and version at package time so developer account details aren't committed to this repo.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap5 uap10 desktop rescap">
+
+  <Identity Name="NativeWarden.Development" Publisher="CN=NativeWarden Development" Version="0.0.0.0" />
+
+  <Properties>
+    <DisplayName>NativeWarden</DisplayName>
+    <PublisherDisplayName>the nativewarden contributors</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <!--
+    Requires Windows 10 version 2004 (build 19041) or later, which is the first release
+    supporting uap10:Parameters on windows.startupTask so the app can detect launch at sign-in.
+  -->
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="x-generate" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="$targetentrypoint$">
+      <uap:VisualElements
+        DisplayName="NativeWarden"
+        Description="An unofficial client for Bitwarden and Vaultwarden."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!--
+          Startup task registration for packaged builds. Packaged apps declare a StartupTask
+          here and toggle it via Windows Runtime APIs (see Startup.cpp); Windows manages and
+          displays its state in Settings > Apps > Startup. Disabled by default until enabled
+          in-app. Passes the same sign-in launch argument as unpackaged builds.
+        -->
+        <desktop:Extension Category="windows.startupTask" Executable="NativeWarden.exe" EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--at-sign-in">
+          <desktop:StartupTask TaskId="NativeWardenAtSignIn" Enabled="false" DisplayName="NativeWarden" />
+        </desktop:Extension>
+        <!--
+          App execution alias so invoking `NativeWarden.exe` from the command line or another
+          process launches this packaged instance (also used to focus or quit a running instance).
+        -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="NativeWarden.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="NativeWarden.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+    <!--
+      Bundled `nw` CLI executable. Exposed via an app execution alias so it runs inside the
+      package context and shares the app's profile directory. Hidden from the Start menu and
+      configured as a multi-instance console app.
+    -->
+    <Application Id="Nw" Executable="bin\nw.exe" EntryPoint="Windows.FullTrustApplication" uap10:Subsystem="console" uap10:SupportsMultipleInstances="true">
+      <uap:VisualElements
+        AppListEntry="none"
+        DisplayName="nw"
+        Description="Command-line client for NativeWarden."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="bin\nw.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias uap10:Subsystem="console">
+            <uap5:ExecutionAlias Alias="nw.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <!-- Standard desktop app permissions, matching the unpackaged build. -->
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

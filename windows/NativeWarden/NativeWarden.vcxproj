@@ -1,0 +1,398 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    Windows App SDK and C++/WinRT NuGet packages are restored into ..\packages (see ..\NuGet.Config).
+    Each package's .props are imported at the top and .targets at the bottom. Update both when
+    bumping a package version in packages.config.
+
+    We reference only the Windows App SDK sub-packages we actually use rather than the meta-package,
+    which pulls in extra components like the ML runtime.
+  -->
+  <Import Project="..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.props" Condition="Exists('..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.props')" />
+  <Import Project="..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.props" Condition="Exists('..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.props')" />
+  <Import Project="..\packages\Microsoft.Windows.CppWinRT.3.0.260818.1\build\native\Microsoft.Windows.CppWinRT.props" Condition="Exists('..\packages\Microsoft.Windows.CppWinRT.3.0.260818.1\build\native\Microsoft.Windows.CppWinRT.props')" />
+  <Import Project="..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.props" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.props')" />
+  <Import Project="..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.props" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.props')" />
+  <Import Project="..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props')" />
+  <Import Project="..\packages\Microsoft.WindowsAppSDK.DWrite.2.7.0\build\Microsoft.WindowsAppSDK.DWrite.props" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.DWrite.2.7.0\build\Microsoft.WindowsAppSDK.DWrite.props')" />
+  <Import Project="..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.props" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.props')" />
+  <Import Project="..\packages\Microsoft.WindowsAppSDK.Runtime.2.7.0\build\native\Microsoft.WindowsAppSDK.Runtime.props" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.Runtime.2.7.0\build\native\Microsoft.WindowsAppSDK.Runtime.props')" />
+  <!--
+    Force a 64-bit MSVC compiler host. The default 32-bit compiler runs out of address space
+    (C3859/C1076) on our precompiled header. Default to arm64 on ARM64 machines and x64 elsewhere,
+    while allowing callers to override PreferredToolArchitecture explicitly.
+
+    Note: 32-bit MSBuild on ARM64 ignores this property; see ..\msbuild.ps1.
+  -->
+  <PropertyGroup Condition="'$(PreferredToolArchitecture)' == ''">
+    <PreferredToolArchitecture Condition="'$(PROCESSOR_ARCHITECTURE)' == 'ARM64' Or '$(PROCESSOR_ARCHITEW6432)' == 'ARM64'">arm64</PreferredToolArchitecture>
+    <PreferredToolArchitecture Condition="'$(PreferredToolArchitecture)' == ''">x64</PreferredToolArchitecture>
+  </PropertyGroup>
+  <PropertyGroup Label="Globals">
+    <CppWinRTOptimized>true</CppWinRTOptimized>
+    <CppWinRTRootNamespaceAutoMerge>true</CppWinRTRootNamespaceAutoMerge>
+    <MinimalCoreWin>true</MinimalCoreWin>
+    <ProjectGuid>{6B1C2C7E-5A0F-4C1B-9E5B-2D6C0F6E7A11}</ProjectGuid>
+    <ProjectName>NativeWarden</ProjectName>
+    <RootNamespace>NativeWarden</RootNamespace>
+    <!-- Match RootNamespace so the binary name matches its .winmd metadata file. -->
+    <TargetName>$(RootNamespace)</TargetName>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <MinimumVisualStudioVersion>17.0</MinimumVisualStudioVersion>
+    <AppContainerApplication>false</AppContainerApplication>
+    <ApplicationType>Windows Store</ApplicationType>
+    <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformMinVersion>10.0.17763.0</WindowsTargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI>
+    <WinUISDKReferences>false</WinUISDKReferences>
+    <!-- Unpackaged desktop build (used for standalone zip releases and the Inno Setup installer). -->
+    <AppxPackage Condition="'$(NwPackaged)'!='true'">false</AppxPackage>
+    <WindowsPackageType Condition="'$(NwPackaged)'!='true'">None</WindowsPackageType>
+    <!--
+      Packaged MSIX build (-p:NwPackaged=true) for Microsoft Store distribution. Uses the same
+      source code and detects package identity at runtime. See ..\package.ps1.
+    -->
+    <AppxPackage Condition="'$(NwPackaged)'=='true'">true</AppxPackage>
+    <EnableMsixTooling Condition="'$(NwPackaged)'=='true'">true</EnableMsixTooling>
+    <!-- Minimum Windows version required for the MSIX package (matching Package.appxmanifest). -->
+    <WindowsTargetPlatformMinVersion Condition="'$(NwPackaged)'=='true'">10.0.19041.0</WindowsTargetPlatformMinVersion>
+    <!--
+      Use the shared system-installed Windows App Runtime instead of bundling it self-contained.
+      For MSIX builds, the Store installs the dependency automatically. For unpackaged builds, the
+      bootstrapper checks at launch (and NativeWarden.iss installs the runtime beforehand).
+    -->
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <!-- Built Rust core output directory (see ..\build-core.ps1). -->
+    <NwCoreDir>$(MSBuildProjectDirectory)\..\build\core\$(Platform)\$(Configuration)\</NwCoreDir>
+    <!-- Built `nw` CLI output directory (see ..\build-cli.ps1). -->
+    <NwCliDir>$(MSBuildProjectDirectory)\..\build\cli\$(Platform)\$(Configuration)\</NwCliDir>
+    <!--
+      Windows system libraries required by the Rust static library. build-core.ps1 validates this
+      list against the native-static-libs reported by rustc and fails the build if any are missing.
+    -->
+    <NwCoreSystemLibs>bcrypt.lib;advapi32.lib;kernel32.lib;ntdll.lib;userenv.lib;ws2_32.lib;dbghelp.lib;synchronization.lib</NwCoreSystemLibs>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|ARM64">
+      <Configuration>Debug</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <!-- Use the default Visual Studio platform toolset. -->
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <DesktopCompatible>true</DesktopCompatible>
+    <!--
+      Rust always links against the release CRT, so match it in both Debug and Release builds
+      (Debug simply disables optimizations rather than switching to the debug CRT).
+    -->
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <LinkIncremental>true</LinkIncremental>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <!--
+    Test-only build with mock hooks enabled (-p:NwStandIns=true) so automated UI tests can mock
+    OS dialogs like Windows Hello (see Hello.cpp). Output goes to a separate directory and is never
+    shipped.
+  -->
+  <PropertyGroup Condition="'$(NwStandIns)'=='true'">
+    <OutDir>$(SolutionDir)$(Platform)\$(Configuration)-standins\$(MSBuildProjectName)\</OutDir>
+    <IntDir>$(Platform)\$(Configuration)-standins\</IntDir>
+  </PropertyGroup>
+  <!-- Build packaged outputs in a separate directory so they do not overwrite unpackaged builds. -->
+  <PropertyGroup Condition="'$(NwPackaged)'=='true'">
+    <OutDir>$(SolutionDir)$(Platform)\$(Configuration)-packaged\$(MSBuildProjectName)\</OutDir>
+    <IntDir>$(Platform)\$(Configuration)-packaged\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(NwStandIns)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>NW_STAND_INS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)pch.pch</PrecompiledHeaderOutputFile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8</AdditionalOptions>
+      <!-- Rust core C ABI header. -->
+      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..\..\core\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(NwCoreDir)nativewarden.lib;$(NwCoreSystemLibs);%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <Manifest Include="app.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="NativeWarden.rc">
+      <!-- Generated NwVersion.h written by write-version.ps1. -->
+      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+  </ItemGroup>
+  <!--
+    MSIX package assets: manifest, tile icons generated by icons\generate.py, and the bundled `nw`
+    CLI. Package.appxmanifest is used for local testing; package.ps1 generates a versioned manifest
+    with the Store identity when packaging for release.
+  -->
+  <ItemGroup Condition="'$(NwPackaged)'=='true'">
+    <AppxManifest Include="$(NwAppxManifest)" Condition="'$(NwAppxManifest)'!=''" />
+    <AppxManifest Include="Package.appxmanifest" Condition="'$(NwAppxManifest)'==''" />
+    <Image Include="..\..\icons\windows\package\*.png">
+      <Link>Assets\%(Filename)%(Extension)</Link>
+      <DeploymentContent>true</DeploymentContent>
+    </Image>
+    <!-- Bundled `nw` CLI (also registered as an app execution alias in the manifest). -->
+    <None Include="$(NwCliDir)nw.exe">
+      <Link>bin\nw.exe</Link>
+      <DeploymentContent>true</DeploymentContent>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="Clipboard.h" />
+    <ClInclude Include="Core.h" />
+    <ClInclude Include="Desktop.h" />
+    <ClInclude Include="Layout.h" />
+    <ClInclude Include="Resource.h" />
+    <ClInclude Include="Hello.h" />
+    <ClInclude Include="AutoType.h" />
+    <ClInclude Include="Startup.h" />
+    <ClInclude Include="CodePanel.h" />
+    <ClInclude Include="SavePanel.h" />
+    <ClInclude Include="TypingPanel.h" />
+    <ClInclude Include="TypingPicker.h" />
+    <ClInclude Include="Tray.h" />
+    <ClInclude Include="ItemRow.h" />
+    <ClInclude Include="Words.h" />
+    <ClInclude Include="LoginPage.xaml.h">
+      <DependentUpon>LoginPage.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="UnlockPage.xaml.h">
+      <DependentUpon>UnlockPage.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="SettingsView.xaml.h">
+      <DependentUpon>SettingsView.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="GeneratorOptions.xaml.h">
+      <DependentUpon>GeneratorOptions.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="ItemEditor.xaml.h">
+      <DependentUpon>ItemEditor.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="VaultPage.xaml.h">
+      <DependentUpon>VaultPage.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="App.xaml.h">
+      <DependentUpon>App.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="MainWindow.xaml.h">
+      <DependentUpon>MainWindow.xaml</DependentUpon>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ApplicationDefinition Include="App.xaml" />
+    <Page Include="MainWindow.xaml" />
+    <Page Include="LoginPage.xaml" />
+    <Page Include="UnlockPage.xaml" />
+    <Page Include="ItemEditor.xaml" />
+    <Page Include="SettingsView.xaml" />
+    <Page Include="GeneratorOptions.xaml" />
+    <Page Include="VaultPage.xaml" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="pch.cpp">
+      <PrecompiledHeader>Create</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Clipboard.cpp" />
+    <ClCompile Include="Core.cpp" />
+    <ClCompile Include="Desktop.cpp" />
+    <ClCompile Include="Hello.cpp" />
+    <ClCompile Include="AutoType.cpp" />
+    <ClCompile Include="Startup.cpp" />
+    <ClCompile Include="CodePanel.cpp" />
+    <ClCompile Include="SavePanel.cpp" />
+    <ClCompile Include="TypingPanel.cpp" />
+    <ClCompile Include="TypingPicker.cpp" />
+    <ClCompile Include="Tray.cpp" />
+    <ClCompile Include="ItemRow.cpp" />
+    <ClCompile Include="Words.cpp" />
+    <ClCompile Include="LoginPage.xaml.cpp">
+      <DependentUpon>LoginPage.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="UnlockPage.xaml.cpp">
+      <DependentUpon>UnlockPage.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="SettingsView.xaml.cpp">
+      <DependentUpon>SettingsView.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="GeneratorOptions.xaml.cpp">
+      <DependentUpon>GeneratorOptions.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="ItemEditor.xaml.cpp">
+      <DependentUpon>ItemEditor.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="VaultPage.xaml.cpp">
+      <DependentUpon>VaultPage.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="App.xaml.cpp">
+      <DependentUpon>App.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="MainWindow.xaml.cpp">
+      <DependentUpon>MainWindow.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <Midl Include="ItemRow.idl" />
+    <Midl Include="MainWindow.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>MainWindow.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="LoginPage.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>LoginPage.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="UnlockPage.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>UnlockPage.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="SettingsView.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>SettingsView.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="GeneratorOptions.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>GeneratorOptions.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="ItemEditor.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>ItemEditor.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="VaultPage.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>VaultPage.xaml</DependentUpon>
+    </Midl>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Localized UI string resources. -->
+    <PRIResource Include="Strings\en-US\Resources.resw" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="packages.config" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="..\packages\Microsoft.Windows.CppWinRT.3.0.260818.1\build\native\Microsoft.Windows.CppWinRT.targets" Condition="Exists('..\packages\Microsoft.Windows.CppWinRT.3.0.260818.1\build\native\Microsoft.Windows.CppWinRT.targets')" />
+    <Import Project="..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.targets" Condition="Exists('..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.targets')" />
+    <Import Project="..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.targets" Condition="Exists('..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.targets')" />
+    <Import Project="..\packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets" Condition="Exists('..\packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets')" />
+    <Import Project="..\packages\Microsoft.Web.WebView2.1.0.3719.77\build\native\Microsoft.Web.WebView2.targets" Condition="Exists('..\packages\Microsoft.Web.WebView2.1.0.3719.77\build\native\Microsoft.Web.WebView2.targets')" />
+    <Import Project="..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.targets" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.targets')" />
+    <Import Project="..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.targets" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.targets')" />
+    <Import Project="..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets')" />
+    <Import Project="..\packages\Microsoft.WindowsAppSDK.DWrite.2.7.0\build\Microsoft.WindowsAppSDK.DWrite.targets" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.DWrite.2.7.0\build\Microsoft.WindowsAppSDK.DWrite.targets')" />
+    <Import Project="..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.targets" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.targets')" />
+    <Import Project="..\packages\Microsoft.WindowsAppSDK.Runtime.2.7.0\build\native\Microsoft.WindowsAppSDK.Runtime.targets" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.Runtime.2.7.0\build\native\Microsoft.WindowsAppSDK.Runtime.targets')" />
+  </ImportGroup>
+  <!-- Generate NwVersion.h from core/Cargo.toml for the Win32 version resource. -->
+  <Target Name="NwWriteVersion" BeforeTargets="ResourceCompile">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\write-version.ps1&quot; -OutFile &quot;$(MSBuildProjectDirectory)\$(IntDir)NwVersion.h&quot;" />
+  </Target>
+  <!--
+    Copy the Visual C++ redistributable DLLs alongside unpackaged builds so they run on machines
+    without the VC++ redistributable installed. Packaged builds declare the CRT dependency in the
+    manifest instead.
+  -->
+  <Target Name="NwCopyRuntime" AfterTargets="Build" Condition="'$(NwPackaged)'!='true'">
+    <ItemGroup>
+      <NwRuntime Include="$(VCToolsRedistInstallDir)$(Platform.ToLower())\Microsoft.VC*.CRT\*.dll" />
+    </ItemGroup>
+    <Error Condition="'@(NwRuntime)'==''" Text="Visual C++ runtime DLLs for $(Platform) were not found under '$(VCToolsRedistInstallDir)'. Install the Visual C++ redistributable component in Visual Studio so unpackaged builds can run on other machines." />
+    <Copy SourceFiles="@(NwRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <!--
+    Build and bundle the `nw` CLI in a dedicated `bin\` subdirectory (safe to add to PATH without
+    exposing the rest of the app directory). Packaged builds include `bin\nw.exe` via the ItemGroup
+    above.
+  -->
+  <Target Name="NwBuildCli" BeforeTargets="ClCompile">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\build-cli.ps1&quot; -Platform $(Platform) -Configuration $(Configuration) -OutDir &quot;$(NwCliDir.TrimEnd('\'))&quot;" />
+  </Target>
+  <Target Name="NwCopyCli" AfterTargets="Build" Condition="'$(NwPackaged)'!='true'">
+    <Copy SourceFiles="$(NwCliDir)nw.exe" DestinationFolder="$(OutDir)bin" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="NwBuildCore" BeforeTargets="ClCompile">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\build-core.ps1&quot; -Platform $(Platform) -Configuration $(Configuration) -OutDir &quot;$(NwCoreDir.TrimEnd('\'))&quot; -Linked &quot;$(NwCoreSystemLibs)&quot;" />
+  </Target>
+  <Target Name="NwCheckPackages" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <NwMissingPackage>A NuGet package this project needs has not been restored. Restore the packages (msbuild -t:Restore -p:RestorePackagesConfig=true on the solution, or let Visual Studio do it) and build again. Missing:</NwMissingPackage>
+    </PropertyGroup>
+    <Error Condition="!Exists('..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.props')" Text="$(NwMissingPackage) ..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.props" />
+    <Error Condition="!Exists('..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.props')" Text="$(NwMissingPackage) ..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.props" />
+    <Error Condition="!Exists('..\packages\Microsoft.Windows.CppWinRT.3.0.260818.1\build\native\Microsoft.Windows.CppWinRT.props')" Text="$(NwMissingPackage) ..\packages\Microsoft.Windows.CppWinRT.3.0.260818.1\build\native\Microsoft.Windows.CppWinRT.props" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.props')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.props" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.props')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.props" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.DWrite.2.7.0\build\Microsoft.WindowsAppSDK.DWrite.props')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.DWrite.2.7.0\build\Microsoft.WindowsAppSDK.DWrite.props" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.props')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.props" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.Runtime.2.7.0\build\native\Microsoft.WindowsAppSDK.Runtime.props')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.Runtime.2.7.0\build\native\Microsoft.WindowsAppSDK.Runtime.props" />
+    <Error Condition="!Exists('..\packages\Microsoft.Windows.CppWinRT.3.0.260818.1\build\native\Microsoft.Windows.CppWinRT.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.Windows.CppWinRT.3.0.260818.1\build\native\Microsoft.Windows.CppWinRT.targets" />
+    <Error Condition="!Exists('..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.targets" />
+    <Error Condition="!Exists('..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.Windows.SDK.BuildTools.MSIX.1.7.251221100\build\Microsoft.Windows.SDK.BuildTools.MSIX.targets" />
+    <Error Condition="!Exists('..\packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets" />
+    <Error Condition="!Exists('..\packages\Microsoft.Web.WebView2.1.0.3719.77\build\native\Microsoft.Web.WebView2.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.Web.WebView2.1.0.3719.77\build\native\Microsoft.Web.WebView2.targets" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.targets" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.targets" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.DWrite.2.7.0\build\Microsoft.WindowsAppSDK.DWrite.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.DWrite.2.7.0\build\Microsoft.WindowsAppSDK.DWrite.targets" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.targets" />
+    <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.Runtime.2.7.0\build\native\Microsoft.WindowsAppSDK.Runtime.targets')" Text="$(NwMissingPackage) ..\packages\Microsoft.WindowsAppSDK.Runtime.2.7.0\build\native\Microsoft.WindowsAppSDK.Runtime.targets" />
+  </Target>
+</Project>

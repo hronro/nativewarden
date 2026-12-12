@@ -1,0 +1,1301 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  English UI strings for NativeWarden. Resource names containing a dot map automatically
+  to XAML controls via x:Uid (ControlUid.PropertyName). Names without a dot are loaded
+  by key in code; see Words.h.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="AppTitleBar.Title" xml:space="preserve">
+    <value>NativeWarden</value>
+  </data>
+  <data name="LoginTitle.Text" xml:space="preserve">
+    <value>Log in to your vault</value>
+  </data>
+  <data name="LoginSubtitle.Text" xml:space="preserve">
+    <value>Use Bitwarden or a self-hosted server.</value>
+  </data>
+  <data name="LoginServer.Header" xml:space="preserve">
+    <value>Server</value>
+  </data>
+  <data name="LoginServerWarning.Title" xml:space="preserve">
+    <value>Unencrypted HTTP connection</value>
+  </data>
+  <data name="LoginServerWarning.Message" xml:space="preserve">
+    <value>Your login credentials will be sent over the network unencrypted and could be intercepted.</value>
+  </data>
+  <data name="LoginAllowUnencrypted.Content" xml:space="preserve">
+    <value>Allow unencrypted HTTP login anyway</value>
+  </data>
+  <data name="LoginEmail.Header" xml:space="preserve">
+    <value>Email</value>
+  </data>
+  <data name="LoginEmail.PlaceholderText" xml:space="preserve">
+    <value>you@example.com</value>
+  </data>
+  <data name="LoginPassword.Header" xml:space="preserve">
+    <value>Master password</value>
+  </data>
+  <data name="LoginMethod.Header" xml:space="preserve">
+    <value>Method</value>
+  </data>
+  <data name="LoginSendEmailCode.Content" xml:space="preserve">
+    <value>Email me a code</value>
+  </data>
+  <data name="LoginCode.Header" xml:space="preserve">
+    <value>Code</value>
+  </data>
+  <data name="LoginCancel.Content" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="LoginSubmit" xml:space="preserve">
+    <value>Log in</value>
+  </data>
+  <data name="LoginContinue" xml:space="preserve">
+    <value>Continue</value>
+  </data>
+  <data name="LoginDeviceVerification" xml:space="preserve">
+    <value>This device is unrecognized. Enter the verification code sent to your email.</value>
+  </data>
+  <data name="UnlockTitle.Text" xml:space="preserve">
+    <value>Your vault is locked</value>
+  </data>
+  <data name="UnlockPassword.Header" xml:space="preserve">
+    <value>Master password</value>
+  </data>
+  <data name="UnlockSubmit.Content" xml:space="preserve">
+    <value>Unlock</value>
+  </data>
+  <data name="UnlockLogOut.Content" xml:space="preserve">
+    <value>Log out…</value>
+  </data>
+  <data name="UnlockUseDevice.Content" xml:space="preserve">
+    <value>Windows Hello</value>
+  </data>
+  <data name="UnlockUseDevice.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Unlock with Windows Hello</value>
+  </data>
+  <data name="UnlockUseDevice.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>Unlock with Windows Hello</value>
+  </data>
+  <data name="HelloNotUsed" xml:space="preserve">
+    <value>Couldn’t unlock with Windows Hello</value>
+  </data>
+  <data name="HelloNotSetUp" xml:space="preserve">
+    <value>Windows Hello is no longer set up on this PC. Unlock with your master password instead.</value>
+  </data>
+  <data name="HelloKeyGone" xml:space="preserve">
+    <value>The Windows Hello key for this vault is missing. Unlock with your master password, then turn Windows Hello off and back on in Settings.</value>
+  </data>
+  <data name="HelloLockedOut" xml:space="preserve">
+    <value>Windows Hello is temporarily locked after too many attempts. Unlock with your master password instead.</value>
+  </data>
+  <data name="HelloFailed" xml:space="preserve">
+    <value>Windows Hello couldn’t be used right now.</value>
+  </data>
+  <data name="HelloKeyUnfit" xml:space="preserve">
+    <value>Windows Hello created an incompatible key that can’t be used to unlock this vault.</value>
+  </data>
+  <data name="HelloSetting" xml:space="preserve">
+    <value>Unlock with Windows Hello</value>
+  </data>
+  <data name="HelloSettingNote" xml:space="preserve">
+    <value>Use face recognition, fingerprint, or PIN instead of your master password on this PC.</value>
+  </data>
+  <data name="HelloSettingNotSetUp" xml:space="preserve">
+    <value>Windows Hello isn’t set up on this PC. Set up a PIN, fingerprint, or face recognition in Windows Settings to use it here.</value>
+  </data>
+  <data name="HelloSettingOpen" xml:space="preserve">
+    <value>Open sign-in options</value>
+  </data>
+  <data name="HelloSettingProblem" xml:space="preserve">
+    <value>Couldn’t turn on Windows Hello</value>
+  </data>
+  <data name="HelloPasswordBody" xml:space="preserve">
+    <value>Confirm your master password to change how this vault unlocks on this PC. Windows Hello will prompt you twice: once to create a key for this vault, and once to verify it.</value>
+  </data>
+  <data name="LogOutTitle" xml:space="preserve">
+    <value>Log out?</value>
+  </data>
+  <data name="LogOutBody" xml:space="preserve">
+    <value>The local copy of your vault will be removed from this PC. Your data stays on the server, and you can log in again anytime.</value>
+  </data>
+  <data name="LogOutBodyFor" xml:space="preserve">
+    <value>You are logged in as {0}. The local copy of your vault will be removed from this PC. Your data stays on the server, and you can log in again anytime.</value>
+  </data>
+  <data name="LogOutConfirm" xml:space="preserve">
+    <value>Log out</value>
+  </data>
+  <data name="DeleteItemTitle" xml:space="preserve">
+    <value>Delete permanently?</value>
+  </data>
+  <data name="DeleteItemBody" xml:space="preserve">
+    <value>“{0}” will be permanently deleted from the server and all your devices. This cannot be undone.</value>
+  </data>
+  <data name="DeleteSendTitle" xml:space="preserve">
+    <value>Delete this Send?</value>
+  </data>
+  <data name="DeleteSendBody" xml:space="preserve">
+    <value>“{0}” will no longer be accessible to anyone with the link. This cannot be undone.</value>
+  </data>
+  <data name="DeleteConfirm" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="RemoveFileTitle" xml:space="preserve">
+    <value>Remove this file?</value>
+  </data>
+  <data name="RemoveFileBody" xml:space="preserve">
+    <value>“{0}” will be permanently deleted from your vault. This cannot be undone.</value>
+  </data>
+  <data name="RemoveFileConfirm" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="DeleteFolderTitle" xml:space="preserve">
+    <value>Delete this folder?</value>
+  </data>
+  <data name="DeleteFolderBody" xml:space="preserve">
+    <value>Items in “{0}” will remain in your vault without a folder.</value>
+  </data>
+  <data name="DiscardTitle" xml:space="preserve">
+    <value>Discard changes?</value>
+  </data>
+  <data name="DiscardBody" xml:space="preserve">
+    <value>Your unsaved changes will be lost.</value>
+  </data>
+  <data name="DiscardConfirm" xml:space="preserve">
+    <value>Discard</value>
+  </data>
+  <data name="DiscardKeep" xml:space="preserve">
+    <value>Keep editing</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="CoreProblem" xml:space="preserve">
+    <value>Couldn’t start NativeWarden</value>
+  </data>
+  <data name="NoticeSettingsResetTitle" xml:space="preserve">
+    <value>Your settings were reset</value>
+  </data>
+  <data name="NoticeSettingsResetBody" xml:space="preserve">
+    <value>The settings file was modified externally. Because NativeWarden only trusts settings saved while the vault is unlocked, the modified file was ignored and all settings were reset to their defaults. You can configure them again in Settings.</value>
+  </data>
+  <data name="NoticeRead" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="ProblemNotLoggedIn" xml:space="preserve">
+    <value>You are not logged in.</value>
+  </data>
+  <data name="ProblemLocked" xml:space="preserve">
+    <value>The vault is locked.</value>
+  </data>
+  <data name="ProblemInvalidCredentials" xml:space="preserve">
+    <value>Incorrect email address or master password.</value>
+  </data>
+  <data name="ProblemWrongPassword" xml:space="preserve">
+    <value>Incorrect master password.</value>
+  </data>
+  <data name="ProblemTwoFactorRequired" xml:space="preserve">
+    <value>Two-step login verification is required.</value>
+  </data>
+  <data name="ProblemDeviceVerificationRequired" xml:space="preserve">
+    <value>Device verification is required.</value>
+  </data>
+  <data name="ProblemInvalidCode" xml:space="preserve">
+    <value>Invalid verification code.</value>
+  </data>
+  <data name="ProblemSessionExpired" xml:space="preserve">
+    <value>Your session has expired. Please log in again.</value>
+  </data>
+  <data name="ProblemNotFound" xml:space="preserve">
+    <value>Item not found in the vault.</value>
+  </data>
+  <data name="ProblemAmbiguous" xml:space="preserve">
+    <value>More than one item matches.</value>
+  </data>
+  <data name="ProblemNoSuchField" xml:space="preserve">
+    <value>This item doesn’t have that field.</value>
+  </data>
+  <data name="ProblemNetwork" xml:space="preserve">
+    <value>Couldn’t reach the server.</value>
+  </data>
+  <data name="ProblemServer" xml:space="preserve">
+    <value>The server rejected the request.</value>
+  </data>
+  <data name="ProblemUnsupported" xml:space="preserve">
+    <value>This feature isn’t supported yet.</value>
+  </data>
+  <data name="ProblemInvalidInput" xml:space="preserve">
+    <value>Please check your input and try again.</value>
+  </data>
+  <data name="ProblemPasswordRequired" xml:space="preserve">
+    <value>This item requires your master password.</value>
+  </data>
+  <data name="ProblemInternal" xml:space="preserve">
+    <value>An internal error occurred in NativeWarden.</value>
+  </data>
+  <data name="MethodAuthenticator" xml:space="preserve">
+    <value>Authenticator app</value>
+  </data>
+  <data name="MethodEmail" xml:space="preserve">
+    <value>Email</value>
+  </data>
+  <data name="MethodDuo" xml:space="preserve">
+    <value>Duo</value>
+  </data>
+  <data name="MethodYubiKey" xml:space="preserve">
+    <value>YubiKey</value>
+  </data>
+  <data name="MethodWebAuthn" xml:space="preserve">
+    <value>Passkey or security key</value>
+  </data>
+  <data name="MethodOther" xml:space="preserve">
+    <value>Another method</value>
+  </data>
+  <data name="InstructionsAuthenticator" xml:space="preserve">
+    <value>Enter the 6-digit code from your authenticator app.</value>
+  </data>
+  <data name="InstructionsEmail" xml:space="preserve">
+    <value>Enter the verification code sent to your email.</value>
+  </data>
+  <data name="InstructionsYubiKey" xml:space="preserve">
+    <value>Select the code field, then touch your YubiKey.</value>
+  </data>
+  <data name="InstructionsUnsupported" xml:space="preserve">
+    <value>This verification method isn’t supported yet.</value>
+  </data>
+  <data name="Search.PlaceholderText" xml:space="preserve">
+    <value>Search</value>
+  </data>
+  <data name="SyncButtonText.Text" xml:space="preserve">
+    <value>Sync</value>
+  </data>
+  <data name="SyncButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Sync</value>
+  </data>
+  <data name="LockButtonText.Text" xml:space="preserve">
+    <value>Lock</value>
+  </data>
+  <data name="LockButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Lock</value>
+  </data>
+  <data name="AccountLogOut" xml:space="preserve">
+    <value>Log out…</value>
+  </data>
+  <data name="SettingsAccount" xml:space="preserve">
+    <value>Account</value>
+  </data>
+  <data name="SettingsAccountAbout" xml:space="preserve">
+    <value>Signed-in account and log out</value>
+  </data>
+  <data name="VaultNoSelection.Text" xml:space="preserve">
+    <value>No item selected</value>
+  </data>
+  <data name="NothingFound" xml:space="preserve">
+    <value>No results for “{0}”</value>
+  </data>
+  <data name="PlaceAll" xml:space="preserve">
+    <value>All items</value>
+  </data>
+  <data name="PlaceFavorites" xml:space="preserve">
+    <value>Favorites</value>
+  </data>
+  <data name="PlaceTrash" xml:space="preserve">
+    <value>Trash</value>
+  </data>
+  <data name="PlaceNoFolder" xml:space="preserve">
+    <value>No folder</value>
+  </data>
+  <data name="PlaceSends" xml:space="preserve">
+    <value>Sends</value>
+  </data>
+  <data name="SectionKinds" xml:space="preserve">
+    <value>Types</value>
+  </data>
+  <data name="SectionFolders" xml:space="preserve">
+    <value>Folders</value>
+  </data>
+  <data name="SectionCollections" xml:space="preserve">
+    <value>Collections</value>
+  </data>
+  <data name="EmptyAll" xml:space="preserve">
+    <value>No items</value>
+  </data>
+  <data name="EmptyFavorites" xml:space="preserve">
+    <value>No favorites</value>
+  </data>
+  <data name="EmptyTrash" xml:space="preserve">
+    <value>Trash is empty</value>
+  </data>
+  <data name="EmptyKind" xml:space="preserve">
+    <value>No {0}</value>
+  </data>
+  <data name="EmptySends" xml:space="preserve">
+    <value>No Sends</value>
+  </data>
+  <data name="EmptyHere" xml:space="preserve">
+    <value>No items here</value>
+  </data>
+  <data name="KindLogin" xml:space="preserve">
+    <value>Login</value>
+  </data>
+  <data name="KindSecureNote" xml:space="preserve">
+    <value>Secure note</value>
+  </data>
+  <data name="KindCard" xml:space="preserve">
+    <value>Card</value>
+  </data>
+  <data name="KindIdentity" xml:space="preserve">
+    <value>Identity</value>
+  </data>
+  <data name="KindSshKey" xml:space="preserve">
+    <value>SSH key</value>
+  </data>
+  <data name="KindOther" xml:space="preserve">
+    <value>Item</value>
+  </data>
+  <data name="KindTextSend" xml:space="preserve">
+    <value>Text Send</value>
+  </data>
+  <data name="KindFileSend" xml:space="preserve">
+    <value>File Send</value>
+  </data>
+  <data name="KindSend" xml:space="preserve">
+    <value>Send</value>
+  </data>
+  <data name="KindLogins" xml:space="preserve">
+    <value>Logins</value>
+  </data>
+  <data name="KindSecureNotes" xml:space="preserve">
+    <value>Secure notes</value>
+  </data>
+  <data name="KindCards" xml:space="preserve">
+    <value>Cards</value>
+  </data>
+  <data name="KindIdentities" xml:space="preserve">
+    <value>Identities</value>
+  </data>
+  <data name="KindSshKeys" xml:space="preserve">
+    <value>SSH keys</value>
+  </data>
+  <data name="KindOthers" xml:space="preserve">
+    <value>Other items</value>
+  </data>
+  <data name="DetailInTrash" xml:space="preserve">
+    <value>In trash</value>
+  </data>
+  <data name="GroupWebsites" xml:space="preserve">
+    <value>Websites</value>
+  </data>
+  <data name="GroupIdentification" xml:space="preserve">
+    <value>Identification</value>
+  </data>
+  <data name="GroupContact" xml:space="preserve">
+    <value>Contact</value>
+  </data>
+  <data name="GroupAddress" xml:space="preserve">
+    <value>Address</value>
+  </data>
+  <data name="GroupCustom" xml:space="preserve">
+    <value>Custom fields</value>
+  </data>
+  <data name="GroupNotes" xml:space="preserve">
+    <value>Notes</value>
+  </data>
+  <data name="GroupSharing" xml:space="preserve">
+    <value>Sharing</value>
+  </data>
+  <data name="FieldUsername" xml:space="preserve">
+    <value>Username</value>
+  </data>
+  <data name="FieldPassword" xml:space="preserve">
+    <value>Password</value>
+  </data>
+  <data name="FieldTotp" xml:space="preserve">
+    <value>Verification code</value>
+  </data>
+  <data name="FieldUri" xml:space="preserve">
+    <value>Website</value>
+  </data>
+  <data name="FieldNotes" xml:space="preserve">
+    <value>Notes</value>
+  </data>
+  <data name="FieldCardholderName" xml:space="preserve">
+    <value>Cardholder name</value>
+  </data>
+  <data name="FieldCardBrand" xml:space="preserve">
+    <value>Brand</value>
+  </data>
+  <data name="FieldCardNumber" xml:space="preserve">
+    <value>Number</value>
+  </data>
+  <data name="FieldCardExpiryMonth" xml:space="preserve">
+    <value>Expiration month</value>
+  </data>
+  <data name="FieldCardExpiryYear" xml:space="preserve">
+    <value>Expiration year</value>
+  </data>
+  <data name="FieldCardSecurityCode" xml:space="preserve">
+    <value>Security code</value>
+  </data>
+  <data name="FieldIdentityTitle" xml:space="preserve">
+    <value>Title</value>
+  </data>
+  <data name="FieldIdentityFirstName" xml:space="preserve">
+    <value>First name</value>
+  </data>
+  <data name="FieldIdentityMiddleName" xml:space="preserve">
+    <value>Middle name</value>
+  </data>
+  <data name="FieldIdentityLastName" xml:space="preserve">
+    <value>Last name</value>
+  </data>
+  <data name="FieldIdentityCompany" xml:space="preserve">
+    <value>Company</value>
+  </data>
+  <data name="FieldIdentitySsn" xml:space="preserve">
+    <value>Social Security number</value>
+  </data>
+  <data name="FieldIdentityPassportNumber" xml:space="preserve">
+    <value>Passport number</value>
+  </data>
+  <data name="FieldIdentityLicenseNumber" xml:space="preserve">
+    <value>License number</value>
+  </data>
+  <data name="FieldIdentityEmail" xml:space="preserve">
+    <value>Email</value>
+  </data>
+  <data name="FieldIdentityPhone" xml:space="preserve">
+    <value>Phone</value>
+  </data>
+  <data name="FieldIdentityAddress1" xml:space="preserve">
+    <value>Address 1</value>
+  </data>
+  <data name="FieldIdentityAddress2" xml:space="preserve">
+    <value>Address 2</value>
+  </data>
+  <data name="FieldIdentityAddress3" xml:space="preserve">
+    <value>Address 3</value>
+  </data>
+  <data name="FieldIdentityCity" xml:space="preserve">
+    <value>City</value>
+  </data>
+  <data name="FieldIdentityState" xml:space="preserve">
+    <value>State or province</value>
+  </data>
+  <data name="FieldIdentityPostalCode" xml:space="preserve">
+    <value>Postal code</value>
+  </data>
+  <data name="FieldIdentityCountry" xml:space="preserve">
+    <value>Country</value>
+  </data>
+  <data name="FieldSshPublicKey" xml:space="preserve">
+    <value>Public key</value>
+  </data>
+  <data name="FieldSshFingerprint" xml:space="preserve">
+    <value>Fingerprint</value>
+  </data>
+  <data name="FieldSshPrivateKey" xml:space="preserve">
+    <value>Private key</value>
+  </data>
+  <data name="FieldCustom" xml:space="preserve">
+    <value>Custom field</value>
+  </data>
+  <data name="FieldSendText" xml:space="preserve">
+    <value>Text</value>
+  </data>
+  <data name="FieldSendFile" xml:space="preserve">
+    <value>File</value>
+  </data>
+  <data name="FieldSendLink" xml:space="preserve">
+    <value>Link</value>
+  </data>
+  <data name="FieldSendDeletion" xml:space="preserve">
+    <value>Deletion date</value>
+  </data>
+  <data name="FieldSendExpiration" xml:space="preserve">
+    <value>Expires</value>
+  </data>
+  <data name="FieldSendAccessCount" xml:space="preserve">
+    <value>Times accessed</value>
+  </data>
+  <data name="FieldSendMaxAccessCount" xml:space="preserve">
+    <value>Access limit</value>
+  </data>
+  <data name="FieldSendHideEmail" xml:space="preserve">
+    <value>Hide my email</value>
+  </data>
+  <data name="FieldSendDisabled" xml:space="preserve">
+    <value>Disabled</value>
+  </data>
+  <data name="ValueYes" xml:space="preserve">
+    <value>Yes</value>
+  </data>
+  <data name="ValueNo" xml:space="preserve">
+    <value>No</value>
+  </data>
+  <data name="ValueStandsFor" xml:space="preserve">
+    <value>Linked to {0}</value>
+  </data>
+  <data name="ValueStandsForAnother" xml:space="preserve">
+    <value>Linked to another field</value>
+  </data>
+  <data name="CommandFavorite.Label" xml:space="preserve">
+    <value>Favorite</value>
+  </data>
+  <data name="CommandAttach.Label" xml:space="preserve">
+    <value>Attach file</value>
+  </data>
+  <data name="CommandTrash.Label" xml:space="preserve">
+    <value>Move to trash</value>
+  </data>
+  <data name="CommandRestore.Label" xml:space="preserve">
+    <value>Restore</value>
+  </data>
+  <data name="CommandDelete.Label" xml:space="preserve">
+    <value>Delete permanently</value>
+  </data>
+  <data name="GroupAttachments" xml:space="preserve">
+    <value>Attachments</value>
+  </data>
+  <data name="GroupPasswordHistory" xml:space="preserve">
+    <value>Password history</value>
+  </data>
+  <data name="GroupCollections" xml:space="preserve">
+    <value>Collections</value>
+  </data>
+  <data name="PastUntil" xml:space="preserve">
+    <value>Until {0}</value>
+  </data>
+  <data name="PastEarlier" xml:space="preserve">
+    <value>Earlier</value>
+  </data>
+  <data name="ActionSaveCopy" xml:space="preserve">
+    <value>Save a copy</value>
+  </data>
+  <data name="ActionRemove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="AttachmentFallbackName" xml:space="preserve">
+    <value>Attachment</value>
+  </data>
+  <data name="StatusSynced" xml:space="preserve">
+    <value>Synced {0}</value>
+  </data>
+  <data name="DetailCreated" xml:space="preserve">
+    <value>Created {0}</value>
+  </data>
+  <data name="DetailChanged" xml:space="preserve">
+    <value>Updated {0}</value>
+  </data>
+  <data name="CommandEdit.Label" xml:space="preserve">
+    <value>Edit</value>
+  </data>
+  <data name="NewButtonText.Text" xml:space="preserve">
+    <value>New</value>
+  </data>
+  <data name="EditorSave.Content" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="EditorCancel.Content" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="EditorName" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="EditorNewLogin" xml:space="preserve">
+    <value>New login</value>
+  </data>
+  <data name="EditorEditLogin" xml:space="preserve">
+    <value>Edit login</value>
+  </data>
+  <data name="EditorNewSecureNote" xml:space="preserve">
+    <value>New secure note</value>
+  </data>
+  <data name="EditorEditSecureNote" xml:space="preserve">
+    <value>Edit secure note</value>
+  </data>
+  <data name="EditorNewCard" xml:space="preserve">
+    <value>New card</value>
+  </data>
+  <data name="EditorEditCard" xml:space="preserve">
+    <value>Edit card</value>
+  </data>
+  <data name="EditorNewIdentity" xml:space="preserve">
+    <value>New identity</value>
+  </data>
+  <data name="EditorEditIdentity" xml:space="preserve">
+    <value>Edit identity</value>
+  </data>
+  <data name="EditorNewSshKey" xml:space="preserve">
+    <value>New SSH key</value>
+  </data>
+  <data name="EditorEditSshKey" xml:space="preserve">
+    <value>Edit SSH key</value>
+  </data>
+  <data name="EditorNewTextSend" xml:space="preserve">
+    <value>New text Send</value>
+  </data>
+  <data name="EditorEditTextSend" xml:space="preserve">
+    <value>Edit text Send</value>
+  </data>
+  <data name="EditorNewFileSend" xml:space="preserve">
+    <value>New file Send</value>
+  </data>
+  <data name="EditorEditFileSend" xml:space="preserve">
+    <value>Edit file Send</value>
+  </data>
+  <data name="EditorNewOther" xml:space="preserve">
+    <value>New item</value>
+  </data>
+  <data name="EditorEditOther" xml:space="preserve">
+    <value>Edit item</value>
+  </data>
+  <data name="EditingTotp" xml:space="preserve">
+    <value>Authenticator key</value>
+  </data>
+  <data name="EditingValue" xml:space="preserve">
+    <value>Value</value>
+  </data>
+  <data name="EditingChecked" xml:space="preserve">
+    <value>Checked</value>
+  </data>
+  <data name="EditingSendDeletion" xml:space="preserve">
+    <value>Delete after</value>
+  </data>
+  <data name="EditingSendExpiration" xml:space="preserve">
+    <value>Expires after</value>
+  </data>
+  <data name="EditingSendMaxAccessCount" xml:space="preserve">
+    <value>Access limit</value>
+  </data>
+  <data name="EditingSendPassword" xml:space="preserve">
+    <value>Access password</value>
+  </data>
+  <data name="EditingSendHideEmail" xml:space="preserve">
+    <value>Hide my email</value>
+  </data>
+  <data name="EditingSendDisabled" xml:space="preserve">
+    <value>Disable Send</value>
+  </data>
+  <data name="EditorFieldName" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="EditorGenerate" xml:space="preserve">
+    <value>Generate</value>
+  </data>
+  <data name="EditorGenerateKey" xml:space="preserve">
+    <value>Generate new key</value>
+  </data>
+  <data name="EditorConceal" xml:space="preserve">
+    <value>Hide value</value>
+  </data>
+  <data name="EditorMatching" xml:space="preserve">
+    <value>Match detection</value>
+  </data>
+  <data name="EditorChooseFile" xml:space="preserve">
+    <value>Choose file…</value>
+  </data>
+  <data name="EditorNoFile" xml:space="preserve">
+    <value>No file selected</value>
+  </data>
+  <data name="EditorHidden" xml:space="preserve">
+    <value>Hidden. Select Show to view or edit.</value>
+  </data>
+  <data name="EditorFolder" xml:space="preserve">
+    <value>Folder</value>
+  </data>
+  <data name="EditorNoFolder" xml:space="preserve">
+    <value>No folder</value>
+  </data>
+  <data name="EditorFavorite" xml:space="preserve">
+    <value>Favorite</value>
+  </data>
+  <data name="EditorReprompt" xml:space="preserve">
+    <value>Require master password reprompt</value>
+  </data>
+  <data name="AddWebsite" xml:space="preserve">
+    <value>Add website</value>
+  </data>
+  <data name="AddField" xml:space="preserve">
+    <value>Add field</value>
+  </data>
+  <data name="AddCheckbox" xml:space="preserve">
+    <value>Add checkbox</value>
+  </data>
+  <data name="AddLinkedField" xml:space="preserve">
+    <value>Add linked field</value>
+  </data>
+  <data name="ChoiceNone" xml:space="preserve">
+    <value>None</value>
+  </data>
+  <data name="ChoiceLeave" xml:space="preserve">
+    <value>Keep current</value>
+  </data>
+  <data name="LifetimeNever" xml:space="preserve">
+    <value>Never</value>
+  </data>
+  <data name="LifetimeHour" xml:space="preserve">
+    <value>1 hour</value>
+  </data>
+  <data name="LifetimeHours" xml:space="preserve">
+    <value>{0} hours</value>
+  </data>
+  <data name="LifetimeDay" xml:space="preserve">
+    <value>1 day</value>
+  </data>
+  <data name="LifetimeDays" xml:space="preserve">
+    <value>{0} days</value>
+  </data>
+  <data name="MatchDefault" xml:space="preserve">
+    <value>Default</value>
+  </data>
+  <data name="MatchDomain" xml:space="preserve">
+    <value>Base domain</value>
+  </data>
+  <data name="MatchHost" xml:space="preserve">
+    <value>Host</value>
+  </data>
+  <data name="MatchStartsWith" xml:space="preserve">
+    <value>Starts with</value>
+  </data>
+  <data name="MatchExact" xml:space="preserve">
+    <value>Exact</value>
+  </data>
+  <data name="MatchRegularExpression" xml:space="preserve">
+    <value>Regular expression</value>
+  </data>
+  <data name="MatchNever" xml:space="preserve">
+    <value>Never</value>
+  </data>
+  <data name="NewButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>New</value>
+  </data>
+  <data name="NewFolder" xml:space="preserve">
+    <value>Folder…</value>
+  </data>
+  <data name="FolderButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>Folder</value>
+  </data>
+  <data name="FolderRename.Text" xml:space="preserve">
+    <value>Rename folder…</value>
+  </data>
+  <data name="FolderDelete.Text" xml:space="preserve">
+    <value>Delete folder…</value>
+  </data>
+  <data name="FolderDialogNew" xml:space="preserve">
+    <value>New folder</value>
+  </data>
+  <data name="FolderDialogRename" xml:space="preserve">
+    <value>Rename folder</value>
+  </data>
+  <data name="FolderDialogName" xml:space="preserve">
+    <value>Name</value>
+  </data>
+  <data name="FolderDialogCreate" xml:space="preserve">
+    <value>Create</value>
+  </data>
+  <data name="FolderDialogRenameConfirm" xml:space="preserve">
+    <value>Rename</value>
+  </data>
+  <data name="CommandCopyLink.Label" xml:space="preserve">
+    <value>Copy link</value>
+  </data>
+  <data name="CommandRemovePassword.Label" xml:space="preserve">
+    <value>Remove password</value>
+  </data>
+  <data name="SettingsTitle" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="SettingsGeneral" xml:space="preserve">
+    <value>General</value>
+  </data>
+  <data name="SettingsAutoType" xml:space="preserve">
+    <value>Auto-type</value>
+  </data>
+  <data name="SettingsGeneralAbout" xml:space="preserve">
+    <value>System tray, startup, website icons, and sync</value>
+  </data>
+  <data name="SettingsSecurityAbout" xml:space="preserve">
+    <value>Vault lock, clipboard, and Windows Hello</value>
+  </data>
+  <data name="SettingsBrowsersAbout" xml:space="preserve">
+    <value>Browser extension and excluded sites</value>
+  </data>
+  <data name="SettingsAutoTypeAbout" xml:space="preserve">
+    <value>Type logins into other apps with a keyboard shortcut</value>
+  </data>
+  <data name="SettingsSshAgentAbout" xml:space="preserve">
+    <value>Use SSH keys from your vault with ssh and git</value>
+  </data>
+  <data name="SettingsSecurity" xml:space="preserve">
+    <value>Security</value>
+  </data>
+  <data name="SettingsVault" xml:space="preserve">
+    <value>Vault</value>
+  </data>
+  <data name="SettingsGenerator" xml:space="preserve">
+    <value>Password generator</value>
+  </data>
+  <data name="SettingLockTimeoutDescription" xml:space="preserve">
+    <value>Automatically lock the vault after this period of inactivity.</value>
+  </data>
+  <data name="SettingClearClipboardDescription" xml:space="preserve">
+    <value>Automatically clear copied passwords and codes from the clipboard.</value>
+  </data>
+  <data name="SettingSyncIntervalDescription" xml:space="preserve">
+    <value>How often your local vault syncs with the server.</value>
+  </data>
+  <data name="SettingWebsiteIconsDescription" xml:space="preserve">
+    <value>Icons are fetched from your server by sending the hostnames of your saved websites.</value>
+  </data>
+  <data name="SettingSshAgentDescription" xml:space="preserve">
+    <value>Private keys stay in your vault while NativeWarden signs requests for apps.</value>
+  </data>
+  <data name="SettingSshAgentAskDescription" xml:space="preserve">
+    <value>Control when NativeWarden asks for approval before signing.</value>
+  </data>
+  <data name="EditorGeneratorOptions" xml:space="preserve">
+    <value>Password options</value>
+  </data>
+  <data name="EditorGeneratorOptionsTip" xml:space="preserve">
+    <value>Password generator options</value>
+  </data>
+  <data name="GeneratorMadeOf" xml:space="preserve">
+    <value>Options</value>
+  </data>
+  <data name="GeneratorItem.Content" xml:space="preserve">
+    <value>Generator</value>
+  </data>
+  <data name="SettingsAnother" xml:space="preserve">
+    <value>Regenerate</value>
+  </data>
+  <data name="SettingLockTimeout" xml:space="preserve">
+    <value>Lock vault after</value>
+  </data>
+  <data name="SettingLockWhenAway" xml:space="preserve">
+    <value>Lock vault on sleep or screen lock</value>
+  </data>
+  <data name="SettingSyncInterval" xml:space="preserve">
+    <value>Sync vault every</value>
+  </data>
+  <data name="SettingClearClipboard" xml:space="preserve">
+    <value>Clear clipboard after</value>
+  </data>
+  <data name="SettingWebsiteIcons" xml:space="preserve">
+    <value>Show website icons</value>
+  </data>
+  <data name="SettingSshAgent" xml:space="preserve">
+    <value>Enable SSH agent</value>
+  </data>
+  <data name="SettingSshAgentAsk" xml:space="preserve">
+    <value>Ask for approval before signing</value>
+  </data>
+  <data name="SettingGeneratorLength" xml:space="preserve">
+    <value>Length</value>
+  </data>
+  <data name="SettingGeneratorLowercase" xml:space="preserve">
+    <value>Lowercase letters</value>
+  </data>
+  <data name="SettingGeneratorUppercase" xml:space="preserve">
+    <value>Uppercase letters</value>
+  </data>
+  <data name="SettingGeneratorDigits" xml:space="preserve">
+    <value>Digits</value>
+  </data>
+  <data name="SettingGeneratorSymbols" xml:space="preserve">
+    <value>Symbols</value>
+  </data>
+  <data name="SettingGeneratorAvoidAmbiguous" xml:space="preserve">
+    <value>Avoid ambiguous characters (l, I, O, 1, 0)</value>
+  </data>
+  <data name="SettingStatusIcon" xml:space="preserve">
+    <value>Keep running in the system tray when closed</value>
+  </data>
+  <data name="SettingCharacters" xml:space="preserve">
+    <value>{0} characters</value>
+  </data>
+  <data name="SshAskAlways" xml:space="preserve">
+    <value>Every time</value>
+  </data>
+  <data name="SshAskUntilLocked" xml:space="preserve">
+    <value>Once per unlock</value>
+  </data>
+  <data name="SshAskNever" xml:space="preserve">
+    <value>Never</value>
+  </data>
+  <data name="DurationNever" xml:space="preserve">
+    <value>Never</value>
+  </data>
+  <data name="DurationOnlyWhenAsked" xml:space="preserve">
+    <value>Manual only</value>
+  </data>
+  <data name="DurationSecond" xml:space="preserve">
+    <value>1 second</value>
+  </data>
+  <data name="DurationSeconds" xml:space="preserve">
+    <value>{0} seconds</value>
+  </data>
+  <data name="DurationMinute" xml:space="preserve">
+    <value>1 minute</value>
+  </data>
+  <data name="DurationMinutes" xml:space="preserve">
+    <value>{0} minutes</value>
+  </data>
+  <data name="DurationHour" xml:space="preserve">
+    <value>1 hour</value>
+  </data>
+  <data name="DurationHours" xml:space="preserve">
+    <value>{0} hours</value>
+  </data>
+  <data name="DurationDay" xml:space="preserve">
+    <value>1 day</value>
+  </data>
+  <data name="DurationDays" xml:space="preserve">
+    <value>{0} days</value>
+  </data>
+  <data name="SettingsSshAgent" xml:space="preserve">
+    <value>SSH agent</value>
+  </data>
+  <data name="SshListensAt" xml:space="preserve">
+    <value>Configure ssh to use this agent address:</value>
+  </data>
+  <data name="SshCopyShell" xml:space="preserve">
+    <value>Copy shell command</value>
+  </data>
+  <data name="SshCopyConfig" xml:space="preserve">
+    <value>Copy ~/.ssh/config snippet</value>
+  </data>
+  <data name="SshAskTitle" xml:space="preserve">
+    <value>Allow SSH key “{0}”?</value>
+  </data>
+  <data name="SshAllow" xml:space="preserve">
+    <value>Allow</value>
+  </data>
+  <data name="SshDeny" xml:space="preserve">
+    <value>Deny</value>
+  </data>
+  <data name="SshAskerUnknown" xml:space="preserve">
+    <value>An app on this PC</value>
+  </data>
+  <data name="SshAskerProgram" xml:space="preserve">
+    <value>“{0}”</value>
+  </data>
+  <data name="SshAskerStarted" xml:space="preserve">
+    <value>“{0}” (launched by “{1}”)</value>
+  </data>
+  <data name="SshPurposeLoginAs" xml:space="preserve">
+    <value>{0} wants to log in to a server as “{1}”.</value>
+  </data>
+  <data name="SshPurposeLogin" xml:space="preserve">
+    <value>{0} wants to log in to a server.</value>
+  </data>
+  <data name="SshPurposeGit" xml:space="preserve">
+    <value>{0} wants to sign a Git commit or tag.</value>
+  </data>
+  <data name="SshPurposeSignatureOf" xml:space="preserve">
+    <value>{0} wants to sign a “{1}” request.</value>
+  </data>
+  <data name="SshPurposeUnknown" xml:space="preserve">
+    <value>{0} requested a signature for an unspecified purpose.</value>
+  </data>
+  <data name="SshForwarded" xml:space="preserve">
+    <value>This request came from a remote computer via SSH agent forwarding. Anyone with access to that computer can make this request.</value>
+  </data>
+  <data name="SshWaitingAsk" xml:space="preserve">
+    <value>{0} Unlock your vault to review the request for SSH key “{1}”, or leave it locked to deny.</value>
+  </data>
+  <data name="SshWaitingLet" xml:space="preserve">
+    <value>{0} Unlock your vault to allow SSH key “{1}”, or leave it locked to deny.</value>
+  </data>
+  <data name="GroupSsh" xml:space="preserve">
+    <value>SSH configuration</value>
+  </data>
+  <data name="SshSetupExplains" xml:space="preserve">
+    <value>To use this key exclusively for a specific server, save the public key and add these lines to ~/.ssh/config, replacing example.com with your server’s hostname. The private key stays in your vault and is used by the SSH agent when enabled in Settings.</value>
+  </data>
+  <data name="SshSetupSave" xml:space="preserve">
+    <value>Save public key…</value>
+  </data>
+  <data name="SshSetupCopy" xml:space="preserve">
+    <value>Copy ~/.ssh/config snippet</value>
+  </data>
+  <data name="SshSetupNotSaved" xml:space="preserve">
+    <value>Couldn’t save the public key</value>
+  </data>
+  <data name="TrayTip" xml:space="preserve">
+    <value>NativeWarden</value>
+  </data>
+  <data name="TrayOpen" xml:space="preserve">
+    <value>Open NativeWarden</value>
+  </data>
+  <data name="TrayLock" xml:space="preserve">
+    <value>Lock</value>
+  </data>
+  <data name="TrayQuit" xml:space="preserve">
+    <value>Quit</value>
+  </data>
+  <data name="SettingsApp" xml:space="preserve">
+    <value>App</value>
+  </data>
+  <data name="SettingAutotype" xml:space="preserve">
+    <value>Enable auto-type keyboard shortcut</value>
+  </data>
+  <data name="SettingsBrowsers" xml:space="preserve">
+    <value>Browsers</value>
+  </data>
+  <data name="SettingBrowser" xml:space="preserve">
+    <value>Enable browser extension integration</value>
+  </data>
+  <data name="SettingBrowserFillsAtOnce" xml:space="preserve">
+    <value>Auto-fill single match immediately</value>
+  </data>
+  <data name="SettingBrowserNote" xml:space="preserve">
+    <value>Install the NativeWarden extension for Chrome, Edge, Firefox, or compatible browsers. When enabled, browsers on this PC are registered to connect to NativeWarden, and the extension can auto-fill matching logins while your vault is unlocked. If “Auto-fill single match immediately” is on, triggering the extension on a page with one matching login fills it right away; trigger it again to pick a different login or search.</value>
+  </data>
+  <data name="SettingBrowserPackaged" xml:space="preserve">
+    <value>The NativeWarden browser extension isn’t supported by the Microsoft Store version yet because packaged apps can’t register native messaging hosts for browsers.</value>
+  </data>
+  <data name="SettingAutotypeShortcut" xml:space="preserve">
+    <value>Keyboard shortcut</value>
+  </data>
+  <data name="SettingAutotypeShortcutPress" xml:space="preserve">
+    <value>Press a new shortcut</value>
+  </data>
+  <data name="SettingAutotypeShortcutNamed" xml:space="preserve">
+    <value>Keyboard shortcut: {0}. Activate to change.</value>
+  </data>
+  <data name="SettingAutotypeNote" xml:space="preserve">
+    <value>Press the shortcut in another app to open a panel with that window’s matching login fields (username, password, verification code, and custom fields). Focus a field and click Type, or press the shortcut modifiers with the row number. Press the shortcut again to dismiss the panel. If no login or multiple logins match, you can choose one and optionally remember it for that window.</value>
+  </data>
+  <data name="SettingAutotypeTaken" xml:space="preserve">
+    <value>{0} is already in use</value>
+  </data>
+  <data name="SettingAutotypeTakenNote" xml:space="preserve">
+    <value>Another app is already using this shortcut. Choose a different shortcut, or close that app and toggle this setting off and back on.</value>
+  </data>
+  <data name="TypingTitle" xml:space="preserve">
+    <value>Auto-type login</value>
+  </data>
+  <data name="CodeTitle" xml:space="preserve">
+    <value>Verification code</value>
+  </data>
+  <data name="CodeCopy" xml:space="preserve">
+    <value>Copy</value>
+  </data>
+  <data name="SaveTitle" xml:space="preserve">
+    <value>Save login</value>
+  </data>
+  <data name="SaveAskNew" xml:space="preserve">
+    <value>Save this login?</value>
+  </data>
+  <data name="SaveAskUpdate" xml:space="preserve">
+    <value>Update password?</value>
+  </data>
+  <data name="SaveNoUsername" xml:space="preserve">
+    <value>No username</value>
+  </data>
+  <data name="SaveHasAnother" xml:space="preserve">
+    <value>“{0}” already has a different saved password.</value>
+  </data>
+  <data name="SaveHasAnotherAsks" xml:space="preserve">
+    <value>“{0}” already has a different saved password and requires your master password to update.</value>
+  </data>
+  <data name="SaveMasterPassword" xml:space="preserve">
+    <value>Master password</value>
+  </data>
+  <data name="SaveWrongPassword" xml:space="preserve">
+    <value>Incorrect master password.</value>
+  </data>
+  <data name="SaveEdit" xml:space="preserve">
+    <value>Edit…</value>
+  </data>
+  <data name="SaveEditTip" xml:space="preserve">
+    <value>Review and edit in NativeWarden before saving</value>
+  </data>
+  <data name="SaveNever" xml:space="preserve">
+    <value>Never for this site</value>
+  </data>
+  <data name="SaveNeverTip" xml:space="preserve">
+    <value>Stop offering to save logins for this site. You can manage excluded sites in Settings.</value>
+  </data>
+  <data name="SettingNeverSaves" xml:space="preserve">
+    <value>Never save logins for</value>
+  </data>
+  <data name="SettingNeverNone" xml:space="preserve">
+    <value>No excluded sites</value>
+  </data>
+  <data name="SettingNeverNote" xml:space="preserve">
+    <value>Sites dismissed with “Never for this site” appear here. Updating the password for an already-saved login will still be offered.</value>
+  </data>
+  <data name="SettingNeverRemove" xml:space="preserve">
+    <value>Remove</value>
+  </data>
+  <data name="SettingNeverRemoveNamed" xml:space="preserve">
+    <value>Remove {0}</value>
+  </data>
+  <data name="SaveSave" xml:space="preserve">
+    <value>Save</value>
+  </data>
+  <data name="SaveUpdate" xml:space="preserve">
+    <value>Update</value>
+  </data>
+  <data name="SaveNotNow" xml:space="preserve">
+    <value>Not now</value>
+  </data>
+  <data name="SaveNotSaved" xml:space="preserve">
+    <value>Couldn’t save: {0}</value>
+  </data>
+  <data name="TypingInto" xml:space="preserve">
+    <value>Target window: “{0}”</value>
+  </data>
+  <data name="TypingSearch" xml:space="preserve">
+    <value>Search logins</value>
+  </data>
+  <data name="TypingLogins" xml:space="preserve">
+    <value>Logins</value>
+  </data>
+  <data name="TypingNoneForWindow" xml:space="preserve">
+    <value>No login is matched to this window. Search for a login below.</value>
+  </data>
+  <data name="TypingNoneFound" xml:space="preserve">
+    <value>No matching logins found.</value>
+  </data>
+  <data name="TypingCautionBrowser" xml:space="preserve">
+    <value>This is a web browser. NativeWarden can’t verify the current website URL, so make sure you’re on the right page.</value>
+  </data>
+  <data name="TypingCancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="TypingChoose" xml:space="preserve">
+    <value>Select</value>
+  </data>
+  <data name="TypingFieldUsername" xml:space="preserve">
+    <value>Username</value>
+  </data>
+  <data name="TypingFieldPassword" xml:space="preserve">
+    <value>Password</value>
+  </data>
+  <data name="TypingFieldCode" xml:space="preserve">
+    <value>Verification code</value>
+  </data>
+  <data name="TypingType" xml:space="preserve">
+    <value>Type</value>
+  </data>
+  <data name="TypingTypeNamed" xml:space="preserve">
+    <value>Type: {0}</value>
+  </data>
+  <data name="TypingPanelClose" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="TypingPanelHint" xml:space="preserve">
+    <value>Click a field in “{0}” to type into it.</value>
+  </data>
+  <data name="TypingRemember" xml:space="preserve">
+    <value>Remember this login for windows whose title contains</value>
+  </data>
+  <data name="TypingRememberWords" xml:space="preserve">
+    <value>Window title match</value>
+  </data>
+  <data name="TypingRemembered" xml:space="preserve">
+    <value>Remembered for windows with “{0}” in the title.</value>
+  </data>
+  <data name="TypingNotRemembered" xml:space="preserve">
+    <value>Couldn’t remember for this window: {0}</value>
+  </data>
+  <data name="TypingClose" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="TypingAsksPassword" xml:space="preserve">
+    <value>“{0}” requires your master password before auto-typing.</value>
+  </data>
+  <data name="TypingMasterPassword" xml:space="preserve">
+    <value>Master password</value>
+  </data>
+  <data name="TypingWrong" xml:space="preserve">
+    <value>Incorrect master password.</value>
+  </data>
+  <data name="TypingSubmit" xml:space="preserve">
+    <value>Continue</value>
+  </data>
+  <data name="TypingUnreachable" xml:space="preserve">
+    <value>NativeWarden can’t type into this window because it’s running as administrator. Windows blocks standard apps from sending input to elevated windows.</value>
+  </data>
+  <data name="TypingWaiting" xml:space="preserve">
+    <value>Unlock your vault to auto-type a login into “{0}”.</value>
+  </data>
+  <data name="StartupSetting" xml:space="preserve">
+    <value>Start NativeWarden when I sign in to Windows</value>
+  </data>
+  <data name="StartupSettingQuiet" xml:space="preserve">
+    <value>Starts minimized to the system tray.</value>
+  </data>
+  <data name="StartupSettingOffInWindows" xml:space="preserve">
+    <value>Startup is disabled in Windows. Turn it back on under Windows Settings &gt; Apps &gt; Startup.</value>
+  </data>
+  <data name="StartupSettingOpen" xml:space="preserve">
+    <value>Open startup settings</value>
+  </data>
+  <data name="StartupSettingProblem" xml:space="preserve">
+    <value>Couldn’t update Windows startup settings</value>
+  </data>
+  <data name="ActionCopy" xml:space="preserve">
+    <value>Copy</value>
+  </data>
+  <data name="ActionCopied" xml:space="preserve">
+    <value>Copied</value>
+  </data>
+  <data name="ActionShow" xml:space="preserve">
+    <value>Show</value>
+  </data>
+  <data name="ActionHide" xml:space="preserve">
+    <value>Hide</value>
+  </data>
+  <data name="ActionOpen" xml:space="preserve">
+    <value>Open in browser</value>
+  </data>
+  <data name="SecondsLeft" xml:space="preserve">
+    <value>{0} s</value>
+  </data>
+  <data name="ActivityLoggingIn" xml:space="preserve">
+    <value>Logging in…</value>
+  </data>
+  <data name="ActivityUnlocking" xml:space="preserve">
+    <value>Unlocking…</value>
+  </data>
+  <data name="ActivitySyncing" xml:space="preserve">
+    <value>Syncing…</value>
+  </data>
+  <data name="ActivitySaving" xml:space="preserve">
+    <value>Saving…</value>
+  </data>
+  <data name="ActivityDownloading" xml:space="preserve">
+    <value>Downloading…</value>
+  </data>
+  <data name="ActivityVerifying" xml:space="preserve">
+    <value>Verifying…</value>
+  </data>
+  <data name="AskPasswordTitle" xml:space="preserve">
+    <value>Master password</value>
+  </data>
+  <data name="AskPasswordBody" xml:space="preserve">
+    <value>“{0}” requires your master password.</value>
+  </data>
+  <data name="AskPasswordWrong" xml:space="preserve">
+    <value>Incorrect master password.</value>
+  </data>
+  <data name="AskPasswordConfirm" xml:space="preserve">
+    <value>Continue</value>
+  </data>
+</root>

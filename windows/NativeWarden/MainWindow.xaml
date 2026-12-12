@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="NativeWarden.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:NativeWarden"
+    Title="NativeWarden">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+    <!-- Unhandled key presses bubble here; see OnKeyDown. -->
+    <Grid x:Name="Root" KeyDown="OnKeyDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnFind" />
+            <!-- Standard Windows Alt+Left back navigation for subpages. -->
+            <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="OnBackKey" />
+        </Grid.KeyboardAccelerators>
+        <!-- Title bar back button is shown only on subpages; see MainWindow::InitializeComponent. -->
+        <TitleBar x:Name="AppTitleBar" x:Uid="AppTitleBar" IsBackButtonVisible="False"
+                  BackRequested="OnBack" LayoutUpdated="OnTitleBarLaidOut">
+            <TitleBar.Resources>
+                <!-- Stretch center content so MainWindow::PlaceSearch can align the search box
+                     directly over the vault item list column. -->
+                <HorizontalAlignment x:Key="TitleBarContentHorizontalAlignment">Stretch</HorizontalAlignment>
+                <!-- Keep a compact drag spacer before the window caption buttons; the areas around
+                     the title and beside the search box also remain draggable. -->
+                <x:Double x:Key="TitleBarMinDragRegionWidth">16</x:Double>
+            </TitleBar.Resources>
+            <!-- Search box shown when the vault is unlocked, aligned over the item list column;
+                 see MainWindow::PlaceSearch. -->
+            <TitleBar.Content>
+                <AutoSuggestBox x:Name="Search" x:Uid="Search" QueryIcon="Find"
+                                HorizontalAlignment="Left" VerticalAlignment="Center"
+                                Visibility="Collapsed" TextChanged="OnSearchChanged" />
+            </TitleBar.Content>
+            <!-- Global vault actions (Sync and Lock). Account info and log-out live in Settings. -->
+            <TitleBar.RightHeader>
+                <StackPanel x:Name="VaultActions" Orientation="Horizontal" Spacing="4"
+                            VerticalAlignment="Center" Visibility="Collapsed">
+                    <StackPanel.Resources>
+                        <!-- Subtle chromeless styling to blend with the title bar in Light/Dark
+                             themes; High Contrast keeps the default system button appearance. -->
+                        <ResourceDictionary>
+                            <ResourceDictionary.ThemeDictionaries>
+                                <ResourceDictionary x:Key="Default">
+                                    <StaticResource x:Key="ButtonBackground" ResourceKey="SubtleFillColorTransparentBrush" />
+                                    <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="SubtleFillColorSecondaryBrush" />
+                                    <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="SubtleFillColorTertiaryBrush" />
+                                    <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="SubtleFillColorTransparentBrush" />
+                                    <StaticResource x:Key="ButtonBorderBrush" ResourceKey="SubtleFillColorTransparentBrush" />
+                                    <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
+                                    <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="SubtleFillColorTransparentBrush" />
+                                    <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="SubtleFillColorTransparentBrush" />
+                                </ResourceDictionary>
+                                <ResourceDictionary x:Key="Light">
+                                    <StaticResource x:Key="ButtonBackground" ResourceKey="SubtleFillColorTransparentBrush" />
+                                    <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="SubtleFillColorSecondaryBrush" />
+                                    <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="SubtleFillColorTertiaryBrush" />
+                                    <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="SubtleFillColorTransparentBrush" />
+                                    <StaticResource x:Key="ButtonBorderBrush" ResourceKey="SubtleFillColorTransparentBrush" />
+                                    <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="SubtleFillColorTransparentBrush" />
+                                    <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="SubtleFillColorTransparentBrush" />
+                                    <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="SubtleFillColorTransparentBrush" />
+                                </ResourceDictionary>
+                                <ResourceDictionary x:Key="HighContrast" />
+                            </ResourceDictionary.ThemeDictionaries>
+                        </ResourceDictionary>
+                    </StackPanel.Resources>
+                    <Button x:Name="SyncButton" x:Uid="SyncButton" Click="OnSync" Height="32" Padding="10,0,12,0"
+                            AutomationProperties.AutomationId="SyncButton">
+                        <Button.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="F5" />
+                        </Button.KeyboardAccelerators>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE895;" FontSize="16" />
+                            <TextBlock x:Uid="SyncButtonText" Style="{StaticResource CaptionTextBlockStyle}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="LockButton" x:Uid="LockButton" Click="OnLock" Height="32" Padding="10,0,12,0"
+                            AutomationProperties.AutomationId="LockButton">
+                        <Button.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="L" Modifiers="Control" />
+                        </Button.KeyboardAccelerators>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE72E;" FontSize="16" />
+                            <TextBlock x:Uid="LockButtonText" Style="{StaticResource CaptionTextBlockStyle}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </TitleBar.RightHeader>
+        </TitleBar>
+        <!-- Active screen determined by core state; see MainWindow::Update. -->
+        <ContentControl x:Name="Screen" Grid.Row="1" IsTabStop="False"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+    </Grid>
+</Window>

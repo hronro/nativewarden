@@ -1,0 +1,8 @@
+namespace NativeWarden
+{
+    [default_interface]
+    runtimeclass GeneratorOptions : Microsoft.UI.Xaml.Controls.UserControl
+    {
+        GeneratorOptions();
+    }
+}

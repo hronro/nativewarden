@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Unlocked vault view: navigation sidebar, item list for the selected scope, and detail/editor
+  pane. All three are driven by core snapshots and rendered with native WinUI controls.
+-->
+<UserControl
+    x:Class="NativeWarden.VaultPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:NativeWarden"
+    Loaded="OnLoaded" Unloaded="OnUnloaded">
+
+    <!-- Sidebar and item list widths are defined in Layout.h and shared with MainWindow;
+         see VaultPage::OnLoaded. -->
+    <NavigationView x:Name="Places" PaneDisplayMode="Left" OpenPaneLength="200"
+                    IsSettingsVisible="True" IsBackButtonVisible="Collapsed"
+                    IsPaneToggleButtonVisible="False" IsTitleBarAutoPaddingEnabled="False"
+                    SelectionChanged="OnPlaceChosen" ItemInvoked="OnPlaceInvoked">
+        <!-- Vault status line showing current background activity or last sync time. -->
+        <NavigationView.PaneFooter>
+            <TextBlock x:Name="Status" Margin="16,8,16,12" TextWrapping="Wrap"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </NavigationView.PaneFooter>
+        <!-- Standalone Password Generator page in the sidebar footer, above Settings. -->
+        <NavigationView.FooterMenuItems>
+            <NavigationViewItem x:Name="GeneratorItem" x:Uid="GeneratorItem"
+                                AutomationProperties.AutomationId="GeneratorItem">
+                <NavigationViewItem.Icon><FontIcon Glyph="&#xE945;" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
+        </NavigationView.FooterMenuItems>
+        <Grid>
+        <!-- Settings view, shown when the sidebar's Settings item is selected. -->
+        <local:SettingsView x:Name="Settings" Visibility="Collapsed" />
+        <!-- Password Generator view, reusing SettingsView because generator options are core settings. -->
+        <local:SettingsView x:Name="Generator" ShowsGenerator="True" Visibility="Collapsed" />
+        <Grid x:Name="VaultView">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="ListColumn" Width="320" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Inline error bar for vault operations. -->
+            <InfoBar x:Name="ProblemBar" Grid.ColumnSpan="2" Severity="Error" IsClosable="False"
+                     IsOpen="False" />
+
+            <!-- Item list for the selected scope. -->
+            <Grid Grid.Row="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,1,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <!-- Toolbar for creating new items (populated from core item kinds) and folder actions. -->
+                <Grid Margin="12,12,12,8" ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <!-- Primary "New" dropdown button. -->
+                    <DropDownButton x:Name="NewButton" x:Uid="NewButton" Style="{StaticResource AccentButtonStyle}"
+                                    HorizontalAlignment="Left" Padding="12,6,10,7">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE710;" FontSize="14" />
+                            <TextBlock x:Uid="NewButtonText" />
+                            <FontIcon Glyph="&#xE70D;" FontSize="10" Margin="2,2,0,0" />
+                        </StackPanel>
+                        <DropDownButton.Flyout>
+                            <MenuFlyout x:Name="NewMenu" Placement="BottomEdgeAlignedLeft" Opening="OnNewMenuOpening" />
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
+                    <!-- Actions for the currently selected folder (rename, delete). -->
+                    <Button x:Name="FolderButton" x:Uid="FolderButton" Grid.Column="1" Padding="8,7,8,7"
+                            Visibility="Collapsed">
+                        <FontIcon Glyph="&#xE712;" FontSize="16" />
+                        <Button.Flyout>
+                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                <MenuFlyoutItem x:Name="FolderRename" x:Uid="FolderRename" Click="OnRenameFolder" />
+                                <MenuFlyoutItem x:Name="FolderDelete" x:Uid="FolderDelete" Click="OnDeleteFolder" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                </Grid>
+                <ListView x:Name="Items" Grid.Row="1" SelectionMode="Single" SelectionChanged="OnItemChosen"
+                          KeyDown="OnListKey" Padding="0,4,0,4">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:ItemRow">
+                            <Grid ColumnSpacing="12" Padding="0,8,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <!-- Item icon tile: shows a white type glyph on a colored tile, or
+                                     the website favicon on a neutral tile when loaded. -->
+                                <Grid Width="32" Height="32" VerticalAlignment="Center">
+                                    <Border CornerRadius="6" Background="{x:Bind Tile}"
+                                            Visibility="{x:Bind HasNoIcon, Mode=OneWay}">
+                                        <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Foreground="White" />
+                                    </Border>
+                                    <Border CornerRadius="6" Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
+                                            Visibility="{x:Bind HasIcon, Mode=OneWay}">
+                                        <Image Source="{x:Bind Icon, Mode=OneWay}" Width="20" Height="20" Stretch="Uniform"
+                                               AutomationProperties.AutomationId="RowIcon" />
+                                    </Border>
+                                </Grid>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{x:Bind SecondLine}" TextTrimming="CharacterEllipsis"
+                                               Style="{ThemeResource RowSecondLine}" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <!-- Empty-state message when no items match the current scope or search. -->
+                <TextBlock x:Name="NothingListed" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           TextAlignment="Center" TextWrapping="Wrap" Margin="24" Visibility="Collapsed"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Grid>
+
+            <!-- Detail pane for the selected item: command bar and fields. -->
+            <Grid Grid.Row="1" Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <!-- Command visibility and enabled state are controlled by core capabilities.
+                     Primary actions stay on the bar with dynamic overflow disabled so buttons
+                     don't jump into the overflow menu unexpectedly. -->
+                <CommandBar x:Name="ItemCommands" DefaultLabelPosition="Right" Background="Transparent"
+                            IsOpen="False" IsDynamicOverflowEnabled="False" HorizontalAlignment="Right"
+                            Margin="0,4,12,0" Visibility="Collapsed">
+                    <AppBarButton x:Name="CommandEdit" x:Uid="CommandEdit" Click="OnEdit">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE70F;" /></AppBarButton.Icon>
+                        <AppBarButton.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="E" Modifiers="Control" />
+                        </AppBarButton.KeyboardAccelerators>
+                    </AppBarButton>
+                    <AppBarToggleButton x:Name="CommandFavorite" x:Uid="CommandFavorite" Click="OnFavorite">
+                        <AppBarToggleButton.Icon><FontIcon Glyph="&#xE734;" /></AppBarToggleButton.Icon>
+                    </AppBarToggleButton>
+                    <AppBarButton x:Name="CommandCopyLink" x:Uid="CommandCopyLink" Click="OnCopyLink">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE71B;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton x:Name="CommandTrash" x:Uid="CommandTrash" Click="OnTrash">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton x:Name="CommandRestore" x:Uid="CommandRestore" Click="OnRestore">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE7A7;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton x:Name="CommandDelete" x:Uid="CommandDelete" Click="OnDelete">
+                        <AppBarButton.Icon><FontIcon Glyph="&#xE74D;" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <CommandBar.SecondaryCommands>
+                        <AppBarButton x:Name="CommandAttach" x:Uid="CommandAttach" Click="OnAttach">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE723;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                        <AppBarButton x:Name="CommandRemovePassword" x:Uid="CommandRemovePassword" Click="OnRemoveSendPassword">
+                            <AppBarButton.Icon><FontIcon Glyph="&#xE785;" /></AppBarButton.Icon>
+                        </AppBarButton>
+                    </CommandBar.SecondaryCommands>
+                </CommandBar>
+                <ScrollViewer x:Name="DetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                              Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" MaxWidth="760" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel x:Name="Detail" Spacing="8" Padding="24,8,24,32" />
+                    </Grid>
+                </ScrollViewer>
+                <!-- Empty detail placeholder when no item is selected. -->
+                <StackPanel x:Name="NothingChosen" Grid.RowSpan="2" Spacing="16"
+                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE72E;" FontSize="48"
+                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <TextBlock x:Name="NoSelection" x:Uid="VaultNoSelection" HorizontalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <!-- Item editor, replacing the detail pane while creating or editing an item. -->
+                <local:ItemEditor x:Name="Editor" Grid.RowSpan="2" Visibility="Collapsed" />
+            </Grid>
+        </Grid>
+        </Grid>
+    </NavigationView>
+</UserControl>
