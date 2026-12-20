@@ -1,26 +1,17 @@
 import AppKit
 
-/// Borderless floating panel that can become key to accept keyboard input and cancels on Escape.
-private final class KeyPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-
-    /// Dismisses the chooser when Escape is pressed from any control.
-    override func cancelOperation(_ sender: Any?) {
-        (delegate as? TypingChooserController)?.cancel()
-    }
-}
-
 /// Interactive floating window used during auto-type when user input is needed: choosing a
 /// login, entering the master password for a protected login, or informing the user that
 /// Accessibility permission is required.
 ///
-/// Unlike `TypingPanelController`, this window activates and takes keyboard focus. All
+/// Unlike `TypingPanelController`, this window activates NativeWarden and takes keyboard focus,
+/// over the app being typed into, also when that app is full screen (see `KeyPanel`). All
 /// matching, filtering, validation, and stage transitions are driven by the core.
 @MainActor
 final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     NSSearchFieldDelegate, NSWindowDelegate
 {
-    let window: NSPanel
+    let window: KeyPanel
 
     /// Callbacks for search input, login selection (with optional remember-window text),
     /// master password submission, cancellation, and opening Accessibility settings.
@@ -67,24 +58,12 @@ final class TypingChooserController: NSObject, NSTableViewDataSource, NSTableVie
     private var shownProblem: Problem?
 
     override init() {
-        window = KeyPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 380),
-            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: true)
+        let window = KeyPanel(width: 460, title: String(localized: "Auto-Type Login"))
+        self.window = window
         super.init()
-        window.title = String(localized: "Auto-Type Login")
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
-        window.isFloatingPanel = true
-        window.level = .floating
-        window.hidesOnDeactivate = false
-        window.isReleasedWhenClosed = false
-        // Recalculate Tab order automatically as stages show and hide controls.
-        window.autorecalculatesKeyViewLoop = true
+        // Dismiss the chooser when Escape is pressed from any control.
+        window.onEscape = { [weak self] in self?.cancel() }
         window.delegate = self
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            window.standardWindowButton(button)?.isHidden = true
-        }
 
         let title = NSTextField(labelWithString: String(localized: "Auto-Type Login"))
         title.font = .systemFont(ofSize: 17, weight: .semibold)

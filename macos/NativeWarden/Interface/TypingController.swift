@@ -12,7 +12,8 @@ import AppKit
 ///   the app that was in front before NativeWarden (or waits for the next one the person goes
 ///   to) and reports it to the core.
 /// - `.unlock`: brings the main window forward at the lock screen with a context banner.
-/// - `.choose` / `.password` / `.unreachable`: presents `TypingChooserController` with focus.
+/// - `.choose` / `.password` / `.unreachable`: presents `TypingChooserController` with focus,
+///   over the app being typed into, on its Space.
 /// - `.fields`: brings the target app back to the front and floats `TypingPanelController`
 ///   above it, registering per-field global shortcuts while the panel is visible.
 ///
@@ -37,12 +38,9 @@ final class TypingController {
     /// Returns the current mouse pointer location for fallback panel placement. Overridden in tests.
     var pointer: () -> CGPoint? = { NSEvent.mouseLocation }
 
-    /// Activates NativeWarden and displays a focus-taking panel centered on screen. Overridden in tests.
-    var present: (NSWindow) -> Void = { window in
-        NSApp.activate(ignoringOtherApps: true)
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-    }
+    /// Activates NativeWarden and displays a focus-taking panel centered on the Space in front
+    /// (see `KeyPanel.comeForward`). Overridden in tests.
+    var present: (KeyPanel) -> Void = { $0.comeForward() }
     /// Shows a floating panel above other apps without activating NativeWarden. Overridden in tests.
     var float: (NSWindow) -> Void = { window in
         window.orderFrontRegardless()

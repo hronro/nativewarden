@@ -7,6 +7,56 @@ final class FloatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Floating panel that takes the keyboard, for questions asked over the app the person is using,
+/// such as the Auto-Type chooser. It comes to the Space the person is on, including
+/// another app's full-screen Space, instead of taking them to the desktop where NativeWarden's
+/// main window is (see `comeForward`). Escape calls `onEscape` from any control.
+final class KeyPanel: NSPanel {
+    var onEscape: () -> Void = {}
+
+    init(width: CGFloat, title: String) {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 300),
+            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView], backing: .buffered,
+            defer: true)
+        self.title = title
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isMovableByWindowBackground = true
+        isFloatingPanel = true
+        level = .floating
+        // Take the keyboard as soon as it is shown, like a window of an app that came forward.
+        becomesKeyOnlyIfNeeded = false
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        // Shown where the person is, over a full-screen window too; never on another Space.
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        // Recalculate Tab order automatically as stages show and hide controls.
+        autorecalculatesKeyViewLoop = true
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(button)?.isHidden = true
+        }
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    override func cancelOperation(_ sender: Any?) {
+        onEscape()
+    }
+
+    /// Shows the panel in the middle of the Space in front and gives it the keyboard.
+    ///
+    /// The panel is put on that Space before NativeWarden activates: an app that activates with
+    /// no window on the Space in front takes the person to one where it has a window, such as
+    /// the desktop with the main window. Activating is what gives the panel the keyboard.
+    func comeForward() {
+        center()
+        orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        makeKeyAndOrderFront(nil)
+    }
+}
+
 /// Floating panel for auto-typing a login's fields one at a time into another application.
 ///
 /// Floats above other windows without activating NativeWarden or taking keyboard focus, so
