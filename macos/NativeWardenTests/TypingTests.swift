@@ -1422,7 +1422,8 @@ final class TypingTests: XCTestCase {
     private func askAsBrowser(_ asked: [String: Any], in directory: URL) throws -> [String: Any] {
         let nw = try XCTUnwrap(Bundle(for: AppDelegate.self).url(forAuxiliaryExecutable: "nw"))
         var message = asked
-        message["protocol"] = 1
+        // The native messaging protocol `nw` speaks (`SPOKEN` in cli/src/browser.rs).
+        message["protocol"] = 2
         let body = try JSONSerialization.data(withJSONObject: message)
         var framed = withUnsafeBytes(of: UInt32(body.count).littleEndian) { Data($0) }
         framed.append(body)
