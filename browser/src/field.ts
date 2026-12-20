@@ -14,8 +14,9 @@
 // is still.
 //
 // Actual field-matching logic lives in the NativeWarden app when a login is filled. Here
-// we use a simple local heuristic (non-new password fields, username/OTP fields, or text
-// inputs alongside a password field) so focusing an input never wakes the desktop app.
+// we use a simple local heuristic (password fields, username/OTP fields, or text inputs
+// alongside a password field, leaving out fields for a new password beside another password
+// field) so focusing an input never wakes the desktop app.
 //
 // Loaded as a standalone classic script (not an ES module) as required for content scripts.
 
@@ -48,20 +49,30 @@
     return (input.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/);
   }
 
+  /** Returns the rendered password fields in the input's form, or else its document or shadow root. */
+  function passwordsAround(input: HTMLInputElement): HTMLInputElement[] {
+    const around: ParentNode = input.form ?? (input.getRootNode() as ParentNode);
+    return Array.from(around.querySelectorAll<HTMLInputElement>('input[type="password" i]')).filter(
+      (one) => one.getClientRects().length > 0,
+    );
+  }
+
   /**
    * Returns whether an element looks like a login input: a password field (unless marked
-   * `new-password`), a field marked `username` or `one-time-code`, or a text/email/tel
-   * input sharing a form or root with a password field.
+   * `new-password` beside another password field), a field marked `username` or
+   * `one-time-code`, or a text/email/tel/number input sharing a form or root with a password
+   * field for signing in. A field marked `new-password` counts as one when it is the only
+   * password field there, since some websites mark their sign-in password that way.
    */
   function takesALogin(one: Element | null | undefined): one is HTMLInputElement {
     if (!one || one.localName !== "input") return false;
     const input = one as HTMLInputElement;
     if (input.disabled || input.readOnly) return false;
-    if (input.type === "password") return !says(input).includes("new-password");
-    if (!["text", "email", "tel"].includes(input.type)) return false;
+    if (input.type === "password") return !says(input).includes("new-password") || passwordsAround(input).length <= 1;
+    if (!["text", "email", "tel", "number"].includes(input.type)) return false;
     if (says(input).includes("username") || says(input).includes("one-time-code")) return true;
-    const around: ParentNode = input.form ?? (input.getRootNode() as ParentNode);
-    return around.querySelector('input[type="password" i]:not([autocomplete~="new-password" i])') !== null;
+    const passwords = passwordsAround(input);
+    return passwords.length === 1 || passwords.some((other) => !says(other).includes("new-password"));
   }
 
   /** Returns the deepest focused element, traversing open shadow roots. */

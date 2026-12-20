@@ -22,6 +22,9 @@
            a keyboard fallback in popup.ts. -->
       <div id="logins" focusgroup="menu nomemory" aria-labelledby="heading" hidden></div>
       <p id="said" role="status"></p>
+      <!-- Shown when the login form is in a frame the extension has no access to: asks the
+           browser for access to that frame's website. -->
+      <button id="reach" type="button" hidden></button>
       <button id="open" type="button" hidden></button>
       <!-- Shown for a page's passkey request: leaves the request to the browser's own passkeys
            and security keys. Closing the popup does the same. -->

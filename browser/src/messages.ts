@@ -8,11 +8,8 @@
 /** Native messaging host name registered with browsers. */
 export const HOST = "app.nativewarden";
 
-/**
- * Native messaging protocol version. Stays at 1 until the first public release, regardless
- * of pre-release protocol changes.
- */
-export const SPOKEN = 1;
+/** Native messaging protocol version. Incremented on any breaking change to the messages. */
+export const SPOKEN = 2;
 
 /** Status reported by the desktop app. */
 export type State = "not_running" | "incompatible" | "off" | "logged_out" | "locked" | "unlocked";
@@ -39,7 +36,13 @@ export interface PageField {
   autocomplete: string;
   name: string;
   id: string;
-  /** Index of the containing `<form>` in `document.forms`, or null if outside a form. */
+  placeholder: string;
+  /** Text naming the field: its labels, ARIA label, the elements naming it, and its title. */
+  label: string;
+  /**
+   * Index of the containing `<form>` among the frame's forms (`document.forms`, then forms
+   * inside shadow roots), or null if outside a form.
+   */
   form: number | null;
   shown: boolean;
   editable: boolean;
@@ -60,8 +63,26 @@ export interface ScreenBox {
   height: number;
 }
 
-/** Instruction telling the extension which value to fill into a field. */
+/** One frame of the tab as `look` read it: the top frame (`frame` 0) or one inside it. */
+export interface PageFrame {
+  /** Frame ID the browser assigned. */
+  frame: number;
+  /** The frame's own address. */
+  page: string;
+  /** The frame's origin, as its document has it (`null` in a sandboxed frame). */
+  origin: string;
+  fields: PageField[];
+}
+
+/** A frame the extension could not read, by the address the page holding it names it by. */
+export interface ClosedFrame {
+  page: string;
+  shown: boolean;
+}
+
+/** Instruction telling the extension which value to fill into a field of which frame. */
 export interface Fill {
+  frame: number;
   field: number;
   value: string;
 }
@@ -151,7 +172,16 @@ export type Asked =
       /** Whether this page was already auto-filled immediately, so the user should now pick from the list. */
       filled_before?: boolean;
     }
-  | { ask: "fill"; page: string; id: string; fields: PageField[]; elsewhere?: boolean }
+  | {
+      ask: "fill";
+      page: string;
+      id: string;
+      /** The frames the extension read, the top frame first. */
+      frames: PageFrame[];
+      /** Frames the extension could not read, because the browser gives it no access to them. */
+      closed: ClosedFrame[];
+      elsewhere?: boolean;
+    }
   | { ask: "open" }
   | { ask: "stands" }
   | { ask: "passkeys"; page: string; asked: PasskeyGet }
@@ -173,6 +203,13 @@ export interface Answer {
   /** Whether the desktop app is configured to auto-fill a single matching login immediately. */
   fills_at_once?: boolean;
   fills?: Fill[];
+  /**
+   * With no fills: the origin of a frame holding the login form that the extension could not
+   * read, to ask the browser for access to.
+   */
+  needs_access?: string;
+  /** With no fills: the page's password field is hidden, as behind a tab for another way of signing in. */
+  password_hidden?: boolean;
   opened?: boolean;
   /** Passkeys that can answer the page's sign-in request. */
   passkeys?: Passkey[];

@@ -72,7 +72,7 @@
   // Native messaging host and protocol version mirrored from messages.ts (cannot import
   // because this is a classic script). Kept in sync by check.ts.
   const HOST = "app.nativewarden";
-  const SPOKEN = 1;
+  const SPOKEN = 2;
 
   /** Sends a single native message to the app, returning null if unreachable or malformed. */
   async function ask(message: object): Promise<{ state?: unknown; waits?: unknown; passkeys?: unknown } | null> {

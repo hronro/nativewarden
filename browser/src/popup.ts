@@ -17,6 +17,11 @@
 // chooses back to the content script. Closing the popup without choosing leaves the request
 // to the browser's own passkeys and security keys.
 //
+// Filling reads every frame of the tab the browser lets the extension into, and names the
+// frames it could not read. When the app finds the login form in one of those, the popup
+// offers to ask the browser for access to that frame's website; the browser's own prompt
+// decides, and access once given stays for that website.
+//
 // Communication with the desktop app goes through browser native messaging, which launches
 // the `nw` CLI host process for each request.
 
@@ -27,7 +32,10 @@ import {
   type Asked,
   type Assertion,
   type CalledBy,
+  type ClosedFrame,
+  type Fill,
   type Login,
+  type PageFrame,
   type Passkey,
   type PasskeyCreate,
   type PasskeyGet,
@@ -55,6 +63,7 @@ const list = part<HTMLDivElement>("logins");
 const said = part<HTMLParagraphElement>("said");
 const open = part<HTMLButtonElement>("open");
 const leaveToBrowser = part<HTMLButtonElement>("leave");
+const reach = part<HTMLButtonElement>("reach");
 const elsewhere = part<HTMLDialogElement>("elsewhere");
 
 /** Sends a request to the native messaging host, returning `{ state: "no_host" }` if unreachable. */
@@ -114,6 +123,7 @@ function say(text: string, { canOpen = false } = {}): void {
   list.hidden = true;
   list.replaceChildren();
   said.textContent = text;
+  reach.hidden = true;
   open.hidden = !canOpen;
   if (canOpen) open.focus();
 }
@@ -407,6 +417,68 @@ async function forAPasskey(tabId: number, page: string, site: string): Promise<v
   list.querySelector("button")?.focus();
 }
 
+/** What the extension could read of a tab: its frames, the top frame first, and those it could not. */
+interface Read {
+  /** The top frame's address. */
+  page: string;
+  frames: PageFrame[];
+  closed: ClosedFrame[];
+}
+
+/** Resolves with `promise`'s value, or with `undefined` once `ms` milliseconds have passed. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  return Promise.race([promise, new Promise<undefined>((done) => setTimeout(() => done(undefined), ms))]);
+}
+
+/**
+ * Runs `look` in every frame of the tab the browser lets the extension into: the top frame
+ * and frames of its origin through `activeTab`, others only with access to their website.
+ * Frames named by the frames read, of an origin none of them has, are the frames the
+ * extension could not read. Falls back to the top frame alone if a frame holds up the rest.
+ * Returns null when the top frame cannot be read.
+ */
+async function readPage(tabId: number, zoom: number): Promise<Read | null> {
+  const lookIn = (target: chrome.scripting.InjectionTarget) =>
+    api.scripting.executeScript({ target, func: look, args: [MOST_FIELDS, zoom], injectImmediately: true });
+  let results = await within(lookIn({ tabId, allFrames: true }).catch(() => undefined), 3000);
+  results ??= await lookIn({ tabId });
+  const seen = results
+    .flatMap((one) => (one.result ? [{ frame: one.frameId, seen: one.result }] : []))
+    .sort((one, other) => (one.frame === 0 ? -1 : other.frame === 0 ? 1 : one.frame - other.frame));
+  const top = seen.find((one) => one.frame === 0)?.seen;
+  if (!top) return null;
+  let room = MOST_FIELDS;
+  const frames = seen.map(({ frame, seen: one }) => {
+    const fields = one.fields.slice(0, room);
+    room -= fields.length;
+    return { frame, page: one.page, origin: one.origin, fields };
+  });
+  // A sandboxed frame has the origin `null`, yet was read: count where it is as reached too.
+  const reached = new Set(frames.map((frame) => frame.origin));
+  for (const frame of frames) {
+    try {
+      reached.add(new URL(frame.page).origin);
+    } catch {
+      // A frame without an address of its own has its origin counted above.
+    }
+  }
+  const closed = new Map<string, ClosedFrame>();
+  for (const { seen: one } of seen) {
+    for (const inner of one.frames) {
+      let origin: string;
+      try {
+        origin = new URL(inner.page).origin;
+      } catch {
+        continue;
+      }
+      if (reached.has(origin)) continue;
+      const before = closed.get(inner.page);
+      closed.set(inner.page, { page: inner.page, shown: inner.shown || (before?.shown ?? false) });
+    }
+  }
+  return { page: top.page, frames, closed: Array.from(closed.values()).slice(0, 64) };
+}
+
 async function start(): Promise<void> {
   // Set `<html lang>` to the resolved locale of the extension's messages.
   document.documentElement.lang = word("language");
@@ -427,8 +499,8 @@ async function start(): Promise<void> {
   // instead so the user can pick a different login.
   let filledBefore = false;
   try {
-    const [was] = await api.scripting.executeScript({ target: { tabId }, func: wasFilledAtOnce });
-    filledBefore = was?.result === true;
+    const were = await api.scripting.executeScript({ target: { tabId, allFrames: true }, func: wasFilledAtOnce });
+    filledBefore = were.some((was) => was.result === true);
   } catch {
     // Restricted pages will be reported when requesting logins below.
   }
@@ -436,6 +508,43 @@ async function start(): Promise<void> {
   const answer = await ask({ ask: "logins", page, called: calledBy(), filled_before: filledBefore });
   if (answer.state !== "unlocked" || !Array.isArray(answer.logins)) return sayHowItStands(answer);
   const here = answer.logins;
+
+  /**
+   * Offers to ask the browser for access to the website of a frame holding the login form,
+   * and once given, fills `login` again. The browser's prompt may close the popup; the access
+   * stays, so invoking the extension again fills the frame.
+   */
+  const offerAccess = (origin: string, login: Login): void => {
+    let pattern: string;
+    let where: string;
+    try {
+      const url = new URL(origin);
+      pattern = `${url.protocol}//${url.hostname}/*`;
+      where = url.host;
+    } catch {
+      said.textContent = word("nothingToFill");
+      return;
+    }
+    said.textContent = word("frameClosed", where);
+    reach.textContent = word("frameAllow", where);
+    reach.hidden = false;
+    reach.onclick = async () => {
+      // Ask before any other `await` so the browser sees the click that asked.
+      let given = false;
+      try {
+        given = await api.permissions.request({ origins: [pattern] });
+      } catch {
+        given = false;
+      }
+      reach.hidden = true;
+      if (!given) {
+        said.textContent = word("frameRefused", where);
+        return;
+      }
+      said.textContent = "";
+      if ((await fillIn(login, false)) === "filled") window.close();
+    };
+  };
 
   /**
    * Inspects the page and fills the chosen login. Returns `"filled"` on success, `"not"`
@@ -451,23 +560,20 @@ async function start(): Promise<void> {
       } catch {
         // Fall back to zoom 1 if the browser doesn't report it.
       }
-      const [looked] = await api.scripting.executeScript({
-        target: { tabId },
-        func: look,
-        args: [MOST_FIELDS, zoom],
-      });
-      const saw = looked?.result;
-      if (!saw) {
+      const read = await readPage(tabId, zoom);
+      if (!read) {
         say(word("gone"));
         return "over";
       }
       // Send the live page URL observed by `look`: the app will only return credentials if
-      // the login matches that URL or `elsewhere` was explicitly confirmed.
+      // the login matches that URL or `elsewhere` was explicitly confirmed, and only for
+      // frames whose own addresses the login matches.
       const given = await ask({
         ask: "fill",
         id: login.id,
-        page: saw.page,
-        fields: saw.fields,
+        page: read.page,
+        frames: read.frames,
+        closed: read.closed,
         elsewhere: !login.here,
       });
       if (given.state !== "unlocked") {
@@ -478,15 +584,26 @@ async function start(): Promise<void> {
         said.textContent = wordFor(given.problem);
         return "not";
       }
-      const [put] = given.fills.length
-        ? await api.scripting.executeScript({
-            target: { tabId },
-            func: fill,
-            args: [given.fills, saw.page, atOnce],
-          })
-        : [];
-      if ((put?.result ?? 0) > 0) return "filled";
-      said.textContent = word("nothingToFill");
+      if (given.fills.length === 0 && given.needs_access) {
+        offerAccess(given.needs_access, login);
+        return "not";
+      }
+      // The app puts the whole login into one frame; group by frame all the same.
+      const byFrame = new Map<number, Fill[]>();
+      for (const one of given.fills) byFrame.set(one.frame ?? 0, [...(byFrame.get(one.frame ?? 0) ?? []), one]);
+      let filled = 0;
+      for (const [frame, fills] of byFrame) {
+        const page = read.frames.find((one) => one.frame === frame)?.page;
+        if (page === undefined) continue;
+        const [put] = await api.scripting.executeScript({
+          target: { tabId, frameIds: [frame] },
+          func: fill,
+          args: [fills, page, atOnce],
+        });
+        filled += put?.result ?? 0;
+      }
+      if (filled > 0) return "filled";
+      said.textContent = word(given.password_hidden ? "passwordHidden" : "nothingToFill");
       return "not";
     } catch {
       // The tab was closed or navigated to a restricted page.
@@ -497,6 +614,7 @@ async function start(): Promise<void> {
 
   const choose = async (login: Login): Promise<void> => {
     said.textContent = "";
+    reach.hidden = true;
     // Require explicit confirmation before filling a login saved for another site.
     if (!login.here && !login.reprompt && !(await askAboutElsewhere(login, site))) return;
     if ((await fillIn(login, false)) === "filled") window.close();
@@ -552,8 +670,9 @@ async function start(): Promise<void> {
   }
   showHere();
   if (why) said.textContent = why;
-  // Focus the first matching login if available, otherwise focus the search input.
-  (list.querySelector("button") ?? search).focus();
+  // Focus the offer of access if made, else the first matching login if available, otherwise
+  // the search input.
+  (reach.hidden ? (list.querySelector("button") ?? search) : reach).focus();
 }
 
 void start();

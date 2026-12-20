@@ -2,13 +2,17 @@
 
 This folder holds NativeWarden's browser extension for Chrome, Chromium, Edge, other Chromium-based browsers, and Firefox. Safari does not need an extension because it integrates directly with macOS [AutoFill](../macos/README.md#autofill).
 
-The extension is completely stateless. It holds no vault, no encryption keys, and no credentials of its own. It relies on the NativeWarden desktop app running on the same computer and acts purely as a thin shell over the core: it reports the current page URL and form fields, displays matching logins returned by the app, and fills the login you choose into the page.
+The extension is completely stateless. It holds no vault, no encryption keys, and no credentials of its own. It relies on the NativeWarden desktop app running on the same computer and acts purely as a thin shell over the core: it reports the current page's URL and the input fields of its frames, displays matching logins returned by the app, and fills the login you choose into the page.
 
 **Using it.** On a login page, click the NativeWarden toolbar button or press its keyboard shortcut (`Alt+Shift+L` on Windows/Linux, `Command+Shift+L` on macOS, unless another shortcut conflicts). The popup lists matching logins by name and username, with the first item focused. Selecting a login fills it into the page, closes the popup, and leaves focus in the password field. If the vault is locked or NativeWarden is not running, the popup says so and offers a button to open the app.
 
 When exactly one login matches the current page, the extension auto-fills it immediately without showing the popup. If that wasn't the login you wanted (for example, if the right account is saved under a different URL), invoking the extension again on the same page opens the full list and search box so you can pick another login to replace it. Immediate single-match auto-fill is enabled by default and can be toggled in the desktop app's settings next to the browser extension switch; the extension's own settings page displays its current state.
 
 If the login you need isn't matched to the current page, search for it by name in the search box at the top of the popup. A login saved for a different site is never filled automatically—the extension warns that it does not belong to the current site and asks for confirmation, with the cancel button focused by default. This prompt helps protect against lookalike phishing sites and is shown every time.
+
+**Login forms in frames.** Some websites put their login form in a frame from another of their sites, such as `idmsa.apple.com` on `account.apple.com`, `dl.reg.163.com` on `mail.163.com`, or `passport.jd.com` on `jd.com`. The extension reads every frame of the page your browser lets it into: the page you invoked it on and its frames of the same origin, and the frames of any site you have given it access to. When the login form is in a frame it cannot read, the popup names that frame's site and offers **Allow access to** that site; your browser asks for your permission, and once you give it the login is filled, as it is on that site from then on without asking. The access stays until you remove it in your browser's extension settings. A login is only ever filled into a frame whose own address it matches; see the security rules below.
+
+If a page shows another way of signing in first, such as a QR code or a text message, with its password field hidden behind a tab, the popup says that the password field is hidden: switch the page to signing in with a password and invoke the extension again.
 
 The extension's settings page (accessible from the browser's extensions manager) shows the currently assigned keyboard shortcut—or notes if none is bound—and links to the browser's shortcut configuration page. It displays whether immediate single-match auto-fill is enabled in the app, and provides three independent optional toggles, all off by default: showing an inline button inside login fields, offering to save typed logins, and using the passkeys kept in NativeWarden.
 
@@ -51,7 +55,9 @@ While passkeys are on, websites that ask whether this device can keep a passkey 
 
 **Browser permissions.** By default, the extension requests only `activeTab`, `scripting`, and `nativeMessaging`. It does not request broad host permissions and runs no code in web pages until you invoke it. Its background script is event-driven and stays idle when not in use, adding zero overhead to normal browsing.
 
-Enabling the inline button grants host access on all websites and registers a small top-frame-only content script (not injected into iframes). The script listens for focus events, inspects only the focused field's type, autocomplete attributes, and emptiness, and keeps the button aligned with the field while showing it. It realigns the button only when something may have moved the field (scrolling, resizing, or a layout shift reported by an observer of that one field's position), so a focused field costs nothing while the page is still. It reads nothing else from the page, observes no DOM mutations, stores no data, and sends nothing unless you click the button (verifying `isTrusted` so page scripts cannot trigger it). Button placement uses a lightweight local heuristic (a non-new password field or an adjacent text field) to avoid spawning `nw` on every focus event, while actual credential field mapping still happens in the core after you pick a login. Note that a web page can detect the injected button element and infer that the extension is installed.
+`activeTab` gives the extension the page you invoke it on and that page's frames of the same origin, but not frames from other sites. When a login form is in such a frame, **Allow access to** asks the browser for access to that one site (an optional host permission, through the browser's own prompt). Access to a site runs no code there by itself: the extension still runs nothing in a page until you invoke it, and then reads the frames of the sites it may enter.
+
+Enabling the inline button grants host access on all websites and registers a small top-frame-only content script (not injected into iframes). The script listens for focus events, inspects only the focused field's type, autocomplete attributes, and emptiness, and keeps the button aligned with the field while showing it. It realigns the button only when something may have moved the field (scrolling, resizing, or a layout shift reported by an observer of that one field's position), so a focused field costs nothing while the page is still. It reads nothing else from the page, observes no DOM mutations, stores no data, and sends nothing unless you click the button (verifying `isTrusted` so page scripts cannot trigger it). Button placement uses a lightweight local heuristic (a password field, unless it is for a new password beside another password field, or a text field beside one) to avoid spawning `nw` on every focus event, while actual credential field mapping still happens in the core after you pick a login. Note that a web page can detect the injected button element and infer that the extension is installed.
 
 Enabling passkeys registers two small top-frame-only scripts that run from the start of each page, before the page can ask for a passkey. One runs in the page's own JavaScript world, the only place `navigator.credentials` can be answered from: it wraps `get` and `create`, passes requests for passkeys to the other script, and hands everything else, and everything NativeWarden does not answer, to the browser's own functions untouched. It has no access to extension APIs and holds nothing secret: what it is given back is what the page was going to receive anyway (a signature, or a new passkey's public key). The other script, in the extension's isolated world, keeps the one request that is waiting and asks the background script to open the popup; the background script first asks the app whether it has anything for the request, so that a website NativeWarden has no passkey for sees no popup. Neither script reads the page, observes the DOM, or stores anything. A web page can detect that `navigator.credentials` is wrapped and infer that the extension is installed with passkeys on.
 
@@ -148,33 +154,33 @@ npm run bench -- --bitwarden /tmp/bitwarden/chrome
 
 ### Results
 
-One run on an Apple silicon Mac with Chrome for Testing 159, an unlocked vault of 504 items, and Bitwarden 2026.11.1, with the default 3 rounds of 5 views. Each figure is the median; `none` is the baseline.
+One run on an Apple silicon Mac with Chrome for Testing 159, an unlocked vault of 503 items, and Bitwarden 2026.11.1, with the default 3 rounds of 5 views. Each figure is the median; `none` is the baseline.
 
 | | none | NativeWarden | + in-page | Bitwarden |
 |---|--:|--:|--:|--:|
-| Extension script run in each page (KB) | – | 0 | 24 | 1,808 |
-| … in the article with 3 iframes (KB) | – | 0 | 24 | 7,208 |
-| Page main-thread time, login page (ms) | 12 | 12 | 13 | 24 |
-| Page main-thread time, article with 3 iframes (ms) | 28 | 28 | 30 | 60 |
-| Page main-thread time, app that keeps changing its DOM (ms) | 130 | 129 | 130 | 192 |
-| CPU of all browser processes per page view (ms) | 253 | 244 | 241 | 356 |
-| Empty login field focused for 3 s, page main-thread time (ms) | 19 | 15 | 25 | 51 |
-| Empty login field focused for 3 s, CPU of all browser processes (ms) | 63 | 64 | 64 | 356 |
-| Typing 47 keys into the login form, page main-thread time (ms) | 126 | 122 | 136 | 173 |
-| Submitting the login form and the next 8 s, CPU of all browser processes (ms) | 247 | 231 | 274 | 421 |
+| Extension script run in each page (KB) | – | 0 | 25 | 1,808 |
+| … in the article with 3 iframes (KB) | – | 0 | 25 | 7,208 |
+| Page main-thread time, login page (ms) | 13 | 12 | 14 | 26 |
+| Page main-thread time, article with 3 iframes (ms) | 33 | 33 | 34 | 63 |
+| Page main-thread time, app that keeps changing its DOM (ms) | 157 | 149 | 158 | 216 |
+| CPU of all browser processes per page view (ms) | 265 | 270 | 268 | 385 |
+| Empty login field focused for 3 s, page main-thread time (ms) | 20 | 20 | 26 | 53 |
+| Empty login field focused for 3 s, CPU of all browser processes (ms) | 72 | 78 | 79 | 352 |
+| Typing 47 keys into the login form, page main-thread time (ms) | 148 | 147 | 151 | 199 |
+| Submitting the login form and the next 8 s, CPU of all browser processes (ms) | 249 | 263 | 291 | 426 |
 | Extension frames added to the page while a login field has focus | 0 | 0 | 0 | 5 |
-| Memory of all browser processes with six tabs open (MB) | 1,584 | 1,474 | 1,650 | 2,079 |
-| JavaScript heap of the extension's running background contexts (MB) | – | 0 | 0.6 | 24.0 |
-| Popup: until it lists the page's logins (ms) | – | 13 | – | 323 |
-| Popup: until it fills a single match at once (ms) | – | 16 | – | – |
+| Memory of all browser processes with six tabs open (MB) | 1,598 | 1,599 | 1,628 | 2,048 |
+| JavaScript heap of the extension's running background contexts (MB) | – | 0 | 0.6 | 26.8 |
+| Popup: until it lists the page's logins (ms) | – | 14 | – | 325 |
+| Popup: until it fills a single match at once (ms) | – | 18 | – | – |
 | Popup: until it shows a vault search (ms) | – | 4.4 | – | – |
-| Package size (MB) | – | 0.10 | 0.10 | 113.65 |
+| Package size (MB) | – | 0.15 | 0.15 | 113.65 |
 
 NativeWarden's popup is measured only in the `nativewarden` configuration, since the in-page features do not change it.
 
 - **As installed,** NativeWarden runs no code in web pages, and its background script is not running while you browse, so every figure is within run-to-run variation of no extension at all.
-- **With the in-page features on,** each page runs 24 KB of extension script, which adds about a millisecond to a page view. Showing the field button costs under 10 ms when it appears and nothing while the field keeps focus. Submitting a login form costs about 30–40 ms of CPU once: save detection wakes the background script, which asks the app and then checks the page once.
-- **Bitwarden** runs 1.8 MB of script in every page and in every frame of it, about doubling the main-thread time of simple pages. It adds five frames of its own to a page while a login field has focus and keeps its background script running with its vault in memory. With six tabs open, the browser uses about 500 MB more. Its popup is a full application, which takes about a third of a second to show the vault.
+- **With the in-page features on,** each page runs 25 KB of extension script, which adds about a millisecond to a page view. Showing the field button costs under 10 ms when it appears and nothing while the field keeps focus. Submitting a login form costs about 40 ms of CPU once: save detection wakes the background script, which asks the app and then checks the page once.
+- **Bitwarden** runs 1.8 MB of script in every page and in every frame of it, about doubling the main-thread time of simple pages. It adds five frames of its own to a page while a login field has focus and keeps its background script running with its vault in memory. With six tabs open, the browser uses about 450 MB more. Its popup is a full application, which takes about a third of a second to show the vault.
 
 Reading these figures:
 

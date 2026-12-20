@@ -14,9 +14,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Windows:** Auto-Type is now on by default. Its keyboard shortcut stays off until you turn it on in Settings, so it no longer takes a key combination from other apps unasked: on some keyboard layouts, `Ctrl+Alt+B` is how you type `{`.
 - **macOS and Windows:** Auto-Type's keyboard shortcut can now be turned off on its own in Settings. Turning Auto-Type on turns its shortcut on too, and if you already use the shortcut, it stays on.
+- **Browser extension:** The extension and the NativeWarden app need to be updated to this version together; until both are, the popup says which one to update.
 
 ### Fixed
 
+- **Browser extension:** Login forms inside frames are filled, such as those on account.apple.com, mail.163.com, and jd.com. The first time on such a site, the popup asks you to allow access to the frame's site, and your browser asks for your permission; after that, the login is filled there without asking.
+- **Browser extension:** The password is filled on websites that mark their sign-in password as a new one, such as passport.58.com and mail.163.com, and login fields inside web components are found.
+- **Browser extension:** Username fields labeled in Chinese, Japanese, or Korean are recognized, and on a page that shows a QR code or text-message sign-in with its password field hidden, the popup tells you to switch to signing in with a password instead of filling the phone number field.
 - **Windows:** A `Ctrl+F` tooltip no longer pops up while the search box has the focus. The search box itself no longer shows the shortcut when you point at it; buttons still show theirs, such as `F5` on Sync.
 - **macOS:** When your server is on your local network, the macOS prompt asking whether NativeWarden may find devices on local networks now says why it needs to.
 - **Windows:** Editing an item now shows all of its notes, such as a secure note's text, instead of only the first line, so changing them no longer throws the other lines away. The same goes for the text of a Send and for an SSH private key.

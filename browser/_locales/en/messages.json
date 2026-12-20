@@ -55,6 +55,40 @@
     "message": "No login fields found on this page.",
     "description": "Shown when the user picks a login but the page has no matching input fields."
   },
+  "passwordHidden": {
+    "message": "The password field on this page is hidden. Switch the page to signing in with a password, then try again.",
+    "description": "Shown when the page's password field is hidden, for example behind a tab offering sign-in with a QR code or a text message."
+  },
+  "frameClosed": {
+    "message": "This page's login form is in a frame from $SITE$. To fill it, allow NativeWarden to access $SITE$. You'll only be asked once for this site.",
+    "description": "Shown when the page's login form is inside a frame from another site that the extension has no access to yet.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "idmsa.apple.com"
+      }
+    }
+  },
+  "frameAllow": {
+    "message": "Allow access to $SITE$",
+    "description": "Button that asks the browser to give the extension access to the site of the frame holding the login form.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "idmsa.apple.com"
+      }
+    }
+  },
+  "frameRefused": {
+    "message": "Access to $SITE$ wasn't granted, so the login can't be filled into its frame.",
+    "description": "Shown when the browser did not give the extension access to the site of the frame holding the login form.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "idmsa.apple.com"
+      }
+    }
+  },
   "gone": {
     "message": "This page changed before the login could be filled. Try again.",
     "description": "Shown when the page navigates or changes between listing logins and filling one."
