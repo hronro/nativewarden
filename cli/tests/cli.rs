@@ -4421,6 +4421,11 @@ fn a_browser_is_told_when_nothing_holds_the_vault_and_nothing_is_started_for_it(
     assert_eq!(answers[0]["protocol"], 2);
     assert_eq!(answers[0]["version"], env!("CARGO_PKG_VERSION"));
     assert!(answers[0].get("logins").is_none());
+    // Opening the app neither starts an agent nor finds an app beside a `nw` that came alone.
+    let open = serde_json::json!({ "protocol": 2, "ask": "open" });
+    let (_, answers) = as_a_browser(&profile, &[EXTENSION], std::slice::from_ref(&open));
+    assert_eq!(answers[0]["state"], "not_running");
+    assert_eq!(answers[0]["opened"], false);
     assert!(
         !profile.dir.path().join("agent.lock").exists(),
         "a browser's question starts no agent"
@@ -4437,6 +4442,10 @@ fn a_browser_is_told_when_nothing_holds_the_vault_and_nothing_is_started_for_it(
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(answers.len(), 2);
     assert!(answers.iter().all(|answer| answer["state"] == "logged_out"));
+    // A logged-out vault has nothing to unlock where the person is; the app is opened instead.
+    let (_, answers) = as_a_browser(&profile, &[EXTENSION], std::slice::from_ref(&open));
+    assert_eq!(answers[0]["state"], "logged_out");
+    assert_eq!(answers[0]["opened"], false);
 
     // Firefox passes the manifest path and extension ID as its two arguments.
     let (_, answers) = as_a_browser(
@@ -4965,6 +4974,11 @@ async fn a_browsers_extension_is_given_the_logins_for_its_page_and_what_goes_int
     let refused = fill(&id, PAGE);
     assert_eq!(refused["state"], "locked");
     assert!(refused.get("fills").is_none());
+    // Opening the app to unlock: an agent without an app cannot unlock where the person is, and
+    // this `nw` came with no app to launch.
+    let opened = ask(serde_json::json!({ "protocol": 2, "ask": "open" }));
+    assert_eq!(opened["state"], "locked");
+    assert_eq!(opened["opened"], false);
 
     // Disabling browser integration requires an unlocked vault.
     profile

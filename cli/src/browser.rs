@@ -15,8 +15,10 @@
 //! - `fill`: given a page URL, login ID, and page input fields, returns which values to fill
 //!   into which fields. Filling a login that does not match the current page requires
 //!   `elsewhere: true` (indicating explicit user confirmation).
-//! - `open`: brings the NativeWarden desktop app to the foreground so the user can unlock the
-//!   vault.
+//! - `open`: asks the running desktop app to unlock the vault where the person is (an app that
+//!   does so, such as the macOS app, shows a compact unlock prompt over whatever is in front, see
+//!   `Core::browser_unlock`). Otherwise launches the app or brings it to the foreground, where
+//!   the person can unlock the vault, log in, or turn on the browser extension.
 //! - `stands`: returns the vault state and the `browser_fills_at_once` setting for the
 //!   extension's options page.
 //! - `typed`: given a tab ID, page URL, and submitted form values, checks whether the app
@@ -368,10 +370,7 @@ fn answer(message: Message) -> Answer {
         };
     }
     if matches!(message.asked, Asked::Open) {
-        return Answer {
-            opened: Some(open_the_app()),
-            ..Answer::of(stands().map_or_else(|state| state, |(_, state)| state))
-        };
+        return open();
     }
     let (mut client, state) = match stands() {
         Ok(reached) => reached,
@@ -618,11 +617,37 @@ fn ask<T>(
     })
 }
 
-/// Launches or focuses the bundled desktop app, returning whether an app binary was found.
+/// Answers the extension's Open button. A running app that unlocks where the person is takes the
+/// request (see `Core::browser_unlock`); otherwise the app is launched or brought forward.
 ///
 /// Unlocking always happens inside the app (via master password or system biometrics). This
-/// never triggers an unlock prompt automatically, because any local process can invoke `nw`
-/// with browser arguments and spoof a native messaging caller.
+/// never triggers a device unlock prompt automatically, because any local process can invoke
+/// `nw` with browser arguments and spoof a native messaging caller.
+fn open() -> Answer {
+    let (state, unlocks) = match stands() {
+        Ok((mut client, state)) => {
+            // An agent without this request (an older app) refuses it, and the app is opened.
+            let unlocks = client
+                .call(Request::BrowserUnlock)
+                .ok()
+                .and_then(|reply| reply.unlocks().ok())
+                .unwrap_or(false);
+            (state, unlocks)
+        }
+        Err(state) => (state, false),
+    };
+    Answer {
+        opened: Some(unlocks || open_the_app()),
+        ..Answer::of(state)
+    }
+}
+
+/// Argument the macOS app is launched with when the extension's Open button starts it, so that
+/// it unlocks where the person is instead of opening its window. Read by the app's
+/// `AppDelegate`; a running app never sees it, as `open` passes arguments only to a new instance.
+const UNLOCK_FOR_BROWSER: &str = "--unlock-for-browser";
+
+/// Launches or focuses the bundled desktop app, returning whether an app binary was found.
 fn open_the_app() -> bool {
     let Some(mut command) = std::env::current_exe()
         .ok()
@@ -666,7 +691,7 @@ fn app_command(this: &std::path::Path) -> Option<std::process::Command> {
             return None;
         }
         let mut command = std::process::Command::new("/usr/bin/open");
-        command.arg(bundle);
+        command.arg(bundle).args(["--args", UNLOCK_FOR_BROWSER]);
         Some(command)
     } else if cfg!(windows) {
         // NativeWarden\bin\nw.exe, beside NativeWarden\NativeWarden.exe
@@ -927,7 +952,11 @@ mod tests {
             assert_eq!(command.get_program(), "/usr/bin/open");
             assert_eq!(
                 command.get_args().collect::<Vec<_>>(),
-                ["/Applications/NativeWarden.app"]
+                [
+                    "/Applications/NativeWarden.app",
+                    "--args",
+                    "--unlock-for-browser"
+                ]
             );
         }
         // Standalone CLI installs have no companion desktop app to launch.
