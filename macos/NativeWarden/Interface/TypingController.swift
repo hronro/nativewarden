@@ -11,7 +11,8 @@ import AppKit
 /// - `.target`: a login chosen in the main window waits for the app to type it into. Brings back
 ///   the app that was in front before NativeWarden (or waits for the next one the person goes
 ///   to) and reports it to the core.
-/// - `.unlock`: brings the main window forward at the lock screen with a context banner.
+/// - `.unlock`: nothing here; `UnlockPanelController` asks for the master password over the app
+///   being typed into.
 /// - `.choose` / `.password` / `.unreachable`: presents `TypingChooserController` with focus,
 ///   over the app being typed into, on its Space.
 /// - `.fields`: brings the target app back to the front and floats `TypingPanelController`
@@ -25,8 +26,8 @@ final class TypingController {
     private let system: any TypingSystem
     /// App clipboard manager used when copying verification codes (marks as concealed and clears).
     private let clipboard: Clipboard
-    /// Brings the main window to the front (for unlocking or editing a saved login).
-    private let showLockScreen: () -> Void
+    /// Brings the main window to the front (for editing a login offered for saving).
+    private let showMainWindow: () -> Void
 
     /// Modal chooser window and non-activating field panel for auto-type.
     let chooser = TypingChooserController()
@@ -53,8 +54,7 @@ final class TypingController {
     /// The app most recently in front other than NativeWarden, which a login chosen in the main
     /// window is typed into.
     private var lastOther: pid_t?
-    /// Request IDs for which the lock screen was already shown or the target app was reactivated.
-    private var shownLockFor: UInt64?
+    /// Request ID for which the target app was already brought back to the front.
     private var gaveBackFor: UInt64?
     /// Last applied settings revision and shortcut so we only re-register when the shortcut changes.
     private var appliedSettings: UInt64?
@@ -71,12 +71,12 @@ final class TypingController {
 
     init(
         core: Core, system: any TypingSystem, clipboard: Clipboard,
-        showLockScreen: @escaping () -> Void
+        showMainWindow: @escaping () -> Void
     ) {
         self.core = core
         self.system = system
         self.clipboard = clipboard
-        self.showLockScreen = showLockScreen
+        self.showMainWindow = showMainWindow
         if isHostingTests {
             present = { _ in }
             float = { _ in }
@@ -104,7 +104,7 @@ final class TypingController {
         savePanel.onEdit = { [weak self] in
             guard let self, let offer = self.core.snapshot.save?.offer else { return }
             if self.core.editTyped(offer: offer) {
-                self.showLockScreen()
+                self.showMainWindow()
             }
         }
         savePanel.onNever = { [weak core] in
@@ -140,7 +140,6 @@ final class TypingController {
             return
         }
         target = (request, front)
-        shownLockFor = nil
         gaveBackFor = nil
         update()
     }
@@ -214,12 +213,9 @@ final class TypingController {
             // Handled above.
             break
         case .unlock:
+            // `UnlockPanelController` asks for the master password where the person is.
             chooser.hide()
             hidePanel()
-            if shownLockFor != typing.request {
-                shownLockFor = typing.request
-                showLockScreen()
-            }
         case .choose, .password, .unreachable:
             hidePanel()
             let wasShown = chooser.isShown
@@ -275,7 +271,6 @@ final class TypingController {
         else { return }
         aimedAt = nil
         target = (request, front)
-        shownLockFor = nil
         gaveBackFor = nil
         // Pass Accessibility trust status so the core can route to `.unreachable` if needed.
         core.typingTarget(

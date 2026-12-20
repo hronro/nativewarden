@@ -7,8 +7,8 @@ final class FloatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Floating panel that takes the keyboard, for questions asked over the app the person is using,
-/// such as the Auto-Type chooser. It comes to the Space the person is on, including
+/// Floating panel that takes the keyboard, for questions asked over the app the person is using:
+/// the Auto-Type chooser and the unlock panel. It comes to the Space the person is on, including
 /// another app's full-screen Space, instead of taking them to the desktop where NativeWarden's
 /// main window is (see `comeForward`). Escape calls `onEscape` from any control.
 final class KeyPanel: NSPanel {

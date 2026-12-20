@@ -698,6 +698,10 @@ struct Snapshot: Equatable, Sendable {
     /// Counter incremented each time the AutoFill extension requests a biometric unlock from
     /// the main app. See `FillUnlocker`.
     var deviceUnlockAsked: UInt64
+    /// While the vault is locked, the ID of the browser extension's latest request to unlock it:
+    /// the person chose to open NativeWarden from the extension's popup. Shown in
+    /// `UnlockPanelController`, which comes to where the person is again when the ID changes.
+    var browserUnlock: UInt64?
     /// Incremented whenever `items` changes.
     var itemsRevision: UInt64
     /// Reason `items` is empty, if empty.

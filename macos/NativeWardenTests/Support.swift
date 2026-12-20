@@ -781,6 +781,52 @@ extension XCTestCase {
         }
     }
 
+    /// Finds the visible view identified by `name` in `window`.
+    @MainActor
+    func find<View: NSView>(_ name: String, in window: NSWindow, as type: View.Type) -> View? {
+        func search(_ view: NSView) -> View? {
+            if view.isHidden { return nil }
+            if view.identifier?.rawValue == name, let match = view as? View { return match }
+            for subview in view.subviews {
+                if let match = search(subview) { return match }
+            }
+            return nil
+        }
+        return window.contentView.flatMap(search)
+    }
+
+    /// Sends a Chrome native-messaging request through the bundled `nw` CLI pointing at
+    /// `directory` via `NW_DATA_DIR`.
+    ///
+    /// Never ask `open` where `nw` would answer by opening the app: that app is the one running
+    /// these tests.
+    func askAsBrowser(_ asked: [String: Any], in directory: URL) throws -> [String: Any] {
+        let nw = try XCTUnwrap(Bundle(for: AppDelegate.self).url(forAuxiliaryExecutable: "nw"))
+        var message = asked
+        // The native messaging protocol `nw` speaks (`SPOKEN` in cli/src/browser.rs).
+        message["protocol"] = 2
+        let body = try JSONSerialization.data(withJSONObject: message)
+        var framed = withUnsafeBytes(of: UInt32(body.count).littleEndian) { Data($0) }
+        framed.append(body)
+        let process = Process()
+        process.executableURL = nw
+        process.arguments = ["chrome-extension://fiecdogjilgghmpnbkkjfobbdhokkkim/"]
+        var environment = ProcessInfo.processInfo.environment
+        environment["NW_DATA_DIR"] = directory.path
+        process.environment = environment
+        let (input, output) = (Pipe(), Pipe())
+        process.standardInput = input
+        process.standardOutput = output
+        try process.run()
+        input.fileHandleForWriting.write(framed)
+        try input.fileHandleForWriting.close()
+        let answered = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertGreaterThan(answered.count, 4, "expected framed JSON response from nw")
+        let answer = try JSONSerialization.jsonObject(with: answered.dropFirst(4))
+        return try XCTUnwrap(answer as? [String: Any])
+    }
+
     /// Pumps the main run loop until `isSo()` returns `true` or `timeout` elapses.
     @MainActor
     func waitUntil(

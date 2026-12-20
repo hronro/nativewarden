@@ -14,8 +14,8 @@ final class TypingTests: XCTestCase {
     private var core: Core!
     private var system: FakeTyping!
     private var controller: TypingController!
-    /// Number of times the controller requested bringing the main window to its lock screen.
-    private var lockScreensShown = 0
+    /// Number of times the controller asked to bring the main window forward.
+    private var mainWindowsShown = 0
     /// Isolated test pasteboard (never touches the user's general pasteboard).
     private var pasteboard: NSPasteboard!
     /// Temporary AutoFill IPC socket used by tests that simulate filling a login.
@@ -37,10 +37,10 @@ final class TypingTests: XCTestCase {
     private func open() throws {
         core = try makeUnlockedCore(in: self, withFillLogins: true)
         system = FakeTyping()
-        lockScreensShown = 0
+        mainWindowsShown = 0
         controller = TypingController(core: core, system: system, clipboard: clipboard()) {
             [weak self] in
-            self?.lockScreensShown += 1
+            self?.mainWindowsShown += 1
         }
         // Provide a deterministic pointer position instead of querying the real mouse cursor.
         controller.pointer = { CGPoint(x: 400, y: 300) }
@@ -86,18 +86,6 @@ final class TypingTests: XCTestCase {
 
     private func isCode(_ text: String?) -> Bool {
         text?.count == 6 && text?.allSatisfy(\.isNumber) == true
-    }
-
-    private func find<View: NSView>(_ name: String, in window: NSWindow, as type: View.Type) -> View? {
-        func search(_ view: NSView) -> View? {
-            if view.isHidden { return nil }
-            if view.identifier?.rawValue == name, let match = view as? View { return match }
-            for subview in view.subviews {
-                if let match = search(subview) { return match }
-            }
-            return nil
-        }
-        return window.contentView.flatMap(search)
     }
 
     private func asked<View: NSView>(_ name: String, as type: View.Type = View.self) -> View? {
@@ -1064,32 +1052,43 @@ final class TypingTests: XCTestCase {
 
     // MARK: Locked vault and missing Accessibility permission
 
-    func testALockedVaultIsUnlockedAtTheAppsOwnLockScreenWhichSaysWhatWaits() throws {
+    func testALockedVaultIsUnlockedInAPanelOverTheAppThatWaitsWhichSaysWhatWaits() throws {
         try open()
-        let app = Stage(core: core)
-        defer { app.close() }
+        let unlock = UnlockPanelController(core: core, deviceUnlocker: FakeDeviceUnlocker())
+        defer { unlock.window.close() }
+        var presented = 0
+        unlock.present = { _ in presented += 1 }
         core.lock()
         wait(for: core, toShow: "vault locked") { $0.screen == .locked }
 
-        // Pressing the shortcut while locked brings up the main lock screen once with a notice.
+        // Pressing the shortcut while locked asks for the master password over the app being
+        // typed into, once, and says what waits; the main window stays where it is.
         system.press()
         XCTAssertEqual(stage, .unlock)
-        XCTAssertEqual(lockScreensShown, 1)
+        XCTAssertTrue(unlock.isShown)
+        XCTAssertEqual(presented, 1)
+        XCTAssertEqual(mainWindowsShown, 0)
         XCTAssertFalse(controller.chooser.isShown)
         XCTAssertFalse(controller.panel.isShown)
         XCTAssertEqual(
-            app.text("unlock.typing"),
+            find("unlockPanel.note", in: unlock.window, as: NSTextField.self)?.stringValue,
             "Unlock the vault to auto-type a login into “ssh example - Terminal”.")
-        app.render(as: "typing-waiting")
-        // Subsequent snapshot updates do not re-activate the lock screen.
+        render(unlock.window, as: "typing-waiting")
+        // Later changes do not bring the panel forward again.
         core.typingSearch("anything")
-        XCTAssertEqual(lockScreensShown, 1)
+        XCTAssertEqual(presented, 1)
 
-        // Unlocking automatically resumes the pending Auto-Type request.
-        core.unlock(password: try Vector(named: Vector.classic).password)
+        // Unlocking in the panel resumes the waiting request in the chooser.
+        let password = try XCTUnwrap(
+            find("unlockPanel.password", in: unlock.window, as: NSSecureTextField.self))
+        password.stringValue = try Vector(named: Vector.classic).password
+        try XCTUnwrap(find("unlockPanel.submit", in: unlock.window, as: NSButton.self))
+            .performClick(nil)
         wait(for: core, toShow: "vault unlocked") { $0.screen == .unlocked && $0.activity == .idle }
+        XCTAssertFalse(unlock.isShown)
         XCTAssertEqual(stage, .choose)
         XCTAssertTrue(controller.chooser.isShown)
+        XCTAssertEqual(mainWindowsShown, 0)
 
         // Locking while the typing panel is open cancels the session and closes the panel.
         try look(for: "router")
@@ -1099,9 +1098,19 @@ final class TypingTests: XCTestCase {
         wait(for: core, toShow: "vault locked") { $0.screen == .locked }
         XCTAssertNil(core.snapshot.typing)
         XCTAssertFalse(controller.panel.isShown)
-        XCTAssertNil(app.text("unlock.typing"))
+        XCTAssertFalse(unlock.isShown)
         controller.panel.onType(0)
         XCTAssertEqual(system.typed, [])
+
+        // Canceling the panel ends the request and leaves the vault locked.
+        system.press()
+        XCTAssertTrue(unlock.isShown)
+        try XCTUnwrap(find("unlockPanel.cancel", in: unlock.window, as: NSButton.self))
+            .performClick(nil)
+        XCTAssertNil(core.snapshot.typing)
+        XCTAssertFalse(unlock.isShown)
+        XCTAssertEqual(core.snapshot.screen, .locked)
+        XCTAssertEqual(mainWindowsShown, 0)
     }
 
     func testWithoutTheSystemsLeaveTheAppSaysSoAndShowsWhereItIsGiven() throws {
@@ -1416,35 +1425,6 @@ final class TypingTests: XCTestCase {
     }
 
     // MARK: Browser save-login prompt panel
-
-    /// Sends a Chrome native-messaging request through the bundled `nw` CLI pointing at
-    /// `directory` via `NW_DATA_DIR`.
-    private func askAsBrowser(_ asked: [String: Any], in directory: URL) throws -> [String: Any] {
-        let nw = try XCTUnwrap(Bundle(for: AppDelegate.self).url(forAuxiliaryExecutable: "nw"))
-        var message = asked
-        // The native messaging protocol `nw` speaks (`SPOKEN` in cli/src/browser.rs).
-        message["protocol"] = 2
-        let body = try JSONSerialization.data(withJSONObject: message)
-        var framed = withUnsafeBytes(of: UInt32(body.count).littleEndian) { Data($0) }
-        framed.append(body)
-        let process = Process()
-        process.executableURL = nw
-        process.arguments = ["chrome-extension://fiecdogjilgghmpnbkkjfobbdhokkkim/"]
-        var environment = ProcessInfo.processInfo.environment
-        environment["NW_DATA_DIR"] = directory.path
-        process.environment = environment
-        let (input, output) = (Pipe(), Pipe())
-        process.standardInput = input
-        process.standardOutput = output
-        try process.run()
-        input.fileHandleForWriting.write(framed)
-        try input.fileHandleForWriting.close()
-        let answered = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        XCTAssertGreaterThan(answered.count, 4, "expected framed JSON response from nw")
-        let answer = try JSONSerialization.jsonObject(with: answered.dropFirst(4))
-        return try XCTUnwrap(answer as? [String: Any])
-    }
 
     /// Builds a `typed` browser native-messaging payload with username/password fields and
     /// their screen coordinates.

@@ -76,6 +76,9 @@ final class Core {
             // Auto-Type off and never offers to type.
             nw_app_set_types_into_apps(app, false)
         #endif
+        // When the browser extension asks to open NativeWarden while the vault is locked, this
+        // app unlocks where the person is, in `UnlockPanelController`, rather than being opened.
+        nw_app_set_unlocks_for_browser(app, true)
         handle = Handle(app: app, context: context)
         snapshot = Snapshot(readingFrom: app, after: nil)
         relay.core = self
@@ -153,6 +156,21 @@ final class Core {
     /// the core sets `snapshot.asksDevice` to trigger a biometric unlock prompt.
     func notePresent() {
         nw_app_note_present(handle.app)
+        refresh()
+    }
+
+    /// Takes the browser extension's request to unlock in the app itself, when the app was
+    /// launched to answer it. Returns whether `snapshot.browserUnlock` now asks for the unlock
+    /// panel; if not, the app shows its window as usual, where the person can log in.
+    func unlockForBrowser() -> Bool {
+        defer { refresh() }
+        return nw_app_unlock_for_browser(handle.app)
+    }
+
+    /// Stops asking to unlock for the browser extension, as when the person closes the unlock
+    /// panel. The vault stays locked.
+    func dismissBrowserUnlock() {
+        nw_app_dismiss_browser_unlock(handle.app)
         refresh()
     }
 
@@ -1116,6 +1134,8 @@ extension Snapshot {
         deviceUnlock = nw_snapshot_device_unlock(raw)
         asksDevice = nw_snapshot_asks_device(raw)
         deviceUnlockAsked = nw_snapshot_device_unlock_asked(raw)
+        let browserAsked = nw_snapshot_browser_unlock(raw)
+        browserUnlock = browserAsked == 0 ? nil : browserAsked
         let waiting = nw_snapshot_ssh_request(raw)
         if waiting != 0, let itemID = string(nw_snapshot_ssh_request_item_id(raw)) {
             let detail = string(nw_snapshot_ssh_request_use_detail(raw)) ?? ""

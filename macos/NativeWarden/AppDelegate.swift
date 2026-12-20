@@ -30,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     private(set) var fillSuggestions: FillSuggestions?
     /// Handles Touch ID / Apple Watch unlock requests from the AutoFill extension.
     private(set) var fillUnlocker: FillUnlocker?
+    /// Unlocks the vault over the app in front for the browser extension and Auto-Type.
+    private(set) var unlockPanel: UnlockPanelController?
     /// Last `settingsRevision` applied to shell-level settings (such as the menu bar icon).
     private var appliedSettings: UInt64?
     #if NW_UPDATES
@@ -68,6 +70,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
                 settleInDock()
                 return
             }
+            // Launched by the browser extension's Open button (see `nw`): with the vault locked,
+            // unlock over the browser in the unlock panel instead of opening the window. Settle in
+            // the Dock or menu bar first, as that can hide the app and take the panel's keyboard.
+            if CommandLine.arguments.contains(Self.unlockForBrowser) {
+                settleInDock()
+                if core.unlockForBrowser() {
+                    return
+                }
+            }
             if forAFill {
                 // Without a menu bar icon, open the window without stealing focus.
                 mainWindow?.showWindow(nil)
@@ -103,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         mainWindow = MainWindowController(
             core: core, clipboard: clipboard, deviceUnlocker: self.deviceUnlocker)
         fillUnlocker = FillUnlocker(core: core, deviceUnlocker: self.deviceUnlocker)
+        unlockPanel = UnlockPanelController(core: core, deviceUnlocker: self.deviceUnlocker)
         statusItem.clicked = { [weak self] in self?.showMainWindow(nil) }
         statusItem.menu = { [weak core] in
             StatusItemController.menu(offeringToLock: core?.snapshot.can.contains(.lock) ?? false)
@@ -128,6 +140,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     @objc func wasLeft(_ notification: Notification) {
         core?.noteAway()
     }
+
+    /// Argument `nw` launches the app with for the browser extension's Open button.
+    static let unlockForBrowser = "--unlock-for-browser"
 
     /// Whether macOS launched the app as a login item rather than directly by the user.
     private static var wasOpenedAtLogin: Bool {
@@ -217,9 +232,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     /// `closing` and transient floating panels.
     private func hasWindows(otherThan closing: NSWindow?) -> Bool {
         NSApp.windows.contains { window in
-            // Exclude auto-type floating panels since they are transient overlays.
+            // Exclude auto-type and unlock floating panels since they are transient overlays.
             window !== closing && window.styleMask.contains(.titled)
                 && window !== typing?.chooser.window && window !== typing?.panel.window
+                && window !== unlockPanel?.window
                 && (window.isVisible || window.isMiniaturized)
         }
     }
