@@ -135,6 +135,10 @@ struct Ui {
     /// Whether automatic device unlock has already been attempted since the vault was locked.
     /// Prompted automatically once per lock; after that, the user triggers it manually.
     device_asked: bool,
+    /// The browser extension's request to unlock that is waiting (see [`View::browser_unlock`]),
+    /// and the last request count taken from the core.
+    browser_unlock: Option<u64>,
+    browser_unlock_seen: u64,
     /// See [`View::settings_revision`].
     settings_revision: u64,
     /// Settings snapshot used to compute the last view; any change bumps `settings_revision`.
@@ -220,6 +224,8 @@ impl App {
                 ssh_device_asked: None,
                 device_wanted: false,
                 device_asked: false,
+                browser_unlock: None,
+                browser_unlock_seen: 0,
                 settings_revision: 0,
                 settings_shown,
                 typing: None,
@@ -253,6 +259,7 @@ impl App {
                     device_unlock: false,
                     asks_device: false,
                     device_unlock_asked: 0,
+                    browser_unlock: None,
                     items: Arc::new(Vec::new()),
                     empty: None,
                     items_revision: 0,
@@ -488,6 +495,24 @@ impl App {
             }
             ui.device_wanted = true;
         }
+        self.refresh();
+    }
+
+    /// Takes the browser extension's request to unlock in the app itself, as when the app was
+    /// started to answer it (see [`Core::browser_unlock`]). Returns whether
+    /// [`View::browser_unlock`] now asks for the unlock prompt; if not, the shell shows its
+    /// window as usual.
+    pub fn unlock_for_browser(&self) -> bool {
+        let taken = self.core.browser_unlock();
+        // The core's change notice refreshes the view too, but later; answer with it up to date.
+        self.refresh();
+        taken
+    }
+
+    /// Stops asking to unlock for the browser extension ([`View::browser_unlock`]), as when the
+    /// person closes the prompt. The vault stays locked.
+    pub fn dismiss_browser_unlock(&self) {
+        self.ui().browser_unlock = None;
         self.refresh();
     }
 
@@ -977,6 +1002,15 @@ impl App {
                 ui.device_wanted = false;
                 ui.device_asked = false;
             }
+            // A request from the browser extension waits only while there is a vault to unlock.
+            let asked = self.core.browser_unlock_asked();
+            if asked != ui.browser_unlock_seen {
+                ui.browser_unlock_seen = asked;
+                ui.browser_unlock = Some(asked);
+            }
+            if screen != Screen::Locked {
+                ui.browser_unlock = None;
+            }
             if screen != Screen::Unlocked {
                 // Close any open editor, clear reprompt state, and reset scope when not unlocked.
                 ui.editor = None;
@@ -1163,6 +1197,7 @@ impl App {
                 device_unlock: status.device_unlock,
                 asks_device: screen == Screen::Locked && status.device_unlock && ui.device_wanted,
                 device_unlock_asked: self.core.device_unlock_asked(),
+                browser_unlock: ui.browser_unlock,
                 // Only report empty-list state while unlocked.
                 empty: (screen == Screen::Unlocked && rows.is_empty()).then_some(
                     if needle.is_empty() {
@@ -1333,6 +1368,52 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn the_browser_waits_for_an_unlock_until_the_vault_opens_or_the_prompt_is_closed() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = crate::Paths::in_dir(directory.path());
+        let password = crate::testing::account_on_disk(crate::testing::CLASSIC, &paths);
+        let core = Arc::new(Core::open(paths).unwrap());
+        let app = App::new(core.clone(), Handle::current(), || {});
+        // A shell that has not said it unlocks where asked is opened instead.
+        assert!(!app.unlock_for_browser());
+        assert_eq!(app.view().browser_unlock, None);
+
+        core.set_unlocks_for_browser(true);
+        assert!(app.unlock_for_browser());
+        let first = app.view().browser_unlock.expect("the prompt is asked for");
+        // A request made through the agent, as `nw` makes it, reaches the view as a new one.
+        assert!(core.browser_unlock());
+        app.refresh();
+        let second = app
+            .view()
+            .browser_unlock
+            .expect("the prompt is asked for again");
+        assert_ne!(first, second);
+
+        // Closing the prompt leaves the vault locked and stops asking.
+        app.dismiss_browser_unlock();
+        assert_eq!(app.view().browser_unlock, None);
+        assert_eq!(app.view().screen, Screen::Locked);
+
+        // Unlocking answers the request, and locking again does not bring it back.
+        assert!(app.unlock_for_browser());
+        core.unlock(&password).await.unwrap();
+        app.refresh();
+        assert_eq!(app.view().browser_unlock, None);
+        app.lock();
+        assert_eq!(app.view().screen, Screen::Locked);
+        assert_eq!(app.view().browser_unlock, None);
+
+        // Logging out ends it too.
+        assert!(app.unlock_for_browser());
+        core.logout().unwrap();
+        app.refresh();
+        assert_eq!(app.view().screen, Screen::LoggedOut);
+        assert_eq!(app.view().browser_unlock, None);
+        assert!(!app.unlock_for_browser());
     }
 
     #[tokio::test(start_paused = true)]

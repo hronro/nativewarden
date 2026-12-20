@@ -551,6 +551,7 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
             core.browser_landed(tab, asks).map(|()| Reply::Done)
         }
         Request::Browser { enabled } => browser(core, enabled),
+        Request::BrowserUnlock => Ok(Reply::Unlocks(core.browser_unlock())),
         Request::AskDeviceUnlock => core.ask_device_unlock().map(Reply::Status),
         Request::Logout => core.logout().map(|()| Reply::Done),
         Request::Stop => {

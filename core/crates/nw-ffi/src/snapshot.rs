@@ -813,6 +813,27 @@ pub unsafe extern "C" fn nw_snapshot_device_unlock_asked(snapshot: *const NwSnap
     unsafe { read(snapshot, 0, |snapshot| snapshot.view.device_unlock_asked) }
 }
 
+/// While the vault is locked, the ID of the browser extension's latest request to unlock it, or 0
+/// if none waits: the person chose to open NativeWarden from the extension's popup. An app that
+/// declared `nw_app_set_unlocks_for_browser` shows a compact unlock prompt where the person is,
+/// without its main window and without taking the person to another desktop, and brings the
+/// prompt there again whenever the ID changes. It offers device unlock but never prompts for it
+/// automatically, since any local process can make this request. The ID returns to 0 once the
+/// vault unlocks or logs out, or after `nw_app_dismiss_browser_unlock`.
+///
+/// # Safety
+///
+/// `snapshot` must be null or a valid, unfreed `NwSnapshot`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_snapshot_browser_unlock(snapshot: *const NwSnapshot) -> u64 {
+    // SAFETY: the caller promises `snapshot` is null or valid.
+    unsafe {
+        read(snapshot, 0, |snapshot| {
+            snapshot.view.browser_unlock.unwrap_or(0)
+        })
+    }
+}
+
 /// Monotonic revision counter that increments whenever settings change via `nw_app_set_setting`
 /// or are reset. Shells caching settings (such as clipboard timeout or shortcuts) should re-read
 /// them when this changes.

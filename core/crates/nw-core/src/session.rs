@@ -129,6 +129,11 @@ struct State {
     asks_device: bool,
     /// Counter of external device-unlock requests (see [`Core::ask_device_unlock`]).
     device_unlock_asked: u64,
+    /// Whether the hosting app unlocks where the person is when the browser extension asks
+    /// (see [`Core::set_unlocks_for_browser`]).
+    unlocks_for_browser: bool,
+    /// Counter of the browser extension's requests to unlock (see [`Core::browser_unlock`]).
+    browser_unlock_asked: u64,
     /// Whether the hosting client can display floating offers (TOTP codes or browser save
     /// prompts; see [`Core::set_shows_offers`]).
     shows_offers: bool,
@@ -308,6 +313,8 @@ impl Core {
                 ssh: ssh::SshState::default(),
                 asks_device: false,
                 device_unlock_asked: 0,
+                unlocks_for_browser: false,
+                browser_unlock_asked: 0,
                 shows_offers: false,
                 typed: Vec::new(),
                 save_offered: None,

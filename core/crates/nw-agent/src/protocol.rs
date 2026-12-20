@@ -324,6 +324,11 @@ pub enum Request {
         /// Enable or disable browser integration.
         enabled: Option<bool>,
     },
+    /// Ask the host app to unlock the vault where the person is, for the browser extension whose
+    /// popup offered to open NativeWarden. Returns [`Reply::Unlocks`]: `false` when the vault is
+    /// not locked or the app does not unlock where asked, and the caller opens the app instead.
+    /// See `Core::browser_unlock`.
+    BrowserUnlock,
     /// Ask the host app to trigger biometric/device unlock. Immediately returns current
     /// [`Reply::Status`] without waiting for the prompt. See `Core::ask_device_unlock`.
     AskDeviceUnlock,
@@ -422,6 +427,8 @@ pub enum Reply {
     Waits(bool),
     /// Browser integration status.
     Browser(BrowserStatus),
+    /// Whether the host app unlocks where the person is for the browser extension.
+    Unlocks(bool),
     /// Request failed with structured error details.
     Failure(Failure),
 }
@@ -496,6 +503,8 @@ takers! {
     waits => Waits(bool),
     /// Extracts [`Reply::Browser`].
     browser => Browser(BrowserStatus),
+    /// Extracts [`Reply::Unlocks`].
+    unlocks => Unlocks(bool),
 }
 
 impl Reply {

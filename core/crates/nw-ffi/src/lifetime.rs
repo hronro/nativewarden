@@ -146,6 +146,27 @@ pub unsafe extern "C" fn nw_app_set_types_into_apps(app: *const NwApp, types: bo
     });
 }
 
+/// Declares whether this app unlocks the vault where the person is when the browser extension
+/// asks it to: a compact unlock prompt over whatever is in front, instead of the main window. It
+/// does not unless told otherwise.
+///
+/// An app that does passes true right after `nw_app_new`, then shows its prompt whenever
+/// `nw_snapshot_browser_unlock` is non-zero. An app that does not is launched or brought forward
+/// by `nw` instead, as for logging in.
+///
+/// # Safety
+///
+/// `app` must be null or a valid pointer returned by `nw_app_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_set_unlocks_for_browser(app: *const NwApp, unlocks: bool) {
+    guard((), || {
+        // SAFETY: the caller promises `app` is null or valid.
+        if let Some(app) = unsafe { app.as_ref() } {
+            app.core.set_unlocks_for_browser(unlocks);
+        }
+    });
+}
+
 /// Stops the app and frees its resources. Null is ignored.
 ///
 /// After this function returns, neither `on_change` nor `dispatch` will be called again, so the

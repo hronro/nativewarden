@@ -279,6 +279,14 @@ pub struct View {
     /// Counter incremented when an external client (such as an AutoFill extension) requests
     /// device unlock while the vault is locked. See [`Core::ask_device_unlock`].
     pub device_unlock_asked: u64,
+    /// While the vault is locked, the ID of the browser extension's latest request to unlock it
+    /// (see [`Core::browser_unlock`]): the person chose to open NativeWarden from the
+    /// extension's popup. A shell that unlocks where asked ([`Core::set_unlocks_for_browser`])
+    /// shows a compact unlock prompt where the person is instead of its main window, and brings
+    /// it there again whenever the ID changes. Device unlock is offered but never prompted for
+    /// automatically. Cleared once the vault unlocks or logs out, or by
+    /// [`App::dismiss_browser_unlock`].
+    pub browser_unlock: Option<u64>,
     /// Items in the active scope matching the search query, sorted by name.
     pub items: Arc<Vec<Row>>,
     /// Incremented whenever `items` changes, so clients can skip unnecessary list reloads.

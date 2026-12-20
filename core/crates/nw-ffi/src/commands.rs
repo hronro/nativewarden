@@ -325,6 +325,35 @@ pub unsafe extern "C" fn nw_app_note_present(app: *const NwApp) {
     with_app(app, |app| app.note_present());
 }
 
+/// Takes the browser extension's request to unlock in the app itself, for an app started to
+/// answer it: `nw` launches the app for the extension's Open button when the app is not running.
+/// Returns true if `nw_snapshot_browser_unlock` now asks for the unlock prompt (the vault is
+/// locked and `nw_app_set_unlocks_for_browser` was set); if false, show the main window as usual,
+/// where the person can log in.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_unlock_for_browser(app: *const NwApp) -> bool {
+    guard(false, || {
+        // SAFETY: the caller promises `app` is null or valid.
+        unsafe { app_of(app) }.is_some_and(|app| app.unlock_for_browser())
+    })
+}
+
+/// Stops asking to unlock for the browser extension (`nw_snapshot_browser_unlock` becomes 0), as
+/// when the person closes the prompt. The vault stays locked.
+///
+/// # Safety
+///
+/// `app` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nw_app_dismiss_browser_unlock(app: *const NwApp) {
+    // SAFETY: the caller promises `app` is null or valid.
+    with_app(app, |app| app.dismiss_browser_unlock());
+}
+
 /// Prompts for confirmation to log out and clear local account data.
 ///
 /// This does not log out immediately: `nw_snapshot_confirm` transitions to `NW_CONFIRM_LOG_OUT`,

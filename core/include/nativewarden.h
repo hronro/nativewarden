@@ -1533,6 +1533,21 @@ struct NwApp *nw_app_new(const struct NwAppOptions *options, char **error);
 void nw_app_set_types_into_apps(const struct NwApp *app, bool types);
 
 /**
+ * Declares whether this app unlocks the vault where the person is when the browser extension
+ * asks it to: a compact unlock prompt over whatever is in front, instead of the main window. It
+ * does not unless told otherwise.
+ *
+ * An app that does passes true right after `nw_app_new`, then shows its prompt whenever
+ * `nw_snapshot_browser_unlock` is non-zero. An app that does not is launched or brought forward
+ * by `nw` instead, as for logging in.
+ *
+ * # Safety
+ *
+ * `app` must be null or a valid pointer returned by `nw_app_new`.
+ */
+void nw_app_set_unlocks_for_browser(const struct NwApp *app, bool unlocks);
+
+/**
  * Stops the app and frees its resources. Null is ignored.
  *
  * After this function returns, neither `on_change` nor `dispatch` will be called again, so the
@@ -1765,6 +1780,29 @@ void nw_app_note_away(const struct NwApp *app);
  * `app` must be null or valid.
  */
 void nw_app_note_present(const struct NwApp *app);
+
+/**
+ * Takes the browser extension's request to unlock in the app itself, for an app started to
+ * answer it: `nw` launches the app for the extension's Open button when the app is not running.
+ * Returns true if `nw_snapshot_browser_unlock` now asks for the unlock prompt (the vault is
+ * locked and `nw_app_set_unlocks_for_browser` was set); if false, show the main window as usual,
+ * where the person can log in.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+bool nw_app_unlock_for_browser(const struct NwApp *app);
+
+/**
+ * Stops asking to unlock for the browser extension (`nw_snapshot_browser_unlock` becomes 0), as
+ * when the person closes the prompt. The vault stays locked.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_dismiss_browser_unlock(const struct NwApp *app);
 
 /**
  * Prompts for confirmation to log out and clear local account data.
@@ -3161,6 +3199,21 @@ bool nw_snapshot_asks_device(const struct NwSnapshot *snapshot);
  * `snapshot` must be null or a valid, unfreed `NwSnapshot`.
  */
 uint64_t nw_snapshot_device_unlock_asked(const struct NwSnapshot *snapshot);
+
+/**
+ * While the vault is locked, the ID of the browser extension's latest request to unlock it, or 0
+ * if none waits: the person chose to open NativeWarden from the extension's popup. An app that
+ * declared `nw_app_set_unlocks_for_browser` shows a compact unlock prompt where the person is,
+ * without its main window and without taking the person to another desktop, and brings the
+ * prompt there again whenever the ID changes. It offers device unlock but never prompts for it
+ * automatically, since any local process can make this request. The ID returns to 0 once the
+ * vault unlocks or logs out, or after `nw_app_dismiss_browser_unlock`.
+ *
+ * # Safety
+ *
+ * `snapshot` must be null or a valid, unfreed `NwSnapshot`.
+ */
+uint64_t nw_snapshot_browser_unlock(const struct NwSnapshot *snapshot);
 
 /**
  * Monotonic revision counter that increments whenever settings change via `nw_app_set_setting`

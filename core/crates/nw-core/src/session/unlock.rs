@@ -150,6 +150,41 @@ impl Core {
         Ok(self.status())
     }
 
+    /// Declares whether the hosting app unlocks the vault where the person is when the browser
+    /// extension asks for it (see [`Core::browser_unlock`]), instead of being opened for it. Off
+    /// unless the app says so.
+    pub fn set_unlocks_for_browser(&self, unlocks: bool) {
+        self.state().unlocks_for_browser = unlocks;
+    }
+
+    /// Returns how many times the hosting app took the browser extension's request to unlock
+    /// (see [`Core::browser_unlock`]).
+    pub fn browser_unlock_asked(&self) -> u64 {
+        self.state().browser_unlock_asked
+    }
+
+    /// Asks the hosting app to unlock the vault where the person is, for the browser extension
+    /// whose popup offered to open NativeWarden.
+    ///
+    /// Returns `true` if the app takes the request: the vault is locked and the hosting app
+    /// unlocks where asked (see [`Core::set_unlocks_for_browser`]). Otherwise returns `false`,
+    /// and the caller opens the app instead, which is also where someone logs in or turns on the
+    /// browser extension.
+    ///
+    /// The app shows its unlock prompt and nothing more: device unlock is never prompted for on
+    /// this request, because any local process can make it, just as it can run `nw`.
+    pub fn browser_unlock(&self) -> bool {
+        {
+            let mut state = self.state();
+            if !state.unlocks_for_browser || state.account.is_none() || state.unlocked.is_some() {
+                return false;
+            }
+            state.browser_unlock_asked += 1;
+        }
+        self.announce_change();
+        true
+    }
+
     /// Unlocks the vault using a hardware-backed `secret` produced by the device.
     ///
     /// If the unwrapped user key no longer decrypts the account's private key (e.g. after a key
@@ -390,6 +425,44 @@ mod tests {
             Err(Error::InvalidInput(why)) => assert!(why.contains("no longer valid"), "{why}"),
             _ => panic!("device unlock material from another account should not succeed"),
         }
+    }
+
+    #[tokio::test]
+    async fn the_browser_is_answered_with_an_unlock_only_by_an_app_that_unlocks_where_asked() {
+        const CLASSIC: &str =
+            include_str!("../../tests/vectors/bitwarden/users/v1-pbkdf2-password.json");
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+
+        // Logged out: the app is opened so the person can log in.
+        let core = Core::open(paths.clone()).unwrap();
+        core.set_unlocks_for_browser(true);
+        assert!(!core.browser_unlock());
+        assert_eq!(core.browser_unlock_asked(), 0);
+
+        let password = account_on_disk(CLASSIC, &paths);
+        let core = Core::open(paths.clone()).unwrap();
+        assert_eq!(core.status().state, VaultState::Locked);
+        // An app that has not said it unlocks where asked, or no app at all, is opened instead.
+        assert!(!core.browser_unlock());
+        assert_eq!(core.browser_unlock_asked(), 0);
+
+        core.set_unlocks_for_browser(true);
+        let mut changes = core.subscribe();
+        assert!(core.browser_unlock());
+        assert_eq!(core.browser_unlock_asked(), 1);
+        assert!(changes.has_changed().unwrap());
+        // Asking again is a new request, so the app shows its prompt again where the person is.
+        assert!(core.browser_unlock());
+        assert_eq!(core.browser_unlock_asked(), 2);
+
+        // Once unlocked, there is nothing to unlock: the app is opened, as for turning the
+        // extension on.
+        core.unlock(&password).await.unwrap();
+        changes.mark_unchanged();
+        assert!(!core.browser_unlock());
+        assert_eq!(core.browser_unlock_asked(), 2);
+        assert!(!changes.has_changed().unwrap());
     }
 
     #[tokio::test]

@@ -3429,6 +3429,70 @@ fn a_build_that_may_not_type_has_auto_type_off_and_cannot_turn_it_on() {
 }
 
 #[test]
+fn the_browser_asks_an_app_that_unlocks_where_asked_through_the_c_abi() {
+    let (shell, password) = Shell::opened(true);
+    let asked =
+        |shell: &Shell| shell.read(|snapshot| unsafe { nw_snapshot_browser_unlock(snapshot) });
+    let mut client = command_line(&shell);
+    // What `nw` asks when the extension's Open button is clicked.
+    let mut open = || match client.call(Request::BrowserUnlock).unwrap() {
+        Reply::Unlocks(unlocks) => unlocks,
+        _ => panic!("expected an Unlocks reply"),
+    };
+
+    // Nothing to unlock while the vault is open.
+    unsafe { nw_app_set_unlocks_for_browser(shell.app, true) };
+    assert!(!open());
+    assert_eq!(asked(&shell), 0);
+
+    // An app that has not said it unlocks where asked is opened instead.
+    unsafe {
+        nw_app_set_unlocks_for_browser(shell.app, false);
+        nw_app_lock(shell.app);
+    }
+    assert!(!open());
+    assert_eq!(asked(&shell), 0);
+
+    // Declared by the macOS app right after it starts.
+    unsafe { nw_app_set_unlocks_for_browser(shell.app, true) };
+    assert!(open());
+    shell.until("the prompt asked for", |snapshot| unsafe {
+        nw_snapshot_browser_unlock(snapshot) != 0
+    });
+    let first = asked(&shell);
+    // Asking again brings the prompt to where the person is now.
+    assert!(open());
+    shell.until("the prompt asked for again", |snapshot| unsafe {
+        nw_snapshot_browser_unlock(snapshot) > first
+    });
+    // Device unlock is never prompted for on the browser's account.
+    assert!(!shell.read(|snapshot| unsafe { nw_snapshot_asks_device(snapshot) }));
+
+    // Closing the prompt leaves the vault locked.
+    unsafe { nw_app_dismiss_browser_unlock(shell.app) };
+    assert_eq!(asked(&shell), 0);
+    assert_eq!(
+        shell.read(|snapshot| unsafe { nw_snapshot_screen(snapshot) }),
+        NwScreen::Locked
+    );
+
+    // An app started for the extension takes the request itself, and unlocking answers it.
+    assert!(unsafe { nw_app_unlock_for_browser(shell.app) });
+    assert_ne!(asked(&shell), 0);
+    shell.unlock(&password);
+    assert_eq!(asked(&shell), 0);
+    assert!(!unsafe { nw_app_unlock_for_browser(shell.app) });
+
+    // Null is ignored.
+    unsafe {
+        nw_app_set_unlocks_for_browser(ptr::null(), true);
+        nw_app_dismiss_browser_unlock(ptr::null());
+        assert!(!nw_app_unlock_for_browser(ptr::null()));
+        assert_eq!(nw_snapshot_browser_unlock(ptr::null()), 0);
+    }
+}
+
+#[test]
 fn an_update_list_is_read_only_when_it_is_authentic() {
     // The list `.github/scripts/update-list.mjs` wrote with a test key; see `nw_core::update`.
     const LIST: &[u8] = include_bytes!("../../nw-core/tests/vectors/update/update.json");
