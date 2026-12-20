@@ -1,6 +1,7 @@
 # Tests Windows Hello vault unlock and SSH agent approval: enabling with master password,
-# manual unlock button, automatic prompt on returning to the app, SSH signing while unlocked,
-# locked, or hidden in the tray, and disabling / logging out cleanup.
+# manual unlock button, automatic prompt on returning to the app (and none while the vault
+# locks on its own behind another app or in the tray), SSH signing while unlocked, locked, or
+# hidden in the tray, and disabling / logging out cleanup.
 #
 # Runs against a stand-in build where Hello.cpp reads responses from a temp directory
 # (NW_TEST_HELLO) instead of invoking real biometric/PIN prompts:
@@ -47,6 +48,46 @@ function Get-Asked([string]$Like = '*') {
 function Lock-Vault {
     Invoke-Pressed 'LockButton'
     Wait-Until 'locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20
+}
+function Unlock-Vault {
+    Set-Typed 'Password' $password
+    Invoke-Pressed 'Submit'
+    Wait-Until 'unlocked vault' { Find 'Items' } 60
+}
+# Returns the AutomationId of the control with the keyboard focus.
+function Get-Focused {
+    try { [Windows.Automation.AutomationElement]::FocusedElement.Current.AutomationId } catch { $null }
+}
+
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class NwTray {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string title);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+}
+"@
+# Chooses Open in the tray icon's menu, as a person would. Opening the menu activates the app
+# while its window is still hidden, so the window then comes to the front of an active app.
+function Open-FromTrayMenu {
+    $messageOnly = [IntPtr](-3)
+    $tray = [IntPtr]::Zero
+    do {
+        $tray = [NwTray]::FindWindowEx($messageOnly, $tray, 'NativeWarden.Requests', [NullString]::Value)
+        [uint32]$process = 0
+        [NwTray]::GetWindowThreadProcessId($tray, [ref]$process) | Out-Null
+    } while ($tray -ne [IntPtr]::Zero -and $process -ne $script:App.Id)
+    if ($tray -eq [IntPtr]::Zero) { throw 'Tray icon window not found.' }
+    # The icon's callback message (WM_APP + 1) reporting WM_CONTEXTMENU.
+    [NwWindow]::PostMessage($tray, 0x8001, [IntPtr]((300 -shl 16) -bor 300), [IntPtr]0x007B) | Out-Null
+    Start-Sleep -Seconds 1
+    # Down to Open, then Enter.
+    foreach ($key in [byte]0x28, [byte]0x0D) {
+        [NwTray]::keybd_event($key, 0, 0, [UIntPtr]::Zero)
+        [NwTray]::keybd_event($key, 0, 2, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 300
+    }
 }
 function Show-Settings {
     Open-Settings 'Security'
@@ -156,6 +197,39 @@ Invoke-Test $Platform "$Configuration-standins" {
     Send-CameBack
     Wait-Until 'vault unlocked on return' { Find 'Items' } 30
     Assert-Equal (Get-Asked 'use').Count 5 'Total Hello unlock calls'
+
+    Step 'vault locking on its own behind another app waits for the user to return'
+    # The lock screen appears while another app is in front: it must neither activate the
+    # window nor ask for Windows Hello until the user comes back.
+    Set-Hello 'declined'
+    Start-OtherProgramInFront
+    Send-SessionLocked
+    Wait-Until 'locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20
+    Start-Sleep -Seconds 2
+    Assert-Equal (Get-Asked 'use').Count 5 'Hello unlock calls after locking behind another app'
+    Assert-True (-not (Test-InFront)) 'locking left the other app in front'
+    Stop-OtherProgram
+    Send-CameBack
+    Wait-Until 'auto-prompted Hello call on return' { (Get-Asked 'use').Count -eq 6 } 15
+    Wait-Until 'password box focused on return' { (Get-Focused) -eq 'Password' } 10
+    Start-Sleep -Seconds 1
+    Assert-Equal (Get-Asked 'use').Count 6 'Hello prompts once on return'
+
+    Step 'vault locking on its own in the tray waits for the window to open'
+    Unlock-Vault
+    $shown = [IntPtr]$script:App.MainWindowHandle
+    $script:App.CloseMainWindow() | Out-Null
+    Wait-Until 'window hidden to tray' { -not [NwWindow]::IsWindowVisible($shown) } 10
+    Send-SessionLocked
+    Start-Sleep -Seconds 3
+    Assert-Equal (Get-Asked 'use').Count 6 'Hello unlock calls after locking in the tray'
+    Assert-True (-not [NwWindow]::IsWindowVisible($shown)) 'window stayed in the tray'
+    Open-FromTrayMenu
+    Wait-Until 'window opened from the tray menu' { [NwWindow]::IsWindowVisible($shown) } 10
+    Wait-Until 'auto-prompted Hello call on opening' { (Get-Asked 'use').Count -eq 7 } 15
+    Wait-Until 'password box focused on opening' { (Get-Focused) -eq 'Password' } 10
+    Assert-Equal (Get-Said 'Submit') 'Unlock' 'Vault remains locked after declining'
+    Unlock-Vault
 
     Step 'creating an SSH key and enabling the SSH agent'
     Invoke-Pressed 'NewButton'

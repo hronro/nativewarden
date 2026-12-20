@@ -163,6 +163,14 @@ namespace winrt::NativeWarden::implementation
         {
             return;
         }
+        if (nw::WasStartedAtSignIn())
+        {
+            // Windows started the app, not the person signing in: show the window without
+            // taking the focus from whatever they are doing, which also leaves asking for
+            // Windows Hello until they come to the window.
+            m_window.AppWindow().Show(false);
+            return;
+        }
         m_window.Activate();
     }
 

@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **macOS:** When your server is on your local network, the macOS prompt asking whether NativeWarden may find devices on local networks now says why it needs to.
 - **Windows:** Editing an item now shows all of its notes, such as a secure note's text, instead of only the first line, so changing them no longer throws the other lines away. The same goes for the text of a Send and for an SSH private key.
 - **Windows:** Line breaks you type in notes or in the text of a Send are now saved as the line feeds Bitwarden's own apps use, instead of carriage returns.
+- **Windows:** Windows Hello no longer pops up on its own when you sign in to Windows with NativeWarden set to start then, or as soon as the vault locks while NativeWarden is in the system tray or behind other windows. It now asks when you open or switch to NativeWarden's window, and neither starting at sign-in nor locking in the background takes the keyboard focus from the app you are using.
 
 ## [0.1.3] - 2026-12-19
 

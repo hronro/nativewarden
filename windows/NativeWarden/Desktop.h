@@ -11,6 +11,8 @@ namespace nw
     // Registers the main window handle and applies its initial size and icon.
     void MainWindowIs(winrt::Microsoft::UI::Xaml::Window const& window);
     HWND MainWindowHandle();
+    // Whether the main window is on screen and in front of every other window.
+    bool IsMainWindowInFront();
 
     // Assigns the embedded app icon (generated from icons/) to `window` via WM_SETICON
     // so it appears in the taskbar and Alt-Tab switcher.
@@ -63,13 +65,18 @@ namespace nw
     winrt::Microsoft::UI::Xaml::Media::ImageSource Picture(std::vector<uint8_t> const& bytes);
 
     // Subclasses the main window to notify `core` of sleep, session lock/disconnect, and
-    // app-level foreground activation (ignoring internal popups and menus).
+    // the main window coming to the front (ignoring internal popups and menus, and
+    // activation while the window is hidden, minimized, or behind another app's window).
     void TellOfLeavingAndComing(std::shared_ptr<Core> const& core);
 
     // Subscribes to app-level activation (switching back from another application), e.g.,
     // to refresh system settings that may have changed while away.
     uint32_t WhenComeBackTo(std::function<void()> then);
     void NoLongerWhenComeBackTo(uint32_t told);
+    // Subscribes to the main window coming to the front: activated while on screen, rather
+    // than while hidden in the tray, minimized, or behind another app's window.
+    uint32_t WhenInFront(std::function<void()> then);
+    void NoLongerWhenInFront(uint32_t told);
     // Subscribes to app-level deactivation (switching away to another application).
     uint32_t WhenLeft(std::function<void()> then);
     void NoLongerWhenLeft(uint32_t told);

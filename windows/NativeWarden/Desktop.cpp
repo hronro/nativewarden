@@ -58,15 +58,49 @@ namespace nw
             }
         }
 
+        // Subscribers notified when the main window comes to the front.
+        std::map<uint32_t, std::function<void()>> s_inFront;
+
+        // Whether `window` is on screen and in front of every other window.
+        bool IsInFront(HWND window)
+        {
+            return window && IsWindowVisible(window) && !IsIconic(window) && GetForegroundWindow() == window;
+        }
+
+        // Tells the core, which may then ask for Windows Hello, and subscribers that the
+        // person came to the main window, once it is in front of them. Windows also
+        // activates the main window while it is hidden in the tray, minimized, or behind
+        // another app's window (as when a control in it takes the focus, or the tray icon's
+        // menu opens), and that is nobody coming to it.
+        void NoteIfInFront(HWND window)
+        {
+            if (!IsInFront(window))
+            {
+                return;
+            }
+            if (auto core = s_told.lock())
+            {
+                core->NotePresent();
+            }
+            auto told = s_inFront;
+            for (auto const& [_, then] : told)
+            {
+                then();
+            }
+        }
+
         // Window subclass procedure watching session lock, power suspend, and app focus.
         LRESULT CALLBACK Watch(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR)
         {
+            // The main window can come to the front while the app is already active, as
+            // when it is opened from the tray icon's menu, so watch the window's own
+            // activation rather than the app's.
+            if (message == WM_ACTIVATE && LOWORD(wparam) != WA_INACTIVE)
+            {
+                NoteIfInFront(window);
+            }
             if (message == WM_ACTIVATEAPP && wparam)
             {
-                if (auto core = s_told.lock())
-                {
-                    core->NotePresent();
-                }
                 WasComeBackTo();
             }
             if (message == WM_ACTIVATEAPP && !wparam)
@@ -140,6 +174,11 @@ namespace nw
     HWND MainWindowHandle()
     {
         return s_window;
+    }
+
+    bool IsMainWindowInFront()
+    {
+        return IsInFront(s_window);
     }
 
     namespace
@@ -226,6 +265,17 @@ namespace nw
     void NoLongerWhenComeBackTo(uint32_t told)
     {
         s_comeBackTo.erase(told);
+    }
+
+    uint32_t WhenInFront(std::function<void()> then)
+    {
+        s_inFront.emplace(++s_lastComeBackTo, std::move(then));
+        return s_lastComeBackTo;
+    }
+
+    void NoLongerWhenInFront(uint32_t told)
+    {
+        s_inFront.erase(told);
     }
 
     uint32_t WhenLeft(std::function<void()> then)

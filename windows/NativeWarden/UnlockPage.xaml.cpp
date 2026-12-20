@@ -20,6 +20,7 @@ namespace winrt::NativeWarden::implementation
         {
             m_core->Unfollow(m_following);
         }
+        nw::NoLongerWhenInFront(m_waitingForFront);
     }
 
     void UnlockPage::OnLoaded(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
@@ -33,7 +34,41 @@ namespace winrt::NativeWarden::implementation
         }
         m_following = m_core->Follow([this] { Update(); });
         Update();
-        Password().Focus(FocusState::Programmatic);
+        TakeFocus();
+    }
+
+    void UnlockPage::TakeFocus()
+    {
+        if (nw::IsMainWindowInFront())
+        {
+            Password().Focus(FocusState::Programmatic);
+            return;
+        }
+        // Focusing a control activates its window, even one hidden in the tray, minimized,
+        // or behind another app's window, as when the vault locks on its own or the app
+        // starts at sign-in. So wait until the person brings the window forward.
+        if (m_waitingForFront != 0)
+        {
+            return;
+        }
+        m_waitingForFront = nw::WhenInFront([weak = get_weak()]
+        {
+            auto self = weak.get();
+            if (!self)
+            {
+                return;
+            }
+            nw::NoLongerWhenInFront(std::exchange(self->m_waitingForFront, 0));
+            // The window gives the focus to its first control as it activates, so take it
+            // once that is done.
+            self->DispatcherQueue().TryEnqueue([weak]
+            {
+                if (auto self = weak.get())
+                {
+                    self->Password().Focus(FocusState::Programmatic);
+                }
+            });
+        });
     }
 
     void UnlockPage::OnUnloaded(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
@@ -43,6 +78,7 @@ namespace winrt::NativeWarden::implementation
             m_core->Unfollow(m_following);
             m_core = nullptr;
         }
+        nw::NoLongerWhenInFront(std::exchange(m_waitingForFront, 0));
     }
 
     void UnlockPage::OnSubmit(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
@@ -184,7 +220,7 @@ namespace winrt::NativeWarden::implementation
         if (m_wasBusy && !isBusy && problem != NW_PROBLEM_NONE)
         {
             // Unlock failed; focus and select the password so the user can retype it.
-            Password().Focus(FocusState::Programmatic);
+            TakeFocus();
             Password().SelectAll();
         }
         m_wasBusy = isBusy;

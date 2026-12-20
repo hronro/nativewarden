@@ -25,6 +25,10 @@ namespace winrt::NativeWarden::implementation
     private:
         void Update();
         void SubmitForm();
+        // Moves the focus to the password box now if the window is in front, or else once it
+        // comes to the front.
+        void TakeFocus();
+        uint32_t m_waitingForFront{ 0 };
         // Prompts Windows Hello to derive the unlock secret and reports the outcome to the
         // core. `wasPressed` indicates an explicit button click, in which case errors are
         // surfaced inline rather than failing silently.
