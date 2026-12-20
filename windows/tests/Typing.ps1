@@ -295,8 +295,9 @@ function Get-AskedAsBrowser([hashtable]$Asked) {
     $start.CreateNoWindow = $true
     $run = [Diagnostics.Process]::Start($start)
     try {
-        $Asked.protocol = 1
-        $said = [Text.Encoding]::UTF8.GetBytes(($Asked | ConvertTo-Json -Depth 6 -Compress))
+        # The native messaging protocol `nw` speaks (`SPOKEN` in cli/src/browser.rs).
+        $Asked.protocol = 2
+        $said = [Text.Encoding]::UTF8.GetBytes(($Asked | ConvertTo-Json -Depth 8 -Compress))
         $to = $run.StandardInput.BaseStream
         $to.Write([BitConverter]::GetBytes([int]$said.Length), 0, 4)
         $to.Write($said, 0, $said.Length)
@@ -664,12 +665,16 @@ try {
             $at = (Find-InTarget $Control).Current.BoundingRectangle
             @{ x = [int]($at.Left / $enlarged); y = [int]($at.Top / $enlarged); width = [int]($at.Width / $enlarged); height = [int]($at.Height / $enlarged) }
         }
+        # The fields are in the page's top frame, as the extension reports a page without frames.
         $fill = @{
             ask = 'fill'; id = $login; page = $page; elsewhere = $true
-            fields = @(
-                @{ field = 0; kind = 'text'; shown = $true; editable = $true; screen = (& $placed 'user') },
-                @{ field = 1; kind = 'password'; shown = $true; editable = $true; screen = (& $placed 'pass') }
-            )
+            frames = @(@{
+                frame = 0; page = $page; origin = ([Uri]$page).GetLeftPart([UriPartial]::Authority)
+                fields = @(
+                    @{ field = 0; kind = 'text'; shown = $true; editable = $true; screen = (& $placed 'user') },
+                    @{ field = 1; kind = 'password'; shown = $true; editable = $true; screen = (& $placed 'pass') }
+                )
+            })
         }
         $filled = Get-AskedAsBrowser $fill
         Assert-Equal @($filled.fills).Count 2 'Browser received 2 field fills'
@@ -716,7 +721,9 @@ try {
         if ($copiedBefore) { Set-Copied $copiedBefore } else { Set-Copied ' ' }
         # When the page already has a one-time-code input, CodePanel must not appear.
         $withCode = $fill.Clone()
-        $withCode.fields = @($fill.fields) + @(@{ field = 2; kind = 'text'; autocomplete = 'one-time-code'; shown = $true; editable = $true })
+        $top = $fill.frames[0].Clone()
+        $top.fields = @($fill.frames[0].fields) + @(@{ field = 2; kind = 'text'; autocomplete = 'one-time-code'; shown = $true; editable = $true })
+        $withCode.frames = @($top)
         $filled = Get-AskedAsBrowser $withCode
         Assert-Equal @($filled.fills).Count 3 'Browser received 3 fills including TOTP'
         Start-Sleep -Seconds 2
