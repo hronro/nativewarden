@@ -51,8 +51,8 @@ use nw_agent::{
     protocol::{Failure, NotThat, Request},
 };
 use nw_core::{
-    CalledBy, HeldField, PageAssertion, PageField, PageFill, PagePasskeyCreate, PagePasskeyGet,
-    PageRegistration, PasskeyCandidate, VaultState,
+    CalledBy, ClosedFrame, HeldField, PageAssertion, PageFill, PageFilling, PageFrame,
+    PagePasskeyCreate, PagePasskeyGet, PageRegistration, PasskeyCandidate, VaultState,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -60,9 +60,7 @@ use zeroize::Zeroizing;
 /// Native messaging protocol version shared with the browser extension. Increment this when a
 /// breaking change would cause an older extension or CLI to misinterpret messages (additive,
 /// ignorable fields do not require a bump).
-///
-/// Stays at 1 until the first public release, since no older releases exist to break.
-pub(crate) const SPOKEN: u32 = 1;
+pub(crate) const SPOKEN: u32 = 2;
 
 /// Maximum incoming message size (1 MiB). Legitimate page payloads are a few kilobytes.
 const LONGEST_ASKED: u32 = 1024 * 1024;
@@ -70,8 +68,12 @@ const LONGEST_ASKED: u32 = 1024 * 1024;
 /// Maximum outgoing message size supported by browsers (1 MiB).
 const LONGEST_ANSWER: usize = 1024 * 1024;
 
-/// Maximum number of form fields accepted per request, bounding work on huge pages.
+/// Maximum number of form fields accepted per request, across all of a page's frames, bounding
+/// work on huge pages.
 const MOST_FIELDS: usize = 2000;
+
+/// Maximum number of frames, read or not, accepted per request.
+const MOST_FRAMES: usize = 64;
 
 /// Maximum number of credential IDs accepted in a passkey request. A website names the few
 /// passkeys of one account; this only bounds the work a page can ask for.
@@ -105,8 +107,12 @@ enum Asked {
     Fill {
         page: String,
         id: String,
+        /// The frames of the page the extension read, the top frame first.
         #[serde(default)]
-        fields: Vec<PageField>,
+        frames: Vec<PageFrame>,
+        /// Visible frames the extension could not read.
+        #[serde(default)]
+        closed: Vec<ClosedFrame>,
         #[serde(default)]
         elsewhere: bool,
     },
@@ -170,6 +176,14 @@ struct Answer {
     /// Field-to-value assignments to fill into the page.
     #[serde(skip_serializing_if = "Option::is_none")]
     fills: Option<Vec<PageFill>>,
+    /// With no fills: the origin of a frame holding the login form that the extension could
+    /// not read, to ask the browser for access to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    needs_access: Option<String>,
+    /// With no fills: whether the page's password field is hidden, as behind a tab for another
+    /// way of signing in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    password_hidden: Option<bool>,
     /// Whether the desktop app was launched or brought to the foreground.
     #[serde(skip_serializing_if = "Option::is_none")]
     opened: Option<bool>,
@@ -258,6 +272,8 @@ impl Answer {
             at_once: None,
             fills_at_once: None,
             fills: None,
+            needs_access: None,
+            password_hidden: None,
             opened: None,
             waits: None,
             passkeys: None,
@@ -403,22 +419,36 @@ fn answer(message: Message) -> Answer {
         Asked::Fill {
             page,
             id,
-            mut fields,
+            mut frames,
+            mut closed,
             elsewhere,
         } => {
-            fields.truncate(MOST_FIELDS);
+            frames.truncate(MOST_FRAMES);
+            closed.truncate(MOST_FRAMES);
+            let mut room = MOST_FIELDS;
+            for frame in &mut frames {
+                frame.fields.truncate(room);
+                room -= frame.fields.len();
+            }
             match ask(
                 &mut client,
                 Request::BrowserFill {
                     id,
                     page,
-                    fields,
+                    frames,
+                    closed,
                     elsewhere,
                 },
-                |reply| reply.page_fills(),
+                |reply| reply.page_filling(),
             ) {
-                Ok(fills) => Answer {
+                Ok(PageFilling {
+                    fills,
+                    needs_access,
+                    password_hidden,
+                }) => Answer {
                     fills: Some(fills),
+                    needs_access,
+                    password_hidden: password_hidden.then_some(true),
                     ..Answer::of(State::Unlocked)
                 },
                 Err(answer) => *answer,
@@ -741,16 +771,22 @@ mod tests {
             read(r#"{"protocol":1,"ask":"stands"}"#).unwrap().asked,
             Asked::Stands
         ));
-        // Page fields with optional attributes defaulted and unknown fields ignored.
+        // A page's frames and their fields, with optional attributes defaulted and unknown fields
+        // ignored, and the frames the extension could not read.
         let message = read(
-            r#"{"protocol":1,"ask":"fill","page":"https://example.com/","id":"an id",
-                "fields":[{"field":4,"kind":"password","shown":true,"editable":true,"new":1,
-                           "screen":{"x":700,"y":340,"width":200,"height":24}},{}]}"#,
+            r#"{"protocol":2,"ask":"fill","page":"https://example.com/","id":"an id",
+                "frames":[{"frame":0,"page":"https://example.com/","origin":"https://example.com",
+                           "fields":[{"field":4,"kind":"password","shown":true,"editable":true,"new":1,
+                                      "placeholder":"输入密码","label":"Password",
+                                      "screen":{"x":700,"y":340,"width":200,"height":24}},{}]},
+                          {"frame":10737418241}],
+                "closed":[{"page":"https://login.example.com/","shown":true},{}]}"#,
         )
         .unwrap();
         let Asked::Fill {
             id,
-            fields,
+            frames,
+            closed,
             elsewhere,
             ..
         } = message.asked
@@ -758,6 +794,27 @@ mod tests {
             panic!("expected Asked::Fill");
         };
         assert_eq!(id, "an id");
+        assert_eq!(
+            (
+                frames.len(),
+                frames[0].origin.as_str(),
+                frames[1].frame,
+                frames[1].fields.len()
+            ),
+            (2, "https://example.com", 10_737_418_241, 0)
+        );
+        let fields = &frames[0].fields;
+        assert_eq!(
+            (fields[0].placeholder.as_str(), fields[0].label.as_str()),
+            ("输入密码", "Password")
+        );
+        assert_eq!(
+            closed
+                .iter()
+                .map(|one| (one.page.as_str(), one.shown))
+                .collect::<Vec<_>>(),
+            [("https://login.example.com/", true), ("", false)]
+        );
         // Omitting `elsewhere` defaults to false (cross-site fill not confirmed).
         assert!(!elsewhere);
         let message = read(
