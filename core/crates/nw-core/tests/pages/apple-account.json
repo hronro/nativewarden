@@ -1,0 +1,10 @@
+[
+ {"frame": 0, "page": "https://account.apple.com/sign-in", "origin": "https://account.apple.com", "fields": [
+   {"autocomplete": "off", "editable": true, "field": 0, "focused": false, "form": 0, "id": "", "kind": "text", "label": "Search apple.com", "name": "", "placeholder": "Search apple.com", "shown": false}
+ ]},
+ {"frame": 7, "page": "https://apps.apple.com/includes/commerce/logout", "origin": "https://apps.apple.com", "fields": []},
+ {"frame": 8, "page": "https://idmsa.apple.com/appleauth/auth/authorize/signin?frame_id=auth-9eqmyhs2-5rni-7mpn-4h5l-8h4d2hn1&skVersion=7&iframeId=auth-9eqmyhs2-5rni-7mpn-4h5l-8h4d2hn1&client_id=af1139274f266b22b68c2a3e7ad932cb3c0bbe854e13a79af78dcc73136882c3&redirect_uri=https://account.apple.com&response_type=code&response_mode=web_message&state=auth-9eqmyhs2-5rni-7mpn-4h5l-8h4d2hn1&authVersion=8.0.2", "origin": "https://idmsa.apple.com", "fields": [
+   {"autocomplete": "username webauthn", "editable": true, "field": 0, "focused": true, "form": null, "id": "account_name_text_field", "kind": "text", "label": "Email or Phone Number", "name": "", "placeholder": "", "shown": true},
+   {"autocomplete": "current-password", "editable": true, "field": 1, "focused": false, "form": null, "id": "password_text_field", "kind": "password", "label": "Password", "name": "", "placeholder": "", "shown": true}
+ ]}
+]

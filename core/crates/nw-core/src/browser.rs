@@ -1,9 +1,10 @@
 //! Browser native messaging manifests, form field matching, and typed-login detection.
 //!
 //! The browser extension is stateless: it holds no vault, keys, or matching rules. On demand it
-//! sends the current page URL and visible form fields, and fills whatever values the core
-//! returns. Login-to-URL matching lives in [`crate::autofill`]; this module handles native
-//! messaging host registration, caller validation, and mapping login parts to HTML form fields.
+//! sends the current page URL and the form fields of the page's frames, and fills whatever values
+//! the core returns. Login-to-URL matching lives in [`crate::autofill`]; this module handles
+//! native messaging host registration, caller validation, and mapping login parts to the frame
+//! and HTML form fields that receive them.
 //!
 //! Browsers connect by spawning the `nw` CLI as a native messaging host, which forwards requests
 //! to the running app or local agent. This module generates the browser manifest JSON and
@@ -143,6 +144,11 @@ pub struct PageField {
     pub name: String,
     /// HTML `id` attribute.
     pub id: String,
+    /// HTML `placeholder` attribute.
+    pub placeholder: String,
+    /// Text that names the field: its `<label>` elements, `aria-label`, the elements its
+    /// `aria-labelledby` names, and `title`.
+    pub label: String,
     /// Numeric index of the enclosing `<form>`, if any.
     pub form: Option<u32>,
     /// Whether the element is visible.
@@ -153,6 +159,41 @@ pub struct PageField {
     pub focused: bool,
     /// Screen-space bounding box of the element, if reported.
     pub screen: Option<ScreenBox>,
+}
+
+/// One frame of a page as the browser extension read it: the tab's top frame, or a frame
+/// inside it.
+///
+/// Untrusted page data, except `page` and `origin`, which the extension reads from the
+/// frame's own document, where the page cannot change them. A login is only filled into a
+/// frame whose address it matches; see `Core::browser_fill`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageFrame {
+    /// Frame ID the browser assigned; 0 is the tab's top frame. Firefox's frame IDs take more
+    /// than 32 bits.
+    pub frame: u64,
+    /// The frame's own address.
+    pub page: String,
+    /// The frame's origin as its document has it: `null` for a sandboxed frame.
+    pub origin: String,
+    /// The frame's input fields, in document order.
+    pub fields: Vec<PageField>,
+}
+
+/// A frame the browser extension could not read, because the browser has not given it access
+/// to the frame's website.
+///
+/// Untrusted page data: `page` is the address the page that holds the frame names it by. It
+/// only decides whether to ask for access to that website; the frame's real address decides
+/// what is filled once it can be read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClosedFrame {
+    /// The frame's address as the page that holds it names it.
+    pub page: String,
+    /// Whether the frame is visible.
+    pub shown: bool,
 }
 
 /// Non-secret summary of a login returned to the browser extension.
@@ -231,6 +272,9 @@ pub(crate) const MOST_FOUND: usize = 50;
 /// and zeroizes `value` on drop.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PageFill {
+    /// Frame holding the field, matching [`PageFrame::frame`].
+    #[serde(default)]
+    pub frame: u64,
     /// Target field identifier matching [`PageField::field`].
     pub field: u32,
     /// Value to insert into the field.
@@ -242,6 +286,26 @@ impl Drop for PageFill {
         use zeroize::Zeroize;
         self.value.zeroize();
     }
+}
+
+/// What the browser extension is given for a chosen login: the values to fill, all into one
+/// frame, or why the page has nowhere to put them yet. Intentionally omits `Debug`, since the
+/// fills hold secrets.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct PageFilling {
+    /// Values to fill.
+    #[serde(default)]
+    pub fills: Vec<PageFill>,
+    /// Set, with nothing to fill, when the login form is in a frame the extension could not
+    /// read: the origin of the frame's website, for the extension to ask the browser for access
+    /// to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_access: Option<String>,
+    /// Set, with nothing to fill, when the page's password field is hidden, as on a page that
+    /// shows another way of signing in (a QR code or a text message) until asked for the
+    /// password.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub password_hidden: bool,
 }
 
 /// Login component assigned to a page input field.
@@ -277,10 +341,11 @@ impl PageField {
         self.kind.eq_ignore_ascii_case("password")
     }
 
-    /// Returns `true` for text-like input types that may accept a username or email.
+    /// Returns `true` for text-like input types that may accept a username, email address, or
+    /// phone number.
     fn is_text(&self) -> bool {
         let kind = self.kind.trim().to_ascii_lowercase();
-        matches!(kind.as_str(), "" | "text" | "email" | "tel")
+        matches!(kind.as_str(), "" | "text" | "email" | "tel" | "number")
     }
 
     /// Returns `true` if `name` or `id` contains any substring in `words` (case-insensitive).
@@ -289,28 +354,141 @@ impl PageField {
         words.iter().any(|word| called.contains(word))
     }
 
+    /// Returns `true` if the field's label or placeholder contains any of `words`
+    /// (case-insensitive).
+    fn is_labeled(&self, words: &[&str]) -> bool {
+        let said = format!("{} {}", self.label, self.placeholder).to_lowercase();
+        words.iter().any(|word| said.contains(word))
+    }
+
     /// Returns `true` if `autocomplete` marks this field as `one-time-code`.
     fn is_for_a_code(&self) -> bool {
         self.says("one-time-code")
     }
 
-    /// Returns `true` if this text field is a plausible username input (not OTP/search/captcha).
+    /// Returns `true` if this text field is a plausible username input (not a verification
+    /// code, search box, or captcha).
     fn could_be_username(&self) -> bool {
-        self.is_text() && !self.is_for_a_code() && !self.is_called(&["search", "query", "captcha"])
+        self.is_text()
+            && !self.is_for_a_code()
+            && !self.is_called(NOT_USERNAME_NAMES)
+            && !self.is_labeled(NOT_USERNAME_LABELS)
     }
 }
 
-/// Substrings in `name` or `id` used as fallback heuristics on username-only pages.
-const USERNAME_WORDS: &[&str] = &["user", "email", "e-mail", "login", "account", "identifier"];
+/// Substrings in `name` or `id` that mark a field for the username on username-only pages.
+const USERNAME_NAMES: &[&str] = &["user", "email", "e-mail", "login", "account", "identifier"];
 
-/// Decides which page fields should receive the username, password, and TOTP code.
+/// Words in a field's label or placeholder that ask for an account name or email address on
+/// username-only pages. Words for a phone number are left out: a page that asks only for one
+/// usually signs in with a text message.
+const USERNAME_LABELS: &[&str] = &[
+    // English
+    "user",
+    "email",
+    "e-mail",
+    "login",
+    "account",
+    // Chinese, simplified and traditional
+    "账号",
+    "帐号",
+    "賬號",
+    "帳號",
+    "账户",
+    "帳戶",
+    "用户名",
+    "用戶名",
+    "登录名",
+    "登入名",
+    "邮箱",
+    "郵箱",
+    "电子邮件",
+    "電子郵件",
+    // Japanese
+    "ユーザー",
+    "ログイン",
+    "メール",
+    // Korean
+    "아이디",
+    "사용자",
+    "이메일",
+];
+
+/// Substrings in `name` or `id` that mark a field as something other than a username.
+const NOT_USERNAME_NAMES: &[&str] = &["search", "query", "captcha"];
+
+/// Words in a field's label or placeholder that mark it as a search box, a captcha, or a
+/// verification code rather than a username.
+const NOT_USERNAME_LABELS: &[&str] = &[
+    // English
+    "search",
+    "captcha",
+    "verification code",
+    // Chinese, simplified and traditional
+    "搜索",
+    "搜尋",
+    "验证码",
+    "驗證碼",
+    "校验码",
+    "校驗碼",
+    "动态码",
+    "動態碼",
+    // Japanese
+    "検索",
+    "認証コード",
+    "確認コード",
+    // Korean
+    "검색",
+    "인증번호",
+];
+
+/// Words in a password field's label or placeholder that ask for a new password, as on a page
+/// that creates an account or changes a password.
+const NEW_PASSWORD_LABELS: &[&str] = &[
+    // English
+    "new",
+    "create",
+    "choose",
+    "confirm",
+    "repeat",
+    "retype",
+    "re-enter",
+    "again",
+    "at least",
+    // Chinese, simplified and traditional
+    "新",
+    "设置",
+    "設定",
+    "设定",
+    "创建",
+    "建立",
+    "确认",
+    "確認",
+    "再次",
+    "重复",
+    "重複",
+    "至少",
+    // Japanese
+    "以上",
+    "再入力",
+    // Korean
+    "새",
+    "확인",
+];
+
+/// Decides which fields of one frame receive the username, password, and TOTP code.
 ///
 /// - **Password**: focused password field, else `autocomplete="current-password"`, else first
-///   usable password field. Fields marked `autocomplete="new-password"` are never filled.
+///   usable password field. A field marked `autocomplete="new-password"` gets the password only
+///   when it is the only usable password field in its form and its label and placeholder do not
+///   ask for a new password: some websites mark their sign-in password that way to keep browsers
+///   from filling it.
 /// - **Username**: when a password field is present, searches preceding fields in the same form
 ///   (preferring `autocomplete="username"`, then `email`, then the nearest preceding text field).
 ///   On username-only pages (multi-step login flows), picks the focused text field, else one
-///   marked `username`/`email` or matching [`USERNAME_WORDS`].
+///   marked `username`/`email`, else one whose name, id, label, or placeholder asks for a
+///   username. When the frame hides a password field, as while another way of signing in is
+///   showing, the focus alone does not make a field the username.
 /// - **TOTP code**: filled only into fields explicitly marked `autocomplete="one-time-code"`.
 ///
 /// Fields are evaluated in DOM order as reported by the extension.
@@ -322,10 +500,24 @@ pub(crate) fn plan(fields: &[PageField], has: Has) -> Vec<(u32, Part)> {
         .collect();
     let mut filled = Vec::new();
 
-    let passwords: Vec<(usize, &PageField)> = usable
+    let all_passwords: Vec<(usize, &PageField)> = usable
         .iter()
         .copied()
-        .filter(|(_, field)| field.is_password() && !field.says("new-password"))
+        .filter(|(_, field)| field.is_password())
+        .collect();
+    let takes_the_password = |field: &PageField| {
+        !field.says("new-password")
+            || (all_passwords
+                .iter()
+                .filter(|(_, other)| other.form == field.form)
+                .count()
+                == 1
+                && !field.is_labeled(NEW_PASSWORD_LABELS))
+    };
+    let passwords: Vec<(usize, &PageField)> = all_passwords
+        .iter()
+        .copied()
+        .filter(|(_, field)| takes_the_password(field))
         .collect();
     let password = passwords
         .iter()
@@ -359,8 +551,9 @@ pub(crate) fn plan(fields: &[PageField], has: Has) -> Vec<(u32, Part)> {
         }
         None => {
             let all = usernames(&|_, _| true);
+            let hides = hides_a_password(fields);
             all.iter()
-                .find(|(_, field)| field.focused)
+                .find(|(_, field)| field.focused && !hides)
                 .or_else(|| all.iter().find(|(_, field)| field.says("username")))
                 .or_else(|| {
                     all.iter().find(|(_, field)| {
@@ -368,8 +561,9 @@ pub(crate) fn plan(fields: &[PageField], has: Has) -> Vec<(u32, Part)> {
                     })
                 })
                 .or_else(|| {
-                    all.iter()
-                        .find(|(_, field)| field.is_called(USERNAME_WORDS))
+                    all.iter().find(|(_, field)| {
+                        field.is_called(USERNAME_NAMES) || field.is_labeled(USERNAME_LABELS)
+                    })
                 })
                 .copied()
         }
@@ -395,6 +589,67 @@ pub(crate) fn plan(fields: &[PageField], has: Has) -> Vec<(u32, Part)> {
         filled.push((field.field, Part::Code));
     }
     filled
+}
+
+/// Returns whether a frame has a hidden password field that would take a password, as on a
+/// page that shows another way of signing in (a QR code or a text message) until asked for the
+/// password.
+pub(crate) fn hides_a_password(fields: &[PageField]) -> bool {
+    fields.iter().any(|field| {
+        field.is_password() && field.editable && !field.shown && !field.says("new-password")
+    })
+}
+
+/// Decides which of the frames a login may be filled into receives it, and what goes into
+/// which of its fields (see [`plan`]). Prefers a frame whose fields take the password, then
+/// one where a field to fill has the focus, then the tab's top frame, then the one that takes
+/// the most parts. Everything goes into the one frame. Returns `None` when no frame has
+/// anywhere to put the login.
+pub(crate) fn plan_frames(frames: &[&PageFrame], has: Has) -> Option<(u64, Vec<(u32, Part)>)> {
+    frames
+        .iter()
+        .map(|frame| (frame, plan(&frame.fields, has)))
+        .filter(|(_, planned)| !planned.is_empty())
+        // `max_by_key` keeps the last of equals; reversed, that is the earliest frame.
+        .rev()
+        .max_by_key(|(frame, planned)| {
+            let focused = planned.iter().any(|(field, _)| {
+                frame
+                    .fields
+                    .iter()
+                    .any(|one| one.field == *field && one.focused)
+            });
+            (
+                planned.iter().any(|(_, part)| *part == Part::Password),
+                focused,
+                frame.frame == 0,
+                planned.len(),
+            )
+        })
+        .map(|(frame, planned)| (frame.frame, planned))
+}
+
+/// Returns the address a frame's logins are matched against: its own web address, or for a
+/// frame without one (`about:blank`, `about:srcdoc`) its origin's. Returns `None` for a
+/// sandboxed frame, whose origin is `null`, for a frame of anything but a website, and for a
+/// frame whose address and origin disagree.
+pub(crate) fn frame_address(frame: &PageFrame) -> Option<String> {
+    let origin = url::Url::parse(web_page(&frame.origin)?).ok()?.origin();
+    match web_page(&frame.page) {
+        Some(page) => (url::Url::parse(page).ok()?.origin() == origin).then(|| page.to_owned()),
+        None => Some(format!("{}/", origin.ascii_serialization())),
+    }
+}
+
+/// Returns the origin of a web address, such as `https://example.com`, or `None` if it is not
+/// one.
+pub(crate) fn origin_of(page: &str) -> Option<String> {
+    Some(
+        url::Url::parse(web_page(page)?)
+            .ok()?
+            .origin()
+            .ascii_serialization(),
+    )
 }
 
 /// Form field together with its submitted value, reported by the extension when save-login
@@ -715,7 +970,7 @@ mod tests {
     }
 
     #[test]
-    fn a_field_for_a_new_password_is_never_given_the_old_one() {
+    fn a_field_for_a_new_password_gets_the_old_one_only_as_a_forms_one_password() {
         // Password-change form: fill only current-password, never new-password.
         let page = [
             says(field(0, "password"), "current-password"),
@@ -723,22 +978,299 @@ mod tests {
             says(field(2, "password"), "new-password"),
         ];
         assert_eq!(plan(&page, ALL), [(0, Part::Password)]);
-        // Signup form: fill email only, skip new-password.
-        let page = [
+        // Signup form with a confirmation field: fill email only, skip both new-password fields,
+        // even if one is focused.
+        let mut page = [
             says(field(0, "email"), "email"),
             says(field(1, "password"), "new-password"),
+            says(field(2, "password"), "new-password"),
         ];
         assert_eq!(plan(&page, ALL), [(0, Part::Username)]);
-        // Even if the new-password field is focused.
-        let mut there = page.clone();
-        there[1].focused = true;
-        assert_eq!(plan(&there, ALL), [(0, Part::Username)]);
+        page[1].focused = true;
+        assert_eq!(plan(&page, ALL), [(0, Part::Username)]);
+        // A form's only password field is the sign-in password even when marked new-password,
+        // as some websites mark it to keep browsers from filling it.
+        let page = [
+            field(0, "email"),
+            says(field(1, "password"), "new-password"),
+        ];
+        assert_eq!(plan(&page, ALL), [(0, Part::Username), (1, Part::Password)]);
+        // Unless its label or placeholder asks for a new password.
+        for asked in [
+            "Create a password",
+            "New password",
+            "设置密码",
+            "請再次輸入密碼",
+        ] {
+            let mut there = page.clone();
+            there[1].placeholder = asked.to_owned();
+            assert_eq!(plan(&there, ALL), [(0, Part::Username)], "{asked}");
+            let mut there = page.clone();
+            there[1].label = asked.to_uppercase();
+            assert_eq!(plan(&there, ALL), [(0, Part::Username)], "{asked}");
+        }
+        // Being the only one counts within the field's own form.
+        let page = [
+            in_form(says(field(0, "password"), "new-password"), 0),
+            in_form(field(1, "email"), 1),
+            in_form(says(field(2, "password"), "new-password"), 1),
+            in_form(says(field(3, "password"), "new-password"), 1),
+        ];
+        assert_eq!(plan(&page, ALL), [(0, Part::Password)]);
         // Explicit current-password beats an earlier unmarked password field.
         let page = [
             field(0, "password"),
             says(field(1, "password"), "current-password"),
         ];
         assert_eq!(plan(&page, ALL), [(1, Part::Password)]);
+    }
+
+    #[test]
+    fn labels_and_placeholders_name_the_username_in_any_language() {
+        let labeled = |field: PageField, said: &str| PageField {
+            placeholder: said.to_owned(),
+            ..field
+        };
+        // On username-only pages, a label or placeholder asking for an account or email address
+        // makes a field the username.
+        for said in [
+            "Email or phone",
+            "邮箱账号或手机号码",
+            "账号名/手机号/邮箱",
+            "手机号/用户名/邮箱",
+            "電子郵件地址",
+            "メールアドレス",
+            "아이디",
+        ] {
+            let page = [
+                labeled(field(0, "text"), "城市"),
+                labeled(field(1, "text"), said),
+            ];
+            assert_eq!(plan(&page, ALL), [(1, Part::Username)], "{said}");
+            let mut there = page.clone();
+            there[1].placeholder = String::new();
+            there[1].label = said.to_owned();
+            assert_eq!(plan(&there, ALL), [(1, Part::Username)], "{said}");
+        }
+        // A phone number alone is not a username: such a page signs in with a text message.
+        let page = [labeled(field(0, "number"), "请输入手机号")];
+        assert_eq!(plan(&page, ALL), []);
+        // Search boxes, captchas, and verification codes never get the username, before a
+        // password field or on their own.
+        for said in [
+            "Search",
+            "搜索您的国家和地区",
+            "请输入验证码",
+            "Verification code",
+            "検索",
+        ] {
+            let page = [
+                labeled(field(0, "text"), "Username"),
+                labeled(field(1, "text"), said),
+                field(2, "password"),
+            ];
+            assert_eq!(
+                plan(&page, ALL),
+                [(0, Part::Username), (2, Part::Password)],
+                "{said}"
+            );
+            let mut there = [labeled(field(0, "email"), said)];
+            there[0].focused = true;
+            assert_eq!(plan(&there, ALL), [], "{said}");
+        }
+        // A phone number before a password is the username, whatever the input type.
+        let page = [field(0, "number"), field(1, "password")];
+        assert_eq!(plan(&page, ALL), [(0, Part::Username), (1, Part::Password)]);
+    }
+
+    #[test]
+    fn a_page_that_hides_its_password_field_gets_the_username_only_where_asked_for() {
+        let mut hidden = field(2, "password");
+        hidden.shown = false;
+        // A text-message sign-in shows a phone number and a code while the password sign-in is
+        // hidden behind another tab: the focus alone does not make the phone number the username.
+        let mut page = [
+            field(0, "number"),
+            PageField {
+                placeholder: "请输入验证码".into(),
+                ..field(1, "text")
+            },
+            hidden.clone(),
+        ];
+        page[0].focused = true;
+        assert_eq!(plan(&page, ALL), []);
+        assert!(hides_a_password(&page));
+        // A field that asks for the username still gets it.
+        page[0] = says(page[0].clone(), "username");
+        assert_eq!(plan(&page, ALL), [(0, Part::Username)]);
+        // Without a hidden password field, the focused field is the username as before.
+        let mut shown = [field(0, "text")];
+        shown[0].focused = true;
+        assert_eq!(plan(&shown, ALL), [(0, Part::Username)]);
+        assert!(!hides_a_password(&shown));
+        // Hidden fields for a new password, or that cannot be typed in, are not hidden sign-ins.
+        let mut new = says(hidden.clone(), "new-password");
+        assert!(!hides_a_password(&[new.clone()]));
+        new.autocomplete = String::new();
+        new.editable = false;
+        assert!(!hides_a_password(&[new]));
+    }
+
+    fn framed(frame: u64, fields: Vec<PageField>) -> PageFrame {
+        PageFrame {
+            frame,
+            page: format!("https://example.com/{frame}"),
+            origin: "https://example.com".into(),
+            fields,
+        }
+    }
+
+    #[test]
+    fn the_login_goes_into_the_one_frame_that_best_takes_it() {
+        let login = || vec![field(0, "email"), field(1, "password")];
+        let newsletter = || vec![says(field(0, "email"), "email")];
+        // A frame whose fields take the password beats the top frame's newsletter box.
+        // Firefox's frame IDs take more than 32 bits.
+        let frames = [framed(0, newsletter()), framed(10_737_418_241, login())];
+        let all: Vec<&PageFrame> = frames.iter().collect();
+        assert_eq!(
+            plan_frames(&all, ALL),
+            Some((
+                10_737_418_241,
+                vec![(0, Part::Username), (1, Part::Password)]
+            ))
+        );
+        // Between frames that take the password, the one with the focused field wins, then the
+        // top frame.
+        let mut frames = [framed(3, login()), framed(0, login()), framed(5, login())];
+        let all: Vec<&PageFrame> = frames.iter().collect();
+        assert_eq!(plan_frames(&all, ALL).map(|(frame, _)| frame), Some(0));
+        frames[2].fields[0].focused = true;
+        let all: Vec<&PageFrame> = frames.iter().collect();
+        assert_eq!(plan_frames(&all, ALL).map(|(frame, _)| frame), Some(5));
+        // Frames with nothing to take the login are passed over; with none, there is no plan.
+        let frames = [framed(0, vec![]), framed(4, newsletter())];
+        let all: Vec<&PageFrame> = frames.iter().collect();
+        assert_eq!(plan_frames(&all, ALL), Some((4, vec![(0, Part::Username)])));
+        assert_eq!(plan_frames(&all[..1], ALL), None);
+        assert_eq!(plan_frames(&[], ALL), None);
+    }
+
+    /// The frames of a real login page, as the extension read them in Chrome in December 2026
+    /// (saved in `tests/pages`, without screen positions).
+    fn real_page(json: &str) -> Vec<PageFrame> {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn real_login_pages_get_the_login_in_their_login_frame() {
+        for (json, wanted) in [
+            // jd.com's login popup is a frame from passport.jd.com, here on its password tab.
+            (
+                include_str!("../tests/pages/jd-password.json"),
+                ("https://passport.jd.com", "loginname", "nloginpwd"),
+            ),
+            // mail.163.com's login form is a frame from dl.reg.163.com, which marks its sign-in
+            // password `new-password` and stacks a text field showing "输入密码" over it.
+            (
+                include_str!("../tests/pages/mail-163.json"),
+                ("https://dl.reg.163.com", "email", "password"),
+            ),
+            // passport.58.com has no `<form>` and also marks its sign-in password `new-password`.
+            (
+                include_str!("../tests/pages/passport-58.json"),
+                (
+                    "https://passport.58.com",
+                    "mask_body_item_username",
+                    "mask_body_item_newpassword",
+                ),
+            ),
+            // account.apple.com's sign-in is a frame from idmsa.apple.com.
+            (
+                include_str!("../tests/pages/apple-account.json"),
+                (
+                    "https://idmsa.apple.com",
+                    "account_name_text_field",
+                    "password_text_field",
+                ),
+            ),
+        ] {
+            let frames = real_page(json);
+            let open: Vec<&PageFrame> = frames
+                .iter()
+                .filter(|frame| frame_address(frame).is_some())
+                .collect();
+            let (frame, planned) = plan_frames(&open, ALL).unwrap();
+            let chosen = frames.iter().find(|one| one.frame == frame).unwrap();
+            let called = |field: u32| {
+                let one = chosen.fields.iter().find(|one| one.field == field).unwrap();
+                if one.name.is_empty() {
+                    one.id.clone()
+                } else {
+                    one.name.clone()
+                }
+            };
+            let got: Vec<(Part, String)> = planned
+                .iter()
+                .map(|(field, part)| (*part, called(*field)))
+                .collect();
+            assert_eq!(chosen.origin, wanted.0);
+            assert_eq!(
+                got,
+                [
+                    (Part::Username, wanted.1.to_owned()),
+                    (Part::Password, wanted.2.to_owned())
+                ],
+                "{}",
+                wanted.0
+            );
+        }
+        // On jd.com's text-message tab, the password tab is hidden: nothing is filled, not even
+        // the phone number, and the hidden password field is noticed.
+        let frames = real_page(include_str!("../tests/pages/jd-text-message.json"));
+        let open: Vec<&PageFrame> = frames.iter().collect();
+        assert_eq!(plan_frames(&open, ALL), None);
+        assert!(frames.iter().any(|frame| hides_a_password(&frame.fields)));
+    }
+
+    #[test]
+    fn a_frame_is_matched_by_its_own_address_or_its_origin_and_never_when_sandboxed() {
+        let at = |page: &str, origin: &str| PageFrame {
+            page: page.into(),
+            origin: origin.into(),
+            ..PageFrame::default()
+        };
+        assert_eq!(
+            frame_address(&at(
+                "https://idmsa.apple.com/signin?x=1",
+                "https://idmsa.apple.com"
+            ))
+            .as_deref(),
+            Some("https://idmsa.apple.com/signin?x=1")
+        );
+        // Frames with no address of their own are matched by their origin.
+        for page in ["about:blank", "about:srcdoc", ""] {
+            assert_eq!(
+                frame_address(&at(page, "https://example.com")).as_deref(),
+                Some("https://example.com/")
+            );
+        }
+        // Sandboxed frames, frames of anything but a website, and frames whose address and origin
+        // disagree are never matched.
+        for (page, origin) in [
+            ("https://example.com/", "null"),
+            ("https://example.com/", ""),
+            ("https://example.com/", "https://example.net"),
+            ("chrome://settings/", "chrome://settings"),
+            ("about:blank", "null"),
+        ] {
+            assert_eq!(frame_address(&at(page, origin)), None, "{page} {origin}");
+        }
+        assert_eq!(
+            origin_of("https://login.example.com:8443/a?b").as_deref(),
+            Some("https://login.example.com:8443")
+        );
+        assert_eq!(origin_of("about:blank"), None);
     }
 
     #[test]

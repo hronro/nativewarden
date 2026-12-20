@@ -1,0 +1,12 @@
+[
+ {"frame": 0, "page": "https://www.jd.com/", "origin": "https://www.jd.com", "fields": [
+   {"autocomplete": "off", "editable": true, "field": 0, "focused": false, "form": null, "id": "", "kind": "text", "label": "搜索", "name": "", "placeholder": "", "shown": false}
+ ]},
+ {"frame": 6, "page": "https://passport.jd.com/uc/newPopupLogin?ReturnUrl=https%3A%2F%2Fwww.jd.com%2F&apmAb=a0219.b002356&g=on&hideWechatQQLogin=", "origin": "https://passport.jd.com", "fields": [
+   {"autocomplete": "off", "editable": true, "field": 0, "focused": false, "form": 0, "id": "loginname", "kind": "text", "label": "", "name": "loginname", "placeholder": "账号名/手机号/邮箱", "shown": false},
+   {"autocomplete": "off", "editable": true, "field": 1, "focused": false, "form": 0, "id": "nloginpwd", "kind": "password", "label": "", "name": "nloginpwd", "placeholder": "密码", "shown": false},
+   {"autocomplete": "off", "editable": true, "field": 2, "focused": false, "form": 1, "id": "mobile-number", "kind": "number", "label": "", "name": "mobileNumber", "placeholder": "请输入手机号", "shown": true},
+   {"autocomplete": "off", "editable": true, "field": 3, "focused": false, "form": 1, "id": "sms-code", "kind": "text", "label": "", "name": "smsCode", "placeholder": "请输入验证码", "shown": true},
+   {"autocomplete": "", "editable": true, "field": 4, "focused": false, "form": null, "id": "search-input", "kind": "text", "label": "", "name": "", "placeholder": "搜索您的国家和地区", "shown": false}
+ ]}
+]

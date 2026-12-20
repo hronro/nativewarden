@@ -69,9 +69,9 @@ pub use app::{
 pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget, FillWanted};
 pub use autotype::{Shortcut, TypeCaution, TypeTarget, TypedField, TypedFieldKind, is_browser};
 pub use browser::{
-    BROWSER_HOST, BrowserKind, CHROMIUM_EXTENSIONS, CalledBy, FIREFOX_EXTENSIONS, HeldField,
-    PageField, PageFill, PageLogin, PageLogins, ScreenBox, browser_caller, browser_manifest,
-    looks_like_a_browser,
+    BROWSER_HOST, BrowserKind, CHROMIUM_EXTENSIONS, CalledBy, ClosedFrame, FIREFOX_EXTENSIONS,
+    HeldField, PageField, PageFill, PageFilling, PageFrame, PageLogin, PageLogins, ScreenBox,
+    browser_caller, browser_manifest, looks_like_a_browser,
 };
 pub use crypto::{generate_ssh_key, read_ssh_key};
 pub use error::{Error, ErrorCode, Result};

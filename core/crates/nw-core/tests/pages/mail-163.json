@@ -1,0 +1,13 @@
+[
+ {"frame": 0, "page": "https://mail.163.com/", "origin": "https://mail.163.com", "fields": []},
+ {"frame": 13, "page": "https://mail.163.com/preload6.htm?t=1797768640825", "origin": "https://mail.163.com", "fields": []},
+ {"frame": 16, "page": "https://dl.reg.163.com/webzj/v1.0.1/pub/index_dl2_new.html?cd=%2F%2Fmimg.127.net%2Fp%2Ffreemail%2Findex%2Funified%2Fstatic%2F2026%2F%2Fcss%2F&cf=urs.163.9c23069f.css&MGID=1797768638976.7966&wdaId=&pkid=CvViHzl&product=mail163", "origin": "https://dl.reg.163.com", "fields": [
+   {"autocomplete": "off", "editable": true, "field": 0, "focused": true, "form": 0, "id": "auto-id-1797768639115", "kind": "text", "label": "", "name": "email", "placeholder": "邮箱账号或手机号码", "shown": true},
+   {"autocomplete": "", "editable": true, "field": 1, "focused": false, "form": 0, "id": "", "kind": "password", "label": "", "name": "", "placeholder": "", "shown": false},
+   {"autocomplete": "new-password", "editable": true, "field": 2, "focused": false, "form": 0, "id": "auto-id-1797768639118", "kind": "password", "label": "", "name": "password", "placeholder": "输入密码", "shown": true},
+   {"autocomplete": "", "editable": true, "field": 3, "focused": false, "form": 0, "id": "pwdtext", "kind": "text", "label": "", "name": "", "placeholder": "输入密码", "shown": true},
+   {"autocomplete": "off", "editable": true, "field": 4, "focused": false, "form": 0, "id": "auto-id-1797768639121", "kind": "text", "label": "", "name": "checkcode", "placeholder": "验证码", "shown": false},
+   {"autocomplete": "", "editable": true, "field": 5, "focused": false, "form": 0, "id": "auto-id-1797768639124", "kind": "text", "label": "", "name": "slidecap", "placeholder": "", "shown": false}
+ ]},
+ {"frame": 12, "page": "about:blank", "origin": "null", "fields": []}
+]

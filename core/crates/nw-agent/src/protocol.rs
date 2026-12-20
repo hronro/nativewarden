@@ -8,21 +8,20 @@
 //! an incompatible agent.
 
 use nw_core::{
-    CalledBy, Change, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential, FillTarget,
-    FillWanted, HeldField, Item, ItemQuery, ItemSummary, LoginRequest, NewItem, NewPasskey,
-    NewSend, PageAssertion, PageField, PageFill, PageLogins, PagePasskeyCreate, PagePasskeyGet,
-    PageRegistration, PasskeyAsked, PasskeyAssertion, PasskeyCandidate, PasskeyCreated,
-    SavedAttachment, SendChange, SendView, Settings, SshAgentStatus, SshAsk, Status,
-    TwoFactorProvider,
+    CalledBy, Change, ClosedFrame, Error, ErrorCode, FieldSelector, FillCandidate, FillCredential,
+    FillTarget, FillWanted, HeldField, Item, ItemQuery, ItemSummary, LoginRequest, NewItem,
+    NewPasskey, NewSend, PageAssertion, PageFilling, PageFrame, PageLogins, PagePasskeyCreate,
+    PagePasskeyGet, PageRegistration, PasskeyAsked, PasskeyAssertion, PasskeyCandidate,
+    PasskeyCreated, SavedAttachment, SendChange, SendView, Settings, SshAgentStatus, SshAsk,
+    Status, TwoFactorProvider,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// Wire protocol version. Agents reject envelopes with a mismatched version.
 ///
-/// Stays at 1 until the first public release; after that, increment on any breaking wire
-/// change.
-pub const PROTOCOL: u32 = 1;
+/// Increment on any breaking wire change.
+pub const PROTOCOL: u32 = 2;
 
 /// Initial handshake line sent by the agent on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -303,15 +302,18 @@ pub enum Request {
         asks: bool,
     },
     /// Compute field fill instructions for a chosen login in the browser extension. Returns
-    /// [`Reply::PageFills`]. Cross-origin fills require `elsewhere: true`. See
+    /// [`Reply::PageFilling`]. Cross-origin fills require `elsewhere: true`. See
     /// `Core::browser_fill`.
     BrowserFill {
         /// Item ID of the selected login.
         id: String,
         /// Current page URL.
         page: String,
-        /// Fillable inputs discovered on the page.
-        fields: Vec<PageField>,
+        /// The frames of the page the extension read, with their inputs.
+        frames: Vec<PageFrame>,
+        /// Frames of the page the extension could not read.
+        #[serde(default)]
+        closed: Vec<ClosedFrame>,
         /// Whether the user explicitly confirmed filling a login that does not match this page.
         #[serde(default)]
         elsewhere: bool,
@@ -413,8 +415,8 @@ pub enum Reply {
     PageRegistration(PageRegistration),
     /// Matching logins for a browser page and optional immediate auto-fill ID.
     PageLogins(PageLogins),
-    /// Per-field fill instructions for a browser page.
-    PageFills(Vec<PageFill>),
+    /// Per-field fill instructions for a browser page, or why it has nowhere to put a login.
+    PageFilling(PageFilling),
     /// Whether the submitted form is waiting on navigation outcome (does not reveal vault
     /// contents).
     Waits(bool),
@@ -488,8 +490,8 @@ takers! {
     page_registration => PageRegistration(PageRegistration),
     /// Extracts [`Reply::PageLogins`].
     page_logins => PageLogins(PageLogins),
-    /// Extracts [`Reply::PageFills`].
-    page_fills => PageFills(Vec<PageFill>),
+    /// Extracts [`Reply::PageFilling`].
+    page_filling => PageFilling(PageFilling),
     /// Extracts [`Reply::Waits`].
     waits => Waits(bool),
     /// Extracts [`Reply::Browser`].

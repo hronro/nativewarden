@@ -537,12 +537,13 @@ async fn handle(request: Request, core: &Core, stop: &Notify) -> Reply {
         Request::BrowserFill {
             id,
             page,
-            fields,
+            frames,
+            closed,
             elsewhere,
         } => core
-            .browser_fill(&id, &page, &fields, elsewhere)
+            .browser_fill(&id, &page, &frames, &closed, elsewhere)
             .await
-            .map(Reply::PageFills),
+            .map(Reply::PageFilling),
         Request::BrowserTyped { tab, page, fields } => {
             core.browser_typed(tab, &page, &fields).map(Reply::Waits)
         }
