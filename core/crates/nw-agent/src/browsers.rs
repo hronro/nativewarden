@@ -5,6 +5,11 @@
 //! manifest in a browser-specific user directory (macOS/Linux) or via an `HKCU` registry
 //! key pointing to the manifest file (Windows).
 //!
+//! On Windows an MSIX package (the Microsoft Store build) registers the same way: its
+//! manifest turns off the registry write virtualization packaged apps get (see
+//! `windows/NativeWarden/Package.appxmanifest`), its data directory is a real folder browsers
+//! can read, and browsers are pointed at the package's `nw.exe` execution alias.
+//!
 //! While the agent runs, [`keep_browsers_told`] keeps these manifests in sync with the
 //! `browser` setting. Only browsers whose user profile directory/registry key already exists
 //! are registered; browsers installed or run later are picked up on the next check.
@@ -153,9 +158,19 @@ const BROWSERS: &[Browser] = &[
 ];
 
 /// Locates the `nw` CLI binary to register in browser manifests: the current executable if
-/// it is `nw`, otherwise a sibling `nw` or `bin/nw` alongside the app binary. Returns `None`
-/// if no CLI binary is present (e.g., in unit tests or standalone builds).
+/// it is `nw`, otherwise a sibling `nw` or `bin/nw` alongside the app binary. In an MSIX
+/// package it is the package's `nw.exe` execution alias instead, because other programs may
+/// start a program inside a package only through one of its aliases. Returns `None` if no CLI
+/// binary is present (e.g., in unit tests or standalone builds).
 pub fn browser_program() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(family) = platform::package_family() {
+        let local = std::env::var_os("LOCALAPPDATA")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| nw_core::home_dir().map(|home| home.join("AppData").join("Local")))?;
+        return Some(packaged_program(&local, &family));
+    }
     let this = std::env::current_exe().ok()?;
     let name = if cfg!(windows) { "nw.exe" } else { "nw" };
     if this.file_name().is_some_and(|it| it == name) {
@@ -167,6 +182,19 @@ pub fn browser_program() -> Option<PathBuf> {
         .find(|program| program.is_file())
 }
 
+/// The `nw.exe` execution alias Windows makes for the package `family`. Windows makes each
+/// alias twice, in `%LOCALAPPDATA%\Microsoft\WindowsApps` and in a folder of the package's
+/// own there; the package's own one is used, so another package's `nw.exe` alias can never
+/// stand in for it.
+#[cfg(windows)]
+fn packaged_program(local_app_data: &Path, family: &str) -> PathBuf {
+    local_app_data
+        .join("Microsoft")
+        .join("WindowsApps")
+        .join(family)
+        .join("nw.exe")
+}
+
 /// Returns whether `paths` is the default user profile that `nw` opens when launched by a
 /// browser. Non-default profiles (such as test profiles) never modify browser manifests.
 pub fn is_what_browsers_reach(paths: &Paths) -> bool {
@@ -175,8 +203,8 @@ pub fn is_what_browsers_reach(paths: &Paths) -> bool {
 }
 
 /// Checks whether this build can register native messaging manifests with browsers.
-/// Called before enabling browser integration so unsupported builds (such as MSIX packages)
-/// fail cleanly instead of saving an unusable setting.
+/// Called before enabling browser integration so a system where it cannot (such as one
+/// without a home directory) fails cleanly instead of saving an unusable setting.
 pub(crate) fn can_tell_browsers(paths: &Paths) -> io::Result<()> {
     Places::of(paths).map(|_| ())
 }
@@ -345,7 +373,9 @@ impl Places {
 }
 
 /// Windows browser manifest storage: manifest files live in NativeWarden's data directory
-/// (one per browser family) and are referenced by `HKEY_CURRENT_USER` registry keys.
+/// (one per browser family) and are referenced by `HKEY_CURRENT_USER` registry keys. In an
+/// MSIX package the data directory is the package's `LocalState` folder, which browsers can
+/// read, and the package's manifest turns off registry write virtualization.
 #[cfg(windows)]
 struct Places {
     folder: PathBuf,
@@ -356,15 +386,6 @@ struct Places {
 #[cfg(windows)]
 impl Places {
     fn of(paths: &Paths) -> io::Result<Self> {
-        // MSIX-packaged apps write to a virtualized registry hive that browsers cannot see
-        // without the restricted `unvirtualizedResources` capability, so browser integration
-        // is not yet supported in Microsoft Store builds.
-        if platform::package_family().is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "Microsoft Store builds do not support browser integration yet",
-            ));
-        }
         Ok(Self {
             folder: paths.data_dir.join("browsers"),
             under: String::new(),
@@ -541,6 +562,19 @@ mod windows_tests {
 
     fn browser(name: &str) -> &'static Browser {
         BROWSERS.iter().find(|it| it.name == name).unwrap()
+    }
+
+    #[test]
+    fn a_package_points_browsers_at_its_own_alias_for_nw() {
+        assert_eq!(
+            packaged_program(
+                Path::new(r"C:\Users\someone\AppData\Local"),
+                "12345Someone.NativeWarden_abcdefghjkmnp"
+            ),
+            Path::new(
+                r"C:\Users\someone\AppData\Local\Microsoft\WindowsApps\12345Someone.NativeWarden_abcdefghjkmnp\nw.exe"
+            )
+        );
     }
 
     #[test]
