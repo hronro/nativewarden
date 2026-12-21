@@ -224,7 +224,137 @@ function Test-Installer {
 
 # MARK: MSIX package
 
+# The package must let its browser registrations reach the real registry (desktop6 turns
+# registry write virtualization off) and must not declare Windows 11's per-key exclusions,
+# which make Windows create keys for browsers the user does not have.
+function Test-PackageManifest {
+    Step 'checking the package manifest lets browser registrations through'
+    $manifest = [xml][IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\NativeWarden\Package.appxmanifest'))
+    $spaces = New-Object Xml.XmlNamespaceManager $manifest.NameTable
+    $spaces.AddNamespace('m', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
+    $spaces.AddNamespace('d6', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10/6')
+    $spaces.AddNamespace('r', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities')
+    $off = $manifest.SelectSingleNode('//m:Properties/d6:RegistryWriteVirtualization', $spaces)
+    Assert-Equal "$($off.InnerText)".Trim() 'disabled' 'desktop6:RegistryWriteVirtualization'
+    Assert-True ($manifest.SelectSingleNode("//m:Capabilities/r:Capability[@Name='unvirtualizedResources']", $spaces)) 'package declares unvirtualizedResources'
+    Assert-Equal $manifest.SelectNodes("//*[local-name()='ExcludedKey']").Count 0 'Per-key registry exclusions the package declares'
+}
+
+# Turns on browser integration in the installed package's default profile and checks, from this
+# unpackaged process, what a browser would see: real registry keys, manifests it can read, and
+# the package's own `nw.exe` alias answering as the browser's helper. Puts back whatever the
+# registry held before, since another NativeWarden on this PC registers the same keys.
+function Test-PackagedBrowsers($Installed, [string]$Nw) {
+    Step 'testing browser registration from the package'
+    # `nw` warns on standard error (such as about a plain HTTP test server), which Windows
+    # PowerShell would otherwise turn into an error here.
+    $ErrorActionPreference = 'Continue'
+    $browserKeys = 'Software\Google\Chrome', 'Software\Chromium', 'Software\Microsoft\Edge',
+        'Software\BraveSoftware\Brave-Browser', 'Software\Vivaldi', 'Software\Mozilla'
+    $hostKeys = $browserKeys | ForEach-Object { "HKCU:\$_\NativeMessagingHosts\app.nativewarden" }
+    $before = @{}
+    foreach ($key in $hostKeys) {
+        if (Test-Path $key) { $before[$key] = (Get-Item $key).GetValue('') }
+    }
+    $absent = -not (Test-Path $script:StandIn)
+    $env:NW_DATA_DIR = $null
+    $alias = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\$($Installed.PackageFamilyName)\nw.exe"
+    try {
+        $ran = $env:NW_TEST_PLAIN_PASSWORD | & $Nw login --no-prompt --server $env:NW_TEST_SERVER --email $env:NW_TEST_PLAIN_EMAIL --password-stdin --allow-unencrypted 2>&1
+        Assert-Equal $LASTEXITCODE 0 "packaged nw login exit code (output: $ran)"
+        # The package's processes, including the agent tidying up with integration off, must
+        # leave a browser that is not installed alone entirely.
+        if ($absent) {
+            Assert-True (-not (Test-Path $script:StandIn)) "a browser that is not installed gets no registry key from the package ($($script:StandIn))"
+            # A browser whose NativeMessagingHosts key does not exist yet shows that the
+            # package can create it; Vivaldi stands in. Test-Package removes it once the
+            # package is gone, so nothing of the package can touch it again.
+            New-Item $script:StandIn -Force | Out-Null
+            $script:MadeStandIn = $true
+        }
+        $ran = Invoke-Nw $Nw @('browser', 'on', '--no-prompt')
+        Assert-Equal $ran.Ended 0 "packaged nw browser on exit code (output: $($ran.Said))"
+        $stands = (& $Nw browser --json --no-prompt 2>$null) -join "`n" | ConvertFrom-Json
+        Assert-Equal $stands.enabled $true 'browser integration enabled'
+        Assert-Equal $stands.reachable $true 'default package profile registers with browsers'
+        Assert-Equal $stands.program $alias 'Program registered for browsers'
+        Assert-True (Test-Path $alias) "package's own nw.exe alias exists at $alias"
+        Assert-True (@($stands.told) -contains 'Vivaldi') "browsers registered: $(@($stands.told) -join ', ')"
+        $localState = Join-Path $env:LOCALAPPDATA "Packages\$($Installed.PackageFamilyName)\LocalState"
+        foreach ($told in @($stands.told)) {
+            $key = $hostKeys[[array]::IndexOf(@('Chrome', 'Chromium', 'Edge', 'Brave', 'Vivaldi', 'Firefox'), $told)]
+            Assert-True (Test-Path $key) "$told registration is in the real registry ($key)"
+            $file = (Get-Item $key).GetValue('')
+            Assert-True ($file -like "$localState\*") "$told manifest is in the package's LocalState: $file"
+            $said = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+            Assert-Equal $said.path $alias "$told manifest's program"
+        }
+
+        # Start the helper the way a browser does and ask for logins, as the extension would.
+        $ask = {
+            param([string]$Program)
+            $start = New-Object Diagnostics.ProcessStartInfo $Program, 'chrome-extension://fiecdogjilgghmpnbkkjfobbdhokkkim/'
+            $start.UseShellExecute = $false
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $helper = [Diagnostics.Process]::Start($start)
+            $message = [Text.Encoding]::UTF8.GetBytes('{"protocol":2,"ask":"logins","page":"https://example.com/login"}')
+            $helper.StandardInput.BaseStream.Write([BitConverter]::GetBytes([uint32]$message.Length), 0, 4)
+            $helper.StandardInput.BaseStream.Write($message, 0, $message.Length)
+            $helper.StandardInput.Close()
+            $out = New-Object IO.MemoryStream
+            $helper.StandardOutput.BaseStream.CopyTo($out)
+            if (-not $helper.WaitForExit(20000)) { $helper.Kill(); throw 'the browser helper did not exit' }
+            $bytes = $out.ToArray()
+            Assert-True ($bytes.Length -gt 4) "the browser helper answered (stderr: $($helper.StandardError.ReadToEnd()))"
+            [Text.Encoding]::UTF8.GetString($bytes, 4, [BitConverter]::ToUInt32($bytes, 0)) | ConvertFrom-Json
+        }
+        $answer = & $ask $alias
+        Assert-Equal $answer.state 'unlocked' 'State the browser helper reports'
+
+        $ran = Invoke-Nw $Nw @('browser', 'off', '--no-prompt')
+        Assert-Equal $ran.Ended 0 "packaged nw browser off exit code (output: $($ran.Said))"
+        foreach ($told in @($stands.told)) {
+            $key = $hostKeys[[array]::IndexOf(@('Chrome', 'Chromium', 'Edge', 'Brave', 'Vivaldi', 'Firefox'), $told)]
+            Assert-True (-not (Test-Path $key)) "$told registration removed from the real registry"
+        }
+        Assert-Equal (& $ask $alias).state 'off' 'State the browser helper reports once turned off'
+    } finally {
+        & $Nw logout --no-prompt 2>&1 | Out-Null
+        & $Nw agent stop --no-prompt 2>&1 | Out-Null
+        # Wait for the package's agent to exit, so it cannot register again behind our back.
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Get-Process | Where-Object { $_.Path -like "*\WindowsApps\$($Installed.PackageFullName)\*" }) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 300
+        }
+        foreach ($key in $hostKeys) {
+            try {
+                if ($before.ContainsKey($key)) {
+                    New-Item $key -Force | Out-Null
+                    Set-Item $key -Value $before[$key]
+                } elseif (Test-Path $key) {
+                    Remove-Item $key -Force
+                }
+            } catch {
+                Write-Host "::warning::Could not put back $($key): $_"
+            }
+        }
+    }
+}
+
+# Stand-in browser key for Test-PackagedBrowsers, removed once the package is gone.
+$script:StandIn = 'HKCU:\Software\Vivaldi'
+$script:MadeStandIn = $false
+function Remove-StandIn([switch]$Quietly) {
+    if ($script:MadeStandIn -and (Test-Path $script:StandIn)) {
+        Remove-Item $script:StandIn -Recurse -Force -ErrorAction $(if ($Quietly) { 'SilentlyContinue' } else { 'Stop' })
+    }
+    $script:MadeStandIn = $false
+}
+
 function Test-Package {
+    Test-PackageManifest
     $package = Join-Path $Dist "$name.msix"
     Assert-True (Test-Path $package) "MSIX package exists at $package"
     if (Get-AppxPackage -Name 'NativeWarden.Development') {
@@ -330,13 +460,21 @@ function Test-Package {
             Invoke-Nw $nw @('agent', 'stop', '--no-prompt') | Out-Null
         }
 
+        if ($env:NW_TEST_SERVER -and $env:NW_TEST_PLAIN_EMAIL -and $env:NW_TEST_PLAIN_PASSWORD) {
+            Test-PackagedBrowsers $installed $nw
+        } else {
+            Write-Host '  (skipping browser registration from the package: test server credentials not set)'
+        }
+
         Step 'removing MSIX package and verifying cleanup'
         $family = $installed.PackageFamilyName
         Remove-AppxPackage -Package $installed.PackageFullName
         Assert-True (-not (Get-AppxPackage -Name 'NativeWarden.Development')) 'package is removed'
+        Remove-StandIn
         Wait-Until 'package LocalState removed' { -not (Test-Path (Join-Path $env:LOCALAPPDATA "Packages\$family\LocalState")) } 30
     } finally {
         Get-AppxPackage -Name 'NativeWarden.Development' | Remove-AppxPackage -ErrorAction SilentlyContinue
+        Remove-StandIn -Quietly
         if ($trusted) { Remove-Item -LiteralPath "Cert:\LocalMachine\TrustedPeople\$($trusted.Thumbprint)" -Force -ErrorAction SilentlyContinue }
         if ($certificate) {
             Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -Force -ErrorAction SilentlyContinue

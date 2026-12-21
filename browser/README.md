@@ -201,11 +201,11 @@ One-time setup required for store publishing:
 
 If a store rejects an upload or a secret is missing, that job fails without affecting the GitHub release and can be re-run once fixed.
 
-## App store sandboxing
+## Store builds
 
-Neither the Mac App Store nor the Microsoft Store allows native messaging registration without special entitlements, and neither store build has been tested for browser extension support yet:
+Neither store lets an app register with browsers by default, so each store build asks for an exception that the store reviews:
 
-- **Mac App Store:** Apps run inside the macOS App Sandbox, which restricts file writes to the app's own container. Writing native messaging manifests into browser configuration directories requires temporary exception entitlements subject to Apple review. `nw` would also need to be sandboxed and communicate with the app via a shared App Group container.
-- **Microsoft Store:** Packaged MSIX apps write registry keys into a virtualized per-package hive invisible to browsers. Writing to standard user registry keys requires a restricted capability approved by Microsoft. Until supported, packaged Windows builds skip browser registration and explain this in Settings. Browsers can still invoke a packaged `nw` via its App Execution Alias, which the package already declares.
+- **Mac App Store:** The app and its bundled `nw` run in the App Sandbox. A temporary exception entitlement (`com.apple.security.temporary-exception.files.home-relative-path.read-write`) lets the app write its manifest into each browser's `NativeMessagingHosts` folder and nothing else there, and `nw` reaches the app through their shared app group container.
+- **Microsoft Store:** A packaged app's writes to `HKEY_CURRENT_USER` normally land in a private per-package hive that browsers never see. The package declares the restricted `unvirtualizedResources` capability and turns registry write virtualization off (`desktop6:RegistryWriteVirtualization`), so it writes to `HKCU` as the unpackaged app does; the native messaging host keys are all it writes there. Windows 11's per-key exclusions are not used: Windows created every excluded key in the real registry as soon as the package started, for browsers the user does not have too. The manifests are written to the package's `LocalState` folder, which browsers can read, and browsers start `nw` through the package's own execution alias (`%LOCALAPPDATA%\Microsoft\WindowsApps\<package family>\nw.exe`), because other programs may start a program inside a package only through an alias. `windows/tests/Packaging.ps1` checks that a package's registrations reach the real registry and that it leaves browsers the user does not have alone.
 
-Bitwarden's official desktop apps support both, confirming that store approval is achievable.
+Bitwarden's desktop apps in both stores rely on the same exceptions.

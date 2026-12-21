@@ -1088,9 +1088,6 @@
   <data name="SettingBrowserNote" xml:space="preserve">
     <value>Install the NativeWarden extension for Chrome, Edge, Firefox, or compatible browsers. When enabled, browsers on this PC are registered to connect to NativeWarden, and the extension can auto-fill matching logins while your vault is unlocked. If “Auto-fill single match immediately” is on, triggering the extension on a page with one matching login fills it right away; trigger it again to pick a different login or search.</value>
   </data>
-  <data name="SettingBrowserPackaged" xml:space="preserve">
-    <value>The NativeWarden browser extension isn’t supported by the Microsoft Store version yet because packaged apps can’t register native messaging hosts for browsers.</value>
-  </data>
   <data name="SettingAutotypeShortcut" xml:space="preserve">
     <value>Keyboard shortcut</value>
   </data>

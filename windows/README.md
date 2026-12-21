@@ -26,7 +26,7 @@ Packaged (MSIX) builds declare a `StartupTask` in their manifest and query/toggl
 
 - **Portable zip:** Extract and run anywhere on a machine with the Windows App Runtime installed (see below).
 - **Installer (Inno Setup):** Per-user install into `%LOCALAPPDATA%` with Start menu shortcuts and no administrator elevation required. Checks for the Windows App Runtime and installs it automatically if missing, cleanly closes any running instance via `--quit` on upgrade, and optionally adds the dedicated `bin` subfolder containing `nw.exe` to the user `PATH`. Uninstalling cleans up startup entries and `PATH` while preserving user vault data and settings (use Log Out inside the app to remove local account data).
-- **MSIX package:** Built unsigned for Microsoft Store submission (using Store product identity secrets when configured; otherwise built with a local test identity). Exposes `nw` via an App Execution Alias and uses a four-part version (`X.Y.Z.0`; see [the version](../docs/development.md#the-version)).
+- **MSIX package:** Built unsigned for Microsoft Store submission (using Store product identity secrets when configured; otherwise built with a local test identity). Exposes `nw` via an App Execution Alias and uses a four-part version (`X.Y.Z.0`; see [the version](../docs/development.md#the-version)). The browser extension works with it too: the package declares the restricted `unvirtualizedResources` capability so that its native messaging registry keys reach browsers (see [store builds](../browser/README.md#store-builds)).
 - **Standalone `nw` zip:** Single self-contained executable with no external runtime dependencies.
 
 All three app builds run the exact same binary, detecting packaged vs. unpackaged mode at runtime:

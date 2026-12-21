@@ -469,13 +469,10 @@ namespace winrt::NativeWarden::implementation
         {
         case Category::Browsers:
             // A row for each site never offered for saving.
-            if (!nw::IsPackage())
+            for (auto const& site : m_core->NeverSavedSites())
             {
-                for (auto const& site : m_core->NeverSavedSites())
-                {
-                    layout += site;
-                    layout += L'\n';
-                }
+                layout += site;
+                layout += L'\n';
             }
             break;
         case Category::AutoType:
@@ -618,20 +615,16 @@ namespace winrt::NativeWarden::implementation
         }
         case Category::Browsers:
         {
-            // Browser extension integration settings and native messaging registration
-            // (not yet supported for MSIX packaged builds).
+            // Browser extension integration settings and native messaging registration.
             auto browsers = AddGroup(nullptr);
-            if (!nw::IsPackage())
-            {
-                AddSetting(browsers, NW_SETTING_BROWSER);
-                AddSetting(browsers, NW_SETTING_BROWSER_FILLS_AT_ONCE);
-                AddNeverSaves(browsers);
-            }
+            AddSetting(browsers, NW_SETTING_BROWSER);
+            AddSetting(browsers, NW_SETTING_BROWSER_FILLS_AT_ONCE);
+            AddNeverSaves(browsers);
             TextBlock browsersNote;
-            browsersNote.Text(nw::Word(nw::IsPackage() ? L"SettingBrowserPackaged" : L"SettingBrowserNote"));
+            browsersNote.Text(nw::Word(L"SettingBrowserNote"));
             browsersNote.Style(nw::Styled(L"FieldLabel"));
             browsersNote.TextWrapping(TextWrapping::Wrap);
-            browsersNote.Margin(nw::IsPackage() ? Thickness{ 16, 12, 16, 12 } : Thickness{ TextStart, 0, 16, 12 });
+            browsersNote.Margin(Thickness{ TextStart, 0, 16, 12 });
             AutomationProperties::SetAutomationId(browsersNote, L"SettingBrowserNote");
             browsers.Children().Append(browsersNote);
             break;
