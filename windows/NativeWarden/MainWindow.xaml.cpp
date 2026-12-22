@@ -105,7 +105,8 @@ namespace winrt::NativeWarden::implementation
             auto installs = updater->InstallsItself();
             bar.Severity(InfoBarSeverity::Informational);
             bar.Title(nw::Word(L"UpdateAvailableTitle", state.version));
-            bar.Message(nw::Word(installs ? L"UpdateAvailableMessage" : L"UpdateAvailableFromZip"));
+            bar.Message(nw::Word(!installs ? L"UpdateAvailableFromZip"
+                : updater->AsksForPermission() ? L"UpdateAvailableForAllUsers" : L"UpdateAvailableMessage"));
             bar.IsClosable(true);
             bar.ActionButton(act(installs ? L"UpdateNow" : L"UpdateDownload", L"UpdateNow"));
             StackPanel links;

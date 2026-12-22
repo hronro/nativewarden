@@ -4,6 +4,18 @@ All notable changes to NativeWarden are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and NativeWarden uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Windows:** The installer can now install NativeWarden for all users of the PC, in `C:\Program Files`, and asks for an administrator's permission itself. Installing it only for you, without that permission, is still the default.
+
+### Fixed
+
+- **Windows:** Updating a copy installed in `C:\Program Files` no longer closes NativeWarden without installing anything. Windows asks for an administrator's permission, and the copy is installed for all users from then on; this also works when updating from the versions that had the problem.
+- **Windows:** When an update can't be installed, NativeWarden now stays open or opens again and says so, instead of just closing.
+- **Windows:** The installer tells you when a folder needs an administrator's permission, instead of failing with an error partway through.
+
 ## [0.1.4] - 2026-12-20
 
 ### Added

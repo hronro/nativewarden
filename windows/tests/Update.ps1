@@ -1,10 +1,11 @@
 # Tests the updater of a copy that updates itself (see Updater.h): the first check, the notice
 # of a newer version, skipping it, checking by hand in Settings, refusing an update list that
-# is not authentic and a download that does not match it, and installing a genuine one.
+# is not authentic and a download that does not match it, installing a genuine one, and saying
+# so when the installer is not allowed to or fails.
 #
 # Runs against a stand-in build, which can be pointed at a local update list, trusts the test
-# key that list was signed with, and records the installer it would run instead of running it
-# (see Updater.cpp):
+# key that list was signed with, and records the installer it would run and runs a script of
+# this test's instead (see Updater.cpp):
 #
 #   msbuild NativeWarden.slnx -p:Configuration=Release -p:Platform=ARM64 -p:NwStandIns=true
 #
@@ -74,9 +75,13 @@ $ran = Join-Path ([IO.Path]::GetTempPath()) ("nw-update-ran-" + [Guid]::NewGuid(
 $env:NW_TEST_UPDATE_LIST = "http://127.0.0.1:$port/update.json"
 $env:NW_TEST_UPDATE_INSTALLER = "http://127.0.0.1:$port/setup.exe"
 $env:NW_TEST_UPDATE_KEY = 'GX9rI+FshTLGq8g4+s1ep4m+DHaykgM0A5v6iz02jWE='
-$env:NW_TEST_UPDATE_INSTALLED = '1'
+$env:NW_TEST_UPDATE_INSTALLED = 'all'
 $env:NW_TEST_UPDATE_FIRST_CHECK_MS = '1500'
 $env:NW_TEST_UPDATE_RAN = $ran
+# What runs in the installer's place, which the test changes as it goes.
+$installs = [IO.Path]::ChangeExtension($ran, '.cmd')
+$env:NW_TEST_UPDATE_RUNS = "cmd.exe /d /c `"$installs`""
+function Set-Installer([string]$Does) { [IO.File]::WriteAllText($installs, "@$Does`r`n") }
 
 function Show-Updates {
     Open-Settings 'General'
@@ -84,6 +89,15 @@ function Show-Updates {
     Show-Control 'UpdateCheckNow'
 }
 function Get-Note { Get-Said 'UpdateNote' }
+# Checks what the app ran as the installer: the genuine download, for the copy $For names.
+function Assert-Ran([string]$For) {
+    $said = @(Get-Content -LiteralPath $ran)
+    Assert-True ($said[0] -like '*\NativeWarden-update\NativeWarden-9.8.7-setup.exe') "the installer run: $($said[0])"
+    $folder = Split-Path -Parent (Resolve-Path $script:AppPath).Path
+    Assert-Equal $said[1] "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1 $For `"/DIR=$folder`"" 'What the installer is run with'
+    $installer = [IO.File]::ReadAllBytes($said[0])
+    Assert-True ([Linq.Enumerable]::SequenceEqual([byte[]]$installer, [byte[]]$genuineInstaller)) 'the file run is the genuine download'
+}
 
 $script:Step = 'starting the app'
 $failure = $null
@@ -116,7 +130,7 @@ try {
     Invoke-Pressed 'UpdateCheckNow'
     Wait-Until 'the offer' { Test-Shown 'UpdateNow' } 20
     Assert-True ((Get-Note) -like '*9.8.7*') "the settings say which version: $(Get-Note)"
-    Assert-True ((Get-Reported 'UpdateBar') -like '*9.8.7*') "the notice says which version: $(Get-Reported 'UpdateBar')"
+    Assert-True ((Get-Reported 'UpdateBar') -like "*9.8.7*administrator's permission*") "the notice says which version, and that a copy for all users needs permission: $(Get-Reported 'UpdateBar')"
     Save-Picture 'update-notice'
 
     Step 'skipping it, which hides the notice and remembers the version'
@@ -138,16 +152,43 @@ try {
     Assert-True (-not (Test-Path -LiteralPath $ran)) 'nothing was run'
     Save-Picture 'update-refused'
 
-    Step 'trying again with the genuine download, which runs the installer and quits'
+    Step 'trying again with the genuine download, but without permission to install it'
     $served.Installer = $genuineInstaller
+    Set-Installer 'exit 2'
+    Invoke-Pressed 'UpdateTryAgain'
+    Wait-Until 'the failure for lack of permission' { (Get-Reported 'UpdateBar') -like "*needs an administrator's permission*" } 30
+    Assert-Ran '/ALLUSERS'
+    Assert-True (-not $script:App.HasExited) 'the app stays open'
+    Save-Picture 'update-not-allowed'
+
+    Step 'trying again with an installer that fails'
+    Set-Installer 'exit 5'
+    Invoke-Pressed 'UpdateTryAgain'
+    Wait-Until 'the failure to install' { (Get-Reported 'UpdateBar') -like "*couldn't replace NativeWarden*" } 30
+    Assert-True (-not $script:App.HasExited) 'the app still stays open'
+
+    Step 'trying again with an installer that works, which closes the app'
+    Set-Installer "`"$((Resolve-Path $script:AppPath).Path)`" --quit"
     Invoke-Pressed 'UpdateTryAgain'
     Wait-Until 'the app to quit for the installer' { $script:App.HasExited } 30
     Assert-Equal $script:App.ExitCode 0 'Exit code when quitting for the installer'
-    $said = @(Get-Content -LiteralPath $ran)
-    Assert-True ($said[0] -like '*\NativeWarden-update\NativeWarden-9.8.7-setup.exe') "the installer run: $($said[0])"
-    Assert-Equal $said[1] '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1' 'What the installer is run with'
-    $installer = [IO.File]::ReadAllBytes($said[0])
-    Assert-True ([Linq.Enumerable]::SequenceEqual([byte[]]$installer, [byte[]]$genuineInstaller)) 'the file run is the genuine download'
+    Stop-App | Out-Null
+
+    Step 'starting after an installer failed, which the app says'
+    $env:NW_TEST_UPDATE_INSTALLED = '1'
+    Remove-Item -LiteralPath $ran
+    Start-App $Platform "$Configuration-standins" -Arguments '--update-failed'
+    Wait-Until 'the notice of the failure' { (Get-Reported 'UpdateBar') -like "*couldn't replace NativeWarden*" } 20
+    Start-Sleep -Seconds 3
+    Assert-True (Test-Shown 'UpdateTryAgain') 'the first check does not take the notice away'
+
+    Step 'trying again from there, which offers the version and installs it for this user'
+    Invoke-Pressed 'UpdateTryAgain'
+    Wait-Until 'the offer' { Test-Shown 'UpdateNow' } 20
+    Assert-True ((Get-Reported 'UpdateBar') -notlike '*administrator*') "a copy for this user needs no permission: $(Get-Reported 'UpdateBar')"
+    Invoke-Pressed 'UpdateNow'
+    Wait-Until 'the app to quit for the installer' { $script:App.HasExited } 30
+    Assert-Ran '/CURRENTUSER'
 } catch {
     $failure = "During $($script:Step): $($_.Exception.Message)"
     try { Save-Picture 'failed' } catch {}
@@ -155,8 +196,8 @@ try {
     Stop-App | Out-Null
     $listener.Stop()
     [void]$serving.BeginStop($null, $null)
-    Remove-Item -LiteralPath $ran -ErrorAction SilentlyContinue
-    foreach ($name in 'LIST', 'INSTALLER', 'KEY', 'INSTALLED', 'FIRST_CHECK_MS', 'RAN') {
+    Remove-Item -LiteralPath $ran, $installs -ErrorAction SilentlyContinue
+    foreach ($name in 'LIST', 'INSTALLER', 'KEY', 'INSTALLED', 'FIRST_CHECK_MS', 'RAN', 'RUNS') {
         Remove-Item "env:NW_TEST_UPDATE_$name" -ErrorAction SilentlyContinue
     }
 }
@@ -164,4 +205,4 @@ if ($failure) {
     Write-Host "::error::$failure"
     exit 1
 }
-Write-Host 'The updater offers a newer version from an authentic list, refuses one that is not and a download that does not match, and runs the genuine installer and quits.'
+Write-Host 'The updater offers a newer version from an authentic list, refuses one that is not and a download that does not match, runs the genuine installer, and says when that fails.'

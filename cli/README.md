@@ -45,7 +45,7 @@ Run `nw --help` to see all subcommands and options.
 `nw` is bundled with the desktop apps and also distributed as a standalone binary:
 
 - **macOS app:** Bundled at `NativeWarden.app/Contents/MacOS/nw`. Symlink it into your `PATH` to run it by name, for example `ln -s /Applications/NativeWarden.app/Contents/MacOS/nw /usr/local/bin/nw`.
-- **Windows app:** Bundled at `bin\nw.exe` inside the installation folder. The installer adds this folder to your user `PATH` by default, and the Microsoft Store package exposes `nw` via an App Execution Alias automatically.
+- **Windows app:** Bundled at `bin\nw.exe` inside the installation folder. The installer adds this folder to your `PATH` by default (to everyone's when installed for all users), and the Microsoft Store package exposes `nw` via an App Execution Alias automatically.
 - **Standalone archive:** Available on GitHub Releases for macOS (universal binary), Windows (x64 and ARM64), and Linux (x86_64 and aarch64). Linux builds are statically linked against musl with no system library dependencies; Windows builds bundle the runtime statically and need no external DLLs.
 
 Every build is the exact same `nw` binary sharing the desktop app's profile: logging in via one logs in the other, and when the desktop app is running, `nw` connects directly to it. The only exception is the Microsoft Store MSIX package on Windows, which uses its isolated package data directory—only the `nw` bundled inside that package shares it.

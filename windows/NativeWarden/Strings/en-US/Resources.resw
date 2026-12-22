@@ -1352,6 +1352,9 @@
   <data name="UpdateAvailableMessage" xml:space="preserve">
     <value>Update now to install it. NativeWarden restarts when it's done.</value>
   </data>
+  <data name="UpdateAvailableForAllUsers" xml:space="preserve">
+    <value>Update now to install it. Windows asks for an administrator's permission, and NativeWarden restarts when it's done.</value>
+  </data>
   <data name="UpdateAvailableFromZip" xml:space="preserve">
     <value>Download it from the release page to replace this copy.</value>
   </data>
@@ -1381,6 +1384,12 @@
   </data>
   <data name="UpdateNotGenuine" xml:space="preserve">
     <value>The download didn't match the release and was discarded.</value>
+  </data>
+  <data name="UpdateNotAllowed" xml:space="preserve">
+    <value>NativeWarden is installed for all users of this PC, so updating it needs an administrator's permission.</value>
+  </data>
+  <data name="UpdateNotInstalled" xml:space="preserve">
+    <value>The installer couldn't replace NativeWarden, so you still have the version you had.</value>
   </data>
   <data name="UpdateTryAgain" xml:space="preserve">
     <value>Try again</value>

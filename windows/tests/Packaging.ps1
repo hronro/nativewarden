@@ -1,12 +1,17 @@
 # End-to-end verification of Windows distribution artifacts: Inno Setup installer (install,
-# upgrade over running app, uninstall), MSIX package (sign, install, run, uninstall), and
-# standalone `nw` CLI zip.
+# upgrade over running app, uninstall; for the current user and for all users), MSIX package
+# (sign, install, run, uninstall), and standalone `nw` CLI zip.
 #
 #   .\Packaging.ps1 -Platform x64 -Dist ..\dist                  # test all artifacts
 #   .\Packaging.ps1 -Platform x64 -Dist ..\dist -Try Installer   # test installer only
+#   .\Packaging.ps1 -Platform x64 -Dist ..\dist -Try AllUsers    # only its part for all users
 #
-# Installs and uninstalls NativeWarden for the current user, so it refuses to run if the
-# app is already installed. Requires an interactive desktop session.
+# Installs and uninstalls NativeWarden for the current user and for all users, so it refuses to
+# run if the app is already installed the same way. Requires an interactive desktop session.
+#
+# Installing for all users is skipped without administrator privileges. The Windows prompt for
+# them cannot be answered by a script, so what happens around it (allowing or declining it, and
+# taking over a copy that version 0.1.4 or older put in Program Files) needs trying by hand.
 #
 # Note: The installer may install the shared Windows App Runtime if absent; like the
 # uninstaller, this script leaves the runtime installed afterward.
@@ -16,7 +21,7 @@
 param(
     [Parameter(Mandatory = $true)][ValidateSet('ARM64', 'x64')][string]$Platform,
     [Parameter(Mandatory = $true)][string]$Dist,
-    [ValidateSet('Installer', 'Package', 'Cli')][string[]]$Try = @('Installer', 'Package', 'Cli'),
+    [ValidateSet('Installer', 'AllUsers', 'Package', 'Cli')][string[]]$Try = @('Installer', 'Package', 'Cli'),
     [string]$SignedPackage,
     # Profile root for MSIX tests (kept outside AppData because MSIX virtualizes AppData).
     [string]$Profiles = $(if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { Join-Path $env:SystemDrive 'nw-test-profiles' })
@@ -67,6 +72,13 @@ function Test-App([string]$App, [string]$ProfilesIn) {
 # Reads the current user's PATH entries from the registry without expanding variables.
 function Get-UserPath {
     $kept = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    @($kept.Split(';') | Where-Object { $_ })
+}
+
+# The same for the PATH of all users.
+$sharedEnvironment = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+function Get-SharedPath {
+    $kept = (Get-Item $sharedEnvironment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
     @($kept.Split(';') | Where-Object { $_ })
 }
 
@@ -219,6 +231,111 @@ function Test-Installer {
             Set-ItemProperty 'HKCU:\Environment' -Name Path -Value ((Get-UserPath | Where-Object { $_ -ne $bin }) -join ';') -Type ExpandString
         }
         Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# MARK: Installer, for all users
+
+function Test-InstallerForAllUsers {
+    $me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Write-Host '- skipping the installer for all users, which needs administrator privileges'
+        return
+    }
+    $setup = Join-Path $Dist "$name-setup.exe"
+    Assert-True (Test-Path $setup) "installer exists at $setup"
+    $folder = Join-Path $env:ProgramFiles 'NativeWarden'
+    $exe = Join-Path $folder 'NativeWarden.exe'
+    $bin = Join-Path $folder 'bin'
+    $remover = Join-Path $folder 'unins000.exe'
+    $shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\NativeWarden.lnk'
+    $record = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0B8A51-6B2B-4E0E-9C55-3D0B6E4E7F21}_is1'
+    $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $hostKey = 'HKCU:\Software\Chromium\NativeMessagingHosts\app.nativewarden'
+    if ((Test-Path $folder) -or (Test-Path "HKLM:\$record")) {
+        throw "NativeWarden is already installed for all users at $folder. Uninstall it first so this test does not overwrite an existing installation."
+    }
+    $sharedBefore = (Get-SharedPath) -join ';'
+    $userBefore = (Get-UserPath) -join ';'
+    $ownBefore = Test-Path "HKCU:\$record"
+    $entered = (Get-ItemProperty $run -ErrorAction SilentlyContinue).NativeWarden
+    $hadHost = Test-Path $hostKey
+    $hadBrowser = Test-Path 'HKCU:\Software\Chromium'
+    $silently = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+    # What the app's updater runs the installer with.
+    $updating = $silently + '/RELAUNCH=1', '/ALLUSERS', "`"/DIR=$folder`""
+    $profiles = 1..2 | ForEach-Object { Join-Path ([IO.Path]::GetTempPath()) "nw-test-$([Guid]::NewGuid().ToString('N').Substring(0, 8))" }
+    foreach ($profile in $profiles) {
+        New-Item -ItemType Directory -Force $profile | Out-Null
+        [IO.File]::WriteAllText((Join-Path $profile 'settings.json'), '{"status_icon": true}')
+    }
+    # The copies of the installed app that run now.
+    $ours = { @(Get-Process NativeWarden -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) }
+    try {
+        Step 'installing silently for all users'
+        $ran = Start-Process -FilePath $setup -ArgumentList ($silently + '/ALLUSERS') -Wait -PassThru
+        Assert-Equal $ran.ExitCode 0 'Exit code of the installer for all users'
+        Assert-True (Test-Path $exe) "installed executable exists at $exe"
+        Assert-Equal (Get-ItemProperty "HKLM:\$record").InstallLocation "$folder\" 'Folder recorded for all users'
+        Assert-Equal (Test-Path "HKCU:\$record") $ownBefore 'Whether a copy is recorded for the current user'
+        Assert-True (Test-Path $shortcut) 'Start menu shortcut for all users exists'
+        Assert-True ((Get-SharedPath) -contains $bin) "PATH of all users includes $bin"
+        Assert-Equal ((Get-UserPath) -join ';') $userBefore "The current user's PATH"
+        Assert-Equal (Invoke-Nw (Join-Path $bin 'nw.exe') @('--version')).Said "nw $($version.Text)" 'Installed nw.exe --version'
+
+        Step 'updating over the running app, which starts again'
+        $env:NW_DATA_DIR = $profiles[0]
+        $running = Start-Process -FilePath $exe -PassThru
+        Wait-Until 'app window' { $running.Refresh(); $running.MainWindowHandle -ne 0 } 60
+        $ran = Start-Process -FilePath $setup -ArgumentList $updating -PassThru
+        $null = $ran.Handle
+        Assert-True ($ran.WaitForExit(90000)) 'the installer ends'
+        Assert-Equal $ran.ExitCode 0 'Exit code of the installer when updating'
+        Assert-True $running.HasExited 'the running app was closed'
+        Wait-Until 'the app to be started again' { (& $ours).Count -eq 1 } 20
+        Assert-Equal (@(Get-SharedPath | Where-Object { $_ -eq $bin }).Count) 1 'Times the bin directory is in the PATH of all users'
+
+        Step 'refusing to update while the app runs where it cannot be closed'
+        # An app with another profile is out of reach of the installer, as another user's is.
+        $env:NW_DATA_DIR = $profiles[1]
+        $made = (Get-Item $exe).CreationTimeUtc, (Get-Item $exe).LastWriteTimeUtc
+        $unreached = (& $ours)[0]
+        $ran = Start-Process -FilePath $setup -ArgumentList $updating -PassThru
+        $null = $ran.Handle
+        Assert-True ($ran.WaitForExit(90000)) 'the installer ends'
+        Assert-Equal $ran.ExitCode 7 'Exit code of the installer when the app cannot be closed'
+        Assert-True (-not $unreached.HasExited) 'the app out of reach still runs'
+        Assert-Equal (((Get-Item $exe).CreationTimeUtc, (Get-Item $exe).LastWriteTimeUtc) -join ' ') ($made -join ' ') 'The installed app, left as it was'
+        Wait-Until 'the app to be brought back' { (& $ours).Count -eq 2 } 20
+        foreach ($profile in $profiles) {
+            $env:NW_DATA_DIR = $profile
+            Start-Process -FilePath $exe -ArgumentList '--quit' -Wait
+        }
+        Wait-Until 'both apps to quit' { (& $ours).Count -eq 0 } 20
+
+        Step 'uninstalling for all users'
+        # What the app registers for a user who turns these on.
+        if (-not $entered) { Set-ItemProperty $run -Name NativeWarden -Value "`"$exe`" --at-sign-in" }
+        if (-not $hadHost) { New-Item $hostKey -Force | Out-Null }
+        Start-Process -FilePath $remover -ArgumentList $silently -Wait
+        Wait-Until 'install directory removed' { -not (Test-Path $folder) } 60
+        Assert-True (-not (Test-Path $shortcut)) 'Start menu shortcut removed'
+        Assert-True (-not (Test-Path "HKLM:\$record")) 'Uninstall registry key removed'
+        Assert-Equal ((Get-SharedPath) -join ';') $sharedBefore 'PATH of all users'
+        Assert-Equal ((Get-UserPath) -join ';') $userBefore "The current user's PATH"
+        if (-not $entered) { Assert-True (-not (Get-ItemProperty $run).NativeWarden) 'startup Run entry removed' }
+        Assert-True (-not (Test-Path $hostKey)) 'browser registration removed'
+    } finally {
+        # Ensure clean machine state even if an assertion failed mid-test.
+        $env:NW_DATA_DIR = $null
+        & $ours | Stop-Process -Force -ErrorAction SilentlyContinue
+        if (Test-Path $remover) {
+            Start-Process -FilePath $remover -ArgumentList $silently -Wait
+            Start-Sleep -Seconds 5
+        }
+        if (-not $entered) { Remove-ItemProperty $run -Name NativeWarden -ErrorAction SilentlyContinue }
+        if (-not $hadBrowser) { Remove-Item 'HKCU:\Software\Chromium' -Recurse -Force -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $profiles -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -488,6 +605,7 @@ $script:Step = 'starting'
 try {
     if ($Try -contains 'Cli') { Test-Cli }
     if ($Try -contains 'Installer') { Test-Installer }
+    if ($Try -contains 'Installer' -or $Try -contains 'AllUsers') { Test-InstallerForAllUsers }
     if ($Try -contains 'Package') { Test-Package }
 } catch {
     $failure = "During $($script:Step): $($_.Exception.Message)"

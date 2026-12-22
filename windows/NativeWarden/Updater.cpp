@@ -24,11 +24,17 @@ namespace
     // The public half of the Ed25519 key update lists are signed with, the same key as the macOS
     // app's SUPublicEDKey (NW_UPDATE_PUBLIC_KEY in macos/Signing.xcconfig).
     constexpr char PublicKey[] = "B78foaSXKhqnaMNHKBLAaTUTWijcbaQGhDu6t03gw8M=";
-    // Where Inno Setup records this app's installation for the current user.
+    // Where Inno Setup records this app's installation, for the current user or for all users.
     constexpr wchar_t InstalledKey[] =
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6F0B8A51-6B2B-4E0E-9C55-3D0B6E4E7F21}_is1";
-    // What the installer is run with: no questions, and start the app again when done.
-    constexpr wchar_t InstallerArguments[] = L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1";
+    // What the installer is run with: no questions, and start the app again when done. Which
+    // copy it replaces is added (see `InstallerArguments`).
+    constexpr wchar_t InstallerSwitches[] = L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1";
+    // What the installer starts the app with when it could not replace it after closing it.
+    constexpr wchar_t UpdateFailedSwitch[] = L"--update-failed";
+    // The installer's exit code when Windows' question whether to let it make changes was
+    // answered with no.
+    constexpr DWORD InstallerNotAllowed = 2;
     constexpr auto FirstCheck = std::chrono::seconds(30);
     constexpr auto Between = std::chrono::hours(24);
 
@@ -96,19 +102,12 @@ namespace
         return slash == std::wstring::npos ? std::wstring{} : path.substr(0, slash + 1);
     }
 
-    // Whether this copy is the one the installer put here, which updates by running a newer
-    // installer, rather than one unpacked from the zip.
-    bool IsInstalled()
+    // Whether the installer recorded this copy as its own under `root`.
+    bool IsRecordedIn(HKEY root)
     {
-#ifdef NW_STAND_INS
-        if (Environment(L"NW_TEST_UPDATE_INSTALLED"))
-        {
-            return true;
-        }
-#endif
         wchar_t location[MAX_PATH + 2]{};
         DWORD size = sizeof(location) - sizeof(wchar_t);
-        if (RegGetValueW(HKEY_CURRENT_USER, InstalledKey, L"InstallLocation", RRF_RT_REG_SZ, nullptr, location, &size) != ERROR_SUCCESS)
+        if (RegGetValueW(root, InstalledKey, L"InstallLocation", RRF_RT_REG_SZ, nullptr, location, &size) != ERROR_SUCCESS)
         {
             return false;
         }
@@ -118,6 +117,43 @@ namespace
             installed += L'\\';
         }
         return CompareStringOrdinal(installed.c_str(), -1, OwnFolder().c_str(), -1, TRUE) == CSTR_EQUAL;
+    }
+
+    // Whom the installer put this copy here for; such a copy updates by running a newer
+    // installer. Nobody if it was unpacked from the zip.
+    nw::InstalledFor WhomInstalledFor()
+    {
+#ifdef NW_STAND_INS
+        if (auto whom = Environment(L"NW_TEST_UPDATE_INSTALLED"))
+        {
+            return *whom == L"all" ? nw::InstalledFor::AllUsers : nw::InstalledFor::ThisUser;
+        }
+#endif
+        // All users first: when the installer turns a copy recorded for one user into one for
+        // all users, it starts the app just before it removes the older record.
+        if (IsRecordedIn(HKEY_LOCAL_MACHINE))
+        {
+            return nw::InstalledFor::AllUsers;
+        }
+        return IsRecordedIn(HKEY_CURRENT_USER) ? nw::InstalledFor::ThisUser : nw::InstalledFor::Nobody;
+    }
+
+    // The installer's arguments for replacing this very copy, whatever others there are.
+    std::wstring InstallerArguments(nw::InstalledFor whom)
+    {
+        auto folder = OwnFolder();
+        if (!folder.empty())
+        {
+            folder.pop_back();
+        }
+        return std::wstring{ InstallerSwitches } + (whom == nw::InstalledFor::AllUsers ? L" /ALLUSERS" : L" /CURRENTUSER")
+            + L" \"/DIR=" + folder + L"\"";
+    }
+
+    // Whether the installer started the app because it could not replace it.
+    bool WasStartedAfterFailedUpdate()
+    {
+        return std::wstring_view{ GetCommandLineW() }.find(UpdateFailedSwitch) != std::wstring_view::npos;
     }
 
     // The profile's folder, where the version the user skipped is kept.
@@ -220,13 +256,13 @@ namespace
 
 namespace nw
 {
-    Updater* Updater::Start(std::shared_ptr<Core> core, std::function<void()> quit)
+    Updater* Updater::Start(std::shared_ptr<Core> core)
     {
         if (g_updater || !core || IsPackage())
         {
             return g_updater;
         }
-        g_updater = new Updater(std::move(core), std::move(quit));
+        g_updater = new Updater(std::move(core));
         return g_updater;
     }
 
@@ -235,11 +271,10 @@ namespace nw
         return g_updater;
     }
 
-    Updater::Updater(std::shared_ptr<Core> core, std::function<void()> quit) :
+    Updater::Updater(std::shared_ptr<Core> core) :
         m_core(std::move(core)),
-        m_quit(std::move(quit)),
         m_queue(winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread()),
-        m_installed(IsInstalled())
+        m_installed(WhomInstalledFor())
     {
         m_timer = m_queue.CreateTimer();
         m_timer.IsRepeating(false);
@@ -259,6 +294,12 @@ namespace nw
             first = std::chrono::milliseconds{ std::stoll(*soon) };
         }
 #endif
+        if (WasStartedAfterFailedUpdate())
+        {
+            // Say so, and leave it said: a check now would replace it with the same offer.
+            Fail(nw::Word(L"UpdateNotInstalled").c_str(), false);
+            first = std::chrono::duration_cast<std::chrono::milliseconds>(Between);
+        }
         Schedule(first);
     }
 
@@ -397,7 +438,13 @@ namespace nw
         {
             return;
         }
-        if (!m_installed || m_url.empty())
+        if (InstallsItself() && m_url.empty())
+        {
+            // The app was started after an update failed, and has yet to ask what is new.
+            Check(true);
+            return;
+        }
+        if (!InstallsItself() || m_url.empty())
         {
             OpenPage();
             return;
@@ -473,8 +520,10 @@ namespace nw
                 co_return;
             }
         }
-        // Open it again so that nothing can write to it, and check what is on disk, which is
-        // what will run, through that handle. It stays open until the installer has started.
+        // Open it again so that nothing can write to it or put another file in its place, and
+        // check what is on disk, which is what will run, through that handle. It stays open for
+        // as long as the app does: an installer for all users starts itself a second time, as
+        // administrator, once Windows' question has been answered.
         auto held = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         uint64_t onDisk = 0;
         if (held == INVALID_HANDLE_VALUE || Sha256(held, onDisk) != expected || onDisk != size)
@@ -490,36 +539,44 @@ namespace nw
 
         m_state.phase = UpdatePhase::Installing;
         Changed();
-        bool started = false;
+        auto arguments = InstallerArguments(m_installed);
+        std::wstring command = L"\"" + path + L"\" " + arguments;
 #ifdef NW_STAND_INS
-        // The test build says what it would run instead of running it.
+        // The test build says what it would run, and runs what the test gives it instead.
         if (auto record = Environment(L"NW_TEST_UPDATE_RAN"))
         {
             std::wofstream file{ *record };
-            file << path << L'\n' << InstallerArguments << L'\n';
-            started = true;
+            file << path << L'\n' << arguments << L'\n';
+            command = Environment(L"NW_TEST_UPDATE_RUNS").value_or(L"");
         }
 #endif
-        if (!started)
+        STARTUPINFOW startup{ sizeof(startup) };
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process))
         {
-            std::wstring command = L"\"" + path + L"\" " + InstallerArguments;
-            STARTUPINFOW startup{ sizeof(startup) };
-            PROCESS_INFORMATION process{};
-            started = CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process);
-            if (started)
-            {
-                CloseHandle(process.hThread);
-                CloseHandle(process.hProcess);
-            }
-        }
-        CloseHandle(held);
-        if (!started)
-        {
-            Fail(nw::Word(L"UpdateDownloadFailed", L"").c_str(), false);
+            CloseHandle(held);
+            Fail(nw::Word(L"UpdateNotInstalled").c_str(), false);
             co_return;
         }
-        // The installer waits for this copy to end before replacing it.
-        m_quit();
+        CloseHandle(process.hThread);
+        // Once it has all it needs, permission included, the installer closes this copy (with
+        // --quit), replaces it and starts the new one. If it ends while this one still runs, it
+        // changed nothing.
+        co_await winrt::resume_on_signal(process.hProcess);
+        DWORD ended = 0;
+        GetExitCodeProcess(process.hProcess, &ended);
+        CloseHandle(process.hProcess);
+        CloseHandle(held);
+        try
+        {
+            co_await wil::resume_foreground(m_queue);
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // The app is quitting just now.
+            co_return;
+        }
+        Fail(nw::Word(ended == InstallerNotAllowed ? L"UpdateNotAllowed" : L"UpdateNotInstalled").c_str(), false);
     }
 
     void Updater::OpenPage() const

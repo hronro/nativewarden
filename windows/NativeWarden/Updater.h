@@ -9,8 +9,11 @@
 // installing. A check runs shortly after the app starts and then once a day, while the core's
 // `update_checks` setting is on, and whenever the user asks. Nothing is downloaded until the
 // user chooses to update. Then the installer the list names is downloaded, its size and SHA-256
-// are checked against the list, the very file that was checked is run, silently and with
-// `/RELAUNCH=1` so that it starts the app again, and the app quits so that it can be replaced.
+// are checked against the list, and the very file that was checked is run, silently and with
+// `/RELAUNCH=1` so that it starts the app again. For a copy installed for all users, Windows
+// then asks for an administrator's permission. The app stays open until the installer closes it
+// to replace it, so it can say when that does not happen; if replacing it fails after that, the
+// installer starts the app again with `--update-failed`.
 //
 // A copy unpacked from the zip is only told of a new version, with the release page to download
 // it from. A package from the Microsoft Store has no updater: the Store updates it.
@@ -47,18 +50,27 @@ namespace nw
         bool noticed{ false };
     };
 
+    // Whom the installer installed this copy for: nobody if it came from the zip.
+    enum class InstalledFor
+    {
+        Nobody,
+        ThisUser,
+        AllUsers,
+    };
+
     class Updater
     {
     public:
         // Starts the updater for a copy that updates itself, and returns it; a package gets none.
-        // `quit` ends the app, which the installer is waiting for.
-        static Updater* Start(std::shared_ptr<Core> core, std::function<void()> quit);
+        static Updater* Start(std::shared_ptr<Core> core);
         // The updater, or null where there is none.
         static Updater* Get();
 
         // Whether this copy installs an update itself (an installed copy) or only points at the
         // release page (a copy from the zip).
-        bool InstallsItself() const { return m_installed; }
+        bool InstallsItself() const { return m_installed != InstalledFor::Nobody; }
+        // Whether Windows asks for an administrator's permission when updating this copy.
+        bool AsksForPermission() const { return m_installed == InstalledFor::AllUsers; }
         UpdateState const& State() const { return m_state; }
         std::wstring Version() const;
 
@@ -78,7 +90,7 @@ namespace nw
         void Skip();
 
     private:
-        Updater(std::shared_ptr<Core> core, std::function<void()> quit);
+        explicit Updater(std::shared_ptr<Core> core);
         winrt::fire_and_forget Check(bool asked);
         winrt::fire_and_forget Download();
         void Fail(std::wstring problem, bool whileChecking);
@@ -86,10 +98,9 @@ namespace nw
         void Schedule(std::chrono::milliseconds after);
 
         std::shared_ptr<Core> m_core;
-        std::function<void()> m_quit;
         winrt::Microsoft::UI::Dispatching::DispatcherQueue m_queue{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_timer{ nullptr };
-        bool m_installed{ false };
+        InstalledFor m_installed{ InstalledFor::Nobody };
         UpdateState m_state;
         // The installer the current offer names.
         std::wstring m_url;

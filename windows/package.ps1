@@ -1,7 +1,7 @@
 # Builds Windows distribution artifacts for the app and standalone `nw` CLI:
 #
 #   Zip        Portable app folder (requires the Windows App Runtime on the target machine)
-#   Installer  Per-user Inno Setup installer (fetches the Windows App Runtime if missing)
+#   Installer  Inno Setup installer, for one user or all (fetches the Windows App Runtime if missing)
 #   Package    Unsigned MSIX package for sideloading or Microsoft Store submission
 #   Cli        Standalone `nw.exe` zip archive
 #

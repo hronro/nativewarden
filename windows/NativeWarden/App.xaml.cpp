@@ -87,8 +87,8 @@ namespace winrt::NativeWarden::implementation
             // so bring the main window forward when requested.
             m_save = std::make_unique<nw::SavePanel>(m_core, [this] { ShowWindow(); });
             // A copy from GitHub Releases finds and installs new versions; the installer it
-            // runs waits for this copy to quit.
-            if (nw::Updater::Start(m_core, [this] { Quit(); }))
+            // runs closes this copy when it is ready to replace it.
+            if (nw::Updater::Start(m_core))
             {
                 shown->FollowUpdates();
             }
