@@ -327,6 +327,13 @@ namespace nw
         m_followers.erase(following);
     }
 
+    void Updater::Stop()
+    {
+        m_isStopped = true;
+        m_timer.Stop();
+        m_followers.clear();
+    }
+
     void Updater::Changed()
     {
         // Copy first: a follower may unfollow while being told.
@@ -372,7 +379,19 @@ namespace nw
         {
             problem = std::wstring{ error.message() };
         }
-        co_await wil::resume_foreground(m_queue);
+        try
+        {
+            co_await wil::resume_foreground(m_queue);
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // The app is quitting just now.
+            co_return;
+        }
+        if (m_isStopped)
+        {
+            co_return;
+        }
         if (!list)
         {
             if (asked)
@@ -486,7 +505,19 @@ namespace nw
         {
             problem = std::wstring{ error.message() };
         }
-        co_await wil::resume_foreground(m_queue);
+        try
+        {
+            co_await wil::resume_foreground(m_queue);
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // The app is quitting just now.
+            co_return;
+        }
+        if (m_isStopped)
+        {
+            co_return;
+        }
         if (!bytes)
         {
             Fail(nw::Word(L"UpdateDownloadFailed", problem).c_str(), false);
@@ -574,6 +605,11 @@ namespace nw
         catch (winrt::hresult_error const&)
         {
             // The app is quitting just now.
+            co_return;
+        }
+        if (m_isStopped)
+        {
+            // It has quit for the installer, which ended before the app did.
             co_return;
         }
         Fail(nw::Word(ended == InstallerNotAllowed ? L"UpdateNotAllowed" : L"UpdateNotInstalled").c_str(), false);

@@ -29,6 +29,9 @@ namespace winrt::NativeWarden::implementation
         // Glyphs for the Copy button (default and brief "copied" checkmark).
         constexpr wchar_t CopyGlyph[] = L"\uE8C8";
         constexpr wchar_t CopiedGlyph[] = L"\uE73E";
+        // Glyphs for the Show and Hide buttons. HideGlyph is only in Segoe Fluent Icons; see SetRevealed.
+        constexpr wchar_t ShowGlyph[] = L"\uE7B3";
+        constexpr wchar_t HideGlyph[] = L"\uED1A";
 
         // Icon-only Button with tooltip, accessible name, and AutomationId.
         Button PictureButton(std::wstring_view glyph, hstring const& does, hstring const& id, Style const& style)
@@ -43,6 +46,67 @@ namespace winrt::NativeWarden::implementation
             AutomationProperties::SetName(button, does);
             AutomationProperties::SetAutomationId(button, id);
             return button;
+        }
+
+        // Whether Segoe Fluent Icons is installed. It comes with Windows 11; on Windows 10, icons
+        // come from Segoe MDL2 Assets, which has fewer of them.
+        bool HasFluentIcons()
+        {
+            static bool const has = []
+            {
+                LOGFONTW wanted{};
+                wanted.lfCharSet = DEFAULT_CHARSET;
+                wcscpy_s(wanted.lfFaceName, L"Segoe Fluent Icons");
+                bool found = false;
+                auto screen = GetDC(nullptr);
+                EnumFontFamiliesExW(screen, &wanted, [](LOGFONTW const*, TEXTMETRICW const*, DWORD, LPARAM into) -> int
+                {
+                    *reinterpret_cast<bool*>(into) = true;
+                    return 0;
+                }, reinterpret_cast<LPARAM>(&found), 0);
+                ReleaseDC(nullptr, screen);
+                return found;
+            }();
+            return has;
+        }
+
+        // Switches a Show button to Hide, or back.
+        void SetRevealed(Button const& button, bool isRevealed)
+        {
+            FontIcon eye;
+            eye.FontSize(16);
+            if (!isRevealed || HasFluentIcons())
+            {
+                eye.Glyph(isRevealed ? HideGlyph : ShowGlyph);
+                button.Content(eye);
+            }
+            else
+            {
+                // Segoe MDL2 Assets has no crossed-out eye, so draw the line over the open one.
+                eye.Glyph(ShowGlyph);
+                Media::PathFigure line;
+                line.StartPoint({ 1.5f, 2.5f });
+                line.IsClosed(true);
+                for (auto [x, y] : { std::pair{ 2.5f, 1.5f }, std::pair{ 14.5f, 13.5f }, std::pair{ 13.5f, 14.5f } })
+                {
+                    Media::LineSegment side;
+                    side.Point({ x, y });
+                    line.Segments().Append(side);
+                }
+                Media::PathGeometry shape;
+                shape.Figures().Append(line);
+                PathIcon stroke;
+                stroke.Data(shape);
+                Grid both;
+                both.Width(16);
+                both.Height(16);
+                both.Children().Append(eye);
+                both.Children().Append(stroke);
+                button.Content(both);
+            }
+            auto does = nw::Word(isRevealed ? L"ActionHide" : L"ActionShow");
+            ToolTipService::SetToolTip(button, box_value(does));
+            AutomationProperties::SetName(button, does);
         }
 
         // Looks up a theme brush resource safely and clones SolidColorBrush instances so they
@@ -963,8 +1027,7 @@ namespace winrt::NativeWarden::implementation
         StackPanel buttons;
         buttons.Orientation(Orientation::Horizontal);
         buttons.Spacing(2);
-        row.revealButton = PictureButton(L"\uE7B3", nw::Word(L"ActionShow"), named(L"Reveal"), style(L"FieldButton"));
-        row.revealIcon = row.revealButton.Content().as<FontIcon>();
+        row.revealButton = PictureButton(ShowGlyph, nw::Word(L"ActionShow"), named(L"Reveal"), style(L"FieldButton"));
         row.revealButton.Click([this, index](auto&&, auto&&)
         {
             if (index < m_past.size() && m_past[index].isRevealed)
@@ -972,10 +1035,7 @@ namespace winrt::NativeWarden::implementation
                 // Hiding an already-revealed password needs no core authorization.
                 m_past[index].isRevealed = false;
                 m_past[index].value.Text(Concealed);
-                m_past[index].revealIcon.Glyph(L"\uE7B3");
-                auto does = nw::Word(L"ActionShow");
-                ToolTipService::SetToolTip(m_past[index].revealButton, box_value(does));
-                AutomationProperties::SetName(m_past[index].revealButton, does);
+                SetRevealed(m_past[index].revealButton, false);
                 return;
             }
             Want(NW_WANTED_SHOW_PAST_PASSWORD, index);
@@ -1001,10 +1061,7 @@ namespace winrt::NativeWarden::implementation
             auto& row = m_past[index];
             row.isRevealed = true;
             nw::ShowSecret(row.value, *password);
-            row.revealIcon.Glyph(L"\uED1A");
-            auto does = nw::Word(L"ActionHide");
-            ToolTipService::SetToolTip(row.revealButton, box_value(does));
-            AutomationProperties::SetName(row.revealButton, does);
+            SetRevealed(row.revealButton, true);
         }
     }
 
@@ -1200,6 +1257,14 @@ namespace winrt::NativeWarden::implementation
         auto copy = worded(CopyGlyph, nw::Word(L"SshSetupCopy"), L"DetailSshCopy", m_sshCopyIcon);
         copy.Click([this](auto&&, auto&&) { CopySshConfig(); });
         buttons.Children().Append(copy);
+        // Stack the buttons when the pane is too narrow for both, instead of cutting the second off.
+        body.SizeChanged([buttons, save, copy](auto&&, SizeChangedEventArgs const& args)
+        {
+            constexpr double padding = 32;
+            auto needed = save.DesiredSize().Width + buttons.Spacing() + copy.DesiredSize().Width;
+            auto fits = needed <= args.NewSize().Width - padding;
+            buttons.Orientation(fits ? Orientation::Horizontal : Orientation::Vertical);
+        });
         body.Children().Append(buttons);
 
         // Collapse when unused so StackPanel spacing isn't reserved for an invisible InfoBar.
@@ -1414,8 +1479,7 @@ namespace winrt::NativeWarden::implementation
         }
         if (row.isConcealed)
         {
-            row.revealButton = PictureButton(L"\uE7B3", nw::Word(L"ActionShow"), named(L"Reveal"), style(L"FieldButton"));
-            row.revealIcon = row.revealButton.Content().as<FontIcon>();
+            row.revealButton = PictureButton(ShowGlyph, nw::Word(L"ActionShow"), named(L"Reveal"), style(L"FieldButton"));
             row.revealButton.Click([this, index](auto&&, auto&&) { ToggleReveal(index); });
             buttons.Children().Append(row.revealButton);
         }
@@ -1472,10 +1536,7 @@ namespace winrt::NativeWarden::implementation
         {
             row.value.Text(hstring{ Concealed });
         }
-        auto does = nw::Word(row.isRevealed ? L"ActionHide" : L"ActionShow");
-        row.revealIcon.Glyph(row.isRevealed ? L"\uED1A" : L"\uE7B3");
-        ToolTipService::SetToolTip(row.revealButton, box_value(does));
-        AutomationProperties::SetName(row.revealButton, does);
+        SetRevealed(row.revealButton, row.isRevealed);
     }
 
     // Renders the current TOTP code and countdown. If the core withholds the code

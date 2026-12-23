@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Windows:** Updating a copy installed in `C:\Program Files` no longer closes NativeWarden without installing anything. Windows asks for an administrator's permission, and the copy is installed for all users from then on; this also works when updating from the versions that had the problem.
 - **Windows:** When an update can't be installed, NativeWarden now stays open or opens again and says so, instead of just closing.
 - **Windows:** The installer tells you when a folder needs an administrator's permission, instead of failing with an error partway through.
+- **Windows:** With Windows Hello turned on, NativeWarden now asks for it the first time you open its window after it starts. Before, it might not ask until you left the window and came back to it.
+- **Windows:** The minimize, maximize, and close buttons stay visible when Windows switches between light and dark mode while NativeWarden is open.
+- **Windows:** For an SSH key, the button that copies the `~/.ssh/config` snippet is no longer cut off when the window is narrow.
+- **Windows:** On Windows 10, the button that hides a revealed password shows a crossed-out eye instead of an empty box.
+- **Windows:** On Windows 10, the window is no longer white with white text in a dark high-contrast theme.
 
 ## [0.1.4] - 2026-12-20
 

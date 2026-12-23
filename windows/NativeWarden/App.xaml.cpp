@@ -149,6 +149,10 @@ namespace winrt::NativeWarden::implementation
             nw::StopListening();
             nw::ListenForTypingShortcut(false, 0);
             nw::WatchForeground(false, nullptr);
+            if (auto updater = nw::Updater::Get())
+            {
+                updater->Stop();
+            }
             // Close auxiliary floating panels so the app exits cleanly once the main
             // window closes.
             m_picker.reset();

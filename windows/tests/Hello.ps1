@@ -1,7 +1,7 @@
 # Tests Windows Hello vault unlock and SSH agent approval: enabling with master password,
-# manual unlock button, automatic prompt on returning to the app (and none while the vault
-# locks on its own behind another app or in the tray), SSH signing while unlocked, locked, or
-# hidden in the tray, and disabling / logging out cleanup.
+# manual unlock button, automatic prompt on starting or returning to the app (and none while
+# the vault locks on its own behind another app or in the tray), SSH signing while unlocked,
+# locked, or hidden in the tray, and disabling / logging out cleanup.
 #
 # Runs against a stand-in build where Hello.cpp reads responses from a temp directory
 # (NW_TEST_HELLO) instead of invoking real biometric/PIN prompts:
@@ -88,6 +88,13 @@ function Open-FromTrayMenu {
         [NwTray]::keybd_event($key, 0, 2, [UIntPtr]::Zero)
         Start-Sleep -Milliseconds 300
     }
+}
+# Quits the app and starts it again on the same profile, which leaves the vault locked.
+function Restart-App([string[]]$Arguments = @()) {
+    Start-Process -FilePath $script:AppPath -ArgumentList '--quit' | Out-Null
+    Assert-True ($script:App.WaitForExit(20000)) 'running app exits cleanly'
+    $with = if ($Arguments.Count -gt 0) { @{ ArgumentList = $Arguments } } else { @{} }
+    $script:App = Start-Process -FilePath $script:AppPath -PassThru @with
 }
 function Show-Settings {
     Open-Settings 'Security'
@@ -229,6 +236,29 @@ Invoke-Test $Platform "$Configuration-standins" {
     Wait-Until 'auto-prompted Hello call on opening' { (Get-Asked 'use').Count -eq 7 } 15
     Wait-Until 'password box focused on opening' { (Get-Focused) -eq 'Password' } 10
     Assert-Equal (Get-Said 'Submit') 'Unlock' 'Vault remains locked after declining'
+    Unlock-Vault
+
+    Step 'starting the app on a locked vault auto-prompts Windows Hello once'
+    Restart-App
+    Wait-Until 'auto-prompted Hello call on starting' { (Get-Asked 'use').Count -eq 8 } 30
+    Wait-Window
+    Start-Sleep -Seconds 1
+    Assert-Equal (Get-Asked 'use').Count 8 'Hello prompts once on starting'
+
+    Step 'starting at sign-in waits for the window to open'
+    Restart-App '--at-sign-in'
+    Start-Sleep -Seconds 6
+    $script:App.Refresh()
+    Assert-True ($script:App.MainWindowHandle -eq 0) 'window stayed in the tray'
+    Assert-Equal (Get-Asked 'use').Count 8 'Hello unlock calls after starting at sign-in'
+    # Over another app, Windows activates a window that opens for the first time before it is
+    # in front, and does not activate it again. Leave the window alone until the prompt came.
+    Start-OtherProgramInFront
+    Start-Process -FilePath $script:AppPath | Out-Null
+    Wait-Until 'auto-prompted Hello call on first opening' { (Get-Asked 'use').Count -eq 9 } 15
+    Stop-OtherProgram
+    Wait-Window
+    Wait-Until 'locked vault' { (Get-Said 'Submit') -eq 'Unlock' } 20
     Unlock-Vault
 
     Step 'creating an SSH key and enabling the SSH agent'

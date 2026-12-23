@@ -88,6 +88,8 @@ namespace nw
         void Later();
         // Hides the notice for this version, until a newer one is out.
         void Skip();
+        // Stops for good, as the app quits: whatever is still under way tells nobody of it.
+        void Stop();
 
     private:
         explicit Updater(std::shared_ptr<Core> core);
@@ -108,5 +110,6 @@ namespace nw
         std::string m_sha256;
         std::map<uint32_t, std::function<void()>> m_followers;
         uint32_t m_nextFollower{ 1 };
+        bool m_isStopped{ false };
     };
 }

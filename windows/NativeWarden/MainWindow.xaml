@@ -9,7 +9,7 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
     <!-- Unhandled key presses bubble here; see OnKeyDown. -->
-    <Grid x:Name="Root" KeyDown="OnKeyDown">
+    <Grid x:Name="Root" Background="{ThemeResource WindowSurfaceBrush}" KeyDown="OnKeyDown">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />

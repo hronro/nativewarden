@@ -197,6 +197,12 @@ namespace winrt::NativeWarden::implementation
         // Use the tall title bar so the search box fits comfortably and caption buttons
         // align vertically with the rest of the bar.
         AppWindow().TitleBar().PreferredHeightOption(Microsoft::UI::Windowing::TitleBarHeightOption::Tall);
+        // Let the caption buttons follow light and dark mode while the app is open. By default they
+        // keep the colors they started with, which cannot be seen after the mode changes. Setting
+        // PreferredTheme would do this, but Windows App SDK 2.7 then watches for color changes on a
+        // background thread, and crashes the app on some of them, such as turning on high contrast.
+        ColorCaptionButtons();
+        Root().ActualThemeChanged([this](auto&&, auto&&) { ColorCaptionButtons(); });
         // Show the app icon next to the title.
         if (auto picture = nw::AppIconPicture(16))
         {
@@ -208,6 +214,22 @@ namespace winrt::NativeWarden::implementation
         nw::WhenWayBackChanges([this] { AppTitleBar().IsBackButtonVisible(nw::HasWayBack()); });
         // Show the search box only while the vault item list is visible.
         nw::WhenListInSightChanges([this] { ShowSearch(m_isShowing && m_shown == NW_SCREEN_UNLOCKED); });
+    }
+
+    void MainWindow::ColorCaptionButtons()
+    {
+        // WinUI's text and subtle fill colors over the window's background; the title bar ignores
+        // transparency in most of these. Windows colors the Close button itself when it is pointed at.
+        auto const isDark = Root().ActualTheme() == ElementTheme::Dark;
+        auto const gray = [](uint8_t level) { return Windows::UI::Color{ 255, level, level, level }; };
+        auto const text = gray(isDark ? 0xFF : 0x1A);
+        auto bar = AppWindow().TitleBar();
+        bar.ButtonForegroundColor(text);
+        bar.ButtonHoverForegroundColor(text);
+        bar.ButtonPressedForegroundColor(gray(isDark ? 0xCE : 0x5D));
+        bar.ButtonInactiveForegroundColor(gray(isDark ? 0x71 : 0x9B));
+        bar.ButtonHoverBackgroundColor(gray(isDark ? 0x2D : 0xE9));
+        bar.ButtonPressedBackgroundColor(gray(isDark ? 0x29 : 0xED));
     }
 
     void MainWindow::OnBack(TitleBar const&, Windows::Foundation::IInspectable const&)

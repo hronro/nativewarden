@@ -92,12 +92,27 @@ namespace nw
         // Window subclass procedure watching session lock, power suspend, and app focus.
         LRESULT CALLBACK Watch(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR)
         {
+            static auto const lookAgain = RegisterWindowMessageW(L"NativeWarden.LookAgainInFront");
             // The main window can come to the front while the app is already active, as
             // when it is opened from the tray icon's menu, so watch the window's own
             // activation rather than the app's.
             if (message == WM_ACTIVATE && LOWORD(wparam) != WA_INACTIVE)
             {
+                if (IsInFront(window))
+                {
+                    NoteIfInFront(window);
+                }
+                else
+                {
+                    // The first time the window opens, Windows activates it just before
+                    // bringing it to the front, and says nothing more once it is there.
+                    PostMessageW(window, lookAgain, 0, 0);
+                }
+            }
+            if (message == lookAgain)
+            {
                 NoteIfInFront(window);
+                return 0;
             }
             if (message == WM_ACTIVATEAPP && wparam)
             {

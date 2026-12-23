@@ -34,6 +34,8 @@ namespace winrt::NativeWarden::implementation
         void OnUpdateClosed(Microsoft::UI::Xaml::Controls::InfoBar const&, Windows::Foundation::IInspectable const&);
 
     private:
+        // Colors the minimize, maximize, and close buttons for light or dark mode.
+        void ColorCaptionButtons();
         // Aligns the title-bar search box directly above the VaultPage item list.
         void PlaceSearch();
         // Works around WinUI's TitleBar reserving the caption buttons' width in physical pixels

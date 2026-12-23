@@ -59,7 +59,6 @@ namespace winrt::NativeWarden::implementation
             Microsoft::UI::Xaml::Controls::TextBlock time{ nullptr };
             // Countdown ring for TOTP verification codes.
             Microsoft::UI::Xaml::Controls::ProgressRing ring{ nullptr };
-            Microsoft::UI::Xaml::Controls::FontIcon revealIcon{ nullptr };
             Microsoft::UI::Xaml::Controls::Button revealButton{ nullptr };
             Microsoft::UI::Xaml::Controls::Button copyButton{ nullptr };
             // Remaining validity (in seconds) of the displayed TOTP code.
@@ -71,7 +70,6 @@ namespace winrt::NativeWarden::implementation
         {
             bool isRevealed{ false };
             Microsoft::UI::Xaml::Controls::TextBlock value{ nullptr };
-            Microsoft::UI::Xaml::Controls::FontIcon revealIcon{ nullptr };
             Microsoft::UI::Xaml::Controls::Button revealButton{ nullptr };
             Microsoft::UI::Xaml::Controls::Button copyButton{ nullptr };
         };
