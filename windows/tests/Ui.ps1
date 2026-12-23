@@ -360,9 +360,19 @@ function Show-Control([string]$Id) {
     if (-not $scroll) { throw "'$Id' is offscreen and has no scrollable ancestor." }
     $seenFrom = @()
     foreach ($percent in 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100) {
-        $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $percent)
+        try {
+            $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $percent)
+        } catch {
+            # The page may have just grown to show all of itself, as when a notice above it closes.
+            if ($scroll.Current.VerticallyScrollable) { throw }
+            break
+        }
         Start-Sleep -Milliseconds 150
         if (Test-Shown $Id) { $seenFrom += $percent }
+    }
+    if (-not $scroll.Current.VerticallyScrollable) {
+        Wait-Until "'$Id' visible without scrolling" { Test-Shown $Id } 10
+        return
     }
     if ($seenFrom.Count -eq 0) { throw "'$Id' did not come into view at any scroll position." }
     $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $seenFrom[[int][Math]::Floor($seenFrom.Count / 2)])
@@ -501,7 +511,8 @@ function Start-OtherProgramInFront {
         '[Windows.Forms.Application]::Run($form)'
     $script:Other = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $shows -PassThru
     $deadline = (Get-Date).AddSeconds(30)
-    while ($script:Other.MainWindowHandle -eq 0) {
+    # Wait for the form by its title: PowerShell's own console can show for a moment first.
+    while ($script:Other.MainWindowTitle -ne 'Another program') {
         if ($script:Other.HasExited) { throw 'Helper foreground window exited during startup.' }
         if ((Get-Date) -gt $deadline) { throw 'Helper foreground window did not appear within 30 seconds.' }
         Start-Sleep -Milliseconds 200

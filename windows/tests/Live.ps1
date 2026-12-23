@@ -653,7 +653,7 @@ Invoke-Test $Platform $Configuration {
     Invoke-Pressed 'Save'
     Wait-Until 'Bank detail loaded' { (Get-Said 'DetailName') -eq 'Bank' } 60
     Assert-True (-not (Test-Shown 'Save')) 'editor closed after save'
-    Assert-Equal ((Get-Listed 'Items') -join ', ') 'Bank, GitHub, Sealed, Wifi' 'New item appears in sorted list'
+    Wait-Until 'new item in sorted list' { ((Get-Listed 'Items') -join ', ') -eq 'Bank, GitHub, Sealed, Wifi' } 10
     Assert-True (Test-Selected 'Items' 'Bank') 'new item is selected'
     Assert-Equal (Get-Said 'DetailPlace') "Login $middleDot Work" 'Item type and folder'
     Assert-True (Test-Ticked 'CommandFavorite') 'favorite flag saved'
@@ -859,7 +859,7 @@ Invoke-Test $Platform $Configuration {
     Wait-Until 'SSH key saved' { (Get-Said 'DetailName') -eq 'Deploy key' } 60
     Assert-Equal (Get-Said 'DetailPlace') 'SSH key' 'SSH key type'
     Assert-True ((Get-Said 'Field0.Value') -like 'ssh-ed25519 *') 'auto-generated SSH public key present'
-    Assert-Equal ((Get-Listed 'Items') -join ', ') 'Bank, Deploy key, GitHub, Me, Recipe, Sealed, Visa, Wifi' 'All 8 items listed'
+    Wait-Until 'all 8 items listed' { ((Get-Listed 'Items') -join ', ') -eq 'Bank, Deploy key, GitHub, Me, Recipe, Sealed, Visa, Wifi' } 10
 
     Step 'creating, renaming, populating, and deleting a folder'
     Assert-True (-not (Test-Shown 'FolderButton')) 'folder menu hidden outside folder scope'
@@ -918,7 +918,7 @@ Invoke-Test $Platform $Configuration {
     Invoke-Pressed 'Save'
     Wait-Until 'text Send saved' { (Get-Said 'DetailName') -eq 'Door code' } 60
     Assert-True (Test-Selected 'Places' 'Sends' $aPlace) 'Sends place selected'
-    Assert-Equal ((Get-Listed 'Items') -join ', ') 'Door code' 'Send listed'
+    Wait-Until 'Send listed' { ((Get-Listed 'Items') -join ', ') -eq 'Door code' } 10
     Assert-Equal (Get-Said 'DetailPlace') 'Text Send' 'Send type'
     Assert-True (-not (Test-Shown 'CommandFavorite')) 'Sends cannot be favorited'
     Assert-True (-not (Test-Shown 'CommandTrash')) 'Sends cannot be trashed'

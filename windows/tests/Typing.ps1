@@ -86,7 +86,8 @@ function Start-Target([string]$Title) {
     $with = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$targetFile`" -Title `"$Title`" -Typed `"$typedFile`""
     $script:Target = Start-Process -FilePath 'powershell.exe' -ArgumentList $with -PassThru
     $deadline = (Get-Date).AddSeconds(30)
-    while ($script:Target.MainWindowHandle -eq 0) {
+    # Wait for the title too: PowerShell's own console can show for a moment before it hides.
+    while ($script:Target.MainWindowTitle -ne $Title) {
         if ($script:Target.HasExited) { throw 'Target window process exited during startup.' }
         if ((Get-Date) -gt $deadline) { throw 'Target window did not appear within 30 seconds.' }
         Start-Sleep -Milliseconds 200
@@ -1007,6 +1008,8 @@ try {
         Select-Held
         Invoke-Pressed 'MoreButton'
         Wait-Until 'overflow menu open' { Find 'CommandAttach' } 10
+        # Until the menu takes the focus, Escape still goes to the window.
+        Wait-Until 'overflow menu focused' { (Need 'CommandAttach').Current.HasKeyboardFocus } 10
         Send-Shortcut $escape
         Wait-Until 'overflow menu closed' { -not (Find 'CommandAttach') } 10
         Start-Sleep -Milliseconds 500
