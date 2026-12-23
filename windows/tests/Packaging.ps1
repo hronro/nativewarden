@@ -306,12 +306,14 @@ function Test-InstallerForAllUsers {
         Assert-Equal $ran.ExitCode 7 'Exit code of the installer when the app cannot be closed'
         Assert-True (-not $unreached.HasExited) 'the app out of reach still runs'
         Assert-Equal (((Get-Item $exe).CreationTimeUtc, (Get-Item $exe).LastWriteTimeUtc) -join ' ') ($made -join ' ') 'The installed app, left as it was'
-        Wait-Until 'the app to be brought back' { (& $ours).Count -eq 2 } 20
+        # With its window: until the app has started, `--quit` finds nothing to quit.
+        Wait-Until 'the app to be brought back' { @(& $ours | Where-Object { $_.MainWindowHandle -ne 0 }).Count -eq 2 } 60
         foreach ($profile in $profiles) {
             $env:NW_DATA_DIR = $profile
             Start-Process -FilePath $exe -ArgumentList '--quit' -Wait
         }
-        Wait-Until 'both apps to quit' { (& $ours).Count -eq 0 } 20
+        Wait-Until 'the app that stayed open to quit' { $unreached.HasExited } 20
+        Wait-Until 'the app brought back to quit' { (& $ours).Count -eq 0 } 20
 
         Step 'uninstalling for all users'
         # What the app registers for a user who turns these on.
