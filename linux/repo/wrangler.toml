@@ -1,0 +1,17 @@
+# The Worker behind repo.nativewarden.app (worker.js), on nativewarden.app's Cloudflare zone.
+# It changes only when worker.js does, so it is deployed by hand, not by a release:
+#
+#   npx wrangler deploy --config linux/repo/wrangler.toml
+name = "nativewarden-repo"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+workers_dev = false
+routes = [{ pattern = "repo.nativewarden.app", custom_domain = true }]
+
+# The index files, the key, and the latest release's packages, which a release puts there
+# (publish.sh). Made once, before the Worker is deployed with it:
+#
+#   npx wrangler r2 bucket create nativewarden-repo
+[[r2_buckets]]
+binding = "REPO"
+bucket_name = "nativewarden-repo"

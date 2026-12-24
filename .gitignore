@@ -36,3 +36,6 @@ __pycache__/
 # Browser extension dependencies and intermediate build files
 /browser/node_modules/
 /browser/build/
+
+# Wrangler's working files (from running the package repositories' Worker, linux/repo)
+.wrangler/

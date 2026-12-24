@@ -9,7 +9,45 @@ cd core
 cargo run -p nw-linux           # the app's executable is called nativewarden
 ```
 
-Each release has the app for x86_64 and aarch64 in three forms, all with `nw` beside it: an archive (`nativewarden-<version>-linux-<arch>.tar.gz`) with an `install.sh` that installs into `~/.local` or the prefix you give it, a `.deb`, and an `.rpm`. They are built on Ubuntu 24.04, name the libraries the programs were linked to as what they need, and bundle none of them. A release also has a `PKGBUILD` for Arch Linux, which builds from the release's source. From the source tree, `linux/install.sh` builds the app and `nw` first and installs the same way; `linux/install.sh --uninstall` removes them again. The app does not update itself, on purpose: a package is the system's package manager's to update.
+## Installing
+
+The app comes as a package for x86_64 and aarch64, with `nw` beside it. It needs GTK 4.14 and libadwaita 1.5 or later, and nothing is bundled: the package names the libraries the programs were linked to. NativeWarden's own package repositories are at `repo.nativewarden.app`, and Arch Linux has it in the AUR; once one is added, your system's package manager installs the app and updates it with everything else.
+
+- **Debian 13 and Ubuntu 24.04, or later:**
+
+  ```sh
+  curl -fsSL https://repo.nativewarden.app/nativewarden.gpg | sudo tee /usr/share/keyrings/nativewarden.gpg > /dev/null
+  echo "deb [signed-by=/usr/share/keyrings/nativewarden.gpg] https://repo.nativewarden.app/apt stable main" | sudo tee /etc/apt/sources.list.d/nativewarden.list
+  sudo apt update
+  sudo apt install nativewarden
+  ```
+
+- **Fedora:**
+
+  ```sh
+  sudo dnf config-manager addrepo --from-repofile=https://repo.nativewarden.app/rpm/nativewarden.repo
+  sudo dnf install nativewarden
+  ```
+
+- **openSUSE Tumbleweed:**
+
+  ```sh
+  sudo zypper addrepo https://repo.nativewarden.app/rpm/nativewarden.repo
+  sudo zypper refresh
+  sudo zypper install nativewarden
+  ```
+
+- **Arch Linux:** the AUR has it as two packages; install either with an AUR helper, which also finds its updates. [`nativewarden-bin`](https://aur.archlinux.org/packages/nativewarden-bin) installs the app and `nw` as the release built them, and [`nativewarden`](https://aur.archlinux.org/packages/nativewarden) builds them from the release's source on your computer, which takes a while and installs a Rust toolchain to build with. By hand:
+
+  ```sh
+  git clone https://aur.archlinux.org/nativewarden-bin.git
+  cd nativewarden-bin
+  makepkg -si
+  ```
+
+- **Anywhere else, or without a repository:** each release also has the `.deb`, the `.rpm`, and the two `PKGBUILD`s as files, and an archive (`nativewarden-<version>-linux-<arch>.tar.gz`) with an `install.sh` that installs into `~/.local` or the prefix you give it. Nothing tells you of a newer release then. From the source tree, `linux/install.sh` builds the app and `nw` first and installs the same way; `linux/install.sh --uninstall` removes them again.
+
+The index files of both repositories are signed, and so is each `.rpm`; dnf and zypper ask once whether to trust the key. The packages are built on Ubuntu 24.04. How the repositories are made and served, and how a release reaches the AUR, is in [the package repositories](repo/README.md).
 
 `nw` is installed beside the app because that is how each finds the other: the app registers `nw` with your browsers for the extension, and `nw` brings the app forward, or starts it, when the extension asks for it. `nw` only does that for an installed app, which it knows by the desktop entry under the same prefix, so nothing is launched from a build tree.
 
@@ -42,7 +80,7 @@ What works differently here on purpose is under [different by design](#different
 Some of what the macOS and Windows apps do is done another way here, or left out, on purpose:
 
 - **The master password is the only way to unlock.** A Linux desktop can check a fingerprint: `fprintd` does it for the login screen, the lock screen, and `sudo`, and the desktop's own prompts can ask for one. Checking is all it does, though. Nothing keeps a key and gives it up only to a fingerprint, as the Secure Enclave does behind Touch ID and Windows Hello does on Windows. An app that unlocked by fingerprint would have to keep the secret that opens the vault where every program running as you can read it, and the fingerprint would be a question asked before reading it, not what protects it. There is no face unlock that desktops share at all. So the app does not offer either.
-- **Updating is the package manager's.** The app does not look for new versions or replace itself: a package belongs to the system's package manager, which is what updates everything else on the computer. Until there is a repository for it to look in, see [what is missing](../docs/what-is-missing.md).
+- **Updating is the package manager's.** The app does not look for new versions or replace itself: a package belongs to the system's package manager, which is what updates everything else on the computer. The repositories under [installing](#installing) are where it looks.
 - **The browser's prompts are notifications.** After the extension fills a login that has a verification code, and after a website accepts a login you typed, the other apps float a panel beside the web page. A Wayland app is not told where a web page is and may not place a window beside it, so here the offer is a notification with buttons, and a bar in the app's window.
 - **A locked vault is unlocked for the browser in a small window** of the app's own, which the compositor places, not in a panel over the browser.
 - **A QR code on the screen is read from a screenshot the desktop takes.** Only the desktop may look at the screen on Wayland, so the app asks its screenshot portal, and whether you select an area or the whole screen is taken is the desktop's choice. There is no crosshair of the app's own.
@@ -88,6 +126,8 @@ The window tests (`linux/tests/ui.rs`) drive the real window against the real co
 - The SSH agent's question is tested with OpenSSH's own `ssh-add` and `ssh-keygen`, and the keyboard layout Auto-Type types on is checked with `xkbcli` where it is installed.
 - Auto-Type's display-server code is tested by typing into a compositor and an X server that draw nowhere: `sway` with `wev`, and `Xvfb` with `xev` and `openbox`. A copied secret is read back from the same two the way a clipboard manager reads it, with `wl-paste` and `wl-copy` (wl-clipboard) and with `xclip`. Those four tests are skipped where the programs are missing; `NW_TEST_REQUIRE_DISPLAY_SERVERS=1` makes that a failure, as CI does. The rest of Auto-Type is tested on a stand-in for the desktop.
 - `NW_RENDER_DIR=<folder>` saves a picture of the window at each step worth seeing.
+
+The package repositories and the AUR packages have tests of their own, which install from the repositories with apt, dnf, and zypper in containers: see [the package repositories](repo/README.md#tests).
 - An argument runs only the tests whose names contain it.
 - With `-- --ignored` and `NW_TEST_SERVER` set (see [development](../docs/development.md#building-and-testing)), the tests that need a server run instead: they register accounts on it and log in through the login form, create, change, trash, restore, and delete an item and see its earlier password, create, rename, and delete a folder, show, add by dropping, and remove an attachment, create a text Send and a file Send and open their links, answer a two-step login by authenticator and by emailed code, show an organization's item with its collection, show and remove a passkey, save a login typed in a browser and then update its password, and show a website's icon when the server has answered for it, in the same rounded square as an item without one.
 

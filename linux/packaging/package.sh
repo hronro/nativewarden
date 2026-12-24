@@ -3,6 +3,8 @@
 #
 #   linux/packaging/package.sh <folder>            # the archive, and a .deb and an .rpm
 #   linux/packaging/package.sh --pkgbuild [sha256] # prints the PKGBUILD for Arch Linux
+#   linux/packaging/package.sh --pkgbuild-bin [sha256-x86_64 sha256-aarch64]
+#                                                  # prints the PKGBUILD that installs the archive
 #
 # The archive holds the app and `nw` with the script that installs them. The .deb and the
 # .rpm hold the same files under /usr, and are only made where the tools that make them are
@@ -11,8 +13,14 @@
 #
 # The programs are built first, unless NW_BUILT names the folder of programs already built.
 #
+# The .rpm is left unsigned. A release signs it afterwards with the key of the package
+# repositories (sign-rpm.sh), as dnf and zypper want of each package they install from one;
+# a .deb is not signed itself, since apt checks it against the repository's signed index.
+#
 # The PKGBUILD builds from the source archive of the version's tag, whose SHA-256 goes into
-# it: the one given, or SKIP until a release fills it in.
+# it: the one given, or SKIP until a release fills it in. The other PKGBUILD, for the AUR's
+# nativewarden-bin, builds nothing: it installs the release's archive for the machine, and
+# names the SHA-256 of each architecture's.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,8 +35,13 @@ if [ "${1:-}" = "--pkgbuild" ]; then
     sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/${2:-SKIP}/" "$here/PKGBUILD.in"
     exit 0
 fi
+if [ "${1:-}" = "--pkgbuild-bin" ]; then
+    sed -e "s/@VERSION@/$version/" -e "s/@SHA256_X86_64@/${2:-SKIP}/" -e "s/@SHA256_AARCH64@/${3:-SKIP}/" \
+        "$here/PKGBUILD-bin.in"
+    exit 0
+fi
 if [ "$#" -ne 1 ]; then
-    echo "usage: package.sh <folder> | --pkgbuild [sha256]" >&2
+    echo "usage: package.sh <folder> | --pkgbuild [sha256] | --pkgbuild-bin [sha256-x86_64 sha256-aarch64]" >&2
     exit 2
 fi
 mkdir -p "$1"
