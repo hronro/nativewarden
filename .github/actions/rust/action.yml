@@ -1,7 +1,8 @@
 name: Set up Rust
 description: >-
-  Installs the stable Rust toolchain and, when a cache name is provided, restores Cargo
-  registries and build artifacts. Shared across all jobs that build the Rust core.
+  Installs the Rust toolchain that rust-toolchain.toml names and, when a cache name is
+  provided, restores Cargo registries and build artifacts. Shared across all jobs that build
+  the Rust core.
 
 inputs:
   components:
@@ -19,15 +20,22 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install Rust
+    # The action below does not read rust-toolchain.toml itself. Cargo does follow it, so
+    # components and targets installed for any other version would go unused.
+    - name: Read the Rust version
+      id: version
       shell: bash
-      env:
-        COMPONENTS: ${{ inputs.components }}
-        TARGETS: ${{ inputs.targets }}
       run: |
-        rustup toolchain install stable --profile minimal --no-self-update \
-          ${COMPONENTS:+--component "$COMPONENTS"} ${TARGETS:+--target "$TARGETS"}
-        rustup default stable
+        channel=$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")
+        echo "channel=$channel" >> "$GITHUB_OUTPUT"
+    # When updating the commit, pick one from the history of the action's master branch: it
+    # says that others are eventually garbage-collected.
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      id: rust
+      with:
+        toolchain: ${{ steps.version.outputs.channel }}
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: inputs.cache != ''
       with:
@@ -35,5 +43,7 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           core/target
-        key: cargo-${{ runner.os }}-${{ inputs.cache }}-${{ hashFiles('core/Cargo.lock') }}
+        # An existing key is never saved again, so without the compiler in it, artifacts from
+        # an older Rust would stay cached until Cargo.lock changes.
+        key: cargo-${{ runner.os }}-${{ inputs.cache }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('core/Cargo.lock') }}
         restore-keys: cargo-${{ runner.os }}-${{ inputs.cache }}-
