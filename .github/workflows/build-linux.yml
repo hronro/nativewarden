@@ -1,0 +1,175 @@
+# Builds the Linux app with the `nw` CLI beside it, as an archive with its install script, a
+# .deb, and an .rpm. Reusable workflow called by build-on-push.yml and release.yml.
+#
+# Built on the oldest Ubuntu release the app supports, so the programs ask for no newer GTK,
+# libadwaita, or C library than that release has, and run on everything newer. The packages
+# name the libraries the programs were linked to; none of them is bundled.
+name: Build Linux app
+
+on:
+  workflow_call:
+    inputs:
+      arch:
+        description: Target Linux architecture (x86_64 or aarch64).
+        type: string
+        required: true
+      runner:
+        description: GitHub Actions runner label matching the target architecture.
+        type: string
+        required: true
+      from-sources-only:
+        description: Disable Cargo cache and build cleanly from source (used for releases).
+        type: boolean
+        required: true
+    outputs:
+      version:
+        description: Built version string used in the package filenames.
+        value: ${{ jobs.build.outputs.version }}
+      archive:
+        description: Filename of the archive with the install script.
+        value: ${{ jobs.build.outputs.archive }}
+      sha256-archive:
+        description: SHA-256 digest of the archive.
+        value: ${{ jobs.build.outputs.sha256-archive }}
+      deb:
+        description: Filename of the .deb package.
+        value: ${{ jobs.build.outputs.deb }}
+      sha256-deb:
+        description: SHA-256 digest of the .deb package.
+        value: ${{ jobs.build.outputs.sha256-deb }}
+      rpm:
+        description: Filename of the .rpm package.
+        value: ${{ jobs.build.outputs.rpm }}
+      sha256-rpm:
+        description: SHA-256 digest of the .rpm package.
+        value: ${{ jobs.build.outputs.sha256-rpm }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Linux app (${{ inputs.arch }})
+    runs-on: ${{ inputs.runner }}
+    outputs:
+      version: ${{ steps.version.outputs.text }}
+      archive: ${{ steps.digest.outputs.archive }}
+      sha256-archive: ${{ steps.digest.outputs.sha256-archive }}
+      deb: ${{ steps.digest.outputs.deb }}
+      sha256-deb: ${{ steps.digest.outputs.sha256-deb }}
+      rpm: ${{ steps.digest.outputs.rpm }}
+      sha256-rpm: ${{ steps.digest.outputs.sha256-rpm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Verify that a release tag matches core/Cargo.toml before naming build artifacts.
+      - name: Read version
+        id: version
+        run: |
+          version=$(core/version.sh)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in core/Cargo.toml (expected v$version)."
+            exit 1
+          fi
+          echo "text=$version" >> "$GITHUB_OUTPUT"
+          echo "Building version $version."
+
+      # GTK 4 and libadwaita to link to, rpmbuild to make the .rpm, and for trying the result
+      # a display that nothing shows (`gtk4-broadwayd`, from libgtk-4-bin).
+      - name: Install GTK 4, libadwaita, and packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev libgtk-4-bin rpm desktop-file-utils
+
+      - uses: ./.github/actions/rust
+        with:
+          cache: ${{ !inputs.from-sources-only && format('linux-app-{0}', inputs.arch) || '' }}
+
+      - name: Build and package
+        run: linux/packaging/package.sh "$RUNNER_TEMP/packages"
+
+      # Try what was packaged: the .deb installs with what it says it needs, the app starts
+      # and serves `nw`, the archive's script installs from the archive, and the .rpm holds
+      # the programs and names GTK among what it needs.
+      - name: Smoke-test the packages
+        env:
+          VERSION: ${{ steps.version.outputs.text }}
+        run: |
+          cd "$RUNNER_TEMP/packages"
+          sudo apt-get install --yes --no-install-recommends ./nativewarden_*.deb
+          said=$(nw --version)
+          if [ "$said" != "nw $VERSION" ]; then
+            echo "::error::nw reported \"$said\", expected \"nw $VERSION\"."
+            exit 1
+          fi
+          desktop-file-validate /usr/share/applications/app.nativewarden.desktop
+
+          gtk4-broadwayd --address 127.0.0.1 :7 &
+          display=$!
+          profile=$(mktemp -d)
+          NW_DATA_DIR="$profile" GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 nativewarden &
+          app=$!
+          for attempt in $(seq 100); do
+            [ -S "$profile/agent.sock" ] && break
+            sleep 0.2
+          done
+          status=$(NW_DATA_DIR="$profile" nw status --no-prompt) || true
+          kill "$app" "$display"
+          echo "$status"
+          case "$status" in
+            *"not logged in"*) ;;
+            *) echo "::error::Expected the app to answer nw status as logged out."; exit 1 ;;
+          esac
+
+          tar -xzf nativewarden-*.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP"/nativewarden-*/install.sh "$RUNNER_TEMP/prefix"
+          "$RUNNER_TEMP/prefix/bin/nw" --version
+          test -x "$RUNNER_TEMP/prefix/bin/nativewarden"
+          test -f "$RUNNER_TEMP/prefix/share/applications/app.nativewarden.desktop"
+
+          rpm -qpl nativewarden-*.rpm | grep -qx /usr/bin/nativewarden
+          rpm -qpR nativewarden-*.rpm | grep -q 'libgtk-4\.so\.1'
+          echo "Verified the .deb, the archive, and the .rpm of $said."
+
+      # Export SHA-256 digests so downstream release jobs can verify the artifacts.
+      - name: Compute digests
+        id: digest
+        run: |
+          cd "$RUNNER_TEMP/packages"
+          for kind in archive deb rpm; do
+            case $kind in
+              archive) file=$(ls nativewarden-*.tar.gz) ;;
+              deb) file=$(ls nativewarden_*.deb) ;;
+              rpm) file=$(ls nativewarden-*.rpm) ;;
+            esac
+            sha256=$(sha256sum "$file" | cut -d ' ' -f 1)
+            echo "$kind=$file" >> "$GITHUB_OUTPUT"
+            echo "sha256-$kind=$sha256" >> "$GITHUB_OUTPUT"
+            echo "$file: $sha256"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nativewarden-linux-${{ inputs.arch }}
+          path: |
+            ${{ runner.temp }}/packages/nativewarden-*.tar.gz
+            ${{ runner.temp }}/packages/nativewarden_*.deb
+            ${{ runner.temp }}/packages/nativewarden-*.rpm
+          if-no-files-found: error
+
+      # The PKGBUILD for Arch Linux is the same for every architecture, so one job makes it.
+      # It builds from the source of the version's tag; a release fills in its checksum.
+      - name: Make the PKGBUILD
+        if: inputs.arch == 'x86_64'
+        run: linux/packaging/package.sh --pkgbuild > "$RUNNER_TEMP/PKGBUILD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.arch == 'x86_64'
+        with:
+          name: nativewarden-pkgbuild
+          path: ${{ runner.temp }}/PKGBUILD
+          if-no-files-found: error

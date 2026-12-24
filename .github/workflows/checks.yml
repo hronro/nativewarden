@@ -33,6 +33,12 @@ jobs:
         with:
           components: rustfmt,clippy
           cache: lint
+      # The Linux app is a member of the workspace and links to GTK 4 and libadwaita.
+      - name: Install GTK 4 and libadwaita
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libgtk-4-dev libadwaita-1-dev
       # Format checks are platform-independent, so running on Linux is sufficient.
       # `core/reference` is a separate workspace and checked separately.
       - name: Check formatting
@@ -57,11 +63,34 @@ jobs:
         with:
           cache: test
 
-      # Offline tests: Bitwarden vectors, C header freshness check, and C/C++ ABI harnesses.
+      # The Linux app is a member of the workspace and links to GTK 4 and libadwaita. Its
+      # tests drive the real window on a display that nothing shows, which `gtk4-broadwayd`
+      # from libgtk-4-bin provides, with a session bus of their own (dbus). They have OpenSSH
+      # use the app's SSH agent, and for Auto-Type they type into a compositor (sway) and an
+      # X server (Xvfb, with openbox) that draw nowhere, where `wev` and `xev` (x11-utils)
+      # report the keys they are sent. `xkbcli` checks the keyboard layout the app types on.
+      # A secret the app copies is read back from the same two as a clipboard manager would
+      # read it, with `wl-paste` (wl-clipboard) and `xclip`. librsvg2-common is what this
+      # GTK draws icons with, which a desktop has and a bare runner has not.
+      - name: Install GTK 4, libadwaita, and what the Linux app's tests use
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libgtk-4-dev libadwaita-1-dev \
+            libgtk-4-bin librsvg2-common dbus openssh-client libxkbcommon-tools sway wev \
+            wl-clipboard xvfb x11-utils openbox xclip
+
+      # Offline tests: Bitwarden vectors, C header freshness check, C/C++ ABI harnesses, and
+      # on Linux the Linux app's window.
       - name: Run offline tests
         env:
           # Require the C++ ABI test instead of silently skipping if a C++ compiler is missing.
           NW_TEST_REQUIRE_CXX: "1"
+          # Likewise the Linux app's window tests, if their display cannot be started, and
+          # its tests of Auto-Type and the clipboard, if the display servers they run
+          # against are not installed.
+          NW_TEST_REQUIRE_DISPLAY: "1"
+          NW_TEST_REQUIRE_DISPLAY_SERVERS: "1"
         run: cargo test --workspace --locked
 
       # Live integration tests against Vaultwarden, official `bw` CLI interop, and
@@ -84,6 +113,7 @@ jobs:
         env:
           # Fail instead of skipping if the official `bw` CLI cannot be invoked.
           NW_TEST_REQUIRE_OFFICIAL: "1"
+          NW_TEST_REQUIRE_DISPLAY: "1"
         run: cargo test --workspace --locked -- --ignored
       - name: Print Vaultwarden server logs
         if: failure() && runner.os == 'Linux'

@@ -62,6 +62,21 @@ jobs:
       runner: ubuntu-24.04-arm
       from-sources-only: ${{ github.event_name == 'workflow_dispatch' }}
 
+  # The Linux app with `nw` beside it: an archive, a .deb, and an .rpm.
+  linux-x86_64:
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      arch: x86_64
+      runner: ubuntu-24.04
+      from-sources-only: ${{ github.event_name == 'workflow_dispatch' }}
+
+  linux-aarch64:
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      arch: aarch64
+      runner: ubuntu-24.04-arm
+      from-sources-only: ${{ github.event_name == 'workflow_dispatch' }}
+
   # Browser extension packages for Chromium and Firefox.
   browser:
     uses: ./.github/workflows/build-browser.yml
