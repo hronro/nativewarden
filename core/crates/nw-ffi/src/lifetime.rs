@@ -3,13 +3,13 @@
 
 use std::{
     ffi::{CString, c_char},
+    path::Path,
     ptr,
     sync::{Arc, Condvar, LazyLock, Mutex},
-    time::Duration,
 };
 
-use nw_agent::ServeError;
-use nw_core::{App, Core, Paths, ServerUrls, keep_house};
+use nw_agent::ShellHost;
+use nw_core::ServerUrls;
 use zeroize::Zeroize;
 
 use super::{Hooks, NwApp, NwAppOptions, guard, str_from, text};
@@ -73,22 +73,6 @@ pub unsafe extern "C" fn nw_app_new(
         let options = unsafe { options.as_ref() };
         // SAFETY: Caller guarantees `data_dir` is null or a NUL-terminated string.
         let data_dir = options.and_then(|options| unsafe { str_from(options.data_dir) });
-        let paths = match data_dir {
-            Some(dir) => Paths::in_dir(dir),
-            None => nw_agent::default_paths().map_err(|error| error.to_string())?,
-        };
-        // Keep decrypted vault keys out of core dumps if the process crashes.
-        nw_agent::keep_memory_out_of_core_files();
-        let core = Arc::new(Core::open(paths).map_err(|error| error.to_string())?);
-        // A Mac App Store build runs sandboxed and can only open files picked in the app.
-        core.set_sandboxed(nw_agent::is_sandboxed());
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("nativewarden")
-            .enable_all()
-            .build()
-            .map_err(|error| format!("failed to start background runtime: {error}"))?;
-
         let hooks = Arc::new(Hooks {
             on_change: options.and_then(|options| options.on_change),
             dispatch: options.and_then(|options| options.dispatch),
@@ -96,21 +80,20 @@ pub unsafe extern "C" fn nw_app_new(
             calls: Mutex::default(),
             returned: Condvar::new(),
         });
-        let app = App::new(core.clone(), runtime.handle().clone(), {
-            let hooks = hooks.clone();
-            move || hooks.changed()
-        });
-        if options.is_some_and(|options| options.host_agent) {
-            runtime.spawn(host_agent(core.clone()));
-        } else {
-            runtime.spawn(keep_house(core.clone()));
-        }
+        let host = ShellHost::start(
+            data_dir.map(Path::new),
+            options.is_some_and(|options| options.host_agent),
+            {
+                let hooks = hooks.clone();
+                move || hooks.changed()
+            },
+        )?;
         Ok(NwApp {
-            app,
-            core,
+            app: host.app().clone(),
+            core: host.core().clone(),
             fills: Mutex::default(),
             hooks,
-            runtime: Some(runtime),
+            host,
         })
     });
     match created {
@@ -185,13 +168,11 @@ pub unsafe extern "C" fn nw_app_free(app: *mut NwApp) {
             return;
         }
         // SAFETY: Caller guarantees `app` came from `nw_app_new` and won't be used again.
-        let mut app = unsafe { Box::from_raw(app) };
+        let app = unsafe { Box::from_raw(app) };
         app.hooks.close();
-        if let Some(runtime) = app.runtime.take() {
-            // Shut down in the background since dropping the runtime blocks on worker threads,
-            // and this function may be called on the UI thread.
-            runtime.shutdown_background();
-        }
+        // Dropping the host shuts the runtime down in the background, so this does not block
+        // on its worker threads when called on the UI thread.
+        drop(app);
     });
 }
 
@@ -214,36 +195,4 @@ pub unsafe extern "C" fn nw_string_free(string: *mut c_char) {
             bytes.zeroize();
         }
     });
-}
-
-/// Hosts the local CLI agent in this process and runs periodic housekeeping.
-///
-/// If a standalone background agent is already serving this profile, it is asked to stop so only
-/// one process holds the unlocked vault. Another GUI app instance is never forcibly stopped; if
-/// one is already serving, this instance logs an error and continues without hosting the agent.
-async fn host_agent(core: Arc<Core>) {
-    // Wait briefly for an existing standalone agent to release the profile socket.
-    for _ in 0..50 {
-        match nw_agent::serve(core.clone()).await {
-            Err(ServeError::AlreadyRunning) => {
-                let paths = core.paths().clone();
-                let stopped = tokio::task::spawn_blocking(move || {
-                    nw_agent::stop_serving(&paths, |agent| !agent.in_app)
-                })
-                .await;
-                if let Ok(Err(error)) = stopped {
-                    eprintln!("failed to host CLI agent: {error}");
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            Err(error) => {
-                eprintln!("failed to host CLI agent: {error}");
-                break;
-            }
-            // Stopped via `nw agent stop`; keep the app running without hosting the agent.
-            Ok(()) => break,
-        }
-    }
-    keep_house(core).await;
 }

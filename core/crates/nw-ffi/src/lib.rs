@@ -49,6 +49,7 @@ use std::{
     thread::{self, ThreadId},
 };
 
+use nw_agent::ShellHost;
 use nw_core::{App, Core, Draft, DraftGroup, View};
 
 // Exported C API modules. cbindgen emits declarations in module order, so blank lines keep
@@ -117,8 +118,8 @@ pub struct NwApp {
     /// Background task serving autofill requests once `nw_app_serve_fills` is called.
     fills: Mutex<Option<tokio::task::JoinHandle<()>>>,
     hooks: Arc<Hooks>,
-    /// Dropped last to shut down background tasks cleanly.
-    runtime: Option<tokio::runtime::Runtime>,
+    /// Owns the background runtime. Dropped last to shut down background tasks cleanly.
+    host: ShellHost,
 }
 
 /// Immutable snapshot of the current UI state. Read via `nw_snapshot_*` accessors.

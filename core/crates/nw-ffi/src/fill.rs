@@ -105,9 +105,7 @@ pub unsafe extern "C" fn nw_app_serve_fills(
         let Some(socket) = (unsafe { str_from(socket) }).map(PathBuf::from) else {
             return false;
         };
-        let Some(runtime) = &app.runtime else {
-            return false;
-        };
+        let runtime = app.host.runtime();
         // Bind synchronously so the shell immediately learns whether listening succeeded.
         let listener = match nw_agent::listen_for_fills(&socket) {
             Ok(listener) => listener,

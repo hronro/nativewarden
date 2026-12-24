@@ -11,6 +11,7 @@
 //! - [`stop_serving`]: stops an existing agent serving a profile.
 //! - [`listen_for_fills`], [`serve_fills`], and [`FillClient`]: restricted AutoFill socket
 //!   and client.
+//! - [`ShellHost`]: the core as a graphical app starts it, hosting the agent or not.
 //!
 //! When enabled in settings, the agent also listens as an SSH agent (speaking the OpenSSH
 //! agent protocol parsed by `nw_core::ssh_agent`) and registers native messaging manifests
@@ -21,6 +22,7 @@
 mod browsers;
 mod client;
 mod fill_client;
+mod host;
 mod process;
 pub mod protocol;
 #[cfg(target_os = "macos")]
@@ -41,6 +43,7 @@ pub use browsers::{
 };
 pub use client::Client;
 pub use fill_client::{FillClient, FillState, Unanswered};
+pub use host::ShellHost;
 pub use process::keep_memory_out_of_core_files;
 pub use server::{
     FillListener, FillPeer, FillPeerCheck, ServeError, listen_for_fills, serve, serve_fills,
