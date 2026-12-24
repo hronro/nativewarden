@@ -645,6 +645,9 @@ fn open() -> Answer {
 /// Argument the macOS app is launched with when the extension's Open button starts it, so that
 /// it unlocks where the person is instead of opening its window. Read by the app's
 /// `AppDelegate`; a running app never sees it, as `open` passes arguments only to a new instance.
+///
+/// The Linux app is launched with it too, and takes it the same way: it asks for the master
+/// password in a small window of its own instead of opening its whole one.
 const UNLOCK_FOR_BROWSER: &str = "--unlock-for-browser";
 
 /// Launches or focuses the bundled desktop app, returning whether an app binary was found.
@@ -659,6 +662,13 @@ fn open_the_app() -> bool {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        // The app outlives the browser that had it opened: in a process group of its own, it
+        // is not signalled along with the browser's.
+        command.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -679,8 +689,8 @@ fn open_the_app() -> bool {
 }
 
 /// Builds the command to launch the companion desktop app based on this binary's location
-/// (inside `.app/Contents/MacOS/` on macOS, or `bin/` on Windows). Returns `None` for
-/// standalone CLI installs.
+/// (inside `.app/Contents/MacOS/` on macOS, in `bin/` on Windows, or beside an installed
+/// `nativewarden` on Linux). Returns `None` for standalone CLI installs.
 fn app_command(this: &std::path::Path) -> Option<std::process::Command> {
     if cfg!(target_os = "macos") {
         // NativeWarden.app/Contents/MacOS/nw
@@ -701,6 +711,22 @@ fn app_command(this: &std::path::Path) -> Option<std::process::Command> {
         }
         let app = folder.parent()?.join("NativeWarden.exe");
         app.is_file().then(|| std::process::Command::new(app))
+    } else if cfg!(target_os = "linux") {
+        // <prefix>/bin/nw beside <prefix>/bin/nativewarden, with the app's desktop entry in
+        // <prefix>/share/applications: an installed app. A build tree also has the two programs
+        // side by side, and nothing is to be launched from there, least of all by a test, so
+        // the desktop entry is what says the app is installed. A running app takes the launch
+        // of a second one as a request to come forward.
+        let folder = this.parent()?;
+        let app = folder.join("nativewarden");
+        let entry = folder
+            .parent()?
+            .join("share/applications/app.nativewarden.desktop");
+        (app.is_file() && entry.is_file()).then(|| {
+            let mut command = std::process::Command::new(app);
+            command.arg(UNLOCK_FOR_BROWSER);
+            command
+        })
     } else {
         None
     }
@@ -959,8 +985,32 @@ mod tests {
                 ]
             );
         }
+        if cfg!(target_os = "linux") {
+            // The Linux app is the `nativewarden` installed in the same folder, and it is
+            // installed when its desktop entry is.
+            let prefix = tempfile::tempdir().unwrap();
+            let bin = prefix.path().join("bin");
+            let applications = prefix.path().join("share/applications");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::create_dir_all(&applications).unwrap();
+            let this = bin.join("nw");
+            assert!(app_command(&this).is_none(), "nothing beside it yet");
+            let app = bin.join("nativewarden");
+            std::fs::write(&app, "").unwrap();
+            assert!(
+                app_command(&this).is_none(),
+                "side by side as in a build tree, which is not an installed app"
+            );
+            std::fs::write(applications.join("app.nativewarden.desktop"), "").unwrap();
+            let command = app_command(&this).unwrap();
+            assert_eq!(command.get_program(), app.as_os_str());
+            assert_eq!(
+                command.get_args().collect::<Vec<_>>(),
+                ["--unlock-for-browser"]
+            );
+        }
         // Standalone CLI installs have no companion desktop app to launch.
-        for alone in ["/usr/local/bin/nw", "/Users/somebody/nw", "/nw"] {
+        for alone in ["/no/such/folder/nw", "/Users/somebody/nw", "/nw"] {
             assert!(app_command(Path::new(alone)).is_none(), "{alone}");
         }
     }

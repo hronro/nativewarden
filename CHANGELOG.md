@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Windows:** The installer can now install NativeWarden for all users of the PC, in `C:\Program Files`, and asks for an administrator's permission itself. Installing it only for you, without that permission, is still the default.
+- **`nw`:** On Linux, choosing to open NativeWarden in the browser extension's popup brings the Linux app forward, or starts it.
 
 ### Fixed
 
