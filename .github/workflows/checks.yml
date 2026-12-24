@@ -1,6 +1,6 @@
 # Reusable CI checks workflow: formatting, Clippy, Rust offline/integration tests,
-# macOS app tests, and Windows app build + offline tests. Called by pull request,
-# push-to-master, and release workflows.
+# the Linux package repositories, macOS app tests, and Windows app build + offline tests.
+# Called by pull request, push-to-master, and release workflows.
 name: Checks
 
 on:
@@ -118,6 +118,31 @@ jobs:
       - name: Print Vaultwarden server logs
         if: failure() && runner.os == 'Linux'
         run: docker logs nw-test-vaultwarden
+
+  # The package repositories that apt, dnf, and zypper install the Linux app from
+  # (linux/repo): the Worker's routing, and then all of it end to end. Stand-in packages are
+  # signed, indexed, and put in a bucket as a release does it, the Worker serves them as
+  # Cloudflare runs it, and the package managers of Ubuntu, Debian, Fedora, and openSUSE
+  # install, upgrade, and go back a version from it, each in a container. And the two AUR
+  # packages: their files as Arch Linux writes them, nativewarden-bin built there from an
+  # archive with stand-in programs, and both pushed to repositories in the AUR's place.
+  linux-repository:
+    name: Linux package repositories
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.0
+      - name: Test the Worker
+        run: node --test linux/repo/worker.test.mjs
+      - name: Try the repositories end to end
+        run: linux/repo/test/try.sh
+      - name: Try the AUR packages
+        run: linux/repo/test/aur.sh
 
   macos-app:
     name: macOS app

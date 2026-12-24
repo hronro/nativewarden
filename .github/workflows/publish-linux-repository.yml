@@ -1,0 +1,113 @@
+# Publishes the package repositories that apt, dnf, and zypper install the Linux app from, at
+# repo.nativewarden.app: builds and signs their index files from the packages of every
+# published release, and puts them, with the latest release's packages, in the Cloudflare R2
+# bucket the Worker there serves (linux/repo/README.md). Called by release.yml once a release
+# is published, and run by hand to publish again what GitHub Releases has, which changes
+# nothing a package manager installs.
+#
+# Nothing is published where the secrets are not set, as in a fork.
+name: Publish Linux repository
+
+on:
+  workflow_call:
+    secrets:
+      PACKAGES_GPG_KEY:
+        description: The package repositories' OpenPGP key, private and armored.
+        required: false
+      PACKAGES_GPG_PASSPHRASE:
+        description: That key's passphrase.
+        required: false
+      CLOUDFLARE_API_TOKEN:
+        description: A Cloudflare API token allowed to edit R2 storage.
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        description: The Cloudflare account that has the bucket.
+        required: false
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time: each run takes out of the bucket what the run before put there.
+concurrency:
+  group: linux-repository
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish the package repositories
+    # What the Linux app's packages are built on, for the same rpm and apt tools.
+    runs-on: ubuntu-24.04
+    steps:
+      # Each secret is given only to the step that uses it: the key to the one that signs, and
+      # Cloudflare's token to the one that uploads, which is the only one to run Wrangler.
+      - name: Check for the secrets
+        id: secrets
+        env:
+          HAS_KEY: ${{ secrets.PACKAGES_GPG_KEY != '' }}
+          HAS_CLOUDFLARE: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ] || [ "$HAS_CLOUDFLARE" != true ]; then
+            echo "::notice::The package repositories' secrets are not set, so nothing is published."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.secrets.outputs.set == 'true'
+
+      # Every published release that has a package, pre-releases left out: the index files
+      # name them all, so that a package manager can install any of them.
+      - name: Download every release's packages
+        id: packages
+        if: steps.secrets.outputs.set == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/assets"
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[]
+              | select((.draft or .prerelease or (.tag_name | contains("-"))) | not)
+              | select(any(.assets[]; .name | test("^nativewarden[-_].*[.](deb|rpm)$")))
+              | .tag_name' |
+            while IFS= read -r tag; do
+              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/assets/$tag" \
+                --pattern 'nativewarden_*.deb' --pattern 'nativewarden-*.rpm'
+            done
+          if [ -z "$(ls "$RUNNER_TEMP/assets")" ]; then
+            echo "::notice::No release has a Linux package yet, so nothing is published."
+            echo "any=false" >> "$GITHUB_OUTPUT"
+          else
+            find "$RUNNER_TEMP/assets" -type f | sort
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the tools that make the index files
+        if: steps.packages.outputs.any == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends apt-utils createrepo-c gnupg rpm xz-utils
+
+      - name: Build and sign the index files
+        if: steps.packages.outputs.any == 'true'
+        env:
+          PACKAGES_GPG_KEY: ${{ secrets.PACKAGES_GPG_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.PACKAGES_GPG_PASSPHRASE }}
+        run: |
+          keys=$(mktemp -d)
+          printf '%s\n' "$PACKAGES_GPG_KEY" > "$keys/key.asc"
+          GPG_KEY="$keys/key.asc" linux/repo/indexes.sh "$RUNNER_TEMP/assets" "$RUNNER_TEMP/tree"
+          rm -rf "$keys"
+          (cd "$RUNNER_TEMP/tree" && find . -type f | sort)
+
+      - uses: actions/setup-node@v7
+        if: steps.packages.outputs.any == 'true'
+        with:
+          node-version: 26.15.0
+
+      - name: Put the repositories in the bucket
+        if: steps.packages.outputs.any == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: linux/repo/publish.sh "$RUNNER_TEMP/tree" "$RUNNER_TEMP/assets"

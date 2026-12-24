@@ -21,6 +21,13 @@ on:
         description: Disable Cargo cache and build cleanly from source (used for releases).
         type: boolean
         required: true
+    secrets:
+      PACKAGES_GPG_KEY:
+        description: The package repositories' OpenPGP key, private and armored, to sign the .rpm with (releases only).
+        required: false
+      PACKAGES_GPG_PASSPHRASE:
+        description: That key's passphrase.
+        required: false
     outputs:
       version:
         description: Built version string used in the package filenames.
@@ -84,7 +91,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            libgtk-4-dev libadwaita-1-dev libgtk-4-bin rpm desktop-file-utils
+            libgtk-4-dev libadwaita-1-dev libgtk-4-bin rpm gnupg desktop-file-utils
 
       - uses: ./.github/actions/rust
         with:
@@ -93,12 +100,32 @@ jobs:
       - name: Build and package
         run: linux/packaging/package.sh "$RUNNER_TEMP/packages"
 
+      # A release signs the .rpm with the key of the package repositories (linux/repo), which
+      # dnf and zypper check each package against. The key is given to this step alone, which
+      # runs gpg and rpmsign and nothing from the dependencies, whose build scripts ran in the
+      # step before. Without the key, as on a push or in a fork, the .rpm is left unsigned, and
+      # the repositories leave it out.
+      - name: Sign the .rpm
+        env:
+          PACKAGES_GPG_KEY: ${{ secrets.PACKAGES_GPG_KEY }}
+          NW_PACKAGES_GPG_PASSPHRASE: ${{ secrets.PACKAGES_GPG_PASSPHRASE }}
+        run: |
+          if [ -z "$PACKAGES_GPG_KEY" ]; then
+            echo "No key was given: the .rpm is left unsigned."
+            exit 0
+          fi
+          keys=$(mktemp -d)
+          printf '%s\n' "$PACKAGES_GPG_KEY" > "$keys/key.asc"
+          NW_PACKAGES_GPG_KEY="$keys/key.asc" linux/packaging/sign-rpm.sh "$RUNNER_TEMP"/packages/nativewarden-*.rpm
+          rm -rf "$keys"
+
       # Try what was packaged: the .deb installs with what it says it needs, the app starts
       # and serves `nw`, the archive's script installs from the archive, and the .rpm holds
-      # the programs and names GTK among what it needs.
+      # the programs, names GTK among what it needs, and is signed when the key was given.
       - name: Smoke-test the packages
         env:
           VERSION: ${{ steps.version.outputs.text }}
+          SIGNED: ${{ secrets.PACKAGES_GPG_KEY != '' }}
         run: |
           cd "$RUNNER_TEMP/packages"
           sudo apt-get install --yes --no-install-recommends ./nativewarden_*.deb
@@ -134,6 +161,10 @@ jobs:
 
           rpm -qpl nativewarden-*.rpm | grep -qx /usr/bin/nativewarden
           rpm -qpR nativewarden-*.rpm | grep -q 'libgtk-4\.so\.1'
+          if [ "$SIGNED" = true ] && ! rpm -qpi nativewarden-*.rpm | grep -q '^Signature *: RSA/SHA256'; then
+            echo "::error::The .rpm is not signed, though the key was given."
+            exit 1
+          fi
           echo "Verified the .deb, the archive, and the .rpm of $said."
 
       # Export SHA-256 digests so downstream release jobs can verify the artifacts.
@@ -162,14 +193,19 @@ jobs:
             ${{ runner.temp }}/packages/nativewarden-*.rpm
           if-no-files-found: error
 
-      # The PKGBUILD for Arch Linux is the same for every architecture, so one job makes it.
-      # It builds from the source of the version's tag; a release fills in its checksum.
-      - name: Make the PKGBUILD
+      # The two PKGBUILDs for Arch Linux are the same for every architecture, so one job makes
+      # them. One builds from the source of the version's tag, and the other, PKGBUILD-bin,
+      # installs the archive built above; a release fills in their checksums.
+      - name: Make the PKGBUILDs
         if: inputs.arch == 'x86_64'
-        run: linux/packaging/package.sh --pkgbuild > "$RUNNER_TEMP/PKGBUILD"
+        run: |
+          linux/packaging/package.sh --pkgbuild > "$RUNNER_TEMP/PKGBUILD"
+          linux/packaging/package.sh --pkgbuild-bin > "$RUNNER_TEMP/PKGBUILD-bin"
       - uses: actions/upload-artifact@v7
         if: inputs.arch == 'x86_64'
         with:
           name: nativewarden-pkgbuild
-          path: ${{ runner.temp }}/PKGBUILD
+          path: |
+            ${{ runner.temp }}/PKGBUILD
+            ${{ runner.temp }}/PKGBUILD-bin
           if-no-files-found: error

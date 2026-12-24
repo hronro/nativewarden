@@ -94,12 +94,16 @@ jobs:
       from-sources-only: true
 
   # The Linux app with `nw` beside it: an archive, a .deb, and an .rpm for each architecture.
+  # The .rpm is signed with the package repositories' key, where the secrets have it.
   linux-x86_64:
     uses: ./.github/workflows/build-linux.yml
     with:
       arch: x86_64
       runner: ubuntu-24.04
       from-sources-only: true
+    secrets:
+      PACKAGES_GPG_KEY: ${{ secrets.PACKAGES_GPG_KEY }}
+      PACKAGES_GPG_PASSPHRASE: ${{ secrets.PACKAGES_GPG_PASSPHRASE }}
 
   linux-aarch64:
     uses: ./.github/workflows/build-linux.yml
@@ -107,6 +111,9 @@ jobs:
       arch: aarch64
       runner: ubuntu-24.04-arm
       from-sources-only: true
+    secrets:
+      PACKAGES_GPG_KEY: ${{ secrets.PACKAGES_GPG_KEY }}
+      PACKAGES_GPG_PASSPHRASE: ${{ secrets.PACKAGES_GPG_PASSPHRASE }}
 
   # Browser extension zips for sideloading and store submission.
   browser:
@@ -272,10 +279,13 @@ jobs:
           EOF
 
       # The PKGBUILD for Arch Linux builds from the source archive of this tag, and names
-      # that archive's checksum, which only exists now that the tag does.
-      - name: Fill in the PKGBUILD's source checksum
+      # that archive's checksum, which only exists now that the tag does. The other one,
+      # PKGBUILD-bin, installs this release's archives, whose checksums were checked above.
+      - name: Fill in the PKGBUILDs' checksums
         env:
           TAG: ${{ github.ref_name }}
+          X86_64_ARCHIVE_SHA256: ${{ needs.linux-x86_64.outputs.sha256-archive }}
+          AARCH64_ARCHIVE_SHA256: ${{ needs.linux-aarch64.outputs.sha256-archive }}
         run: |
           curl --fail --silent --show-error --location --output source.tar.gz \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/refs/tags/$TAG.tar.gz"
@@ -284,6 +294,13 @@ jobs:
           grep -q "^pkgver=${TAG#v}\$" arch/PKGBUILD
           grep -q "^sha256sums=('$sha256')\$" arch/PKGBUILD
           cat arch/PKGBUILD
+
+          sed -i -e "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$X86_64_ARCHIVE_SHA256')/" \
+            -e "s/^sha256sums_aarch64=.*/sha256sums_aarch64=('$AARCH64_ARCHIVE_SHA256')/" arch/PKGBUILD-bin
+          grep -q "^pkgver=${TAG#v}\$" arch/PKGBUILD-bin
+          grep -q "^sha256sums_x86_64=('$X86_64_ARCHIVE_SHA256')\$" arch/PKGBUILD-bin
+          grep -q "^sha256sums_aarch64=('$AARCH64_ARCHIVE_SHA256')\$" arch/PKGBUILD-bin
+          cat arch/PKGBUILD-bin
 
       # Verify Chromium and Firefox sideload extension zips.
       - name: Verify browser extension digests
@@ -327,10 +344,35 @@ jobs:
         run: |
           gh release create "$TAG" NativeWarden.dmg windows/*.zip windows/*-setup.exe \
             linux/nativewarden-*.tar.gz linux/nativewarden_*.deb linux/nativewarden-*.rpm \
-            arch/PKGBUILD \
+            arch/PKGBUILD arch/PKGBUILD-bin \
             cli/nw-*.tar.gz cli/nw-*.zip browser/nativewarden-*.zip \
             updates/appcast.xml updates/update.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file updates/release-notes.md --title "NativeWarden ${TAG#v}"
+
+  # After the GitHub Release is published, put it in the package repositories that apt, dnf,
+  # and zypper install the Linux app from, at repo.nativewarden.app. Skipped where the
+  # repositories' secrets are not set. A failure here leaves the GitHub Release intact, and
+  # the workflow can be run again by hand. See linux/repo/README.md.
+  linux-repository:
+    needs: release
+    uses: ./.github/workflows/publish-linux-repository.yml
+    secrets:
+      PACKAGES_GPG_KEY: ${{ secrets.PACKAGES_GPG_KEY }}
+      PACKAGES_GPG_PASSPHRASE: ${{ secrets.PACKAGES_GPG_PASSPHRASE }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+  # After the GitHub Release is published, push its two PKGBUILDs to the AUR, where Arch
+  # Linux installs the Linux app from. Skipped where the AUR's secret is not set. A failure here
+  # leaves the GitHub Release intact, and the workflow can be run again by hand. See
+  # linux/repo/README.md.
+  aur:
+    needs: release
+    uses: ./.github/workflows/publish-aur.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
 
   # After the GitHub Release is published, submit store-packaged extension zips to the Chrome
   # Web Store and Firefox Add-ons for store review. See "Publishing to browser stores" in
