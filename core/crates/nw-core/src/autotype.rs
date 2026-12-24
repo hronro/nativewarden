@@ -34,7 +34,9 @@ const TITLE_SCHEME: &str = "apptitle://";
 pub struct TypeTarget {
     /// Window title (on platforms where titles omit the app name, clients append it).
     pub title: String,
-    /// Executable path or filename of the owning application, if available.
+    /// Executable path or filename of the owning application, if available. Where the desktop
+    /// knows an app by an ID and not by its file, as Linux desktops do, this is that ID: a
+    /// Wayland app ID or an X11 window class, such as `org.mozilla.firefox` or `Google-chrome`.
     pub program: Option<String>,
     /// Whether synthetic keystrokes can be delivered to this window (false for elevated windows
     /// on Windows or before accessibility permission is granted on macOS).
@@ -123,12 +125,79 @@ const BROWSERS: &[&str] = &[
     "zen browser",
 ];
 
-/// Returns `true` if `program` (executable path or filename) matches a known web browser.
+/// Names that Linux desktops know browsers by where they differ from [`BROWSERS`]: the IDs
+/// of the release channels and packagings that a window's app ID or class reports (lowercase).
+const BROWSER_IDS: &[&str] = &[
+    "brave-browser",
+    "brave-browser-beta",
+    "brave-browser-nightly",
+    "chromium-browser",
+    "falkon",
+    "firefox-beta",
+    "firefox-bin",
+    "firefox-developer-edition",
+    "firefox-esr",
+    "firefox-nightly",
+    "firefoxdeveloperedition",
+    "google-chrome",
+    "google-chrome-beta",
+    "google-chrome-stable",
+    "google-chrome-unstable",
+    "konqueror",
+    "librewolf-bin",
+    "microsoft-edge",
+    "microsoft-edge-beta",
+    "microsoft-edge-dev",
+    "microsoft-edge-stable",
+    "midori",
+    "mullvad-browser",
+    "mullvadbrowser",
+    "qutebrowser",
+    "thorium-browser",
+    "tor-browser",
+    "torbrowser",
+    "ungoogled-chromium",
+    "vivaldi-bin",
+    "vivaldi-snapshot",
+    "vivaldi-stable",
+    "yandex-browser",
+    "zen-alpha",
+    "zen-beta",
+    "zen-bin",
+    "zen-browser",
+    "zen-twilight",
+];
+
+/// Words that end the reverse-DNS ID of a browser beside those in [`BROWSERS`] and
+/// [`BROWSER_IDS`], as in `com.microsoft.Edge` (lowercase).
+const BROWSER_ID_WORDS: &[&str] = &["edge"];
+
+/// Returns `true` if `program` matches a known web browser: by the name of its executable
+/// file, given with or without its path, or by the ID a Linux desktop knows the app by.
 pub fn is_browser(program: &str) -> bool {
     let file = program.rsplit(['/', '\\']).next().unwrap_or(program);
     let name = file.to_lowercase();
     let name = name.strip_suffix(".exe").unwrap_or(&name);
-    BROWSERS.contains(&name)
+    BROWSERS.contains(&name) || BROWSER_IDS.contains(&name) || is_browser_id(name)
+}
+
+/// Returns `true` if `name` (lowercase) is the reverse-DNS ID of a known browser, such as
+/// `org.mozilla.firefox`, `com.brave.browser`, or `io.gitlab.librewolf-community`.
+///
+/// Only the last part of such an ID names the app, and only an ID is read this way: the name
+/// of a file is matched whole, so that `firefox-updater` is not taken for a browser.
+fn is_browser_id(name: &str) -> bool {
+    let is_id = name.matches('.').count() >= 2
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "._-".contains(character));
+    let Some(last) = name.rsplit('.').next().filter(|_| is_id) else {
+        return false;
+    };
+    let known = |word: &str| {
+        BROWSERS.contains(&word) || BROWSER_IDS.contains(&word) || BROWSER_ID_WORDS.contains(&word)
+    };
+    known(last) || last.split(['-', '_']).any(known)
 }
 
 /// Returns a caution if `target` requires manual login confirmation (e.g., it is a browser).
@@ -470,6 +539,62 @@ mod tests {
             r"C:\Tools\firefox-updater.exe",
             "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
             "",
+        ] {
+            assert!(!is_browser(other), "{other}");
+        }
+    }
+
+    /// A Linux desktop names the app a window belongs to by an ID, not by its file.
+    #[test]
+    fn a_browser_is_known_by_the_id_a_linux_desktop_gives_it() {
+        for browser in [
+            // What a compositor reports for the usual packages, and an X server as the class.
+            "firefox",
+            "firefox-esr",
+            "Google-chrome",
+            "google-chrome-beta",
+            "chromium",
+            "Chromium-browser",
+            "Brave-browser",
+            "Microsoft-edge",
+            "vivaldi-stable",
+            "zen",
+            "librewolf",
+            "Tor Browser",
+            // The same browsers as Flatpaks, and others that only have such an ID.
+            "org.mozilla.firefox",
+            "com.google.Chrome",
+            "org.chromium.Chromium",
+            "com.brave.Browser",
+            "com.microsoft.Edge",
+            "com.vivaldi.Vivaldi",
+            "org.gnome.Epiphany",
+            "app.zen_browser.zen",
+            "io.gitlab.librewolf-community",
+            "io.github.ungoogled_software.ungoogled_chromium",
+            "net.mullvad.MullvadBrowser",
+            "org.kde.falkon",
+            "org.qutebrowser.qutebrowser",
+        ] {
+            assert!(is_browser(browser), "{browser}");
+        }
+        for other in [
+            "org.gnome.Nautilus",
+            "org.gnome.TextEditor",
+            "org.keepassxc.KeePassXC",
+            "org.remmina.Remmina",
+            "com.mitchellh.ghostty",
+            "foot",
+            "Alacritty",
+            // A name that merely has a browser's in it is not one, and neither is an ID
+            // that names one anywhere but at its end.
+            "firefox-updater",
+            "chrome-remote-desktop",
+            "org.mozilla.firefox.updater",
+            "org.sqlitebrowser.sqlitebrowser",
+            // Only an ID is read by its last part.
+            "my notes.firefox",
+            "notes.firefox",
         ] {
             assert!(!is_browser(other), "{other}");
         }
