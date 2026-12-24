@@ -8,6 +8,8 @@ cargo build        # builds all Rust crates, including the CLI at target/debug/n
 cargo test         # offline tests (no server needed); also fails if nativewarden.h is stale
 ```
 
+`rust-toolchain.toml` pins the Rust version, so a new Rust release, which can bring new Clippy lints, is used only when that version is raised. rustup installs the pinned version the first time `cargo` runs in the repository. It keeps compilation targets separately for each version, so add the ones you need from inside the repository: for example, `rustup target add x86_64-apple-darwin` on an Apple silicon Mac, to build the universal Release app.
+
 The Linux app is a crate of the same workspace, left out of the two commands above so that they do not need GTK. Building it takes the development files of GTK 4.14 and libadwaita 1.5 or later (see [the Linux app](../linux/README.md)), and its tests drive the real window on a display that nothing shows:
 
 ```sh

@@ -1,0 +1,4 @@
+# The Rust version everything is built with: the latest 1.100.x. Pinned to a minor version so
+# that new Clippy lints arrive only when it is raised.
+[toolchain]
+channel = "1.100"
