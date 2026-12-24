@@ -5061,7 +5061,10 @@ mod on_linux {
         let typed = |listener: &Listener| listener.typed("KeyPress event", "(keysym 0x", 16);
         let mut manager: Option<Child> = None;
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            use x11rb::{connection::Connection as _, protocol::xproto::ConnectionExt as _};
+            use x11rb::{
+                connection::Connection as _,
+                protocol::xproto::{ConnectionExt as _, MapState},
+            };
             assert!(socket.exists(), "Xvfb did not start");
             let x11 = nw_linux::typing::x11::X11::connect(Some(&display))
                 .expect("the server presses keys for an app");
@@ -5092,10 +5095,19 @@ mod on_linux {
                 }
                 found
             };
+            // A window has its name before it is shown, and the server gives the keyboard to
+            // no window that is not.
+            let shown = |window: u32| {
+                looking
+                    .get_window_attributes(window)
+                    .unwrap()
+                    .reply()
+                    .is_ok_and(|window| window.map_state == MapState::VIEWABLE)
+            };
             let tester = |nth: usize| {
                 let mut testers: Vec<u32> = windows()
                     .into_iter()
-                    .filter(|(_, name)| name == "Event Tester")
+                    .filter(|(window, name)| name == "Event Tester" && shown(*window))
                     .map(|(window, _)| window)
                     .collect();
                 testers.sort_unstable();
@@ -5150,20 +5162,24 @@ mod on_linux {
             let second = listener();
             until("the second window", 20, || tester(1).is_some());
             let two = u64::from(tester(1).unwrap());
+            hand_keyboard_to(&desktop, two);
+            let focused = desktop.focused().unwrap();
+            assert_eq!((focused.id, focused.title.as_str()), (two, "Event Tester"));
+            desktop.type_text("there").unwrap();
+            until_typed("there", || typed(&second));
+            // The window manager gives a new window the keyboard by itself, which may be over
+            // before anyone listens for it. So the move that is listened for is the one back,
+            // which only happens when it is asked for here.
+            settle();
             let moves: Rc<std::cell::Cell<u32>> = Rc::default();
             desktop.on_focus(Rc::new({
                 let moves = moves.clone();
                 move || moves.set(moves.get() + 1)
             }));
-            hand_keyboard_to(&desktop, two);
+            hand_keyboard_to(&desktop, one);
             until("word of the keyboard having gone elsewhere", 20, || {
                 moves.get() > 0
             });
-            let focused = desktop.focused().unwrap();
-            assert_eq!((focused.id, focused.title.as_str()), (two, "Event Tester"));
-            desktop.type_text("there").unwrap();
-            until_typed("there", || typed(&second));
-            hand_keyboard_to(&desktop, one);
             desktop.type_text("back").unwrap();
             until_typed(&format!("{TYPED}back"), || typed(&first));
             assert_eq!(typed(&second), "there");
