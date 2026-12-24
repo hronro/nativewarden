@@ -1,0 +1,10 @@
+# The Linux app goes through the core's presentation layer, `nw_core::App`, which is where
+# master password reprompt and confirmations are enforced. The core behind it hands out
+# decrypted items to whoever asks, as the CLI's agent needs, so the app must not reach it:
+# a mistake in the app must fail safe.
+disallowed-types = [
+    { path = "nw_core::Core", reason = "the app goes through nw_core::App, which enforces reprompt and confirmation" },
+]
+disallowed-methods = [
+    { path = "nw_agent::ShellHost::core", reason = "the app goes through nw_core::App, which enforces reprompt and confirmation" },
+]

@@ -1,8 +1,12 @@
 [workspace]
 resolver = "3"
-# `../cli` sits outside this directory intentionally: it is the fourth shell and lives
-# alongside the desktop clients. It opts in with `workspace = "../core"` in its Cargo.toml.
-members = ["crates/*", "../cli"]
+# `../cli` and `../linux` sit outside this directory intentionally: they are shells and live
+# alongside the other clients. Each opts in with `workspace = "../core"` in its Cargo.toml.
+members = ["crates/*", "../cli", "../linux"]
+# The Linux app needs GTK 4 and libadwaita to build, so a plain `cargo build` or `cargo test`
+# leaves it out, and working on the core or the CLI on Linux takes neither. Name it with
+# `-p nw-linux`, or build everything with `--workspace`, as the checks do.
+default-members = ["crates/*", "../cli"]
 
 [workspace.package]
 # Single source of truth for the version. `nw`, the desktop apps, installers, packages,

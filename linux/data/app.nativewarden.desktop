@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=NativeWarden
+GenericName=Password Manager
+Comment=Unofficial client for Bitwarden and Vaultwarden
+Exec=nativewarden
+Icon=app.nativewarden
+Terminal=false
+Categories=Utility;GTK;
+Keywords=password;passwords;vault;login;bitwarden;vaultwarden;passkey;ssh;totp;
+StartupNotify=true

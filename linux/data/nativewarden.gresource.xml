@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The icons the app carries copies of, under the names desktops know them by. GTK looks
+     here after the desktop's icon theme, once the app has told it to, so a copy is shown
+     only where the theme has no icon of that name. -->
+<gresources>
+  <gresource prefix="/app/nativewarden/icons/scalable/actions">
+    <file alias="accessories-text-editor-symbolic.svg">icons/accessories-text-editor-symbolic.svg</file>
+    <file alias="auth-smartcard-symbolic.svg">icons/auth-smartcard-symbolic.svg</file>
+    <file alias="camera-photo-symbolic.svg">icons/camera-photo-symbolic.svg</file>
+    <file alias="document-edit-symbolic.svg">icons/document-edit-symbolic.svg</file>
+    <file alias="folder-open-symbolic.svg">icons/folder-open-symbolic.svg</file>
+    <file alias="input-keyboard-symbolic.svg">icons/input-keyboard-symbolic.svg</file>
+    <file alias="mail-attachment-symbolic.svg">icons/mail-attachment-symbolic.svg</file>
+    <file alias="mail-send-symbolic.svg">icons/mail-send-symbolic.svg</file>
+    <file alias="non-starred-symbolic.svg">icons/non-starred-symbolic.svg</file>
+    <file alias="preferences-system-symbolic.svg">icons/preferences-system-symbolic.svg</file>
+    <file alias="starred-symbolic.svg">icons/starred-symbolic.svg</file>
+    <file alias="system-lock-screen-symbolic.svg">icons/system-lock-screen-symbolic.svg</file>
+    <file alias="user-info-symbolic.svg">icons/user-info-symbolic.svg</file>
+    <file alias="utilities-terminal-symbolic.svg">icons/utilities-terminal-symbolic.svg</file>
+    <file alias="web-browser-symbolic.svg">icons/web-browser-symbolic.svg</file>
+  </gresource>
+  <!-- The app's own icon, as an installed app has it among the system's icons, so that a
+       program run from wherever it was built shows it too. -->
+  <gresource prefix="/app/nativewarden/icons">
+    <file alias="16x16/apps/app.nativewarden.png">hicolor/16x16/apps/app.nativewarden.png</file>
+    <file alias="22x22/apps/app.nativewarden.png">hicolor/22x22/apps/app.nativewarden.png</file>
+    <file alias="24x24/apps/app.nativewarden.png">hicolor/24x24/apps/app.nativewarden.png</file>
+    <file alias="32x32/apps/app.nativewarden.png">hicolor/32x32/apps/app.nativewarden.png</file>
+    <file alias="48x48/apps/app.nativewarden.png">hicolor/48x48/apps/app.nativewarden.png</file>
+    <file alias="64x64/apps/app.nativewarden.png">hicolor/64x64/apps/app.nativewarden.png</file>
+    <file alias="128x128/apps/app.nativewarden.png">hicolor/128x128/apps/app.nativewarden.png</file>
+    <file alias="256x256/apps/app.nativewarden.png">hicolor/256x256/apps/app.nativewarden.png</file>
+    <file alias="scalable/apps/app.nativewarden.svg">hicolor/scalable/apps/app.nativewarden.svg</file>
+  </gresource>
+</gresources>

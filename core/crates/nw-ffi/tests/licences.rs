@@ -1,8 +1,8 @@
-//! Verifies that shipped binaries (`nw-ffi` and `nw-cli`) do not pull in third-party copyleft
-//! dependencies.
+//! Verifies that shipped binaries (`nw-ffi`, `nw-cli`, and the Linux app `nw-linux`) do not
+//! pull in third-party copyleft crates.
 //!
-//! Both the static library and the `nw` CLI must remain distributable across app stores and
-//! other channels. Third-party crates under copyleft licenses can restrict distribution (which is
+//! The static library, the `nw` CLI, and the Linux app must remain distributable across app
+//! stores and other channels. Third-party crates under copyleft licenses can restrict distribution (which is
 //! why this project implements Bitwarden cryptography directly rather than depending on
 //! Bitwarden's SDK crate).
 //!
@@ -17,8 +17,10 @@ use std::{
 
 use serde_json::Value;
 
-/// Workspace crates included in distributed builds: the C static library and the `nw` CLI.
-const SHIPPED: [&str; 2] = ["nw-ffi", "nw-cli"];
+/// Workspace crates included in distributed builds: the C static library, the `nw` CLI, and
+/// the Linux app. The Linux app's crates are bindings to GTK and libadwaita, which are system
+/// libraries it links to at run time and are not part of this graph.
+const SHIPPED: [&str; 3] = ["nw-ffi", "nw-cli", "nw-linux"];
 
 /// Target triples for shipped builds. Dependencies only pulled in for other targets are ignored.
 const PLATFORMS: [&str; 6] = [

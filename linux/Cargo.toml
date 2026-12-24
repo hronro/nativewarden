@@ -1,0 +1,71 @@
+[package]
+name = "nw-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+# This crate lives outside core/, like the CLI, so cargo cannot find the workspace by walking
+# up. It is a member so the app ships the same dependency versions as the core and `nw`.
+workspace = "../core"
+
+[lib]
+# The app is a library with a small binary on top, so the tests in `tests/` can drive the real
+# window.
+doctest = false
+
+[[bin]]
+# The app's executable. `nw` looks for it by this name beside itself.
+name = "nativewarden"
+path = "src/main.rs"
+
+[[test]]
+# Drives the real window on a display of its own, on the main thread, which the standard test
+# harness cannot do.
+name = "ui"
+harness = false
+
+# Everything the app needs is only declared on Linux, so `cargo clippy --workspace` and
+# `cargo test --workspace` still build on macOS and Windows, where this crate is empty.
+[target.'cfg(target_os = "linux")'.dependencies]
+# The oldest versions supported are GTK 4.14 and libadwaita 1.5 (Ubuntu 24.04). The bindings
+# only expose what those versions have, so newer API fails to compile instead of failing to
+# start on an older system.
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+nw-agent = { workspace = true }
+nw-core = { workspace = true }
+# Zeroes revealed secrets and typed passwords once they have been handed to the core or the
+# clipboard.
+zeroize = "1"
+# Auto-Type speaks to the display server on a connection of its own, to learn which window
+# has the keyboard and to type into it, which GTK has no part in. Both clients are written in
+# Rust and need no system library: on Wayland the compositor's own protocols for listing
+# windows and for a virtual keyboard, on X11 the server's test extension.
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+x11rb = { version = "0.14", default-features = false, features = ["xtest"] }
+# A copied secret is put on the clipboard on such a connection too, by the protocol that
+# clipboard managers use, as GTK cannot mark it as a secret for them: see src/clipboard.rs.
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# Has GTK's main loop watch those connections, so that nothing polls and no thread is needed.
+glib-unix = "0.22"
+# Holds a virtual keyboard's layout in memory that never has a name in the file system.
+rustix = { version = "1", features = ["fs"] }
+
+[build-dependencies]
+# Builds the app's own icons into it; see build.rs.
+glib-build-tools = "0.22"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Provides an account on disk that the tests unlock without a server.
+nw-core = { workspace = true, features = ["testing"] }
+# Registers the accounts that the tests against a server log in to.
+nw-testkit = { workspace = true }
+# Draws the QR codes that the tests have the app read an authenticator key from.
+qrcode = { version = "0.15", default-features = false }
+# Writes the items that the tests put on the server as another client would have.
+serde_json = { workspace = true }
+tempfile = "3"
+# Runs the test kit's requests to the server, one at a time, from the test's own thread.
+tokio = { workspace = true, features = ["rt"] }

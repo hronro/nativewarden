@@ -9,26 +9,27 @@ core/                 Rust workspace (run cargo from here)
     nw-core/          All application logic: API protocol, vault, sync, storage, session state,
                       and UI presentation state
     nw-crypto/        Bitwarden's encryption scheme: key derivation, wrapping, and cipher formats
-    nw-agent/         Local background agent and its IPC wire protocol
-    nw-ffi/           C ABI; builds the static library linked by the desktop shells
+    nw-agent/         Local background agent, its IPC wire protocol, and how a graphical
+                      shell starts the core
+    nw-ffi/           C ABI; builds the static library linked by the macOS and Windows shells
     nw-testkit/       Integration test helpers for creating accounts and items on a test server
   reference/          Wrapper around Bitwarden's official crypto crate for cross-check tests
 macos/                Swift + AppKit: Xcode project and a script that builds the Rust core
 windows/              C++/WinRT + WinUI 3: Visual Studio solution and a script that builds the core
-linux/                Vala + GTK 4 (not started)
+linux/                Rust + GTK 4 + libadwaita: a crate of the core/ workspace
 cli/                  The `nw` command-line client, a member of the core/ workspace
 browser/              Browser extension for Chrome, Firefox, and Chromium-based browsers
 icons/                App icons: one source SVG and generated assets for every platform
 docs/                 Developer documentation (README.md at the root is user-facing)
 ```
 
-There is intentionally no `Cargo.toml` at the repository root. Each desktop client is a standard project in its own platform toolchain, and the only artifacts it consumes from `core/` are a static library and a C header.
+There is intentionally no `Cargo.toml` at the repository root. The macOS and Windows clients are standard projects in their own platform toolchains, and the only artifacts they consume from `core/` are a static library and a C header. The Linux client is written in Rust, so it is a crate of the `core/` workspace, like the CLI, and uses the core's Rust API; see [the Linux app and the core](#the-linux-app-and-the-core).
 
 ## How the pieces fit
 
 - **The core owns all logic**, including presentation state such as the active screen, the filtered item list, and form validation. A shell renders state and dispatches commands—and this separation goes deep. The core determines what each item field represents, whether clicking copies it, and what URL a browser should open; how fields are grouped and which input control edits each one; which commands are currently enabled and which apply to the selected item; login form state, including whether a server URL triggers an unencrypted-HTTP warning and which two-step verification method is active; when to require master password reprompt and whether the last attempt failed; how an SSH signing prompt should be presented (biometric or confirmation dialog) and what the response means; what the status bar displays; and lookup tables such as item types and setting options. A shell provides localized strings, icons, and native layout, with no duplicated business rules that could diverge across platforms.
 - **Shells implement platform mechanisms**: Keychain, Touch ID, Windows Hello, Secret Service, and the clipboard. The core owns the policy—what gets stored, when to prompt, and when to lock.
-- **Desktop shells link the core statically** through the C ABI in `nw-ffi`.
+- **The macOS and Windows shells link the core statically** through the C ABI in `nw-ffi`. The Linux shell is Rust and calls the presentation layer that the C ABI wraps, `nw_core::App`, without the C ABI in between.
 - **The CLI is the fourth shell.** `nw` is a thin client over the local agent; prompting for the master password on a terminal is its platform mechanism.
 - **All application code is our own, including the cryptography wrapper.** `nw-crypto` implements Bitwarden's encryption formats on top of the [RustCrypto](https://github.com/RustCrypto) libraries—the same underlying primitives Bitwarden's own Rust code uses. It contains no custom ciphers, only the rules for which key encrypts what and how ciphertexts are encoded. See [the cryptography](cryptography.md#the-cryptography).
 
@@ -97,3 +98,12 @@ Any binary linking the static library must also link a small set of platform sys
 cd core
 cargo rustc -p nw-ffi --release -- --print native-static-libs
 ```
+
+## The Linux app and the core
+
+The Linux app is Rust, like the core, so it needs no C ABI: `nw-ffi` is itself a Rust client of `nw_core::App` that translates it into C, and the Linux app reads `App` as it is. Everything the previous section says of the C library holds for it in the same words, because it is said of `App`: commands never block, state is read from immutable views (`App::view` returns the snapshot the C library takes apart), changes are signaled and then pulled, views hold no secrets, and reprompt and confirmation are enforced before anything is revealed or destroyed.
+
+- **One start for every graphical shell.** `nw_agent::ShellHost::start` opens the profile, starts the background runtime, puts `App` on top, and hosts the local agent or only keeps house. `nw_app_new` calls it, and so does the Linux app, so the rules for taking over from a standalone agent are in one place.
+- **The Linux app stops at `App`.** A shell written in C can only reach what the header declares. A shell written in Rust could call anything `nw-core` exports, including `Core`, which hands decrypted items to whoever asks, as the CLI's agent needs, and where nothing asks for the master password again. `linux/clippy.toml` therefore forbids naming `nw_core::Core` and calling `ShellHost::core` in the Linux app, and Clippy runs with warnings as errors in the checks, so a mistake there fails the build instead of leaking a secret.
+- **The compiler keeps the app in step.** What the core decides reaches a shell as enums: the screen, the control for a field, the role of a field, a problem's kind. Where the Linux app says what each one is (its words, its control, its screen), it matches on every value without a catch-all, so a new value does not compile until the app says what it shows for it.
+- **What Linux needs first is still everyone's.** A command or a piece of state added to `App` for the Linux app is exposed through `nw-ffi` too, so the C ABI stays the whole of what a shell can do.

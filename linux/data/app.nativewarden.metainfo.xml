@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.nativewarden</id>
+  <name>NativeWarden</name>
+  <summary>Unofficial client for Bitwarden and Vaultwarden</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="app.nativewarden">
+    <name>The NativeWarden contributors</name>
+  </developer>
+  <description>
+    <p>NativeWarden is a native password manager for your Bitwarden account. It works with Bitwarden's hosted service and with self-hosted servers such as Vaultwarden.</p>
+    <p>Browse, search, create, and edit the logins, cards, identities, secure notes, and SSH keys in your vault, with attachments, folders, the trash, and Sends. While it is open, the nw command-line client, the browser extension, and ssh can use the vault it unlocked.</p>
+    <p>NativeWarden is an unofficial client and is not created by, affiliated with, or endorsed by Bitwarden, Inc.</p>
+  </description>
+  <launchable type="desktop-id">app.nativewarden.desktop</launchable>
+  <url type="homepage">https://github.com/hronro/nativewarden</url>
+  <url type="bugtracker">https://github.com/hronro/nativewarden/issues</url>
+  <url type="vcs-browser">https://github.com/hronro/nativewarden</url>
+  <provides>
+    <binary>nativewarden</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+</component>

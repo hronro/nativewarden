@@ -1,6 +1,6 @@
 # NativeWarden
 
-NativeWarden is a native desktop password manager for your [Bitwarden](https://bitwarden.com) account—built with AppKit on macOS and WinUI 3 on Windows. It works with Bitwarden's hosted service and self-hosted servers like [Vaultwarden](https://github.com/dani-garcia/vaultwarden).
+NativeWarden is a native desktop password manager for your [Bitwarden](https://bitwarden.com) account—built with AppKit on macOS, WinUI 3 on Windows, and GTK 4 with libadwaita on Linux. It works with Bitwarden's hosted service and self-hosted servers like [Vaultwarden](https://github.com/dani-garcia/vaultwarden).
 
 NativeWarden is free and open source. It is an unofficial client and is not created by, affiliated with, or endorsed by Bitwarden, Inc.
 
@@ -26,11 +26,10 @@ Download NativeWarden from the [latest release](https://github.com/hronro/native
 
 - **macOS:** `NativeWarden.dmg`, for macOS 12 or later on Apple silicon and Intel Macs. Open the disk image and drag NativeWarden to Applications.
 - **Windows:** Download the installer for your PC: `…-windows-x64-setup.exe` for most PCs or `…-windows-arm64-setup.exe` for ARM PCs (Windows 10 version 1809 or later). Because the installer is not signed yet, Windows SmartScreen may show "Windows protected your PC"—click **More info**, then **Run anyway**. Choose whether to install it only for you or, with an administrator's permission, for all users of the PC, and in which folder. NativeWarden uses Microsoft's Windows App Runtime, which the installer downloads automatically if it is not already installed.
+- **Linux:** Download `nativewarden-<version>-linux-<arch>.tar.gz` for an archive with an install script, the `.deb` for Debian and Ubuntu (24.04 or later), or the `.rpm` for Fedora and openSUSE; each has the app and `nw`, for x86_64 or aarch64, and needs GTK 4.14 and libadwaita 1.5 or later. For Arch Linux there is a `PKGBUILD`. See [the Linux app](linux/README.md). The app is new. It unlocks with your master password only and leaves updating to your system's package manager, both on purpose; a package repository is planned, and Auto-Type and staying in the system tray depend on your desktop. See [what is missing](docs/what-is-missing.md). The `nw` CLI runs on Linux with or without it.
 - **Browser extension:** The browser extension is available at [Chrome Web Store](https://chromewebstore.google.com/detail/nativewarden/fiecdogjilgghmpnbkkjfobbdhokkkim) and [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/nativewarden/). It requires the NativeWarden desktop app on the same computer; enable browser extension integration in the app's settings.
 
-The apps check for new versions and update with one click; nothing is downloaded until you choose to update, and checking can be turned off in Settings.
-
-There is no Linux desktop app yet, though the `nw` CLI runs on Linux.
+The macOS and Windows apps check for new versions and update with one click; nothing is downloaded until you choose to update, and checking can be turned off in Settings.
 
 To get started, open NativeWarden and log in with your server URL, email address, and master password, just as in Bitwarden's official apps. Two-step login with an authenticator app, email code, or YubiKey is supported.
 
@@ -55,9 +54,9 @@ Questions, bug reports, and feature ideas are welcome on [GitHub Issues](https:/
 
 Documentation on how NativeWarden is structured, built, and tested:
 
-- [Architecture](docs/architecture.md): a shared Rust core handles all logic, with native desktop UIs built on top via a C ABI.
+- [Architecture](docs/architecture.md): a shared Rust core handles all logic, with native desktop UIs built on top, through a C ABI on macOS and Windows and directly in Rust on Linux.
 - [Development](docs/development.md): building, testing, versioning, and icon generation.
-- [The macOS app](macos/README.md), [the Windows app](windows/README.md), [auto-typing logins](docs/typing.md), [passkeys](docs/passkeys.md), [the browser extension](browser/README.md), and [the command line](cli/README.md).
+- [The macOS app](macos/README.md), [the Windows app](windows/README.md), [the Linux app](linux/README.md), [auto-typing logins](docs/typing.md), [passkeys](docs/passkeys.md), [the browser extension](browser/README.md), and [the command line](cli/README.md).
 - [Cryptography](docs/cryptography.md): encryption formats, security invariants, and verification.
 - [What is missing](docs/what-is-missing.md) and [test coverage](docs/what-is-missing.md#test-coverage).
 - [AGENTS.md](AGENTS.md): the design principles every change must follow.

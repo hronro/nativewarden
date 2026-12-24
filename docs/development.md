@@ -8,6 +8,17 @@ cargo build        # builds all Rust crates, including the CLI at target/debug/n
 cargo test         # offline tests (no server needed); also fails if nativewarden.h is stale
 ```
 
+The Linux app is a crate of the same workspace, left out of the two commands above so that they do not need GTK. Building it takes the development files of GTK 4.14 and libadwaita 1.5 or later (see [the Linux app](../linux/README.md)), and its tests drive the real window on a display that nothing shows:
+
+```sh
+cargo run -p nw-linux                   # the app; its executable is target/debug/nativewarden
+cargo test -p nw-linux                  # its offline tests; needs gtk4-broadwayd, which comes with GTK 4, and dbus-daemon
+linux/packaging/package.sh out         # the archive, and a .deb and an .rpm where dpkg-deb and rpmbuild are installed
+cargo clippy --workspace --all-targets -- -D warnings      # everything, the Linux app included
+```
+
+Set `NW_RENDER_DIR` to save a picture of each screen the window tests visit. The tests that type into a real compositor and X server, and read a copied secret back from their clipboards, are skipped unless `sway`, `wev`, `wl-paste`, `Xvfb`, `xev`, `openbox`, and `xclip` are installed; see [testing the Linux app](../linux/README.md#testing). With `-- --ignored` and the test server below, `cargo test -p nw-linux` runs the app's tests against the server instead. A warning from GTK or libadwaita fails the test it came from.
+
 The macOS app includes its own tests, which drive the real AppKit window off-screen:
 
 ```sh
