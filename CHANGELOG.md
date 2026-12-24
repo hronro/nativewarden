@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- When the server refuses a login for another reason than a wrong password, NativeWarden now shows the reason the server gave. Before, it could say that your email address or master password was incorrect when they were not.
 - **Windows:** Updating a copy installed in `C:\Program Files` no longer closes NativeWarden without installing anything. Windows asks for an administrator's permission, and the copy is installed for all users from then on; this also works when updating from the versions that had the problem.
 - **Windows:** When an update can't be installed, NativeWarden now stays open or opens again and says so, instead of just closing.
 - **Windows:** The installer tells you when a folder needs an administrator's permission, instead of failing with an error partway through.

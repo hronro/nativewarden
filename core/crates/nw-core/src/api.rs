@@ -814,12 +814,10 @@ fn login_refusal(status: StatusCode, body: &str) -> Error {
     if text.contains("new device verification required") {
         return Error::DeviceVerificationRequired;
     }
-    let description = parsed
-        .error_description
-        .as_deref()
-        .unwrap_or_default()
-        .to_lowercase();
-    if description.contains("invalid_username_or_password")
+    // Bitwarden's identity server puts `invalid_username_or_password` in `error_description` for
+    // every refusal it gives no description of its own, and the actual reason in `ErrorModel`.
+    // It only means wrong credentials when the response says nothing more specific.
+    if text.contains("invalid_username_or_password")
         || text.contains("username or password is incorrect")
     {
         return Error::InvalidCredentials;
@@ -1099,6 +1097,44 @@ mod tests {
         assert!(matches!(
             login_error(StatusCode::BAD_GATEWAY, "<html>oops</html>", false, false),
             Error::Server(message) if message.contains("502")
+        ));
+    }
+
+    #[test]
+    fn a_refusal_for_another_reason_is_not_reported_as_a_wrong_password() {
+        let refused = |body: &str| login_error(StatusCode::BAD_REQUEST, body, false, false);
+
+        // Hosted Bitwarden's default description, with the actual reason in `ErrorModel`.
+        for reason in [
+            "Legacy encryption without a userkey is no longer supported. To recover your account, \
+             please contact support",
+            "No two-step providers enabled.",
+        ] {
+            let body = serde_json::json!({
+                "error": "invalid_grant",
+                "error_description": "invalid_username_or_password",
+                "ErrorModel": { "Message": reason, "Object": "error" },
+            });
+            assert!(matches!(
+                refused(&body.to_string()),
+                Error::Server(message) if message.contains(reason)
+            ));
+        }
+
+        // The same description with no reason beside it can only mean the credentials.
+        for body in [
+            r#"{"error":"invalid_grant","error_description":"invalid_username_or_password"}"#,
+            r#"{"error":"invalid_grant","error_description":"invalid_username_or_password",
+                "ErrorModel":{"Message":"","Object":"error"}}"#,
+        ] {
+            assert!(matches!(refused(body), Error::InvalidCredentials));
+        }
+
+        // Bitwarden's network protection answers with a bare message.
+        let unusual_traffic = r#"{"message":"Traffic from your network looks unusual."}"#;
+        assert!(matches!(
+            refused(unusual_traffic),
+            Error::Server(message) if message.contains("looks unusual")
         ));
     }
 
