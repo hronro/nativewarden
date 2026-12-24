@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Windows:** On Windows 10, the button that hides a revealed password shows a crossed-out eye instead of an empty box.
 - **Windows:** On Windows 10, the window is no longer white with white text in a dark high-contrast theme.
 
+### Security
+
+- What your vault decrypts no longer lingers in memory once it is done with. Item names, passwords you looked at, and every copy made along the way are now overwritten as soon as they are let go of, and all of them when the vault locks. Before, they stayed readable in freed memory until something else was written over them, and could reach a swap file or a hibernation image from there.
+
 ## [0.1.4] - 2026-12-20
 
 ### Added
