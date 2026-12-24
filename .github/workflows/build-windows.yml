@@ -62,7 +62,7 @@ jobs:
       cli: ${{ steps.digests.outputs.cli }}
       version: ${{ steps.digests.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/rust
         with:
@@ -196,14 +196,14 @@ jobs:
           "name=nativewarden-windows-$($env:PLATFORM.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           "cli=nw-windows-$($env:PLATFORM.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.artifact.outputs.name }}
           path: windows/dist/
           if-no-files-found: error
 
       # Also upload standalone `nw` under its own artifact name to match macOS and Linux runs.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.artifact.outputs.cli }}
           path: windows/dist/nw-*.zip

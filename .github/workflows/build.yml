@@ -60,7 +60,7 @@ jobs:
       sha256-cli: ${{ steps.digest.outputs.cli }}
       version: ${{ steps.version.outputs.text }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
 
       # Verify that a release tag matches core/Cargo.toml before building and notarizing.
       - name: Read version
@@ -532,13 +532,13 @@ jobs:
           echo "cli=$cli" >> "$GITHUB_OUTPUT"
           echo "nw-$VERSION-macos-universal.tar.gz: $cli"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: nativewarden-macos
           path: NativeWarden.dmg
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: nw-macos
           path: nw-*-macos-universal.tar.gz

@@ -42,7 +42,7 @@ jobs:
       firefox-store: ${{ steps.digests.outputs.firefox-store }}
       version: ${{ steps.version.outputs.text }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
 
       # Verify that a release tag matches core/Cargo.toml before naming any build artifacts.
       - name: Read version
@@ -57,7 +57,7 @@ jobs:
           echo "Building version $version."
 
       # Node runs the TypeScript build/check scripts directly; npm ci installs the locked compiler and types.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@v7
         with:
           node-version: 26.15.0
           cache: npm
@@ -101,13 +101,13 @@ jobs:
             echo "$zip: $digest"
           done
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: browser-extension
           path: browser/dist/nativewarden-*.zip
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7
         with:
           name: browser-extension-store
           path: browser/dist-store/nativewarden-*-store.zip

@@ -52,7 +52,7 @@ jobs:
     name: Mac App Store app
     runs-on: xcode-27
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
 
       # The version comes from core/Cargo.toml. The build number must rise with every upload,
       # also for the same version, so it is the time of the build: year, day of the year, hour
