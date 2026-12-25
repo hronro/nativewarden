@@ -1666,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "nw-agent"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "libc",
  "nw-core",
@@ -1681,7 +1681,7 @@ dependencies = [
 
 [[package]]
 name = "nw-cli"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "clap",
  "libc",
@@ -1700,7 +1700,7 @@ dependencies = [
 
 [[package]]
 name = "nw-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -1732,7 +1732,7 @@ dependencies = [
 
 [[package]]
 name = "nw-crypto"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1758,7 +1758,7 @@ dependencies = [
 
 [[package]]
 name = "nw-ffi"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "cbindgen",
  "cc",
@@ -1775,7 +1775,7 @@ dependencies = [
 
 [[package]]
 name = "nw-linux"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "glib-build-tools",
  "glib-unix",
@@ -1799,7 +1799,7 @@ dependencies = [
 
 [[package]]
 name = "nw-testkit"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "data-encoding",
  "getrandom 0.4.4",

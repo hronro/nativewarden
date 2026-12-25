@@ -12,7 +12,7 @@ default-members = ["crates/*", "../cli"]
 # Single source of truth for the version. `nw`, the desktop apps, installers, packages,
 # and releases all read it from here (see version.sh). Must be three numbers (e.g., 1.2.0),
 # matching release tags like v1.2.0.
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
