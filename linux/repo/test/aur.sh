@@ -103,17 +103,20 @@ echo "==> nativewarden-bin, built from the archive"
 # As a user's makepkg builds it, but with the archive beside the PKGBUILD, where makepkg
 # looks before it downloads, and without what the programs need, which the stand-ins do not.
 # makepkg wants fakeroot, which the image has to fetch.
-$docker run --rm --network host -v "$work:/work" \
+if ! $docker run --rm --network host -v "$work:/work" \
     -e http_proxy="${http_proxy:-${HTTP_PROXY:-}}" -e https_proxy="${https_proxy:-${HTTPS_PROXY:-}}" \
     "$image" sh -euc '
-        pacman -Sy --noconfirm --needed fakeroot >/dev/null 2>&1
+        pacman -Syu --noconfirm --needed fakeroot
         build=$(mktemp -d)
         cp /work/nativewarden-bin/PKGBUILD "/work/packages/'"$archive"'" "$build/"
         chown -R nobody "$build"
         cd "$build"
-        runuser -u nobody -- makepkg --nodeps >/dev/null 2>&1
+        runuser -u nobody -- makepkg --nodeps
         bsdtar -tf nativewarden-bin-*.pkg.tar.zst | sort >/work/files
-        bsdtar -xOf nativewarden-bin-*.pkg.tar.zst .PKGINFO >/work/PKGINFO' || fail "makepkg did not build nativewarden-bin"
+        bsdtar -xOf nativewarden-bin-*.pkg.tar.zst .PKGINFO >/work/PKGINFO' >"$work/build.log" 2>&1; then
+    tail -n 40 "$work/build.log" >&2
+    fail "makepkg did not build nativewarden-bin"
+fi
 has "$work/files" usr/bin/nativewarden usr/bin/nw usr/share/applications/app.nativewarden.desktop \
     usr/share/metainfo/app.nativewarden.metainfo.xml usr/share/icons/hicolor/scalable/apps/app.nativewarden.svg \
     usr/share/licenses/nativewarden-bin/LICENSE

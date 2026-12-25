@@ -167,8 +167,9 @@ $docker exec -e http_proxy="${http_proxy:-${HTTP_PROXY:-}}" -e https_proxy="${ht
         apt-utils createrepo-c file gnupg rpm xz-utils >/dev/null' >"$work/tools.log" 2>&1 || fail "installing the tools"
 $docker exec "$tools" /src/linux/repo/test/packages.sh /work/keys /work/assets 0.0.1 0.0.2 0.0.3 --unsigned 0.0.0 \
     >"$work/packages.log" 2>&1 || fail "making the packages"
-# Release 0.0.0 has nothing but .rpm that nobody signed.
-rm "$work"/assets/v0.0.0/*.deb
+# Release 0.0.0 has nothing but .rpm that nobody signed. Its .deb are taken out where they
+# were made: under Docker, what a container makes is root's, and not this user's to remove.
+$docker exec "$tools" sh -c 'rm /work/assets/v0.0.0/*.deb'
 ls "$work"/assets/*
 
 python3 "$here/github.py" "$github" "$work/assets" 2>"$work/github.log" &
