@@ -386,7 +386,7 @@ impl<'a> Page<'a> {
             };
             lines += 1.0;
         }
-        (lines > 0.0).then(|| (begins / lines, ends / lines))
+        (lines > 0.0).then_some((begins / lines, ends / lines))
     }
 
     /// Looks for an eye around (`x`, `y`), a pixel that a row had the five runs of one through,

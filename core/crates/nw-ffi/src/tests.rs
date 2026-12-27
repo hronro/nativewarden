@@ -2607,9 +2607,7 @@ fn the_settings_are_read_offered_and_changed_through_the_c_abi() {
     assert_eq!(kind(NwSetting::GeneratorSymbols), NwSettingKind::YesOrNo);
     assert_eq!(nw_setting_kind(999), NwSettingKind::YesOrNo);
 
-    let kinds: Vec<NwItemKind> = (0..nw_item_kind_count())
-        .map(|index| nw_item_kind(index))
-        .collect();
+    let kinds: Vec<NwItemKind> = (0..nw_item_kind_count()).map(nw_item_kind).collect();
     assert_eq!(
         kinds,
         [
