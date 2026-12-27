@@ -68,8 +68,12 @@
 			path = AutoFill;
 			sourceTree = "<group>";
 		};
+		A10000000000000000000013 /* Localization */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Localization;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
-
 /* Begin PBXFrameworksBuildPhase section */
 		A10000000000000000000042 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
@@ -108,6 +112,7 @@
 			children = (
 				A10000000000000000000010 /* NativeWarden */,
 				A10000000000000000000012 /* AutoFill */,
+				A10000000000000000000013 /* Localization */,
 				A10000000000000000000005 /* AutoFillExtension */,
 				A10000000000000000000011 /* NativeWardenTests */,
 				A10000000000000000000004 /* CNativeWarden */,
@@ -171,6 +176,7 @@
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000010 /* NativeWarden */,
 				A10000000000000000000012 /* AutoFill */,
+				A10000000000000000000013 /* Localization */,
 			);
 			name = NativeWarden;
 			packageProductDependencies = (
@@ -218,6 +224,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000012 /* AutoFill */,
+				A10000000000000000000013 /* Localization */,
 			);
 			name = NativeWardenAutoFill;
 			packageProductDependencies = (
@@ -245,6 +252,7 @@
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000010 /* NativeWarden */,
 				A10000000000000000000012 /* AutoFill */,
+				A10000000000000000000013 /* Localization */,
 			);
 			name = NativeWardenAppStore;
 			packageProductDependencies = (
@@ -283,6 +291,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				zh-Hans,
 				Base,
 			);
 			mainGroup = A10000000000000000000002;

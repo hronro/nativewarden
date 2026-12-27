@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Linux:** A desktop app for Linux, built with GTK 4 and libadwaita. Debian, Ubuntu, Fedora, and openSUSE install it from NativeWarden's own package repositories and Arch Linux from the AUR, and get its updates with the rest of the system's; it also comes as an archive with an install script, a `.deb`, and an `.rpm`. It logs in and unlocks, and shows, searches, creates, and edits everything in your vault, with attachments, folders, the trash, Sends, a password generator, and reading an authenticator key from a QR code on the screen. It can stay in the system tray and open at login, so that `nw`, the browser extension, and `ssh` use the vault it unlocked; it offers a verification code after the extension fills a login and offers to save a login you typed, as notifications; and on X11 and on the Wayland compositors that allow it, such as sway, Hyprland, and niri, it types logins into other apps with Auto-Type. It follows your light or dark style and accent color, and where your window manager draws title bars itself it lets it; Preferences has the choice. It unlocks with the master password only, and leaves updating to your system's package manager.
 - **`nw`:** On Linux, choosing to open NativeWarden in the browser extension's popup brings the Linux app forward, or starts it.
 
+### Added
+
+- **Browser extension:** The extension is now in Simplified Chinese when your browser is set to Chinese.
+- **Windows:** The app is now in Simplified Chinese when Windows is set to Chinese.
+- **macOS:** The app is now in Simplified Chinese when your Mac is set to Chinese.
 ### Fixed
 
 - When the server refuses a login for another reason than a wrong password, NativeWarden now shows the reason the server gave. Before, it could say that your email address or master password was incorrect when they were not.
