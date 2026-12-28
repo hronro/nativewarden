@@ -29,15 +29,18 @@ struct Browser {
     /// Display name shown in status output.
     name: &'static str,
     kind: BrowserKind,
-    /// Directory (Unix) or `HKCU` registry key (Windows) that exists once the browser has run.
-    its_own: &'static str,
+    /// Directories (Unix) or `HKCU` registry keys (Windows), any of which is there once the
+    /// browser has run: more than one where a browser keeps its own things in different
+    /// places from one version or packaging to another, or where other browsers are built
+    /// from it and read what it reads.
+    its_own: &'static [&'static str],
     /// Native messaging manifest directories (Unix) or `HKCU` registry keys (Windows).
     looks_in: &'static [&'static str],
 }
 
 const fn chromium(
     name: &'static str,
-    its_own: &'static str,
+    its_own: &'static [&'static str],
     looks_in: &'static [&'static str],
 ) -> Browser {
     Browser {
@@ -48,40 +51,59 @@ const fn chromium(
     }
 }
 
+const fn firefox(
+    name: &'static str,
+    its_own: &'static [&'static str],
+    looks_in: &'static [&'static str],
+) -> Browser {
+    Browser {
+        name,
+        kind: BrowserKind::Firefox,
+        its_own,
+        looks_in,
+    }
+}
+
+impl Browser {
+    /// Whether the browser has run for this user, so that it is worth telling.
+    fn is_there(&self, places: &Places) -> bool {
+        self.its_own.iter().any(|its_own| places.has(its_own))
+    }
+}
+
 /// Supported browsers on macOS.
 #[cfg(target_os = "macos")]
 const BROWSERS: &[Browser] = &[
     chromium(
         "Chrome",
-        "Library/Application Support/Google/Chrome",
+        &["Library/Application Support/Google/Chrome"],
         &["Library/Application Support/Google/Chrome/NativeMessagingHosts"],
     ),
     chromium(
         "Chromium",
-        "Library/Application Support/Chromium",
+        &["Library/Application Support/Chromium"],
         &["Library/Application Support/Chromium/NativeMessagingHosts"],
     ),
     chromium(
         "Edge",
-        "Library/Application Support/Microsoft Edge",
+        &["Library/Application Support/Microsoft Edge"],
         &["Library/Application Support/Microsoft Edge/NativeMessagingHosts"],
     ),
     chromium(
         "Brave",
-        "Library/Application Support/BraveSoftware/Brave-Browser",
+        &["Library/Application Support/BraveSoftware/Brave-Browser"],
         &["Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts"],
     ),
     chromium(
         "Vivaldi",
-        "Library/Application Support/Vivaldi",
+        &["Library/Application Support/Vivaldi"],
         &["Library/Application Support/Vivaldi/NativeMessagingHosts"],
     ),
-    Browser {
-        name: "Firefox",
-        kind: BrowserKind::Firefox,
-        its_own: "Library/Application Support/Firefox",
-        looks_in: &["Library/Application Support/Mozilla/NativeMessagingHosts"],
-    },
+    firefox(
+        "Firefox",
+        &["Library/Application Support/Firefox"],
+        &["Library/Application Support/Mozilla/NativeMessagingHosts"],
+    ),
 ];
 
 /// Supported browsers on Linux and other Unix systems.
@@ -89,35 +111,87 @@ const BROWSERS: &[Browser] = &[
 const BROWSERS: &[Browser] = &[
     chromium(
         "Chrome",
-        ".config/google-chrome",
+        &[".config/google-chrome"],
         &[".config/google-chrome/NativeMessagingHosts"],
     ),
     chromium(
         "Chromium",
-        ".config/chromium",
+        &[".config/chromium"],
         &[".config/chromium/NativeMessagingHosts"],
     ),
     chromium(
         "Edge",
-        ".config/microsoft-edge",
+        &[".config/microsoft-edge"],
         &[".config/microsoft-edge/NativeMessagingHosts"],
     ),
     chromium(
         "Brave",
-        ".config/BraveSoftware/Brave-Browser",
+        &[".config/BraveSoftware/Brave-Browser"],
         &[".config/BraveSoftware/Brave-Browser/NativeMessagingHosts"],
     ),
     chromium(
         "Vivaldi",
-        ".config/vivaldi",
+        &[".config/vivaldi"],
         &[".config/vivaldi/NativeMessagingHosts"],
     ),
-    Browser {
-        name: "Firefox",
-        kind: BrowserKind::Firefox,
-        its_own: ".mozilla",
-        looks_in: &[".mozilla/native-messaging-hosts"],
-    },
+    chromium(
+        "Opera",
+        &[".config/opera"],
+        &[".config/opera/NativeMessagingHosts"],
+    ),
+    chromium(
+        "Yandex Browser",
+        &[".config/yandex-browser"],
+        &[".config/yandex-browser/NativeMessagingHosts"],
+    ),
+    chromium(
+        "Helium",
+        &[".config/net.imput.helium"],
+        &[".config/net.imput.helium/NativeMessagingHosts"],
+    ),
+    // Firefox reads `~/.mozilla/native-messaging-hosts` wherever it keeps its profiles: in
+    // `~/.mozilla/firefox`, or in `~/.config/mozilla/firefox` for somebody new to it since
+    // version 147, or under `~/snap/firefox` where it is Ubuntu's snap, to which the desktop's
+    // portal hands that folder's manifests. `~/.mozilla` itself says nothing: Firefox no
+    // longer makes it, and telling any of the browsers below does.
+    firefox(
+        "Firefox",
+        &[
+            ".mozilla/firefox",
+            ".config/mozilla/firefox",
+            "snap/firefox",
+        ],
+        &[".mozilla/native-messaging-hosts"],
+    ),
+    // Browsers built from Firefox that read the folder Firefox reads, each known by where it
+    // keeps its own profiles: under `~/.config` since they followed Firefox there, and in a
+    // folder of their own in the home folder before.
+    firefox(
+        "Zen",
+        &[".config/zen", ".zen"],
+        &[".mozilla/native-messaging-hosts"],
+    ),
+    firefox(
+        "Floorp",
+        &[".config/floorp", ".floorp"],
+        &[".mozilla/native-messaging-hosts"],
+    ),
+    firefox(
+        "Mullvad Browser",
+        &[".mullvad/mullvadbrowser"],
+        &[".mozilla/native-messaging-hosts"],
+    ),
+    // Browsers built from Firefox that read a folder of their own instead.
+    firefox(
+        "LibreWolf",
+        &[".config/librewolf", ".librewolf"],
+        &[".librewolf/native-messaging-hosts"],
+    ),
+    firefox(
+        "Waterfox",
+        &[".waterfox"],
+        &[".waterfox/native-messaging-hosts"],
+    ),
 ];
 
 /// Supported browsers on Windows, keyed under `HKEY_CURRENT_USER`. Other Chromium-based
@@ -126,35 +200,34 @@ const BROWSERS: &[Browser] = &[
 const BROWSERS: &[Browser] = &[
     chromium(
         "Chrome",
-        r"Software\Google\Chrome",
+        &[r"Software\Google\Chrome"],
         &[r"Software\Google\Chrome\NativeMessagingHosts"],
     ),
     chromium(
         "Chromium",
-        r"Software\Chromium",
+        &[r"Software\Chromium"],
         &[r"Software\Chromium\NativeMessagingHosts"],
     ),
     chromium(
         "Edge",
-        r"Software\Microsoft\Edge",
+        &[r"Software\Microsoft\Edge"],
         &[r"Software\Microsoft\Edge\NativeMessagingHosts"],
     ),
     chromium(
         "Brave",
-        r"Software\BraveSoftware\Brave-Browser",
+        &[r"Software\BraveSoftware\Brave-Browser"],
         &[r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts"],
     ),
     chromium(
         "Vivaldi",
-        r"Software\Vivaldi",
+        &[r"Software\Vivaldi"],
         &[r"Software\Vivaldi\NativeMessagingHosts"],
     ),
-    Browser {
-        name: "Firefox",
-        kind: BrowserKind::Firefox,
-        its_own: r"Software\Mozilla",
-        looks_in: &[r"Software\Mozilla\NativeMessagingHosts"],
-    },
+    firefox(
+        "Firefox",
+        &[r"Software\Mozilla"],
+        &[r"Software\Mozilla\NativeMessagingHosts"],
+    ),
 ];
 
 /// Locates the `nw` CLI binary to register in browser manifests: the current executable if
@@ -219,7 +292,7 @@ pub fn tell_browsers(paths: &Paths, program: &Path) -> io::Result<Vec<&'static s
     let mut told = Vec::new();
     let mut failed = None;
     for browser in BROWSERS {
-        if !places.has(browser.its_own) {
+        if !browser.is_there(&places) {
             continue;
         }
         let manifest = browser_manifest(browser.kind, &program);
@@ -368,7 +441,7 @@ impl Places {
     }
 
     fn is_told(&self, browser: &Browser) -> bool {
-        self.has(browser.its_own) && self.files(browser).all(|file| file.is_file())
+        browser.is_there(self) && self.files(browser).all(|file| file.is_file())
     }
 }
 
@@ -456,12 +529,12 @@ mod tests {
         let chromium = browser("Chromium");
         let firefox = browser("Firefox");
         // Neither browser has a profile directory yet.
-        assert!(!places.has(chromium.its_own) && !places.has(firefox.its_own));
+        assert!(!chromium.is_there(&places) && !firefox.is_there(&places));
         assert!(!places.is_told(chromium));
 
-        fs::create_dir_all(home.path().join(chromium.its_own)).unwrap();
-        fs::create_dir_all(home.path().join(firefox.its_own)).unwrap();
-        assert!(places.has(chromium.its_own));
+        fs::create_dir_all(home.path().join(chromium.its_own[0])).unwrap();
+        fs::create_dir_all(home.path().join(firefox.its_own[0])).unwrap();
+        assert!(chromium.is_there(&places));
         for told in [chromium, firefox] {
             let manifest = browser_manifest(
                 told.kind,
@@ -504,8 +577,73 @@ mod tests {
             assert!(!places.is_told(told));
             assert!(places.files(told).all(|file| !file.exists()));
             // Browser profile directory stays intact, and removing twice is a no-op.
-            assert!(places.has(told.its_own));
+            assert!(told.is_there(&places));
             places.untell(told).unwrap();
+        }
+    }
+
+    /// Firefox since version 147, and the browsers built from it, keep their profiles in
+    /// folders of their own and no longer make `~/.mozilla`, where most of them still look
+    /// for native messaging hosts. Each is told where it looks, by any folder it may keep its
+    /// profiles in, and telling one does not make another seem to be there.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_browser_built_from_firefox_is_told_where_it_looks() {
+        let mozilla = ".mozilla/native-messaging-hosts";
+        for (name, its_own, looks_in) in [
+            ("Firefox", ".mozilla/firefox", mozilla),
+            ("Firefox", ".config/mozilla/firefox", mozilla),
+            ("Firefox", "snap/firefox", mozilla),
+            ("Zen", ".config/zen", mozilla),
+            ("Zen", ".zen", mozilla),
+            ("Floorp", ".config/floorp", mozilla),
+            ("Floorp", ".floorp", mozilla),
+            ("Mullvad Browser", ".mullvad/mullvadbrowser", mozilla),
+            (
+                "LibreWolf",
+                ".config/librewolf",
+                ".librewolf/native-messaging-hosts",
+            ),
+            (
+                "LibreWolf",
+                ".librewolf",
+                ".librewolf/native-messaging-hosts",
+            ),
+            ("Waterfox", ".waterfox", ".waterfox/native-messaging-hosts"),
+        ] {
+            let (home, places) = places();
+            let told = browser(name);
+            assert!(
+                !told.is_there(&places) && !places.is_told(told),
+                "{its_own}"
+            );
+
+            fs::create_dir_all(home.path().join(its_own)).unwrap();
+            let there: Vec<_> = BROWSERS
+                .iter()
+                .filter(|it| it.is_there(&places))
+                .map(|it| it.name)
+                .collect();
+            assert_eq!(there, [name], "{its_own}");
+            places
+                .tell(told, &browser_manifest(told.kind, "/usr/bin/nw"))
+                .unwrap();
+            assert!(places.is_told(told), "{its_own}");
+            let file = home.path().join(looks_in).join(manifest_name());
+            let written: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            assert_eq!(written["path"], "/usr/bin/nw", "{its_own}");
+            assert_eq!(written["allowed_extensions"][0], "firefox@nativewarden.app");
+
+            // The folder the manifest is in does not make another browser seem to be there.
+            let there: Vec<_> = BROWSERS
+                .iter()
+                .filter(|it| it.is_there(&places))
+                .map(|it| it.name)
+                .collect();
+            assert_eq!(there, [name], "{its_own}");
+            places.untell(told).unwrap();
+            assert!(!places.is_told(told) && told.is_there(&places), "{its_own}");
         }
     }
 
@@ -513,7 +651,8 @@ mod tests {
     fn every_browser_is_told_under_the_name_it_asks_by() {
         for browser in BROWSERS {
             assert!(!browser.looks_in.is_empty(), "{}", browser.name);
-            for folder in browser.looks_in {
+            assert!(!browser.its_own.is_empty(), "{}", browser.name);
+            for folder in browser.looks_in.iter().chain(browser.its_own) {
                 assert!(!folder.starts_with('/'), "{folder}");
             }
         }
@@ -584,13 +723,14 @@ mod windows_tests {
         let edge = browser("Edge");
         let firefox = browser("Firefox");
         // Neither browser has a registry key yet.
-        assert!(!places.has(edge.its_own) && !places.has(firefox.its_own));
+        assert!(!edge.is_there(places) && !firefox.is_there(places));
         assert!(!places.is_told(edge));
 
         for told in [edge, firefox] {
             // Simulate a browser that has created its own registry key.
-            platform::registry::set_text(&format!("{}{}", places.under, told.its_own), "").unwrap();
-            assert!(places.has(told.its_own), "{}", told.name);
+            platform::registry::set_text(&format!("{}{}", places.under, told.its_own[0]), "")
+                .unwrap();
+            assert!(told.is_there(places), "{}", told.name);
             let program = r"C:\Users\somebody\AppData\Local\Programs\NativeWarden\bin\nw.exe";
             places
                 .tell(told, &browser_manifest(told.kind, program))
@@ -619,7 +759,7 @@ mod windows_tests {
             assert!(platform::registry::text(&key).is_none());
             assert!(!Path::new(&file).exists());
             // Browser key stays intact, and removing twice is a no-op.
-            assert!(places.has(told.its_own));
+            assert!(told.is_there(places));
             places.untell(told).unwrap();
         }
         // Chromium and Firefox use separate manifest files because their formats differ.

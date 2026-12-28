@@ -4,6 +4,16 @@ All notable changes to NativeWarden are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and NativeWarden uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Linux:** The browser extension now works in more browsers without any setup: Opera, Helium, Yandex Browser, Zen, Floorp, Mullvad Browser, LibreWolf, and Waterfox, besides Chrome, Chromium, Edge, Brave, Vivaldi, and Firefox. In Mullvad Browser, allow the extension in private windows, the only kind it has.
+
+### Fixed
+
+- **Linux:** The browser extension now finds NativeWarden in Firefox for people who started using it with version 147 or later. It keeps their profiles in a new place, and NativeWarden did not notice the browser was there.
+
 ## [0.1.5] - 2026-12-25
 
 ### Added
