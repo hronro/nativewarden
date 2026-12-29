@@ -44,7 +44,7 @@ Your vault is encrypted locally on your computer—using the same encryption for
 - Passphrase and username generation (the generator currently creates passwords only).
 - Creating or moving items in an organization, or modifying accounts that use Bitwarden's newer encryption format (you can view and use them, but not edit them).
 
-For the full list of limitations and test coverage, see [what is missing](docs/what-is-missing.md).
+For the full list of limitations, see [what is missing](docs/what-is-missing.md).
 
 ## Help and feedback
 
@@ -55,10 +55,10 @@ Questions, bug reports, and feature ideas are welcome on [GitHub Issues](https:/
 Documentation on how NativeWarden is structured, built, and tested:
 
 - [Architecture](docs/architecture.md): a shared Rust core handles all logic, with native desktop UIs built on top, through a C ABI on macOS and Windows and directly in Rust on Linux.
-- [Development](docs/development.md): building, testing, versioning, and icon generation.
+- [Development](docs/development.md): building, testing, [test coverage](docs/development.md#test-coverage), versioning, and icon generation.
 - [The macOS app](macos/README.md), [the Windows app](windows/README.md), [the Linux app](linux/README.md), [auto-typing logins](docs/typing.md), [passkeys](docs/passkeys.md), [the browser extension](browser/README.md), and [the command line](cli/README.md).
 - [Cryptography](docs/cryptography.md): encryption formats, security invariants, and verification.
-- [What is missing](docs/what-is-missing.md) and [test coverage](docs/what-is-missing.md#test-coverage).
+- [What is missing](docs/what-is-missing.md).
 - [AGENTS.md](AGENTS.md): the design principles every change must follow.
 - [Contributing](CONTRIBUTING.md).
 
