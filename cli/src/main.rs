@@ -594,7 +594,7 @@ fn exit_code(code: ErrorCode) -> u8 {
         | ErrorCode::TwoFactorRequired
         | ErrorCode::DeviceVerificationRequired
         | ErrorCode::InvalidCode => 7,
-        ErrorCode::Network => 8,
+        ErrorCode::Network | ErrorCode::SystemProxy | ErrorCode::ManualProxy => 8,
     }
 }
 
@@ -630,6 +630,14 @@ fn main() -> ExitCode {
                     eprintln!("Specify an ID, or filter with --username or --folder.")
                 }
                 ErrorCode::NotLoggedIn => eprintln!("Log in with `{NAME} login`."),
+                ErrorCode::SystemProxy => eprintln!(
+                    "The proxy may be down, or it may need a user name and password, which \
+                     NativeWarden does not take from the system's settings. In that case, enter \
+                     the proxy in the app, under Proxy in its settings."
+                ),
+                ErrorCode::ManualProxy => {
+                    eprintln!("Check the proxy in the app, under Proxy in its settings.")
+                }
                 _ => {}
             }
             ExitCode::from(exit_code(problem.code))

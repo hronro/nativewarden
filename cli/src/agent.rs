@@ -153,6 +153,7 @@ pub(crate) fn run(detach: bool) -> Result<ExitCode, Problem> {
     let core = Arc::new(Core::open(nw_agent::default_paths()?)?);
     // The Mac App Store's nw runs sandboxed and can only open files picked in the app.
     core.set_sandboxed(nw_agent::is_sandboxed());
+    core.set_system_proxy(nw_agent::system_proxy);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

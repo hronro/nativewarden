@@ -80,7 +80,7 @@ Editing requires a connection to the server; offline editing is not supported.
 | 5 | Vault is locked and cannot prompt for the master password |
 | 6 | Not logged in, or session expired |
 | 7 | Wrong master password, wrong verification code, or verification code required |
-| 8 | Could not reach the server |
+| 8 | Could not reach the server, or connect through the proxy |
 
 ## Sends
 
@@ -121,7 +121,7 @@ The local vault cache syncs automatically when older than one hour (configurable
 
 In addition, the vault host maintains a live notification connection to the server. When another device creates, modifies, or deletes an item, folder, or Send, the server pushes a notification identifying the change and originating device. For changes from other devices, the client triggers a full vault sync shortly after notifications settle. Notifications are treated purely as sync triggers—all vault data still comes from a normal authenticated sync, including while locked (updating the encrypted cache on disk).
 
-Live notifications are strictly best-effort. Failed connections retry with exponential backoff, idle connections silent for over a minute are reconnected, and the periodic sync timer always acts as a fallback. Live connections bypass HTTP proxies. Push sync is tested automatically against Vaultwarden with two profiles and verified against Bitwarden's hosted notification host.
+Live notifications are strictly best-effort. Failed connections retry with exponential backoff, idle connections silent for over a minute are reconnected, and the periodic sync timer always acts as a fallback. Live connections go through the same proxy as everything else. Push sync is tested automatically against Vaultwarden with two profiles and verified against Bitwarden's hosted notification host.
 
 ## The SSH agent
 
@@ -175,10 +175,11 @@ On Windows, the agent listens on both its own named pipe (printed by `nw ssh-age
 All local data lives in one directory: `~/Library/Application Support/nativewarden` on macOS, `~/.local/share/nativewarden` on Linux (with sockets in `$XDG_RUNTIME_DIR` when set), and `%LOCALAPPDATA%\nativewarden` on Windows. Set `NW_DATA_DIR` to override this path.
 
 - `account.json`: Session tokens and your user keys, still encrypted under your master key.
+- `proxy.json`: Which proxy to connect through, once you have chosen one in a desktop app: the system's, none, or one entered there, with its user name and password in plain text. `nw` follows it too. It is not signed, because logging in and syncing need it before the vault is unlocked; only your user account can read it.
 - `vault.json`: Local cache of your vault, stored encrypted exactly as received from the server.
 - `settings.json`: Optional signed settings file containing `lock_timeout_secs` (default 3600; 0 disables), `lock_when_away` (default true; lock on sleep, screen lock, or user switch), `sync_interval_secs` (default 3600; 0 disables automatic sync), `clear_clipboard_secs` (default 90; 0 disables), `website_icons` (default true), `ssh_agent` (default false), `ssh_agent_ask` (`always`, `until_locked`, or `never`; default `always`), `generator` (`length`, `lowercase`, `uppercase`, `digits`, `symbols`, `avoid_ambiguous`), `status_icon` (default true; keep a menu bar/tray icon when closed), `update_checks` (default true; desktop apps from GitHub Releases check for a newer version; see [updates](../docs/development.md#updates)), `autotype` (default true on Windows, false elsewhere), `autotype_by_shortcut` (default false; whether Auto-Type also starts with its global shortcut, turned on whenever `autotype` is), and `autotype_shortcut` (default `ctrl+alt+b`; see [Auto-Type](../docs/typing.md#auto-type)). Desktop apps update this file immediately from Settings, and `nw settings set` updates any field using dot notation (e.g., `nw settings set generator.length 24`).
 
-  **Settings can only be changed while the vault is unlocked.** Auto-lock timeout, clipboard clearing, SSH agent approval rules, and password generator options belong to the vault owner, so changes (including disabling biometric unlock) are rejected while locked or logged out. Desktop apps hide Settings until unlocked, and `nw` prompts to unlock before reading or writing settings.
+  **Settings can only be changed while the vault is unlocked.** Auto-lock timeout, clipboard clearing, SSH agent approval rules, and password generator options belong to the vault owner, so changes (including disabling biometric unlock) are rejected while locked or logged out. The proxy is the exception: it can also be chosen while logged out, since logging in may take one. Desktop apps hide all other settings until unlocked, and `nw` prompts to unlock before reading or writing settings.
 
   **`settings.json` is signed and should not be hand-edited.** Although stored in plaintext for readability, the file carries an HMAC `signature` computed with a key derived from your vault key over canonicalized fields. On unlock, the signature is verified; if tampered with or externally modified, the file is deleted, all settings reset to defaults, and you are notified via a dialog in the app or a stderr message in `nw`. Before the first unlock, a few startup-critical settings are read provisionally: `status_icon`, `ssh_agent` (which has no keys cached yet), and `autotype` with its shortcut settings (which cannot type anything until unlocked and verified). All other settings stay at defaults until verification succeeds. Logging out removes `settings.json`.
 

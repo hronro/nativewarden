@@ -3435,6 +3435,64 @@ fn the_sends_of_bitwardens_test_accounts_are_read_without_a_server() {
 }
 
 #[test]
+fn a_proxy_that_refuses_or_is_down_is_not_taken_for_the_server() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", listener.local_addr().unwrap());
+    let login = |server: &str| {
+        let profile = Profile::new();
+        let mut command = profile.command(&["--no-prompt", "login", "--server", server]);
+        command.args(["--email", "nobody@example.com", "--password-stdin"]);
+        command.arg("--allow-unencrypted");
+        for variable in ["ALL_PROXY", "NO_PROXY", "all_proxy", "no_proxy"] {
+            command.env_remove(variable);
+        }
+        for variable in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            command.env(variable, &proxy);
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run nw");
+        let mut stdin = child.stdin.take().expect("stdin");
+        stdin.write_all(b"not a real password").unwrap();
+        drop(stdin);
+        let run = Run::from(child.wait_with_output().expect("wait for nw"));
+        assert_eq!(run.code, 8, "{server}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("through the system's proxy")
+                && run.stderr.contains("under Proxy in its settings"),
+            "{server}: {}",
+            run.stderr
+        );
+        run.stderr
+    };
+    // One that wants a user name and password, which it is not given.
+    let refusing = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut wire, _) = listener.accept().unwrap();
+            let mut asked = [0; 4096];
+            let _ = std::io::Read::read(&mut wire, &mut asked).unwrap();
+            wire.write_all(
+                b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n",
+            )
+            .unwrap();
+        }
+    });
+    let servers = ["http://vault.example", "https://vault.example"];
+    for server in servers {
+        let said = login(server);
+        assert!(said.contains("proxy authorization required"), "{said}");
+    }
+    // And with that, nothing listens there any more.
+    refusing.join().unwrap();
+    for server in servers {
+        login(server);
+    }
+}
+
+#[test]
 fn a_send_that_cannot_be_made_is_a_usage_error() {
     let profile = Profile::new();
     // Out-of-range or non-numeric --days values.
