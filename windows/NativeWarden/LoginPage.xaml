@@ -46,9 +46,13 @@
                 <InfoBar x:Name="ProblemBar" Severity="Error" IsOpen="False" IsClosable="False" />
 
                 <Grid Margin="0,8,0,0">
-                    <ProgressRing x:Name="Busy" IsActive="False" Width="20" Height="20"
-                                  HorizontalAlignment="Left" VerticalAlignment="Center" />
+                    <!-- Settings are out of reach before logging in, which may take a proxy. -->
+                    <HyperlinkButton x:Name="ProxySettings" x:Uid="ProxySettings" Margin="-12,0,0,0"
+                                     HorizontalAlignment="Left" VerticalAlignment="Center"
+                                     Click="OnProxySettings" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <ProgressRing x:Name="Busy" IsActive="False" Width="20" Height="20"
+                                      VerticalAlignment="Center" Margin="0,0,4,0" />
                         <Button x:Name="Submit" Style="{StaticResource AccentButtonStyle}" MinWidth="104"
                                 Click="OnSubmit" />
                         <Button x:Name="Cancel" x:Uid="LoginCancel" MinWidth="96" Visibility="Collapsed"

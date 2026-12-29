@@ -960,7 +960,7 @@ Invoke-Test $Platform $Configuration {
     Assert-True (-not (Test-Shown 'Items')) 'Settings replaces vault view'
     Assert-Equal (Get-Said 'SettingsHomeTitle') 'Settings' 'Settings root heading'
     Wait-Until 'root breadcrumb' { ((Get-Trail) -join ' > ') -eq 'Settings' } 10
-    foreach ($entry in 'Account', 'General', 'Security', 'Browsers', 'AutoType', 'SshAgent') {
+    foreach ($entry in 'Account', 'General', 'Security', 'Browsers', 'AutoType', 'SshAgent', 'Proxy') {
         Assert-True (Test-Enabled "SettingsCategory$entry") "category card exists for $entry"
     }
     Assert-Equal (Need 'SettingsCategoryAutoType').Current.Name 'Auto-type' 'Auto-type category label'
@@ -993,6 +993,16 @@ Invoke-Test $Platform $Configuration {
     Invoke-Back
     Assert-True (-not (Find 'SettingsPageTitle')) 'subpage closed'
     Wait-Until 'back button hidden' { -not (Test-Shown 'PART_BackButton') } 10
+    # The Proxy page has the same form as the login page.
+    Open-Settings 'Proxy'
+    Wait-Until 'Proxy breadcrumb' { ((Get-Trail) -join ' > ') -eq 'Settings > Proxy' } 10
+    Assert-True (Test-Selection 'ProxySystem') 'the system proxy is used at first'
+    Select-Control 'ProxyManual'
+    Wait-Until 'fields for a manual proxy' { Test-Shown 'ProxyHost' } 10
+    Save-Picture 'settings-proxy'
+    Select-Control 'ProxySystem'
+    Wait-Until 'fields hidden for the system proxy' { -not (Test-Shown 'ProxyHost') } 10
+    Invoke-Back
     # Leaving Settings for the vault resets Settings back to home.
     Invoke-Pressed 'SettingsCategoryGeneral'
     Wait-Until 'General page' { (Get-Said 'SettingsPageTitle') -eq 'General' } 10

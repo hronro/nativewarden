@@ -88,6 +88,65 @@ Invoke-Test $Platform $Configuration {
     Assert-True ((Get-Reported 'ProblemBar') -like 'Please check your input and try again.*') 'error banner reports invalid input'
     Assert-True (-not (Test-Shown 'Code')) 'two-step code field remains hidden'
     Save-Picture 'login-problem'
+
+    Step 'choosing and entering a proxy before logging in'
+    Invoke-Pressed 'ProxySettings'
+    Wait-Until 'choice of proxy' { Test-Shown 'ProxySystem' } 10
+    Assert-True (Test-Selection 'ProxySystem') 'the system proxy is used at first'
+    Assert-True (-not (Test-Shown 'ProxyHost')) 'no fields to fill in for the system proxy'
+    Assert-True (-not (Get-Reported 'ProxyProblem')) 'the problem with the login is not shown in the form'
+    Save-Picture 'proxy-system'
+    Select-Control 'ProxyManual'
+    Wait-Until 'fields for a manual proxy' { Test-Shown 'ProxyHost' } 10
+    Assert-True (Test-Shown 'ProxyWaiting') 'a proxy not saved yet is not used'
+    # SOCKS 4 has no user names and passwords.
+    Select-Chosen (Need 'ProxyKind') 'SOCKS 4'
+    Wait-Until 'login fields hidden for SOCKS 4' { -not (Test-Shown 'ProxyUsername') -and -not (Test-Shown 'ProxyPassword') } 10
+    Select-Chosen (Need 'ProxyKind') 'SOCKS 5'
+    Wait-Until 'login fields shown for SOCKS 5' { Test-Shown 'ProxyUsername' } 10
+    # What can't be a proxy is refused, and stays in the fields to be corrected.
+    Set-Typed 'ProxyHost' 'proxy.example'
+    Set-Typed 'ProxyPort' 'ten'
+    Set-Typed 'ProxyUsername' 'alice'
+    Set-Typed 'ProxyPassword' 's3cret'
+    Invoke-Pressed 'ProxySave'
+    Wait-Until 'refused port' { (Get-Reported 'ProxyProblem') -like '*port*' } 10
+    Assert-Equal (Get-Said 'ProxyPort') 'ten' 'Port after it was refused'
+    Assert-Equal (Get-Chosen 'ProxyKind') 'SOCKS 5' 'Type after the port was refused'
+    Save-Picture 'proxy-refused'
+    Set-Typed 'ProxyPort' ''
+    Invoke-Pressed 'ProxySave'
+    Wait-Until 'saved proxy' { -not (Test-Shown 'ProxyWaiting') } 10
+    Assert-True (-not (Get-Reported 'ProxyProblem')) 'the problem is gone once saved'
+    Assert-Equal (Get-Said 'ProxyPort') '1080' 'Port filled in when none was entered'
+    Save-Picture 'proxy-manual'
+
+    Step 'a proxy that is down is said to be the problem'
+    # Nothing listens on a port that was just given up.
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    Set-Typed 'ProxyHost' '127.0.0.1'
+    Set-Typed 'ProxyPort' "$port"
+    Set-Typed 'ProxyUsername' ''
+    Invoke-Pressed 'ProxySave'
+    Wait-Until 'new address saved' { -not (Get-Reported 'ProxyProblem') } 10
+    Invoke-Pressed 'CloseButton'
+    Wait-Until 'dialog closed' { -not (Find 'ProxySystem') } 10
+    Set-Typed 'Server' 'https://vault.invalid'
+    Set-Typed 'Email' 'nobody@example.com'
+    Set-Typed 'Password' 'not a real password'
+    Invoke-Pressed 'Submit'
+    Wait-Until 'proxy problem' { (Get-Reported 'ProblemBar') -like '*through your proxy*Check that the proxy is running*' } 30
+    Save-Picture 'login-proxy-problem'
+    Invoke-Pressed 'ProxySettings'
+    Wait-Until 'same problem in the form' { (Get-Reported 'ProxyProblem') -like '*through your proxy*' } 10
+    Select-Control 'ProxySystem'
+    Wait-Until 'problem gone with another choice' { -not (Get-Reported 'ProxyProblem') } 10
+    Invoke-Pressed 'CloseButton'
+    Wait-Until 'dialog closed' { -not (Find 'ProxySystem') } 10
+    Assert-True (-not (Get-Reported 'ProblemBar')) 'login page no longer reports the proxy'
 }
 
 # Verify tray icon and single-instance behavior: closing hides the window instead of

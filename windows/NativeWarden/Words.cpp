@@ -111,6 +111,8 @@ namespace nw
         case NW_PROBLEM_AMBIGUOUS: return Word(L"ProblemAmbiguous");
         case NW_PROBLEM_NO_SUCH_FIELD: return Word(L"ProblemNoSuchField");
         case NW_PROBLEM_NETWORK: return Word(L"ProblemNetwork");
+        case NW_PROBLEM_SYSTEM_PROXY: return Word(L"ProblemSystemProxy");
+        case NW_PROBLEM_MANUAL_PROXY: return Word(L"ProblemManualProxy");
         case NW_PROBLEM_SERVER: return Word(L"ProblemServer");
         case NW_PROBLEM_UNSUPPORTED: return Word(L"ProblemUnsupported");
         case NW_PROBLEM_INVALID_INPUT: return Word(L"ProblemInvalidInput");
@@ -119,6 +121,18 @@ namespace nw
         case NW_PROBLEM_INTERNAL: break;
         }
         return Word(L"ProblemInternal");
+    }
+
+    winrt::hstring Explanation(NwProblem problem, std::wstring_view detail)
+    {
+        winrt::hstring advice;
+        switch (problem)
+        {
+        case NW_PROBLEM_SYSTEM_PROXY: advice = Word(L"ProblemSystemProxyAdvice"); break;
+        case NW_PROBLEM_MANUAL_PROXY: advice = Word(L"ProblemManualProxyAdvice"); break;
+        default: return winrt::hstring{ detail };
+        }
+        return detail.empty() ? advice : advice + L"\n" + detail;
     }
 
     winrt::hstring Name(NwTwoFactorProvider provider)

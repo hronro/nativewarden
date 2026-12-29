@@ -230,6 +230,18 @@
   <data name="ProblemNetwork" xml:space="preserve">
     <value>Couldn’t reach the server.</value>
   </data>
+  <data name="ProblemSystemProxy" xml:space="preserve">
+    <value>Couldn’t connect through the system proxy.</value>
+  </data>
+  <data name="ProblemSystemProxyAdvice" xml:space="preserve">
+    <value>The proxy may be down, or it may need a user name and password, which NativeWarden can’t take from the system settings. In that case, choose a manual proxy instead.</value>
+  </data>
+  <data name="ProblemManualProxy" xml:space="preserve">
+    <value>Couldn’t connect through your proxy.</value>
+  </data>
+  <data name="ProblemManualProxyAdvice" xml:space="preserve">
+    <value>Check that the proxy is running, and that its address, user name, and password are correct.</value>
+  </data>
   <data name="ProblemServer" xml:space="preserve">
     <value>The server rejected the request.</value>
   </data>
@@ -856,6 +868,57 @@
   </data>
   <data name="SettingsSshAgentAbout" xml:space="preserve">
     <value>Use SSH keys from your vault with ssh and git</value>
+  </data>
+  <data name="SettingsProxy" xml:space="preserve">
+    <value>Proxy</value>
+  </data>
+  <data name="SettingsProxyAbout" xml:space="preserve">
+    <value>System proxy, manual proxy, or none</value>
+  </data>
+  <data name="ProxySettings.Content" xml:space="preserve">
+    <value>Proxy settings</value>
+  </data>
+  <data name="ProxyDialogClose" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="ProxyOff.Content" xml:space="preserve">
+    <value>No proxy</value>
+  </data>
+  <data name="ProxySystem.Content" xml:space="preserve">
+    <value>System proxy</value>
+  </data>
+  <data name="ProxySystemNote.Text" xml:space="preserve">
+    <value>Uses the proxy in Windows Settings, if there is one. For a proxy that needs a user name and password, choose Manual proxy.</value>
+  </data>
+  <data name="ProxyManual.Content" xml:space="preserve">
+    <value>Manual proxy</value>
+  </data>
+  <data name="ProxyKind.Header" xml:space="preserve">
+    <value>Type</value>
+  </data>
+  <data name="ProxyHost.Header" xml:space="preserve">
+    <value>Server</value>
+  </data>
+  <data name="ProxyPort.Header" xml:space="preserve">
+    <value>Port</value>
+  </data>
+  <data name="ProxyUsername.Header" xml:space="preserve">
+    <value>User name</value>
+  </data>
+  <data name="ProxyPassword.Header" xml:space="preserve">
+    <value>Password</value>
+  </data>
+  <data name="ProxyOptional" xml:space="preserve">
+    <value>Optional</value>
+  </data>
+  <data name="ProxyPasswordSaved" xml:space="preserve">
+    <value>Saved</value>
+  </data>
+  <data name="ProxyWaiting.Text" xml:space="preserve">
+    <value>This proxy isn’t used until you save it.</value>
+  </data>
+  <data name="ProxySave.Content" xml:space="preserve">
+    <value>Save</value>
   </data>
   <data name="SettingsSecurity" xml:space="preserve">
     <value>Security</value>

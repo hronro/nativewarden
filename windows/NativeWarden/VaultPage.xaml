@@ -46,7 +46,12 @@
 
             <!-- Inline error bar for vault operations. -->
             <InfoBar x:Name="ProblemBar" Grid.ColumnSpan="2" Severity="Error" IsClosable="False"
-                     IsOpen="False" />
+                     IsOpen="False">
+                <InfoBar.ActionButton>
+                    <Button x:Name="ProxySettings" x:Uid="ProxySettings" Visibility="Collapsed"
+                            Click="OnProxySettings" />
+                </InfoBar.ActionButton>
+            </InfoBar>
 
             <!-- Item list for the selected scope. -->
             <Grid Grid.Row="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,1,0">

@@ -17,6 +17,9 @@ namespace nw
 
     // Returns a user-facing error sentence for a core problem code.
     winrt::hstring Summary(NwProblem problem);
+    // Returns what to say beneath the summary: what to do about the problem, where that takes
+    // saying, and the detail the core gives.
+    winrt::hstring Explanation(NwProblem problem, std::wstring_view detail);
     // Returns the display name and setup/entry instructions for a two-step login method.
     winrt::hstring Name(NwTwoFactorProvider provider);
     winrt::hstring Instructions(NwTwoFactorProvider provider);

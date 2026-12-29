@@ -10,5 +10,7 @@ namespace NativeWarden
         // Navigates back from a settings subpage to the top-level category list,
         // triggered when re-selecting Settings in the navigation pane.
         void ShowHome();
+        // Opens the Proxy page, for a button beside a problem with the proxy.
+        void ShowProxy();
     }
 }

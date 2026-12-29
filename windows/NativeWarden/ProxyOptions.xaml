@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Choice of proxy: the system's, one entered here, or none. Shown both on the Proxy page of
+  Settings and in a dialog on the login page, since logging in may take a proxy.
+-->
+<UserControl
+    x:Class="NativeWarden.ProxyOptions"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Loaded="OnLoaded" Unloaded="OnUnloaded">
+    <StackPanel Spacing="12">
+        <StackPanel>
+            <RadioButton x:Name="ProxyOff" x:Uid="ProxyOff" GroupName="ProxyMode" Checked="OnModeChosen" />
+            <RadioButton x:Name="ProxySystem" x:Uid="ProxySystem" GroupName="ProxyMode" Checked="OnModeChosen" />
+            <TextBlock x:Uid="ProxySystemNote" Style="{StaticResource FieldLabel}" TextWrapping="Wrap"
+                       Margin="28,0,0,4" />
+            <RadioButton x:Name="ProxyManual" x:Uid="ProxyManual" GroupName="ProxyMode" Checked="OnModeChosen" />
+        </StackPanel>
+        <!-- Fields for a proxy entered by hand; used once saved. -->
+        <StackPanel x:Name="Manual" Spacing="12" Visibility="Collapsed">
+            <ComboBox x:Name="ProxyKind" x:Uid="ProxyKind" MinWidth="160" SelectionChanged="OnKindChosen">
+                <x:String>HTTP</x:String>
+                <x:String>SOCKS 4</x:String>
+                <x:String>SOCKS 5</x:String>
+            </ComboBox>
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="112" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="ProxyHost" x:Uid="ProxyHost" PlaceholderText="proxy.example.com"
+                         IsSpellCheckEnabled="False" KeyDown="OnFieldKey" />
+                <TextBox x:Name="ProxyPort" x:Uid="ProxyPort" Grid.Column="1" InputScope="Number"
+                         IsSpellCheckEnabled="False" KeyDown="OnFieldKey" />
+            </Grid>
+            <TextBox x:Name="ProxyUsername" x:Uid="ProxyUsername" IsSpellCheckEnabled="False"
+                     KeyDown="OnFieldKey" />
+            <PasswordBox x:Name="ProxyPassword" x:Uid="ProxyPassword" KeyDown="OnFieldKey" />
+            <TextBlock x:Name="ProxyWaiting" x:Uid="ProxyWaiting" Style="{StaticResource FieldLabel}"
+                       TextWrapping="Wrap" />
+            <Button x:Name="ProxySave" x:Uid="ProxySave" MinWidth="96"
+                    Style="{StaticResource AccentButtonStyle}" Click="OnSave" />
+        </StackPanel>
+        <InfoBar x:Name="ProxyProblem" Severity="Error" IsClosable="False" IsOpen="False"
+                 Visibility="Collapsed" />
+    </StackPanel>
+</UserControl>

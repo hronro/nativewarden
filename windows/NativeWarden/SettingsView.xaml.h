@@ -19,6 +19,7 @@ namespace winrt::NativeWarden::implementation
         bool ShowsGenerator() const noexcept { return m_showsGenerator; }
         void ShowsGenerator(bool shows);
         void ShowHome();
+        void ShowProxy();
 
         void OnLoaded(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnTrailClicked(Microsoft::UI::Xaml::Controls::BreadcrumbBar const&, Microsoft::UI::Xaml::Controls::BreadcrumbBarItemClickedEventArgs const&);
@@ -27,7 +28,7 @@ namespace winrt::NativeWarden::implementation
     private:
         // Settings categories matching Windows Settings drill-down navigation.
         // Category::None displays the top-level category list.
-        enum class Category { None, Account, General, Security, Browsers, AutoType, SshAgent };
+        enum class Category { None, Account, General, Security, Browsers, AutoType, SshAgent, Proxy };
 
         void Update();
         // Replaces every control on the page. Used when the page changes, or when its layout

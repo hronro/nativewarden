@@ -338,6 +338,27 @@ namespace nw
         uint64_t Setting(NwSetting setting) const;
         std::vector<uint64_t> SettingChoices(NwSetting setting) const;
         void SetSetting(NwSetting setting, uint64_t value);
+        // What a form for choosing the proxy shows. The password itself is never read back.
+        struct ProxyForm
+        {
+            NwProxyMode mode;
+            // False while a first proxy is being entered and isn't used yet.
+            bool inUse;
+            NwProxyKind kind;
+            std::wstring host;
+            std::wstring port;
+            std::wstring username;
+            bool hasPassword;
+            // Changes whenever the fields should be filled in again from the values above.
+            uint64_t revision;
+        };
+        ProxyForm Proxy() const;
+        // Chooses which proxy to connect through. Before a proxy was entered, choosing
+        // NW_PROXY_MODE_MANUAL only shows the form for one.
+        void ChooseProxy(NwProxyMode mode);
+        // Saves a proxy as typed and connects through it, or reports why it can't be one as
+        // the snapshot's problem. An empty password keeps the saved one.
+        void SaveProxy(NwProxyKind kind, std::wstring_view host, std::wstring_view port, std::wstring_view username, std::wstring_view password);
         // Generates a password using the current generator settings.
         std::optional<std::wstring> GeneratePassword();
 

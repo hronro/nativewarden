@@ -25,6 +25,7 @@ namespace winrt::NativeWarden::implementation
         void OnMethodChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnServerChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
         void OnAllowUnencryptedChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        winrt::fire_and_forget OnProxySettings(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnEnter(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
 
     private:
@@ -36,6 +37,8 @@ namespace winrt::NativeWarden::implementation
 
         std::shared_ptr<nw::Core> m_core;
         uint32_t m_following{ 0 };
+        // True while the dialog with the choice of proxy is open.
+        bool m_isChoosingProxy{ false };
         // Challenge step currently laid out in the form.
         bool m_hasShown{ false };
         NwChallenge m_shownChallenge{ NW_CHALLENGE_NONE };

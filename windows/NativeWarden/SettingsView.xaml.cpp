@@ -20,6 +20,7 @@
 #include "Desktop.h"
 #include "GeneratorOptions.xaml.h"
 #include "Hello.h"
+#include "ProxyOptions.xaml.h"
 #include "Startup.h"
 #include "Updater.h"
 #include "Words.h"
@@ -201,6 +202,15 @@ namespace winrt::NativeWarden::implementation
         if (m_category != Category::None)
         {
             Show(Category::None);
+        }
+    }
+
+    void SettingsView::ShowProxy()
+    {
+        if (m_core && m_hasBuilt && !m_showsGenerator && m_category != Category::Proxy)
+        {
+            m_goingTo.reset();
+            Arrive(Category::Proxy, std::nullopt);
         }
     }
 
@@ -398,6 +408,7 @@ namespace winrt::NativeWarden::implementation
         case Category::Browsers: return L"SettingsBrowsers";
         case Category::AutoType: return L"SettingsAutoType";
         case Category::SshAgent: return L"SettingsSshAgent";
+        case Category::Proxy: return L"SettingsProxy";
         default: return L"SettingsTitle";
         }
     }
@@ -508,6 +519,7 @@ namespace winrt::NativeWarden::implementation
             { Category::Browsers, { L"SettingsBrowsers", L"SettingsBrowsersAbout", L"\uE774", L"SettingsCategoryBrowsers" } },
             { Category::AutoType, { L"SettingsAutoType", L"SettingsAutoTypeAbout", L"\uE765", L"SettingsCategoryAutoType" } },
             { Category::SshAgent, { L"SettingsSshAgent", L"SettingsSshAgentAbout", L"\uE756", L"SettingsCategorySshAgent" } },
+            { Category::Proxy, { L"SettingsProxy", L"SettingsProxyAbout", L"\uE968", L"SettingsCategoryProxy" } },
         };
         Button cameFrom{ nullptr };
         for (auto const& [category, about] : entries)
@@ -653,6 +665,14 @@ namespace winrt::NativeWarden::implementation
             {
                 AddAgentSetup(agent);
             }
+            break;
+        }
+        case Category::Proxy:
+        {
+            // The form keeps itself up to date; the login page shows the same one.
+            NativeWarden::ProxyOptions options;
+            options.Margin(Thickness{ 16, 12, 16, 16 });
+            AddGroup(nullptr).Children().Append(options);
             break;
         }
         default:

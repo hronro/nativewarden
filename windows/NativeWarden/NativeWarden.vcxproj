@@ -224,6 +224,9 @@
     <ClInclude Include="GeneratorOptions.xaml.h">
       <DependentUpon>GeneratorOptions.xaml</DependentUpon>
     </ClInclude>
+    <ClInclude Include="ProxyOptions.xaml.h">
+      <DependentUpon>ProxyOptions.xaml</DependentUpon>
+    </ClInclude>
     <ClInclude Include="ItemEditor.xaml.h">
       <DependentUpon>ItemEditor.xaml</DependentUpon>
     </ClInclude>
@@ -245,6 +248,7 @@
     <Page Include="ItemEditor.xaml" />
     <Page Include="SettingsView.xaml" />
     <Page Include="GeneratorOptions.xaml" />
+    <Page Include="ProxyOptions.xaml" />
     <Page Include="VaultPage.xaml" />
   </ItemGroup>
   <ItemGroup>
@@ -277,6 +281,9 @@
     </ClCompile>
     <ClCompile Include="GeneratorOptions.xaml.cpp">
       <DependentUpon>GeneratorOptions.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="ProxyOptions.xaml.cpp">
+      <DependentUpon>ProxyOptions.xaml</DependentUpon>
     </ClCompile>
     <ClCompile Include="ItemEditor.xaml.cpp">
       <DependentUpon>ItemEditor.xaml</DependentUpon>
@@ -313,6 +320,10 @@
     <Midl Include="GeneratorOptions.idl">
       <SubType>Code</SubType>
       <DependentUpon>GeneratorOptions.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="ProxyOptions.idl">
+      <SubType>Code</SubType>
+      <DependentUpon>ProxyOptions.xaml</DependentUpon>
     </Midl>
     <Midl Include="ItemEditor.idl">
       <SubType>Code</SubType>

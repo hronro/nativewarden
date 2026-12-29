@@ -295,8 +295,13 @@ function Select-Control([string]$Id) {
     (Need $Id).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
 }
 
+# Returns true if a RadioButton is the one chosen.
+function Test-Selection([string]$Id) {
+    (Need $Id).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
+}
+
 # Navigates to Settings home, or directly to a category subpage (Account, General, Security,
-# Browsers, AutoType, SshAgent).
+# Browsers, AutoType, SshAgent, Proxy).
 function Open-Settings([string]$Page = '') {
     # Navigate back to Settings home if currently on a subpage.
     if (Find 'SettingsPageTitle') { Invoke-Back }

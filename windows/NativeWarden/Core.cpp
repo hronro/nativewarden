@@ -549,6 +549,30 @@ namespace nw
         nw_app_set_setting(m_app, setting, value);
     }
 
+    Core::ProxyForm Core::Proxy() const
+    {
+        return {
+            nw_app_proxy_mode(m_app),
+            nw_app_proxy_in_use(m_app),
+            nw_app_proxy_kind(m_app),
+            Taken(nw_app_proxy_host(m_app)).value_or(std::wstring{}),
+            Taken(nw_app_proxy_port(m_app)).value_or(std::wstring{}),
+            Taken(nw_app_proxy_username(m_app)).value_or(std::wstring{}),
+            nw_app_proxy_has_password(m_app),
+            nw_app_proxy_revision(m_app),
+        };
+    }
+
+    void Core::ChooseProxy(NwProxyMode mode)
+    {
+        nw_app_choose_proxy(m_app, mode);
+    }
+
+    void Core::SaveProxy(NwProxyKind kind, std::wstring_view host, std::wstring_view port, std::wstring_view username, std::wstring_view password)
+    {
+        nw_app_save_proxy(m_app, kind, Narrow{ host }.get(), Narrow{ port }.get(), Narrow{ username }.get(), Narrow{ password }.get());
+    }
+
     std::optional<std::wstring> Core::GeneratePassword()
     {
         return Taken(nw_app_generate_password(m_app));

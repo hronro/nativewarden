@@ -307,6 +307,19 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
+    // Opens Settings at the choice of proxy, from the problem with it.
+    void VaultPage::OnProxySettings(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!m_core)
+        {
+            return;
+        }
+        m_isShowingSettings = true;
+        m_isShowingGenerator = false;
+        Update();
+        Settings().ShowProxy();
+    }
+
     // Switches back to the vault item list (used by Ctrl+F from Settings or Generator).
     void VaultPage::ShowList()
     {
@@ -562,7 +575,8 @@ namespace winrt::NativeWarden::implementation
         else
         {
             ProblemBar().Title(nw::Summary(problem));
-            ProblemBar().Message(snapshot.ProblemDetail());
+            ProblemBar().Message(nw::Explanation(problem, snapshot.ProblemDetail()));
+            ProxySettings().Visibility(snapshot.Offers(NW_COMMAND_CHANGE_PROXY) ? Visibility::Visible : Visibility::Collapsed);
             ProblemBar().IsOpen(true);
         }
     }

@@ -4,8 +4,9 @@
 #include "LoginPage.g.cpp"
 #endif
 
-#include "Words.h"
 #include "Desktop.h"
+#include "ProxyOptions.xaml.h"
+#include "Words.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -55,6 +56,11 @@ namespace winrt::NativeWarden::implementation
 
     void LoginPage::OnEnter(KeyboardAccelerator const&, KeyboardAcceleratorInvokedEventArgs const& args)
     {
+        if (m_isChoosingProxy)
+        {
+            // Enter belongs to the dialog over this page.
+            return;
+        }
         args.Handled(true);
         if (Submit().IsEnabled())
         {
@@ -122,6 +128,29 @@ namespace winrt::NativeWarden::implementation
         }
     }
 
+    winrt::fire_and_forget LoginPage::OnProxySettings(Windows::Foundation::IInspectable const&, RoutedEventArgs const&)
+    {
+        auto alive = get_strong();
+        ScrollViewer scroll;
+        scroll.HorizontalScrollMode(ScrollMode::Disabled);
+        scroll.Content(NativeWarden::ProxyOptions{});
+        ContentDialog choice;
+        choice.XamlRoot(XamlRoot());
+        choice.Title(box_value(nw::Word(L"SettingsProxy")));
+        choice.Content(scroll);
+        choice.CloseButtonText(nw::Word(L"ProxyDialogClose"));
+        m_isChoosingProxy = true;
+        try
+        {
+            co_await choice.ShowAsync();
+        }
+        catch (winrt::hresult_error const&)
+        {
+            // Another ContentDialog is already open; the link is still there afterwards.
+        }
+        m_isChoosingProxy = false;
+    }
+
     // Core state updates
 
     void LoginPage::Update()
@@ -148,7 +177,7 @@ namespace winrt::NativeWarden::implementation
         else
         {
             ProblemBar().Title(nw::Summary(problem));
-            ProblemBar().Message(snapshot.ProblemDetail());
+            ProblemBar().Message(nw::Explanation(problem, snapshot.ProblemDetail()));
             ProblemBar().IsOpen(true);
         }
         UpdateControls(snapshot);
@@ -224,6 +253,7 @@ namespace winrt::NativeWarden::implementation
         Cancel().IsEnabled(!isBusy);
         Code().IsEnabled(!isBusy && takesCode);
         Submit().IsEnabled(!isBusy && takesCode);
+        ProxySettings().IsEnabled(!isBusy);
     }
 
     void LoginPage::FocusFirstField(NwChallenge challenge)
