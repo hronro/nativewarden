@@ -979,7 +979,11 @@ impl App {
             {
                 let mut ui = app.ui();
                 ui.activity = Activity::Idle;
-                ui.problem = result.as_ref().err().map(Problem::from);
+                // The lock screen says what is wrong with unlocking, which takes no server. How a
+                // sync went that the vault locked during does not belong there.
+                if activity != Activity::Syncing || !app.core.is_locked() {
+                    ui.problem = result.as_ref().err().map(Problem::from);
+                }
             }
             app.refresh();
         });
@@ -1004,12 +1008,14 @@ impl App {
                 VaultState::Locked => Screen::Locked,
                 VaultState::Unlocked => Screen::Unlocked,
             };
-            // Reset automatic device-unlock state on lock transitions.
+            // On lock transitions, reset automatic device-unlock state, and leave behind any problem
+            // from before, however the vault was locked.
             if screen != Screen::Locked {
                 ui.device_wanted = false;
             } else if ui.view.screen != Screen::Locked {
                 ui.device_wanted = false;
                 ui.device_asked = false;
+                ui.problem = None;
             }
             // A request from the browser extension waits only while there is a vault to unlock.
             let asked = self.core.browser_unlock_asked();
@@ -1425,6 +1431,85 @@ mod tests {
         assert_eq!(app.view().screen, Screen::LoggedOut);
         assert_eq!(app.view().browser_unlock, None);
         assert!(!app.unlock_for_browser());
+    }
+
+    /// Nothing on the lock screen depends on the server or on the proxy to it, and the proxy
+    /// cannot be changed there, so a sync that failed is no news on it.
+    #[tokio::test]
+    async fn a_failed_sync_is_not_brought_up_on_the_lock_screen() {
+        use crate::{ErrorCode, ProxyInput, ProxyKind, ProxyMode, store};
+
+        let directory = tempfile::tempdir().unwrap();
+        let paths = crate::Paths::in_dir(directory.path());
+        // A proxy entered by hand that is down, and a server that is only reached through it.
+        let core = Core::open(paths.clone()).unwrap();
+        core.set_manual_proxy(ProxyInput {
+            kind: ProxyKind::Http,
+            host: "127.0.0.1",
+            port: "9",
+            username: "",
+            password: "",
+        })
+        .unwrap();
+        let password = crate::testing::account_on_disk(crate::testing::CLASSIC, &paths);
+        let mut account = store::load_account(&paths).unwrap().unwrap();
+        account.server = crate::ServerUrls::from_base("http://vault.invalid").unwrap();
+        store::save_account(&paths, &account).unwrap();
+        let core = Arc::new(Core::open(paths).unwrap());
+        let app = App::new(core.clone(), Handle::current(), || {});
+        let shown = || {
+            let view = app.view();
+            (view.screen, view.problem.as_ref().map(|it| it.code))
+        };
+        let settled = || async {
+            for _ in 0..2_000 {
+                if app.view().activity == Activity::Idle {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            panic!("still busy: {:?}", app.view().activity);
+        };
+
+        // The vault opens without the proxy, and says what is wrong with it once it is asked.
+        app.unlock(&password);
+        settled().await;
+        assert_eq!(shown(), (Screen::Unlocked, None));
+        app.sync();
+        settled().await;
+        let failed = (Screen::Unlocked, Some(ErrorCode::ManualProxy));
+        assert_eq!(shown(), failed);
+
+        // Locked by itself or by `nw`, which the app only hears of, it leaves that behind.
+        core.lock();
+        app.refresh();
+        assert_eq!(shown(), (Screen::Locked, None));
+
+        // So does a sync that fails once the vault has locked. It has not started yet here, as
+        // the test has only one thread.
+        app.unlock(&password);
+        settled().await;
+        app.sync();
+        app.lock();
+        assert_eq!(app.view().activity, Activity::Syncing);
+        settled().await;
+        assert_eq!(shown(), (Screen::Locked, None));
+
+        // What goes wrong with unlocking is still said.
+        app.unlock("not the password");
+        settled().await;
+        assert_eq!(shown(), (Screen::Locked, Some(ErrorCode::WrongPassword)));
+
+        // Unlocked again, the vault leads to the proxy as before, and it can be changed.
+        app.unlock(&password);
+        settled().await;
+        app.sync();
+        settled().await;
+        assert_eq!(shown(), failed);
+        assert!(app.view().offers.has(Command::ChangeProxy));
+        app.choose_proxy(ProxyMode::Off);
+        assert_eq!(shown(), (Screen::Unlocked, None));
+        assert_eq!(app.proxy().mode, ProxyMode::Off);
     }
 
     #[tokio::test(start_paused = true)]
