@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - The lock screen no longer shows that a sync failed, for example because your proxy is down, as if you could not unlock because of it. Unlocking needs no connection, and the proxy can be changed in the settings once you have.
+- A setting you change at the same moment as the vault is unlocked, for example by `nw`, is no longer undone.
 - **Linux:** The browser extension now finds NativeWarden in Firefox for people who started using it with version 147 or later. It keeps their profiles in a new place, and NativeWarden did not notice the browser was there.
 - **Linux:** A problem with logging in or unlocking is no longer said twice, on the page and in a notification over it.
 

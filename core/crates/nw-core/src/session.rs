@@ -467,7 +467,10 @@ impl Core {
     /// that too, so whoever turns Auto-Type on, in the app or with `nw settings`, gets its
     /// shortcut; it can be turned off afterwards on its own.
     pub fn set_settings(&self, settings: Settings) -> Result<()> {
-        let key = self.state().unlocked()?.keys.local_key(SETTINGS_KEY)?;
+        // Held until the change is complete, as an unlock holds it while it reads the settings
+        // file: one that read the file before the change would put the old settings back after.
+        let state = self.state();
+        let key = state.unlocked()?.keys.local_key(SETTINGS_KEY)?;
         if settings.autotype && !self.types_into_apps() {
             return Err(Error::Unsupported(
                 "this version of NativeWarden cannot type into other apps, so Auto-Type cannot be turned on".into(),
@@ -497,6 +500,7 @@ impl Core {
             .settings
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+        drop(state);
         // Lock timeout or sync interval may have changed.
         self.announce_change();
         Ok(())
@@ -1087,6 +1091,46 @@ mod tests {
         assert_eq!(core.proxy_choice(), chosen);
         assert_eq!(chosen.mode, ProxyMode::Manual);
         core.set_proxy_mode(ProxyMode::System).unwrap();
+    }
+
+    /// Unlocking reads the settings file, also when the vault is open already, as when `nw` or
+    /// the app unlocks it a second time. A setting changed meanwhile must not be undone by what
+    /// the file said before.
+    #[tokio::test]
+    async fn a_setting_changed_during_an_unlock_is_kept() {
+        use std::time::Duration;
+
+        use crate::{Settings, testing::CLASSIC};
+
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+        let password = account_on_disk(CLASSIC, &paths);
+        let core = Core::open(paths).unwrap();
+        core.unlock(&password).await.unwrap();
+        let key = core.local_key(SETTINGS_KEY).unwrap();
+
+        std::thread::scope(|threads| {
+            let changing = threads.spawn(|| {
+                let kept = |round: &u64| {
+                    let chosen = Settings {
+                        sync_interval_secs: 1_000 + round,
+                        ..Settings::default()
+                    };
+                    core.set_settings(chosen.clone()).unwrap();
+                    // Let an unlock that began before the change end, and no other begin.
+                    let _session = core.state();
+                    core.settings() == chosen
+                };
+                (0..100).filter(kept).count()
+            });
+            // The part of an unlock that reads the settings, again and again. The pause lets the
+            // other thread have its turn.
+            while !changing.is_finished() {
+                core.check_settings(&mut core.state(), &key);
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            assert_eq!(changing.join().unwrap(), 100, "an unlock undid a change");
+        });
     }
 
     /// Settings files are human-readable JSON authenticated with a vault-derived signature.
