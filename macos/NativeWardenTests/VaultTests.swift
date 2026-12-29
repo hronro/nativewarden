@@ -47,7 +47,7 @@ final class VaultTests: XCTestCase {
                 snapshot.activity == .idle && snapshot.problem != nil
             }
             XCTAssertNotNil(core.snapshot.challenge)
-            XCTAssertEqual(stage.text("login.problem"), "That code was not accepted.")
+            XCTAssertEqual(stage.text("login.problem"), "The verification code was not accepted.")
             XCTAssertNotNil(stage.find("login.problemDetail"))
             stage.render(as: "login-code-wrong")
 
@@ -138,7 +138,7 @@ final class VaultTests: XCTestCase {
         let shownCode = try XCTUnwrap(stage.text("field.2.value"))
         XCTAssertTrue(matches(shownCode, #"\d{3} \d{3}"#), shownCode)
         let countdown = try XCTUnwrap(stage.text("field.2.countdown"))
-        XCTAssertTrue(matches(countdown, #"\d{1,2} s"#), countdown)
+        XCTAssertTrue(matches(countdown, #"\d{1,2}s"#), countdown)
         XCTAssertNil(stage.find("field.2.reveal"), "TOTP field should not have a reveal button")
         // Pause the TOTP timer while the detail view is hidden (e.g., window closed),
         // and resume it with a fresh code when the view reappears.
@@ -449,7 +449,7 @@ final class VaultTests: XCTestCase {
 
         stage.click("detail.restore")
         done("login restored")
-        XCTAssertEqual(stage.text("vault.empty"), "The Trash Is Empty")
+        XCTAssertEqual(stage.text("vault.empty"), "Trash Is Empty")
         stage.choosePlace("All Items")
         XCTAssertEqual(stage.namesListed(), ["Bank (joint)", "Example", "GitHub", "Wifi"])
 
@@ -513,7 +513,7 @@ final class VaultTests: XCTestCase {
         done("folder created")
         XCTAssertTrue(stage.placesListed().contains("Money"))
         stage.choosePlace("Money")
-        XCTAssertEqual(stage.text("vault.empty"), "No Items Here")
+        XCTAssertEqual(stage.text("vault.empty"), "No Items")
         stage.delegate.newCard(nil)
         stage.type("Visa", into: "editor.name")
         stage.type("A. Holder", into: "editor.field.0")
@@ -795,7 +795,7 @@ final class VaultTests: XCTestCase {
         stage.click("detail.edit")
         XCTAssertEqual(stage.text("editor.title"), "Edit Text Send")
         let deletion = try XCTUnwrap(stage.find("editor.field.1", as: NSPopUpButton.self))
-        XCTAssertEqual(deletion.titleOfSelectedItem, "Leave as It Is")
+        XCTAssertEqual(deletion.titleOfSelectedItem, "Leave Unchanged")
         stage.choose("1 hour", from: "editor.field.1")
         let disabled = try XCTUnwrap(core.draft()?.fields.firstIndex { $0.role == .sendDisabled })
         stage.click("editor.field.\(disabled)")
@@ -807,7 +807,7 @@ final class VaultTests: XCTestCase {
         core.meaning { $0.deleteSelected() }
         done("Send deleted")
         XCTAssertEqual(stage.namesListed(), [])
-        XCTAssertEqual(stage.text("vault.empty"), "Nothing Shared")
+        XCTAssertEqual(stage.text("vault.empty"), "No Sends")
     }
 
     /// Reads displayed item names from the vault list table cells.

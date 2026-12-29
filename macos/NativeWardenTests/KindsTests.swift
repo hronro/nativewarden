@@ -364,7 +364,7 @@ final class KindsTests: XCTestCase {
             stage.find("editor.field.0", as: NSTextView.self)?.string, "the password is swordfish",
             "marking a text Send hidden for recipients should not mask the editor text view")
 
-        // New Sends require a deletion interval (no "Leave as It Is" option).
+        // New Sends require a deletion interval (no "Leave Unchanged" option).
         let deletion = try XCTUnwrap(stage.find("editor.field.1", as: NSPopUpButton.self))
         XCTAssertEqual(deletion.titleOfSelectedItem, "7 days")
         XCTAssertEqual(deletion.itemTitles.first, "1 hour")
