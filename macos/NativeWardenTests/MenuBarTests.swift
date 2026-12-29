@@ -88,7 +88,7 @@ final class MenuBarTests: XCTestCase {
         XCTAssertEqual(settings.pane, .general)
         XCTAssertEqual(
             settings.window?.toolbar?.items.map(\.label),
-            ["General", "Security", "AutoFill", "Auto-Type", "SSH Agent"])
+            ["General", "Security", "AutoFill", "Auto-Type", "SSH Agent", "Proxy"])
         XCTAssertNotNil(setting("settings.statusIcon", as: NSButton.self))
         XCTAssertNotNil(setting("settings.websiteIcons", as: NSButton.self))
         XCTAssertNotNil(setting("settings.syncInterval", as: NSPopUpButton.self))

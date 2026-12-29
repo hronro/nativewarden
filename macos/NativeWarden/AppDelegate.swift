@@ -352,7 +352,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
     }
 
     @objc func showSettings(_ sender: Any?) {
-        guard let core, let clipboard, core.snapshot.can.contains(.changeSettings) else {
+        showSettings(at: nil)
+    }
+
+    /// Opens Settings at the choice of proxy, for a button beside a problem with it.
+    @objc func showProxySettings(_ sender: Any?) {
+        showSettings(at: .proxy)
+    }
+
+    private func showSettings(at pane: SettingsWindowController.Pane?) {
+        // While logged out, only the proxy can be set.
+        guard let core, let clipboard, core.snapshot.can.contains(.changeProxy) else {
             return
         }
         let settings =
@@ -362,6 +372,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
                 loginItem: loginItem, autoFill: autoFill, typing: typingSystem,
                 typingListens: { [weak self] in self?.typing?.listens })
         settingsWindow = settings
+        if let pane = pane ?? (settings.canShow(settings.pane) ? nil : .proxy) {
+            settings.show(pane)
+        }
         show(settings)
     }
 
@@ -563,8 +576,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         #selector(copyPassword(_:)): .copyPassword,
         #selector(copyVerificationCode(_:)): .copyCode,
         #selector(typeIntoAnotherApp(_:)): .typeIntoApp,
-        // Settings can only be opened while the vault is unlocked.
-        #selector(showSettings(_:)): .changeSettings,
+        // Settings can be opened while the vault is unlocked, or logged out for the proxy.
+        #selector(showSettings(_:)): .changeProxy,
+        #selector(showProxySettings(_:)): .changeProxy,
     ]
 
     /// Validates menu items and toolbar buttons against the core's enabled command set.

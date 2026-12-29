@@ -18,6 +18,8 @@ extension Problem {
         case .ambiguous: String(localized: "Multiple items match.")
         case .noSuchField: String(localized: "This item does not have that field.")
         case .network: String(localized: "Could not reach the server.")
+        case .systemProxy: String(localized: "Could not connect through the system proxy.")
+        case .manualProxy: String(localized: "Could not connect through your proxy.")
         case .server: String(localized: "The server rejected the request.")
         case .unsupported: String(localized: "This feature is not supported yet.")
         case .invalidInput: String(localized: "Please check the information you entered.")
@@ -26,13 +28,33 @@ extension Problem {
     }
 }
 
-/// Displays an error summary along with optional smaller detail text.
+extension Problem {
+    /// What to do about this error, where that takes more than the summary says.
+    var advice: String? {
+        switch kind {
+        case .systemProxy:
+            String(
+                localized:
+                    "The proxy may be down, or it may need a user name and password, which NativeWarden can’t take from the system settings. In that case, choose a manual proxy instead."
+            )
+        case .manualProxy:
+            String(
+                localized:
+                    "Check that the proxy is running, and that its address, user name, and password are correct."
+            )
+        default: nil
+        }
+    }
+}
+
+/// Displays an error summary along with what to do about it and optional smaller detail text.
 final class ProblemView: NSStackView {
     private let summaryLabel = NSTextField.paragraph()
+    private let adviceLabel = NSTextField.paragraph()
     private let detailLabel = NSTextField.paragraph()
 
-    /// - Parameter name: Accessibility identifier prefix (`name` for the summary label and
-    ///   `nameDetail` for the detail label).
+    /// - Parameter name: Accessibility identifier prefix (`name` for the summary label,
+    ///   `nameAdvice` for the advice label, and `nameDetail` for the detail label).
     init(named name: String) {
         super.init(frame: .zero)
         orientation = .vertical
@@ -46,8 +68,9 @@ final class ProblemView: NSStackView {
         // Allow copying technical details into bug reports.
         detailLabel.isSelectable = true
         detailLabel.named(name + "Detail")
+        adviceLabel.named(name + "Advice")
 
-        for label in [summaryLabel, detailLabel] {
+        for label in [summaryLabel, adviceLabel, detailLabel] {
             addArrangedSubview(label)
             label.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
@@ -62,6 +85,8 @@ final class ProblemView: NSStackView {
     func show(_ problem: Problem?) {
         isHidden = problem == nil
         summaryLabel.stringValue = problem?.summary ?? ""
+        adviceLabel.stringValue = problem?.advice ?? ""
+        adviceLabel.isHidden = problem?.advice == nil
         detailLabel.stringValue = problem?.detail ?? ""
         detailLabel.isHidden = problem?.detail == nil
         if let problem {
@@ -69,7 +94,8 @@ final class ProblemView: NSStackView {
             NSAccessibility.post(
                 element: self, notification: .announcementRequested,
                 userInfo: [
-                    .announcement: problem.summary,
+                    .announcement: [problem.summary, problem.advice]
+                        .compactMap { $0 }.joined(separator: " "),
                     .priority: NSAccessibilityPriorityLevel.high.rawValue,
                 ])
         }

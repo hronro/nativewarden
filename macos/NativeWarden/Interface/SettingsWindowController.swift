@@ -6,20 +6,24 @@ import AppKit
 /// window binds native AppKit controls to those settings and forwards changes immediately.
 ///
 /// Settings are grouped into toolbar panes following standard macOS conventions: General,
-/// Security, AutoFill, Auto-Type, and SSH Agent. Detailed usage notes live behind each
+/// Security, AutoFill, Auto-Type, SSH Agent, and Proxy. Detailed usage notes live behind each
 /// pane's help button so the panes stay concise.
-final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
+///
+/// While no account is logged in, only the Proxy pane can be used, since logging in may take one.
+final class SettingsWindowController: NSWindowController, NSToolbarDelegate,
+    NSToolbarItemValidation
+{
     /// A toolbar pane in the Settings window.
     enum Pane: String, CaseIterable {
-        case general, security, autoFill, typing, ssh
+        case general, security, autoFill, typing, ssh, proxy
 
         /// The panes shown, in order; a build without Auto-Type (see `NW_AUTOTYPE`) has no
         /// Auto-Type pane.
         static var allCases: [Pane] {
             #if NW_AUTOTYPE
-                [.general, .security, .autoFill, .typing, .ssh]
+                [.general, .security, .autoFill, .typing, .ssh, .proxy]
             #else
-                [.general, .security, .autoFill, .ssh]
+                [.general, .security, .autoFill, .ssh, .proxy]
             #endif
         }
 
@@ -30,6 +34,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             case .autoFill: String(localized: "AutoFill")
             case .typing: String(localized: "Auto-Type")
             case .ssh: String(localized: "SSH Agent")
+            case .proxy: String(localized: "Proxy")
             }
         }
 
@@ -40,6 +45,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             case .autoFill: .autoFill
             case .typing: .typing
             case .ssh: .sshKeys
+            case .proxy: .proxy
             }
         }
 
@@ -50,7 +56,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         /// Detailed usage instructions shown in the pane's help popover, or `nil` if none.
         var help: String? {
             switch self {
-            case .general, .security:
+            case .general, .security, .proxy:
                 nil
             case .autoFill:
                 String(
@@ -118,6 +124,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private let loginNote = NSTextField.paragraph()
     private let sshBox = NSButton()
     private let sshAddress = NSTextField(labelWithString: "")
+    private let proxyView: ProxySettingsView
     /// Checkboxes and explanatory notes for each device unlock method (Touch ID, Apple Watch).
     private var proofBoxes: [DeviceProof: NSButton] = [:]
     private var proofNotes: [DeviceProof: NSTextField] = [:]
@@ -143,6 +150,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         self.autoFill = autoFill
         self.typing = typing
         self.typingListens = typingListens
+        proxyView = ProxySettingsView(core: core)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 496, height: 300),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -408,6 +416,11 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
                 helpButton(for: .ssh),
             ], spacing: 14)
 
+        // MARK: Proxy
+
+        proxyView.onResize = { [weak self] in self?.fit() }
+        panes[.proxy] = proxyView
+
         // Stack all panes and hide inactive ones so the window resizes cleanly to the active pane.
         let form = column(Pane.allCases.compactMap { panes[$0] } + [problemView], spacing: 14)
         form.translatesAutoresizingMaskIntoConstraints = false
@@ -529,6 +542,15 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: top))
     }
 
+    /// Whether a pane has anything that can be changed now.
+    func canShow(_ pane: Pane) -> Bool {
+        core.snapshot.can.contains(pane == .proxy ? .changeProxy : .changeSettings)
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        Pane.allCases.first { $0.identifier == item.itemIdentifier }.map(canShow) ?? true
+    }
+
     @objc private func paneChosen(_ sender: NSToolbarItem) {
         if let pane = Pane.allCases.first(where: { $0.identifier == sender.itemIdentifier }) {
             show(pane)
@@ -565,19 +587,23 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     private func update() {
         let snapshot = core.snapshot
         // Display any error from saving a setting.
-        problemView.show(shownRevision == nil ? nil : snapshot.problem)
+        // One about the proxy is also shown if it is what the window was opened for.
+        let isNews = shownRevision != nil || snapshot.offers.contains(.changeProxy)
+        problemView.show(isNews ? snapshot.problem : nil)
+        proxyView.update()
+        window?.toolbar?.validateVisibleItems()
         fit()
         if shownDevice != DeviceState(snapshot) {
             refreshDevice()
         }
         settleAwaited()
         // Settings can only be changed while the vault is unlocked; close the window if the
-        // vault locks or logs out.
+        // vault locks or logs out. Opened while logged out, for the proxy, it stays open.
         let canChange = snapshot.can.contains(.changeSettings)
         guard shownRevision != snapshot.settingsRevision || shownCanChange != canChange else {
             return
         }
-        if !canChange, shownCanChange != false {
+        if !canChange, shownCanChange == true || !canShow(.proxy) {
             window?.close()
         }
         shownRevision = snapshot.settingsRevision

@@ -372,6 +372,42 @@ final class Core {
         refresh()
     }
 
+    // MARK: Proxy
+
+    /// What the Proxy settings show. Changes along with `snapshot.settingsRevision`.
+    var proxy: ProxyForm {
+        func text(_ pointer: UnsafeMutablePointer<CChar>?) -> String {
+            guard let pointer else { return "" }
+            defer { nw_string_free(pointer) }
+            return String(cString: pointer)
+        }
+        return ProxyForm(
+            mode: ProxyMode(nw_app_proxy_mode(handle.app)),
+            isInUse: nw_app_proxy_in_use(handle.app),
+            kind: ProxyKind(nw_app_proxy_kind(handle.app)),
+            host: text(nw_app_proxy_host(handle.app)),
+            port: text(nw_app_proxy_port(handle.app)),
+            username: text(nw_app_proxy_username(handle.app)),
+            hasPassword: nw_app_proxy_has_password(handle.app),
+            revision: nw_app_proxy_revision(handle.app))
+    }
+
+    /// Chooses which proxy to connect through. With no proxy entered yet, choosing `.manual` only
+    /// has the form for one shown.
+    func chooseProxy(_ mode: ProxyMode) {
+        nw_app_choose_proxy(handle.app, mode.wireValue)
+        refresh()
+    }
+
+    /// Saves a proxy as typed and connects through it, or reports in `snapshot.problem` why it
+    /// cannot be one. An empty password leaves the saved one as it is.
+    func saveProxy(
+        kind: ProxyKind, host: String, port: String, username: String, password: String
+    ) {
+        nw_app_save_proxy(handle.app, kind.wireValue, host, port, username, password)
+        refresh()
+    }
+
     // MARK: Auto-Type
 
     /// Global keyboard shortcut that triggers auto-type while `usesTypingShortcut`.
@@ -1452,6 +1488,7 @@ extension Command {
             case .changeSettings: NW_COMMAND_CHANGE_SETTINGS
             case .deselect: NW_COMMAND_DESELECT
             case .typeIntoApp: NW_COMMAND_TYPE_INTO_APP
+            case .changeProxy: NW_COMMAND_CHANGE_PROXY
             }
         return command.rawValue
     }
@@ -1526,6 +1563,56 @@ private func string(_ pointer: UnsafePointer<CChar>?) -> String? {
     pointer.map { String(cString: $0) }
 }
 
+extension ProxyMode {
+    fileprivate init(_ mode: NwProxyMode) {
+        self =
+            switch mode {
+            case NW_PROXY_MODE_OFF: .off
+            case NW_PROXY_MODE_MANUAL: .manual
+            default: .system
+            }
+    }
+
+    /// FFI enum raw value for this mode.
+    fileprivate var wireValue: UInt32 {
+        let mode =
+            switch self {
+            case .off: NW_PROXY_MODE_OFF
+            case .system: NW_PROXY_MODE_SYSTEM
+            case .manual: NW_PROXY_MODE_MANUAL
+            }
+        return mode.rawValue
+    }
+}
+
+extension ProxyKind {
+    fileprivate init(_ kind: NwProxyKind) {
+        self =
+            switch kind {
+            case NW_PROXY_KIND_SOCKS4: .socks4
+            case NW_PROXY_KIND_SOCKS5: .socks5
+            default: .http
+            }
+    }
+
+    /// FFI enum raw value for this kind.
+    fileprivate var wireValue: UInt32 {
+        let kind =
+            switch self {
+            case .http: NW_PROXY_KIND_HTTP
+            case .socks4: NW_PROXY_KIND_SOCKS4
+            case .socks5: NW_PROXY_KIND_SOCKS5
+            }
+        return kind.rawValue
+    }
+
+    /// Whether a user name and password can be given to such a proxy.
+    var takesLogin: Bool { nw_proxy_kind_takes_login(wireValue) }
+
+    /// The port such a proxy usually listens on.
+    var usualPort: UInt16 { nw_proxy_kind_usual_port(wireValue) }
+}
+
 extension Problem.Kind {
     fileprivate init?(_ code: NwProblem) {
         switch code {
@@ -1542,6 +1629,8 @@ extension Problem.Kind {
         case NW_PROBLEM_AMBIGUOUS: self = .ambiguous
         case NW_PROBLEM_NO_SUCH_FIELD: self = .noSuchField
         case NW_PROBLEM_NETWORK: self = .network
+        case NW_PROBLEM_SYSTEM_PROXY: self = .systemProxy
+        case NW_PROBLEM_MANUAL_PROXY: self = .manualProxy
         case NW_PROBLEM_SERVER: self = .server
         case NW_PROBLEM_UNSUPPORTED: self = .unsupported
         case NW_PROBLEM_INVALID_INPUT: self = .invalidInput

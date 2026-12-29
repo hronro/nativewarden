@@ -281,6 +281,10 @@ struct Problem: Equatable, Sendable {
         case ambiguous
         case noSuchField
         case network
+        /// The proxy in the system settings is down, or refuses to connect.
+        case systemProxy
+        /// The proxy entered in NativeWarden's settings is down, or refuses to connect.
+        case manualProxy
         case server
         case unsupported
         case invalidInput
@@ -464,6 +468,38 @@ enum Command: CaseIterable, Sendable {
     case deselect
     /// Type the selected login into the app the person goes back to (`Core.typeSelected()`).
     case typeIntoApp
+    /// Choose the proxy, which can be done while logged out too. Offered while the current
+    /// problem is about the proxy.
+    case changeProxy
+}
+
+/// Which proxy to connect through.
+enum ProxyMode: CaseIterable, Sendable {
+    case off
+    /// The proxy in the system settings, if any.
+    case system
+    /// The proxy entered in NativeWarden's settings.
+    case manual
+}
+
+/// Protocol of a proxy entered in NativeWarden's settings.
+enum ProxyKind: CaseIterable, Sendable {
+    case http, socks4, socks5
+}
+
+/// What the Proxy settings show, as the core has it.
+struct ProxyForm: Equatable, Sendable {
+    let mode: ProxyMode
+    /// `false` while a first proxy is being entered and connections do not go through it yet.
+    let isInUse: Bool
+    let kind: ProxyKind
+    let host: String
+    let port: String
+    let username: String
+    /// Whether a password is saved. The password itself is never read back.
+    let hasPassword: Bool
+    /// Changes whenever the fields should be filled in again from the values above.
+    let revision: UInt64
 }
 
 /// Format hint telling the UI how to display a raw string field value.

@@ -25,6 +25,7 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     private let sendEmailButton = NSButton()
 
     private let problemView = ProblemView(named: "login.problem")
+    private let proxyButton = NSButton.proxySettings(named: "login.proxy")
     private let spinner = NSProgressIndicator()
     private let cancelButton = NSButton()
     private let submitButton = NSButton()
@@ -33,6 +34,7 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
     private var challengeRows: [NSView] = []
     private var providerRow = NSView()
     private var sendEmailRow = NSView()
+    private var proxyRow = NSView()
 
     /// Tracks the last displayed challenge so step transitions reset the form cleanly.
     private var shownChallenge: Challenge?
@@ -121,14 +123,15 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
         }
         providerPopUp.controlSize = .large
 
+        proxyRow = row([proxyButton, spacer()])
         let buttons = row([spacer(), spinner, cancelButton, submitButton])
         let form = column(
-            [emblem, title, subtitle] + credentialRows + challengeRows + [problemView, buttons],
+            [emblem, title, subtitle] + credentialRows + challengeRows + [problemView, proxyRow, buttons],
             spacing: 12)
         form.setCustomSpacing(16, after: emblem)
         form.setCustomSpacing(4, after: title)
         form.setCustomSpacing(24, after: subtitle)
-        form.setCustomSpacing(16, after: problemView)
+        form.setCustomSpacing(16, after: proxyRow)
         form.translatesAutoresizingMaskIntoConstraints = false
 
         let card = AuthCardView(content: form, width: 396)
@@ -197,6 +200,7 @@ final class LoginViewController: NSViewController, NSTextFieldDelegate {
             startStep(for: snapshot.challenge)
         }
         problemView.show(snapshot.problem)
+        proxyRow.isHidden = !snapshot.offers.contains(.changeProxy)
         updateControls()
     }
 

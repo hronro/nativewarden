@@ -67,6 +67,7 @@ enum Symbol: String, CaseIterable {
     // Settings tabs without a shared symbol above.
     case autoFill = "rectangle.and.pencil.and.ellipsis"
     case typing = "keyboard"
+    case proxy = "network"
     case paste = "doc.on.clipboard"
     case warning = "exclamationmark.triangle.fill"
     case close = "xmark.circle.fill"

@@ -18,6 +18,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
 
     private let tableView = NSTableView()
     private let statusLabel = NSTextField.footnote()
+    private let proxyButton = NSButton.proxySettings(named: "vault.proxy")
     private let syncButton = IconActionButton(
         symbol: .sync, described: String(localized: "Sync Now"), side: 26, pointSize: 12.5,
         weight: .medium, target: nil, action: #selector(AppDelegate.syncVault(_:)))
@@ -70,7 +71,12 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
 
         syncButton.named("vault.sync")
 
-        let footer = row([statusLabel, spacer(), syncButton], spacing: 6)
+        proxyButton.controlSize = .small
+        let text = NSStackView(views: [statusLabel, proxyButton])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 5
+        let footer = row([text, spacer(), syncButton], spacing: 6)
         footer.alignment = .centerY
         footer.translatesAutoresizingMaskIntoConstraints = false
 
@@ -153,6 +159,8 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
     private func updateStatus(for snapshot: Snapshot) {
         statusLabel.textColor = .tertiaryLabelColor
         statusLabel.toolTip = nil
+        proxyButton.isHidden =
+            snapshot.status != .problem || !snapshot.offers.contains(.changeProxy)
         // Render the single-line footer status selected by the core.
         switch snapshot.status {
         case .busy:
@@ -160,7 +168,8 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         case .problem:
             statusLabel.stringValue = snapshot.problem?.summary ?? ""
             statusLabel.textColor = .systemRed
-            statusLabel.toolTip = snapshot.problem?.detail
+            statusLabel.toolTip = [snapshot.problem?.advice, snapshot.problem?.detail]
+                .compactMap { $0 }.joined(separator: "\n")
         case .synced:
             let when = snapshot.lastSync.map(Self.syncTime.string(from:)) ?? ""
             statusLabel.stringValue = String(localized: "Synced \(when)")
