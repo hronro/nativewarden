@@ -12,6 +12,7 @@
 //! - [`listen_for_fills`], [`serve_fills`], and [`FillClient`]: restricted AutoFill socket
 //!   and client.
 //! - [`ShellHost`]: the core as a graphical app starts it, hosting the agent or not.
+//! - [`system_proxy`]: the proxy in the operating system's settings, for the core to follow.
 //! - [`Wiping`]: the allocator of every program that links to this crate, which overwrites
 //!   memory as it is freed.
 //!
@@ -28,6 +29,7 @@ mod host;
 mod memory;
 mod process;
 pub mod protocol;
+mod proxy;
 #[cfg(target_os = "macos")]
 mod sandbox;
 mod server;
@@ -49,6 +51,7 @@ pub use fill_client::{FillClient, FillState, Unanswered};
 pub use host::ShellHost;
 pub use memory::Wiping;
 pub use process::keep_memory_out_of_core_files;
+pub use proxy::system_proxy;
 pub use server::{
     FillListener, FillPeer, FillPeerCheck, ServeError, listen_for_fills, serve, serve_fills,
     serve_standalone,

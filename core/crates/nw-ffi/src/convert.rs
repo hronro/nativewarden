@@ -45,6 +45,7 @@ pub(crate) fn command_of(command: u32) -> Option<Command> {
         (NwCommand::ChangeSettings, Command::ChangeSettings),
         (NwCommand::Deselect, Command::Deselect),
         (NwCommand::TypeIntoApp, Command::TypeIntoApp),
+        (NwCommand::ChangeProxy, Command::ChangeProxy),
     ]
     .into_iter()
     .find_map(|(number, named)| (number as u32 == command).then_some(named))
@@ -271,6 +272,8 @@ pub(crate) fn problem_code(code: ErrorCode) -> NwProblem {
         ErrorCode::Ambiguous => NwProblem::Ambiguous,
         ErrorCode::NoSuchField => NwProblem::NoSuchField,
         ErrorCode::Network => NwProblem::Network,
+        ErrorCode::SystemProxy => NwProblem::SystemProxy,
+        ErrorCode::ManualProxy => NwProblem::ManualProxy,
         ErrorCode::Server => NwProblem::Server,
         ErrorCode::Unsupported => NwProblem::Unsupported,
         ErrorCode::InvalidInput => NwProblem::InvalidInput,

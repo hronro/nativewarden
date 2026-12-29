@@ -18,13 +18,15 @@ use std::{
     io::ErrorKind,
     net::IpAddr,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 
 use tokio::sync::Semaphore;
 
-use crate::{crypto::LocalKey, model::host_of, paths::create_private_dir, session::Core, store};
+use crate::{
+    crypto::LocalKey, model::host_of, paths::create_private_dir, proxy::Route, session::Core, store,
+};
 
 /// Cache TTL for fetched icons, in seconds (30 days).
 const ICON_KEPT_FOR: u64 = 30 * 24 * 60 * 60;
@@ -45,7 +47,8 @@ pub type Icon = Arc<Vec<u8>>;
 pub(crate) struct Icons {
     known: Mutex<HashMap<String, Slot>>,
     at_once: Arc<Semaphore>,
-    http: OnceLock<Option<reqwest::Client>>,
+    /// The client for fetching, with the route it was made for.
+    http: Mutex<Option<(Arc<Route>, reqwest::Client)>>,
 }
 
 enum Slot {
@@ -70,7 +73,7 @@ impl Icons {
         Self {
             known: Mutex::new(HashMap::new()),
             at_once: Arc::new(Semaphore::new(AT_ONCE)),
-            http: OnceLock::new(),
+            http: Mutex::new(None),
         }
     }
 
@@ -137,10 +140,10 @@ impl Icons {
                 return Some(icon.clone());
             }
         }
-        let Some(http) = self.http() else {
+        let Some(http) = core.route().await.ok().and_then(|route| self.http(route)) else {
             return Some(kept.and_then(|(_, icon)| icon));
         };
-        match fetch(http, &icon_url(&server, host)).await {
+        match fetch(&http, &icon_url(&server, host)).await {
             Fetched::Icon(bytes) => {
                 write(core, &file, &key, now, &bytes);
                 Some(Some(Arc::new(bytes)))
@@ -154,21 +157,26 @@ impl Icons {
         }
     }
 
-    fn http(&self) -> Option<&reqwest::Client> {
-        self.http
-            .get_or_init(|| {
-                // The same ring provider as the API client: see `Api::new`.
-                #[allow(deprecated)]
-                let _ = rustls::crypto::ring::default_provider().install_default();
-                reqwest::Client::builder()
-                    .user_agent(concat!("nativewarden/", env!("CARGO_PKG_VERSION")))
-                    .connect_timeout(Duration::from_secs(10))
-                    .timeout(Duration::from_secs(20))
-                    .redirect(reqwest::redirect::Policy::limited(5))
-                    .build()
-                    .ok()
-            })
-            .as_ref()
+    /// Returns the client for fetching by `route`. Icons share one, and with it their
+    /// connections to the icon service, until the route changes.
+    fn http(&self, route: Arc<Route>) -> Option<reqwest::Client> {
+        let mut http = self
+            .http
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((made_for, client)) = &*http
+            && *made_for == route
+        {
+            return Some(client.clone());
+        }
+        let client = crate::proxy::client(&route)
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .build()
+            .ok()?;
+        *http = Some((route, client.clone()));
+        Some(client)
     }
 }
 

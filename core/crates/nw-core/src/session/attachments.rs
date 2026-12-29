@@ -97,7 +97,7 @@ impl Core {
     /// Rejects read-only vaults (Bitwarden's newer encryption format) and trashed items.
     pub async fn attach(&self, query: &ItemQuery, path: &Path) -> Result<ItemSummary> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         self.check_writable()?;
         let item_id = self.id_of(query)?;
         if self.summary_of(&item_id)?.trashed {
@@ -213,7 +213,7 @@ impl Core {
     /// returns the updated item summary.
     pub async fn remove_attachment(&self, query: &ItemQuery, which: &str) -> Result<ItemSummary> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         self.check_writable()?;
         let item_id = self.id_of(query)?;
         let attachment_id = self.with_cipher(&item_id, |cipher, unlocked| {

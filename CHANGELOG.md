@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- NativeWarden now connects through a proxy, HTTP or SOCKS. By default it follows the one in your system's network settings, along with the addresses you set to skip it; on Linux, it reads the settings of GNOME and KDE. In the new Proxy page of the settings you can enter another one instead, with a user name and password if it needs them, or choose none. The page can be opened before you log in, and a change takes effect without a restart. This covers everything NativeWarden asks of your server, in the apps and in `nw`: logging in, syncing, attachments, website icons, and live updates, which did not go through a proxy at all before. The `HTTP_PROXY`, `HTTPS_PROXY`, and `ALL_PROXY` environment variables still work, and go before the system's proxy. Automatic proxy configuration (PAC) is not supported yet.
+- When a proxy is down or refuses to connect, NativeWarden now says that it is the proxy, and not your server, and leads you to the setting for it. A proxy in the system's settings that needs a user name and password has to be entered in NativeWarden, which cannot take them from there.
 - **Linux:** The browser extension now works in more browsers without any setup: Opera, Helium, Yandex Browser, Zen, Floorp, Mullvad Browser, LibreWolf, and Waterfox, besides Chrome, Chromium, Edge, Brave, Vivaldi, and Firefox. In Mullvad Browser, allow the extension in private windows, the only kind it has.
 
 ### Changed

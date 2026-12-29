@@ -3,7 +3,7 @@
 //! Because the API is not formally specified, request and response shapes here follow official
 //! Bitwarden clients and Vaultwarden.
 
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use data_encoding::BASE64URL_NOPAD;
 use reqwest::{StatusCode, Url};
@@ -14,6 +14,7 @@ use crate::{
     crypto::KdfParams,
     error::{Error, Result},
     model::{TwoFactorAnswer, TwoFactorProvider},
+    proxy::{Route, causes},
 };
 
 /// OAuth client ID sent at login. Servers only accept official client IDs; our `User-Agent`
@@ -216,18 +217,14 @@ pub(crate) struct Api {
     files: reqwest::Client,
     /// Enforce HTTPS on file downloads when the API server itself uses HTTPS; see [`Api::download`].
     files_encrypted_only: bool,
+    /// The way to the server, to tell what failed on it.
+    route: Arc<Route>,
     urls: ServerUrls,
     device: Device,
 }
 
 impl Api {
-    pub(crate) fn new(urls: ServerUrls, device: Device) -> Result<Self> {
-        // Install rustls's ring provider once per process (ignore if already installed).
-        // rustls deprecates its ring provider for lacking post-quantum key exchange; ring is
-        // still what this crate is built and tested with, so it is kept on purpose.
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-
+    pub(crate) fn new(urls: ServerUrls, device: Device, route: &Arc<Route>) -> Result<Self> {
         let mut headers = reqwest::header::HeaderMap::new();
         let mut header = |name: &'static str, value: String| {
             if let Ok(value) = value.parse() {
@@ -239,8 +236,7 @@ impl Api {
         header("Device-Type", device.kind.to_string());
 
         let client = |follows: reqwest::redirect::Policy, encrypted_only: bool| {
-            reqwest::Client::builder()
-                .user_agent(concat!("nativewarden/", env!("CARGO_PKG_VERSION")))
+            crate::proxy::client(route)
                 .default_headers(headers.clone())
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(Duration::from_secs(60))
@@ -262,20 +258,31 @@ impl Api {
             files_encrypted_only,
             urls,
             device,
+            route: route.clone(),
         })
+    }
+
+    /// Sends `request`, telling a proxy's failures from the server's.
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        let response = request
+            .send()
+            .await
+            .map_err(|error| self.route.failure(error))?;
+        match self.route.refusal(&response) {
+            Some(refusal) => Err(refusal),
+            None => Ok(response),
+        }
     }
 
     /// Queries the server for the account's key derivation parameters.
     ///
     /// Servers also return default parameters for unknown emails to prevent account enumeration.
     pub(crate) async fn prelogin(&self, email: &str) -> Result<KdfParams> {
-        let response = self
+        let request = self
             .http
             .post(format!("{}/accounts/prelogin", self.urls.identity))
-            .json(&serde_json::json!({ "email": email }))
-            .send()
-            .await
-            .map_err(network_error)?;
+            .json(&serde_json::json!({ "email": email }));
+        let response = self.send(request).await?;
         let (status, body) = read(response).await?;
         if !status.is_success() {
             return Err(Error::Server(server_message(status, &body)));
@@ -313,15 +320,13 @@ impl Api {
             form.push(("newDeviceOtp", code.trim().to_owned()));
         }
 
-        let response = self
+        let request = self
             .http
             .post(format!("{}/connect/token", self.urls.identity))
             // Bitwarden's hosted service has required this header at times; others ignore it.
             .header("Auth-Email", BASE64URL_NOPAD.encode(email.as_bytes()))
-            .form(&form)
-            .send()
-            .await
-            .map_err(network_error)?;
+            .form(&form);
+        let response = self.send(request).await?;
         let (status, body) = read(response).await?;
         if status.is_success() {
             return parse_token(&body);
@@ -344,13 +349,11 @@ impl Api {
             ("client_id", CLIENT_ID),
             ("refresh_token", refresh_token),
         ];
-        let response = self
+        let request = self
             .http
             .post(format!("{}/connect/token", self.urls.identity))
-            .form(&form)
-            .send()
-            .await
-            .map_err(network_error)?;
+            .form(&form);
+        let response = self.send(request).await?;
         let (status, body) = read(response).await?;
         if status.is_success() {
             return parse_token(&body);
@@ -366,17 +369,15 @@ impl Api {
     /// Starting with client version 2025.5, servers no longer auto-send email codes even when
     /// email is the only enabled provider, so clients must request one explicitly.
     pub(crate) async fn send_email_code(&self, email: &str, password_hash: &str) -> Result<()> {
-        let response = self
+        let request = self
             .http
             .post(format!("{}/two-factor/send-email-login", self.urls.api))
             .json(&serde_json::json!({
                 "email": email,
                 "masterPasswordHash": password_hash,
                 "deviceIdentifier": self.device.id,
-            }))
-            .send()
-            .await
-            .map_err(network_error)?;
+            }));
+        let response = self.send(request).await?;
         let (status, body) = read(response).await?;
         if status.is_success() {
             Ok(())
@@ -474,7 +475,8 @@ impl Api {
         if let Some((_, version)) = parsed.query_pairs().find(|(name, _)| name == "sv") {
             request = request.header("x-ms-version", version.into_owned());
         }
-        let response = request.body(contents).send().await.map_err(network_error)?;
+        let request = request.body(contents);
+        let response = self.send(request).await?;
         let status = response.status();
         if !status.is_success() {
             return Err(Error::Server(format!(
@@ -504,13 +506,8 @@ impl Api {
                     .into(),
             ));
         }
-        let response = self
-            .files
-            .get(url)
-            .timeout(TRANSFER_TIMEOUT)
-            .send()
-            .await
-            .map_err(network_error)?;
+        let request = self.files.get(url).timeout(TRANSFER_TIMEOUT);
+        let response = self.send(request).await?;
         let status = response.status();
         if !status.is_success() {
             return Err(Error::Server(format!(
@@ -544,11 +541,8 @@ impl Api {
         request: reqwest::RequestBuilder,
         access_token: &str,
     ) -> Result<Authorized<Value>> {
-        let response = request
-            .bearer_auth(access_token)
-            .send()
-            .await
-            .map_err(network_error)?;
+        let request = request.bearer_auth(access_token);
+        let response = self.send(request).await?;
         let (status, body) = read(response).await?;
         if status == StatusCode::UNAUTHORIZED {
             return Ok(Authorized::Unauthorized);
@@ -874,14 +868,7 @@ async fn body(mut response: reqwest::Response, most: u64) -> Result<Vec<u8>> {
 
 fn network_error(error: reqwest::Error) -> Error {
     // Strip the URL to avoid noisy messages and leaking tokens, while keeping the error cause chain.
-    let error = error.without_url();
-    let mut message = error.to_string();
-    let mut source = std::error::Error::source(&error);
-    while let Some(cause) = source {
-        message = format!("{message}: {cause}");
-        source = cause.source();
-    }
-    Error::Network(message)
+    Error::Network(causes(&error.without_url()))
 }
 
 fn unexpected_body(error: serde_json::Error) -> Error {
@@ -898,6 +885,7 @@ mod tests {
             Api::new(
                 ServerUrls::from_base(server).unwrap(),
                 Device::new("a-device".into()),
+                &Arc::default(),
             )
             .unwrap()
         };

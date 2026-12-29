@@ -11,14 +11,23 @@
 use std::{sync::Arc, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
+use reqwest::{StatusCode, header};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::TcpStream,
+    sync::watch,
 };
-use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{
+        Message,
+        handshake::{client::generate_key, derive_accept_key},
+        protocol::{Role, WebSocketConfig},
+    },
+};
 
 use crate::{
     error::{Error, Result},
+    proxy::Route,
     session::Core,
 };
 
@@ -45,7 +54,7 @@ const PING: [u8; 3] = [0x02, 0x91, 0x06];
 
 /// Connection parameters for a logged-in account's push session.
 pub(crate) struct Target {
-    /// WebSocket hub URL including the access token query parameter.
+    /// Hub URL including the access token query parameter.
     pub(crate) url: String,
     /// This device's ID, used to ignore notifications triggered by our own writes.
     pub(crate) device: String,
@@ -53,7 +62,8 @@ pub(crate) struct Target {
     pub(crate) account: String,
 }
 
-/// Builds the SignalR notification hub WebSocket URL for `server`.
+/// Builds the SignalR notification hub URL for `server`, with the `http` or `https` scheme that
+/// the WebSocket handshake starts out as.
 /// Hosted Bitwarden serves notifications on a separate subdomain; self-hosted servers mount
 /// them under `/notifications`.
 pub(crate) fn hub_url(server: &str, access_token: &str) -> Result<String> {
@@ -63,16 +73,12 @@ pub(crate) fn hub_url(server: &str, access_token: &str) -> Result<String> {
         "https://vault.bitwarden.eu" => "https://notifications.bitwarden.eu".to_owned(),
         other => format!("{other}/notifications"),
     };
-    let socket = if let Some(rest) = base.strip_prefix("https://") {
-        format!("wss://{rest}")
-    } else if let Some(rest) = base.strip_prefix("http://") {
-        format!("ws://{rest}")
-    } else {
+    if !base.starts_with("https://") && !base.starts_with("http://") {
         return Err(Error::InvalidInput(format!(
             "\"{server}\" is not a valid server URL"
         )));
-    };
-    Ok(format!("{socket}/hub?access_token={access_token}"))
+    }
+    Ok(format!("{base}/hub?access_token={access_token}"))
 }
 
 /// Relevant events decoded from a server push frame.
@@ -270,55 +276,42 @@ impl Pack {
     }
 }
 
-/// Underlying transport stream (plain TCP or TLS).
-trait Wire: AsyncRead + AsyncWrite + Unpin + Send {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send> Wire for T {}
-
-type Socket = tokio_tungstenite::WebSocketStream<Box<dyn Wire>>;
-
 /// Connects to the notification hub and completes the SignalR handshake.
-async fn connect(url: &str) -> Result<Socket> {
+///
+/// The WebSocket starts as a request by the same HTTP client as every other one, so it goes
+/// through the same proxy and has its certificate checked the same way.
+async fn connect(route: &Arc<Route>, url: &str) -> Result<WebSocketStream<reqwest::Upgraded>> {
     let unreachable = |what: String| Error::Network(format!("push connection failed: {what}"));
-    let parsed = reqwest::Url::parse(url).map_err(|error| unreachable(error.to_string()))?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| unreachable("URL is missing a host".into()))?
-        .to_owned();
-    let port = parsed
-        .port_or_known_default()
-        .ok_or_else(|| unreachable("URL is missing a port".into()))?;
-    let request = url
-        .into_client_request()
-        .map_err(|error| unreachable(error.to_string()))?;
+    // The URL carries the access token: keep it out of messages and out of other hosts' hands.
+    let failed = |error: reqwest::Error| unreachable(error.without_url().to_string());
 
-    let tcp = TcpStream::connect((host.as_str(), port))
+    let key = generate_key();
+    let response = crate::proxy::client(route)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(failed)?
+        .get(url)
+        .header(header::CONNECTION, "Upgrade")
+        .header(header::UPGRADE, "websocket")
+        .header(header::SEC_WEBSOCKET_VERSION, "13")
+        .header(header::SEC_WEBSOCKET_KEY, &key)
+        .send()
         .await
-        .map_err(|error| unreachable(error.to_string()))?;
-    let wire: Box<dyn Wire> = if parsed.scheme() == "wss" {
-        // Match HTTP TLS settings: rustls with the platform certificate verifier, and the same
-        // ring provider as the API client (see `Api::new`).
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        use rustls_platform_verifier::ConfigVerifierExt;
-        let config = rustls::ClientConfig::with_platform_verifier()
-            .map_err(|error| unreachable(error.to_string()))?;
-        let name = rustls::pki_types::ServerName::try_from(host)
-            .map_err(|error| unreachable(error.to_string()))?;
-        let encrypted = tokio_rustls::TlsConnector::from(Arc::new(config))
-            .connect(name, tcp)
-            .await
-            .map_err(|error| unreachable(error.to_string()))?;
-        Box::new(encrypted)
-    } else {
-        Box::new(tcp)
-    };
+        .map_err(failed)?;
+    if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+        return Err(unreachable(format!("HTTP {}", response.status())));
+    }
+    // Shows that a WebSocket server answered this request, and not a cache in between.
+    let accepted = response.headers().get(header::SEC_WEBSOCKET_ACCEPT);
+    if accepted.is_none_or(|accepted| *accepted != derive_accept_key(key.as_bytes())) {
+        return Err(unreachable("not answered by a WebSocket server".into()));
+    }
+    let wire = response.upgrade().await.map_err(failed)?;
     // Cap incoming frame size; push notifications are tiny and unbounded unpacking risks OOM.
-    let limits = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+    let limits = WebSocketConfig::default()
         .max_message_size(Some(MOST_OF_A_MESSAGE))
         .max_frame_size(Some(MOST_OF_A_MESSAGE));
-    let (mut socket, _) = tokio_tungstenite::client_async_with_config(request, wire, Some(limits))
-        .await
-        .map_err(|error| unreachable(error.to_string()))?;
+    let mut socket = WebSocketStream::from_raw_socket(wire, Role::Client, Some(limits)).await;
 
     socket
         .send(Message::text(GREETING))
@@ -352,18 +345,29 @@ enum Ended {
     Dropped,
     /// Account logged out or switched.
     AccountGone,
+    /// Another proxy was chosen, for this connection to go through as well.
+    Rerouted,
 }
 
 /// Connects and listens for push notifications until the session ends.
-async fn listen(core: &Core, target: &Target) -> Ended {
-    match tokio::time::timeout(CONNECT_TIMEOUT, connect(&target.url)).await {
-        Ok(Ok(socket)) => hear(socket, core, target).await,
+async fn listen(core: &Core, target: &Target, choices: &mut watch::Receiver<u64>) -> Ended {
+    choices.mark_unchanged();
+    let Ok(route) = core.route().await else {
+        return Ended::Unreachable;
+    };
+    match tokio::time::timeout(CONNECT_TIMEOUT, connect(&route, &target.url)).await {
+        Ok(Ok(socket)) => hear(socket, core, target, choices).await,
         _ => Ended::Unreachable,
     }
 }
 
 /// Event loop for an active push WebSocket connection.
-async fn hear(mut socket: Socket, core: &Core, target: &Target) -> Ended {
+async fn hear(
+    mut socket: WebSocketStream<impl AsyncRead + AsyncWrite + Unpin>,
+    core: &Core,
+    target: &Target,
+    choices: &mut watch::Receiver<u64>,
+) -> Ended {
     use tokio::time::Instant;
 
     let mut changes = core.subscribe();
@@ -377,7 +381,11 @@ async fn hear(mut socket: Socket, core: &Core, target: &Target) -> Ended {
     loop {
         // When a sync is pending, wait only the debounce interval before syncing.
         let patience = if behind { SETTLE } else { SILENCE };
+        if choices.has_changed().unwrap_or(false) {
+            return Ended::Rerouted;
+        }
         tokio::select! {
+            _ = choices.changed() => return Ended::Rerouted,
             () = tokio::time::sleep_until(heard + patience) => {
                 if !behind {
                     // No server traffic within the silence window: assume dead connection.
@@ -426,10 +434,11 @@ async fn hear(mut socket: Socket, core: &Core, target: &Target) -> Ended {
 /// reconnecting with exponential backoff on failures. Runs until dropped.
 pub(crate) async fn follow(core: Arc<Core>) {
     let mut changes = core.subscribe();
+    let mut choices = core.proxy_choices();
     let mut retry = RETRY_FIRST;
     loop {
         let ended = match core.push_target().await {
-            Ok(target) => listen(&core, &target).await,
+            Ok(target) => listen(&core, &target, &mut choices).await,
             // Not logged in, or temporarily unable to refresh the access token.
             Err(Error::NotLoggedIn) => Ended::AccountGone,
             Err(_) => Ended::Unreachable,
@@ -442,14 +451,16 @@ pub(crate) async fn follow(core: Arc<Core>) {
                     return;
                 }
             }
+            Ended::Rerouted => retry = RETRY_FIRST,
             Ended::Dropped => {
                 retry = RETRY_FIRST;
                 tokio::time::sleep(retry).await;
             }
-            Ended::Unreachable => {
-                tokio::time::sleep(retry).await;
-                retry = (retry * 2).min(RETRY_LAST);
-            }
+            // Another proxy may be what was missing, so choosing one ends the wait.
+            Ended::Unreachable => match tokio::time::timeout(retry, choices.changed()).await {
+                Ok(_) => retry = RETRY_FIRST,
+                Err(_) => retry = (retry * 2).min(RETRY_LAST),
+            },
         }
     }
 }
@@ -489,12 +500,10 @@ mod tests {
 
     /// Creates an in-memory client/server WebSocket pair for testing.
     async fn connected() -> (
-        Socket,
-        tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>,
+        WebSocketStream<tokio::io::DuplexStream>,
+        WebSocketStream<tokio::io::DuplexStream>,
     ) {
-        use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
         let (near, far) = tokio::io::duplex(64 * 1024);
-        let near: Box<dyn Wire> = Box::new(near);
         (
             WebSocketStream::from_raw_socket(near, Role::Client, None).await,
             WebSocketStream::from_raw_socket(far, Role::Server, None).await,
@@ -532,10 +541,11 @@ mod tests {
         });
 
         // Uses Tokio's paused virtual clock so this finishes instantly unless the loop hangs.
-        let ended =
-            tokio::time::timeout(Duration::from_secs(60 * 60), hear(socket, &core, &target))
-                .await
-                .expect("silent connection was not dropped within timeout");
+        let mut choices = core.proxy_choices();
+        let hearing = hear(socket, &core, &target, &mut choices);
+        let ended = tokio::time::timeout(Duration::from_secs(60 * 60), hearing)
+            .await
+            .expect("silent connection was not dropped within timeout");
         assert!(matches!(ended, Ended::Dropped));
         let lasted = began.elapsed();
         let (heard, last_answer) = serving.await.unwrap();
@@ -553,23 +563,43 @@ mod tests {
         assert!(heard >= said, "{heard} of {said}");
     }
 
+    #[tokio::test]
+    async fn choosing_another_proxy_ends_the_connection_through_this_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = Core::open(crate::Paths::in_dir(directory.path())).unwrap();
+        let target = Target {
+            url: String::new(),
+            device: "this-device".into(),
+            account: "somebody".into(),
+        };
+        let (socket, _server) = connected().await;
+        let mut choices = core.proxy_choices();
+        // Chosen before the connection is listened to, as while it is still being made.
+        core.set_proxy_mode(crate::ProxyMode::Off).unwrap();
+        let ended = tokio::time::timeout(
+            Duration::from_secs(10),
+            hear(socket, &core, &target, &mut choices),
+        );
+        assert!(matches!(ended.await, Ok(Ended::Rerouted)));
+    }
+
     #[test]
     fn the_hub_is_where_each_kind_of_server_has_it() {
         assert_eq!(
             hub_url("https://vault.bitwarden.com", "t0ken").unwrap(),
-            "wss://notifications.bitwarden.com/hub?access_token=t0ken"
+            "https://notifications.bitwarden.com/hub?access_token=t0ken"
         );
         assert_eq!(
             hub_url("https://vault.bitwarden.eu/", "t0ken").unwrap(),
-            "wss://notifications.bitwarden.eu/hub?access_token=t0ken"
+            "https://notifications.bitwarden.eu/hub?access_token=t0ken"
         );
         assert_eq!(
             hub_url("https://warden.example/base", "t0ken").unwrap(),
-            "wss://warden.example/base/notifications/hub?access_token=t0ken"
+            "https://warden.example/base/notifications/hub?access_token=t0ken"
         );
         assert_eq!(
             hub_url("http://127.0.0.1:8181", "t0ken").unwrap(),
-            "ws://127.0.0.1:8181/notifications/hub?access_token=t0ken"
+            "http://127.0.0.1:8181/notifications/hub?access_token=t0ken"
         );
         assert!(hub_url("ftp://warden.example", "t0ken").is_err());
     }

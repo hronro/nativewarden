@@ -81,6 +81,15 @@ pub enum Error {
     #[error("could not reach the server: {0}")]
     Network(String),
 
+    /// The request failed because the proxy in the system's settings could not be used: it could
+    /// not be reached, or it refused, as one does that wants a user name and password.
+    #[error("could not connect through the system's proxy: {0}")]
+    SystemProxy(String),
+
+    /// The request failed because the proxy entered in NativeWarden could not be used.
+    #[error("could not connect through the proxy set in NativeWarden: {0}")]
+    ManualProxy(String),
+
     /// The server responded with an error.
     #[error("server returned an error: {0}")]
     Server(String),
@@ -135,6 +144,10 @@ pub enum ErrorCode {
     NoSuchField,
     /// See [`Error::Network`].
     Network,
+    /// See [`Error::SystemProxy`].
+    SystemProxy,
+    /// See [`Error::ManualProxy`].
+    ManualProxy,
     /// See [`Error::Server`].
     Server,
     /// See [`Error::Unsupported`].
@@ -162,6 +175,8 @@ impl Error {
             Error::Ambiguous { .. } | Error::AmbiguousSend { .. } => ErrorCode::Ambiguous,
             Error::NoSuchField(_) => ErrorCode::NoSuchField,
             Error::Network(_) => ErrorCode::Network,
+            Error::SystemProxy(_) => ErrorCode::SystemProxy,
+            Error::ManualProxy(_) => ErrorCode::ManualProxy,
             Error::Server(_) => ErrorCode::Server,
             Error::Unsupported(_) => ErrorCode::Unsupported,
             Error::InvalidInput(_) => ErrorCode::InvalidInput,

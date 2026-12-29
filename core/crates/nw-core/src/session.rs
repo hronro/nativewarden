@@ -24,7 +24,7 @@ pub use login::LoginRequest;
 pub use ssh::{SshAgentStatus, SshIdentity, SshPeer, SshRequest};
 
 use std::sync::{
-    Mutex, MutexGuard,
+    Arc, Mutex, MutexGuard,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -53,6 +53,7 @@ use crate::{
     error::{Error, Result},
     model::{Cipher, Directory, FillFacts, ItemSummary, SyncData},
     paths::Paths,
+    proxy::{ManualProxy, Proxies, ProxyChoice, ProxyInput, ProxyMode, Route, SystemProxy},
     store::{self, Account, DeviceUnlock, Settings, VaultCache},
 };
 
@@ -111,6 +112,8 @@ pub struct Core {
     /// Serializes server requests so concurrent callers do not race on token refreshes or cache
     /// writes.
     network: tokio::sync::Mutex<()>,
+    /// Which proxy to connect through (see [`Core::set_proxy_mode`]).
+    proxies: Proxies,
     /// Broadcasts a monotonic counter on state changes (see [`Core::subscribe`]).
     changes: tokio::sync::watch::Sender<u64>,
 }
@@ -298,6 +301,7 @@ impl Core {
             .as_ref()
             .and_then(|_| store::load_device_unlock(&paths));
         Ok(Self {
+            proxies: Proxies::new(paths.clone()),
             paths,
             settings: Mutex::new(settings),
             types_into_apps: AtomicBool::new(true),
@@ -386,6 +390,60 @@ impl Core {
     /// system's bare "Operation not permitted" (see [`file_refused`]).
     pub fn set_sandboxed(&self, sandboxed: bool) {
         self.sandboxed.store(sandboxed, Ordering::Relaxed);
+    }
+
+    /// Sets how to read the proxy that the operating system's settings name, which connections to
+    /// the server go through in [`ProxyMode::System`], unless environment variables name one.
+    /// Without this, only those variables are followed.
+    ///
+    /// `read` is called again as connections are made, on a thread where it may block, so a
+    /// changed setting applies without a restart. Only the first call of this function counts.
+    pub fn set_system_proxy(&self, read: impl Fn() -> SystemProxy + Send + Sync + 'static) {
+        self.proxies.read_with(Arc::new(read));
+    }
+
+    /// Chooses which proxy to connect through, from the next connection on. Every process that
+    /// shares the profile follows the choice, and it stays when the account logs out.
+    ///
+    /// Unlike the settings, this can be changed while no account is logged in, as logging in may
+    /// take a proxy. While the vault is locked it cannot (`Err(Error::Locked)`): then only the
+    /// vault's owner should say where its traffic goes. Choosing [`ProxyMode::Manual`] takes a
+    /// proxy that was entered before with [`Core::set_manual_proxy`].
+    pub fn set_proxy_mode(&self, mode: ProxyMode) -> Result<()> {
+        let manual = self.proxies.choice().manual;
+        if mode == ProxyMode::Manual && manual.is_none() {
+            return Err(Error::InvalidInput("enter a proxy first".into()));
+        }
+        self.choose_proxy(ProxyChoice { mode, manual })
+    }
+
+    /// Enters a proxy by hand and chooses it, under the same conditions as
+    /// [`Core::set_proxy_mode`].
+    pub fn set_manual_proxy(&self, input: ProxyInput<'_>) -> Result<()> {
+        let saved = self.proxies.choice().manual;
+        self.choose_proxy(ProxyChoice {
+            mode: ProxyMode::Manual,
+            manual: Some(ManualProxy::read(input, saved.as_ref())?),
+        })
+    }
+
+    fn choose_proxy(&self, choice: ProxyChoice) -> Result<()> {
+        if self.is_locked() {
+            return Err(Error::Locked);
+        }
+        self.proxies.choose(&choice)?;
+        self.announce_change();
+        Ok(())
+    }
+
+    /// The choice of proxy, with the one last entered by hand.
+    pub(crate) fn proxy_choice(&self) -> ProxyChoice {
+        self.proxies.choice()
+    }
+
+    /// Hears of each choice of proxy made in this process.
+    pub(crate) fn proxy_choices(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.proxies.choices()
     }
 
     /// Whether this copy runs in the macOS App Sandbox (see [`Core::set_sandboxed`]).
@@ -639,8 +697,17 @@ impl Core {
         self.state().account.clone().ok_or(Error::NotLoggedIn)
     }
 
-    fn api(&self, urls: ServerUrls) -> Result<Api> {
-        Api::new(urls, Device::new(self.device_id.clone()))
+    async fn api(&self, urls: ServerUrls) -> Result<Api> {
+        Api::new(
+            urls,
+            Device::new(self.device_id.clone()),
+            &self.route().await?,
+        )
+    }
+
+    /// The way for a connection to take now.
+    pub(crate) async fn route(&self) -> Result<Arc<Route>> {
+        self.proxies.current().await
     }
 }
 
@@ -971,6 +1038,55 @@ mod tests {
         check(include_str!(
             "../tests/vectors/bitwarden/users/v2-argon2id-blob.json"
         ));
+    }
+
+    #[tokio::test]
+    async fn the_proxy_is_chosen_by_whoever_may_open_the_vault_and_outlives_the_account() {
+        use crate::testing::CLASSIC;
+
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::in_dir(directory.path());
+        let password = account_on_disk(CLASSIC, &paths);
+        let core = Core::open(paths.clone()).unwrap();
+        let typed = ProxyInput {
+            kind: crate::ProxyKind::Http,
+            host: "proxy.example",
+            port: "8080",
+            username: "alice",
+            password: "s3cret",
+        };
+
+        // Not while the vault is locked.
+        assert!(matches!(
+            core.set_proxy_mode(ProxyMode::Off),
+            Err(Error::Locked)
+        ));
+        assert!(matches!(core.set_manual_proxy(typed), Err(Error::Locked)));
+        assert!(!paths.proxy_file().exists());
+
+        core.unlock(&password).await.unwrap();
+        assert!(matches!(
+            core.set_proxy_mode(ProxyMode::Manual),
+            Err(Error::InvalidInput(_))
+        ));
+        core.set_manual_proxy(typed).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(paths.proxy_file()).unwrap().permissions();
+            assert_eq!(mode.mode() & 0o777, 0o600);
+        }
+
+        // The next login may take it.
+        let chosen = core.proxy_choice();
+        core.lock();
+        store::remove_account(&paths).unwrap();
+        drop(core);
+        let core = Core::open(paths).unwrap();
+        assert_eq!(core.status().state, VaultState::LoggedOut);
+        assert_eq!(core.proxy_choice(), chosen);
+        assert_eq!(chosen.mode, ProxyMode::Manual);
+        core.set_proxy_mode(ProxyMode::System).unwrap();
     }
 
     /// Settings files are human-readable JSON authenticated with a vault-derived signature.

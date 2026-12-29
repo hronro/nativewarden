@@ -38,7 +38,7 @@ impl Core {
         passkey: Option<&NewStoredPasskey<'_>>,
     ) -> Result<ItemSummary> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         // Query server config to see whether it preserves per-item keys; fall back to keyless
         // items if the check fails.
         let own_key = self
@@ -69,7 +69,7 @@ impl Core {
     /// Creates a new folder. Folder names must be unique because folders are referenced by name.
     pub async fn create_folder(&self, name: &str) -> Result<()> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let request = self.folder_request(name, None)?;
         self.authorized(&api, Call::CreateFolder(&request)).await?;
         self.sync_with(&api).await
@@ -78,7 +78,7 @@ impl Core {
     /// Renames an existing folder from `name` to `new_name`.
     pub async fn rename_folder(&self, name: &str, new_name: &str) -> Result<()> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let id = self.state().unlocked()?.directory.folder_id(name)?;
         let request = self.folder_request(new_name, Some(name))?;
         self.authorized(&api, Call::UpdateFolder(&id, &request))
@@ -89,7 +89,7 @@ impl Core {
     /// Deletes the folder named `name`. Items inside it remain in the vault without a folder.
     pub async fn delete_folder(&self, name: &str) -> Result<()> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let id = {
             let state = self.state();
             let (unlocked, _) = state.writable()?;
@@ -158,7 +158,7 @@ impl Core {
         ) -> Result<serde_json::Value>,
     ) -> Result<()> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let current = self.authorized(&api, Call::Item(id)).await?;
 
         let request = {
@@ -191,7 +191,7 @@ impl Core {
     /// Moves an item to the trash.
     pub async fn trash(&self, query: &ItemQuery) -> Result<ItemSummary> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let id = self.id_of(query)?;
         let id = id.as_str();
         self.authorized(&api, Call::TrashItem(id)).await?;
@@ -202,7 +202,7 @@ impl Core {
     /// Restores an item from the trash (`query.in_trash` must be `true`).
     pub async fn restore(&self, query: &ItemQuery) -> Result<ItemSummary> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let id = self.id_of(query)?;
         let id = id.as_str();
         self.authorized(&api, Call::RestoreItem(id)).await?;
@@ -213,7 +213,7 @@ impl Core {
     /// Permanently deletes an item (whether trashed or active) and returns its previous summary.
     pub async fn delete(&self, query: &ItemQuery) -> Result<ItemSummary> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let id = self.id_of(query)?;
         let summary = self.summary_of(&id)?;
         let id = id.as_str();

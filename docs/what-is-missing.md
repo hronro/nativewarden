@@ -39,7 +39,7 @@
 - **Passwordless accounts:** SSO with trusted devices and Key Connector are not supported.
 - **Additional two-step login methods:** Passkey, WebAuthn security key, and Duo are not supported for logging in to your Bitwarden account itself (authenticator apps, email codes, and YubiKey OTP are).
 - **Generator modes:** Passphrase and username generation are not implemented yet (passwords only).
-- **Live updates behind a proxy:** Push notifications connect directly without proxy support; behind a proxy, periodic polling sync continues to work normally.
+- **Proxies:** Automatic proxy configuration, by a PAC script or by detecting one (WPAD), is not supported: NativeWarden then connects directly. The user name and password that the system keeps for its proxy are not used, so such a proxy has to be entered in NativeWarden's own settings. Those are sent as HTTP's basic authentication or SOCKS 5's; a proxy that wants a Windows sign-in (NTLM or Kerberos) is not supported. A proxy entered by hand has no list of addresses to skip: only this computer is reached directly. On Linux, only GNOME's settings (which other desktops use too) and KDE's are read, and KDE's option to use the proxy only for the listed addresses counts as no proxy. A server at a plain `http://` address behind an HTTP proxy gets live updates only if the proxy passes WebSocket connections on; otherwise periodic sync carries on.
 
 ## Test coverage
 

@@ -23,7 +23,7 @@ pub struct TlsFront {
 impl TlsFront {
     /// Starts a self-signed HTTPS proxy forwarding to `server` (an `http://host:port` URL).
     pub fn start(server: &str) -> Self {
-        // The same ring provider as nw-core uses: see `nw_core::api::Api::new`.
+        // The same ring provider as nw-core uses: see `nw_core::proxy::client`.
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let _ = provider.as_ref().clone().install_default();

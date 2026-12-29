@@ -6,7 +6,8 @@
 //!
 //! The module layout mirrors the architecture:
 //!
-//! - `api`: HTTP requests, and `push`: real-time sync notifications from the server.
+//! - `api`: HTTP requests, `push`: real-time sync notifications from the server, and `proxy`:
+//!   which proxy both go through.
 //! - `crypto`: per-item key selection and error mapping on top of `nw-crypto`.
 //! - `model`: vault wire format, decrypted views, and item lookup.
 //! - `store`: on-disk persistence, and `paths`: platform file locations.
@@ -44,6 +45,7 @@ mod icons;
 mod model;
 mod passkey;
 mod paths;
+mod proxy;
 mod push;
 mod qr;
 mod send;
@@ -62,9 +64,9 @@ pub use app::{
     AccountView, Activity, App, Challenge, CodeUse, Command, Commands, Confirm, Confirmation,
     Control, Detail, DetailField, DeviceAnswer, Draft, DraftField, DraftGroup, DraftPart, Editing,
     Emptiness, FieldGroup, FieldRole, LoginForm, Makes, Notice, OfferedCode, PasswordAsk, Place,
-    PlaceSection, Problem, Row, SaveKind, SaveOffer, Scope, Screen, Setting, SettingKind,
-    SshHostSetup, SshQuestion, SshSetup, StatusLine, TotpCode, Typing, TypingStage, ValueKind,
-    View, Wanted, item_kinds, linked_role,
+    PlaceSection, Problem, ProxyForm, Row, SaveKind, SaveOffer, Scope, Screen, Setting,
+    SettingKind, SshHostSetup, SshQuestion, SshSetup, StatusLine, TotpCode, Typing, TypingStage,
+    ValueKind, View, Wanted, item_kinds, linked_role,
 };
 pub use autofill::{FillCandidate, FillCredential, FillIdentity, FillTarget, FillWanted};
 pub use autotype::{Shortcut, TypeCaution, TypeTarget, TypedField, TypedFieldKind, is_browser};
@@ -92,6 +94,7 @@ pub use passkey::{
     decode as from_base64url, encode as to_base64url,
 };
 pub use paths::{DATA_DIR_VARIABLE, OPENSSH_PIPE, Paths, create_private_dir, home_dir};
+pub use proxy::{ProxyInput, ProxyKind, ProxyMode, SystemProxy};
 pub use qr::Picture;
 pub use send::{
     DEFAULT_SEND_LIFETIME_SECS, MAX_SEND_FILE_BYTES, MAX_SEND_LIFETIME_SECS, NewSend, SendChange,

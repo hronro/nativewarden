@@ -1,12 +1,16 @@
 //! Local on-disk storage for the core.
 //!
-//! Three private files (readable only by the current user):
+//! Private files (readable only by the current user):
 //!
 //! - `account.json`: logged-in account metadata, session tokens, and keys still wrapped with
 //!   the master key. Nothing in it can decrypt the vault without the master password.
 //! - `vault.json`: raw encrypted sync response cached from the server. Safe to delete (triggers
 //!   a fresh sync).
 //! - `device-id`: stable device UUID sent to servers. Persists across logout.
+//! - `settings.json`: settings, signed with a key from the vault (see [`Settings`]).
+//! - `proxy.json`: which proxy to connect through, with the password of one entered by hand. It
+//!   is needed to log in, so unlike the settings it cannot wait for the vault's key: like the
+//!   session tokens, it is only as private as the file is. Persists across logout.
 
 use std::{
     fs,
@@ -23,6 +27,7 @@ use crate::{
     crypto::{KdfParams, LocalKey},
     error::{Error, Result},
     paths::{Paths, create_private_dir},
+    proxy::ProxyChoice,
 };
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -316,6 +321,15 @@ pub(crate) fn load_vault(paths: &Paths) -> Result<Option<VaultCache>> {
 
 pub(crate) fn save_vault(paths: &Paths, vault: &VaultCache) -> Result<()> {
     write_json(paths, &paths.vault_file(), vault)
+}
+
+/// Loads the choice of proxy, which is the default one until another is made.
+pub(crate) fn load_proxy(paths: &Paths) -> Result<ProxyChoice> {
+    Ok(read_json(&paths.proxy_file())?.unwrap_or_default())
+}
+
+pub(crate) fn save_proxy(paths: &Paths, choice: &ProxyChoice) -> Result<()> {
+    write_json(paths, &paths.proxy_file(), choice)
 }
 
 /// Loads stored device-unlock metadata, ignoring corrupt or unreadable files (the user can

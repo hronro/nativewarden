@@ -87,7 +87,7 @@ impl Core {
     /// Bitwarden servers.
     pub async fn create_send(&self, new: NewSend) -> Result<SendView> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let file = match &new.content {
             SendContent::File { path } => Some(FileToSend::find(path, self.sandboxed())?),
             SendContent::Text { .. } => None,
@@ -200,7 +200,7 @@ impl Core {
         // Reject read-only vaults locally before making any network requests.
         self.state().unlocked()?.keys.check_writable()?;
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let id = self.get_send(which)?.id;
         let current = self.authorized(&api, Call::Send(&id)).await?;
 
@@ -245,7 +245,7 @@ impl Core {
     /// Removes the password protection from a Send so the share link alone can open it.
     pub async fn remove_send_password(&self, which: &str) -> Result<SendView> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let id = self.get_send(which)?.id;
         self.authorized(&api, Call::RemoveSendPassword(&id)).await?;
         self.sync_with(&api).await?;
@@ -256,7 +256,7 @@ impl Core {
     /// Returns the deleted [`SendView`].
     pub async fn delete_send(&self, which: &str) -> Result<SendView> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let deleted = self.get_send(which)?;
         self.authorized(&api, Call::DeleteSend(&deleted.id)).await?;
         self.sync_with(&api).await?;

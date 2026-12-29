@@ -13,7 +13,7 @@ impl Core {
     /// Downloads the latest vault snapshot from the server. Works while locked or unlocked.
     pub async fn sync(&self) -> Result<Status> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         self.sync_with(&api).await?;
         Ok(self.status())
     }
@@ -28,7 +28,7 @@ impl Core {
         if !self.sync_is_due() {
             return Ok(false);
         }
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         self.sync_with(&api).await?;
         Ok(true)
     }
@@ -65,7 +65,7 @@ impl Core {
     pub(crate) async fn push_target(&self) -> Result<crate::push::Target> {
         let _network = self.network.lock().await;
         let account = self.account()?;
-        let api = self.api(account.server.clone())?;
+        let api = self.api(account.server.clone()).await?;
         let token = self.access_token(&api, false).await?;
         Ok(crate::push::Target {
             url: crate::push::hub_url(&account.server.base, &token)?,

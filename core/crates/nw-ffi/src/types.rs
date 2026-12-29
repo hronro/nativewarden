@@ -563,6 +563,35 @@ pub enum NwProblem {
     InvalidCode = 16,
     /// Master password reprompt is required and was not provided.
     PasswordRequired = 17,
+    /// The proxy in the system's settings could not be used: it may be down, or need a user name
+    /// and password, which are not taken from there. Suggest `NW_PROXY_MODE_MANUAL`.
+    SystemProxy = 18,
+    /// The proxy entered with `nw_app_save_proxy` could not be used.
+    ManualProxy = 19,
+}
+
+/// Which proxy to connect through. See `nw_app_choose_proxy`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwProxyMode {
+    /// None: servers are always reached directly.
+    Off = 0,
+    /// The one in the system's settings, if any. The default.
+    System = 1,
+    /// The one entered with `nw_app_save_proxy`.
+    Manual = 2,
+}
+
+/// How to speak to a proxy entered by hand. See `nw_app_save_proxy`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NwProxyKind {
+    /// HTTP proxy.
+    Http = 0,
+    /// SOCKS 4 proxy, which takes no user name and password.
+    Socks4 = 1,
+    /// SOCKS 5 proxy.
+    Socks5 = 2,
 }
 
 /// Active login challenge requested by the server.
@@ -763,6 +792,10 @@ pub enum NwCommand {
     /// with `NW_WANTED_TYPE_INTO_APP`, then `nw_app_type_selected`. Offered for a login Auto-Type
     /// can type while `NW_SETTING_AUTOTYPE` is on.
     TypeIntoApp = 27,
+    /// Choose the proxy (`nw_app_choose_proxy`). Also available while logged out, since logging
+    /// in may take one. Offered while the current problem is about the proxy, for a button beside
+    /// it that leads to the choice.
+    ChangeProxy = 28,
 }
 
 /// Formatting kind for a detail field's string value.

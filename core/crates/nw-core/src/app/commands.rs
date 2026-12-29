@@ -1,7 +1,7 @@
 //! User-facing commands and the rules for when each command is offered and enabled.
 
 use super::{Activity, FieldRole, Scope, Screen, View};
-use crate::model::ItemKind;
+use crate::{error::ErrorCode, model::ItemKind};
 
 #[cfg(doc)]
 use super::App;
@@ -79,6 +79,10 @@ pub enum Command {
     ///
     /// [`Detail::can_type`]: super::Detail::can_type
     TypeIntoApp = 27,
+    /// Choose which proxy to connect through ([`App::proxy`]). Available while no account is
+    /// logged in too, since logging in may take a proxy. Offered while the last command failed
+    /// because of the proxy, for a button beside that problem.
+    ChangeProxy = 28,
 }
 
 /// A bitset of [`Command`] values.
@@ -146,6 +150,16 @@ pub(super) fn commands_of(view: &View) -> (Commands, Commands) {
         .with(
             TypeIntoApp,
             kept && detail.is_some_and(|detail| detail.can_type),
+        )
+        .with(
+            ChangeProxy,
+            view.screen != Screen::Locked
+                && view.problem.as_ref().is_some_and(|problem| {
+                    matches!(
+                        problem.code,
+                        ErrorCode::SystemProxy | ErrorCode::ManualProxy
+                    )
+                }),
         );
 
     // Local read-only actions (like copying fields) do not require network idle state.
@@ -187,6 +201,7 @@ pub(super) fn commands_of(view: &View) -> (Commands, Commands) {
         .with(SetUpSsh, reads && offers.has(SetUpSsh))
         .with(TypeIntoApp, reads && offers.has(TypeIntoApp))
         .with(ChangeSettings, unlocked)
+        .with(ChangeProxy, view.screen != Screen::Locked)
         // Deselecting is purely local and does not require idle state.
         .with(Deselect, reads && detail.is_some());
     (can, offers)
@@ -237,6 +252,7 @@ mod tests {
             ChangeSettings,
             Deselect,
             TypeIntoApp,
+            ChangeProxy,
         ];
         let listed = |commands: Commands| -> Vec<Command> {
             all.into_iter().filter(|it| commands.has(*it)).collect()
@@ -244,10 +260,30 @@ mod tests {
         let can = |view: &View| listed(commands_of(view).0);
         let offers = |view: &View| listed(commands_of(view).1);
 
-        // Logged out: no commands enabled (including settings).
+        // Logged out: only the proxy, which logging in may take, can be set.
         let logged_out = View::clone(&app.view());
-        assert_eq!(can(&logged_out), []);
-        assert_eq!(app.view().can, Commands::default());
+        assert_eq!(can(&logged_out), [ChangeProxy]);
+        assert!(app.view().can.has(ChangeProxy));
+        // It is offered beside a problem that is about it.
+        for (code, offered) in [
+            (ErrorCode::SystemProxy, true),
+            (ErrorCode::ManualProxy, true),
+            (ErrorCode::Network, false),
+        ] {
+            let failed = View {
+                problem: Some(crate::Problem {
+                    code,
+                    message: String::new(),
+                }),
+                ..logged_out.clone()
+            };
+            assert_eq!(commands_of(&failed).1.has(ChangeProxy), offered, "{code:?}");
+            let locked = View {
+                screen: Screen::Locked,
+                ..failed
+            };
+            assert_eq!(offers(&locked), []);
+        }
         // Locked: only logging out is allowed; settings require unlocking first.
         let locked = View {
             screen: Screen::Locked,
@@ -272,7 +308,8 @@ mod tests {
                 NewItem,
                 NewFolder,
                 NewSend,
-                ChangeSettings
+                ChangeSettings,
+                ChangeProxy
             ]
         );
         assert_eq!(offers(&open), []);
@@ -331,7 +368,8 @@ mod tests {
                 CopyCode,
                 ChangeSettings,
                 Deselect,
-                TypeIntoApp
+                TypeIntoApp,
+                ChangeProxy
             ]
         );
         assert_eq!(
@@ -344,7 +382,10 @@ mod tests {
             editing: Some(Editing::Item),
             ..selected.clone()
         };
-        assert_eq!(can(&editing), [Sync, Lock, LogOut, Find, ChangeSettings]);
+        assert_eq!(
+            can(&editing),
+            [Sync, Lock, LogOut, Find, ChangeSettings, ChangeProxy]
+        );
         let changed = View {
             draft_can_save: true,
             ..editing.clone()
@@ -370,7 +411,8 @@ mod tests {
                 CopyCode,
                 ChangeSettings,
                 Deselect,
-                TypeIntoApp
+                TypeIntoApp,
+                ChangeProxy
             ]
         );
 

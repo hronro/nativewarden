@@ -150,6 +150,10 @@ impl Paths {
         self.data_dir.join("settings.json")
     }
 
+    pub(crate) fn proxy_file(&self) -> PathBuf {
+        self.data_dir.join("proxy.json")
+    }
+
     /// Stores the user key wrapped under a device-bound key for biometric/device unlock.
     /// See `Core::enable_device_unlock`.
     pub(crate) fn device_unlock_file(&self) -> PathBuf {

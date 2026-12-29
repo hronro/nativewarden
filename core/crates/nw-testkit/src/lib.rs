@@ -13,10 +13,12 @@
 mod mail;
 pub mod passkey;
 mod recipient;
+mod socks;
 mod tls;
 
 pub use mail::{MAIL_PORT_VARIABLE, Mailbox};
 pub use recipient::{ReceivedSend, receive_send};
+pub use socks::SocksFront;
 pub use tls::TlsFront;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -103,7 +105,7 @@ pub struct TestAccount {
 impl TestAccount {
     /// Registers a new account with a random email address and logs in.
     pub async fn register(server: &str, kdf: TestKdf) -> Self {
-        // The same ring provider as nw-core uses: see `nw_core::api::Api::new`.
+        // The same ring provider as nw-core uses: see `nw_core::proxy::client`.
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let http = reqwest::Client::new();

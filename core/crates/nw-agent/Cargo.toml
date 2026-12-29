@@ -18,12 +18,15 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-mu
 rustix = { version = "1", features = ["process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Reads the proxy settings, which macOS hands over as a dictionary.
+core-foundation = "0.10"
 # Queries the OS for the process name of the peer connected to the SSH agent socket.
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_Packaging_Appx",

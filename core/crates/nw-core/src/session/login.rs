@@ -49,7 +49,7 @@ impl Core {
             ));
         }
         let email = normalize_email(&request.email)?;
-        let api = self.api(urls.clone())?;
+        let api = self.api(urls.clone()).await?;
 
         let kdf = api.prelogin(&email).await?;
         let master_key = derive(&request.password, email.clone(), kdf.clone()).await?;
@@ -121,7 +121,7 @@ impl Core {
     ) -> Result<()> {
         let _network = self.network.lock().await;
         let email = normalize_email(email)?;
-        let api = self.api(ServerUrls::from_base(server)?)?;
+        let api = self.api(ServerUrls::from_base(server)?).await?;
         let kdf = api.prelogin(&email).await?;
         let master_key = derive(password, email.clone(), kdf).await?;
         api.send_email_code(&email, &master_key.server_hash(password))

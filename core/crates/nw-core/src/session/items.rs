@@ -138,7 +138,7 @@ impl Core {
         overwrite: bool,
     ) -> Result<SavedAttachment> {
         let _network = self.network.lock().await;
-        let api = self.api(self.account()?.server)?;
+        let api = self.api(self.account()?.server).await?;
         let item_id = self.id_of(query)?;
         let attachment_id = self.with_cipher(&item_id, |cipher, unlocked| {
             Ok(cipher.attachment(which, &unlocked.keys)?.1.id)

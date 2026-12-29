@@ -12,6 +12,7 @@ use tokio::runtime::{Handle, Runtime};
 
 use crate::{
     ServeError, default_paths, is_sandboxed, keep_memory_out_of_core_files, serve, stop_serving,
+    system_proxy,
 };
 
 /// The core as a graphical shell runs it: the presentation layer, the core behind it, and the
@@ -51,6 +52,7 @@ impl ShellHost {
         let core = Arc::new(Core::open(paths).map_err(|error| error.to_string())?);
         // A Mac App Store build runs sandboxed and can only open files picked in the app.
         core.set_sandboxed(is_sandboxed());
+        core.set_system_proxy(system_proxy);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("nativewarden")

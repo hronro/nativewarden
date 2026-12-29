@@ -137,6 +137,8 @@ impl Problem {
             // Server responses for rejected codes can include diagnostic hints such as clock skew.
             ErrorCode::InvalidCode
             | ErrorCode::Network
+            | ErrorCode::SystemProxy
+            | ErrorCode::ManualProxy
             | ErrorCode::Server
             | ErrorCode::Unsupported
             | ErrorCode::InvalidInput
@@ -268,7 +270,8 @@ pub struct View {
     /// Incremented whenever a requested website icon finishes loading; clients should re-query
     /// visible icons via [`App::icon`].
     pub icons_revision: u64,
-    /// Incremented whenever a setting changes via [`App::set_setting`].
+    /// Incremented whenever a setting changes via [`App::set_setting`], or the choice of proxy
+    /// ([`App::proxy`]).
     pub settings_revision: u64,
     /// Whether device unlock (e.g. Touch ID or Windows Hello) is configured for this account.
     pub device_unlock: bool,

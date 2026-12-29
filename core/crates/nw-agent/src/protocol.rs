@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 /// Wire protocol version. Agents reject envelopes with a mismatched version.
 ///
 /// Increment on any breaking wire change.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// Initial handshake line sent by the agent on every connection.
 #[derive(Clone, Debug, Serialize, Deserialize)]

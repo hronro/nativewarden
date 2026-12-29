@@ -11,7 +11,7 @@ use nw_core::{
     Change, Core, Error, FieldInput, FieldKind, FieldSelector, ItemKind, ItemQuery, LoginRequest,
     NewItem, NewLogin, Paths, Property, TwoFactorAnswer, TwoFactorProvider, VaultState,
 };
-use nw_testkit::{LoginSpec, Mailbox, TestAccount, TestKdf, next_authenticator_code};
+use nw_testkit::{LoginSpec, Mailbox, SocksFront, TestAccount, TestKdf, next_authenticator_code};
 use serde_json::json;
 
 fn server() -> String {
@@ -467,6 +467,100 @@ async fn what_another_device_changes_arrives_without_being_fetched() {
     assert!(names(&here).contains(&"While locked".to_owned()));
 
     keeping.abort();
+}
+
+/// Verifies that everything reaches the server through the proxy in the system's settings: the
+/// server goes by a name here that only the proxy knows.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs NW_TEST_SERVER"]
+async fn a_server_is_reached_through_the_systems_proxy_and_one_entered_by_hand() {
+    use std::sync::Arc;
+
+    for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+        if [name, &name.to_lowercase()]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+        {
+            eprintln!("skipped: {name} is set, which goes before the system's proxy");
+            return;
+        }
+    }
+
+    let account = TestAccount::register(&server(), TestKdf::Pbkdf2).await;
+    let proxy = SocksFront::start(&server());
+    let dir = tempfile::tempdir().unwrap();
+    let core = Arc::new(open(&dir));
+    let elsewhere = LoginRequest {
+        server: "http://vault.invalid".into(),
+        ..request(&account)
+    };
+    let settings = nw_core::SystemProxy {
+        socks: Some(proxy.url().into()),
+        ..nw_core::SystemProxy::default()
+    };
+    core.set_system_proxy(move || settings.clone());
+    assert_eq!(core.login(elsewhere).await.unwrap().items, Some(0));
+    // With no periodic sync, what changes elsewhere can only arrive as a live update.
+    core.set_settings(nw_core::Settings {
+        sync_interval_secs: 0,
+        lock_timeout_secs: 0,
+        ..nw_core::Settings::default()
+    })
+    .unwrap();
+    let before = proxy.asked().len();
+    let keeping = tokio::spawn(nw_core::keep_house(core.clone()));
+    eventually("a connection for live updates", || {
+        proxy.asked().len() > before
+    })
+    .await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while core.peek_list().unwrap().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for a live update through the proxy"
+        );
+        account
+            .create_login(&LoginSpec {
+                name: "Made elsewhere",
+                ..LoginSpec::default()
+            })
+            .await;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+
+    // A proxy entered by hand takes over at once, from the open connection for live updates too.
+    let own = SocksFront::start_with_login(&server(), ("alice", "s3cret"));
+    let port = own.port().to_string();
+    let typed = nw_core::ProxyInput {
+        kind: nw_core::ProxyKind::Socks5,
+        host: "127.0.0.1",
+        port: &port,
+        username: "alice",
+        password: "s3cret",
+    };
+    let before = proxy.asked().len();
+    core.set_manual_proxy(typed).unwrap();
+    eventually("live updates through the other proxy", || {
+        !own.asked().is_empty()
+    })
+    .await;
+    core.sync().await.unwrap();
+    assert_eq!(proxy.asked().len(), before);
+
+    // One that refuses the login is what the problem is with, not the server.
+    core.set_manual_proxy(nw_core::ProxyInput {
+        password: "wrong",
+        ..typed
+    })
+    .unwrap();
+    assert!(matches!(core.sync().await, Err(Error::ManualProxy(_))));
+    keeping.abort();
+
+    let asked = proxy.asked();
+    assert!(
+        asked.iter().all(|address| address == "vault.invalid:80"),
+        "{asked:?}"
+    );
 }
 
 #[tokio::test]

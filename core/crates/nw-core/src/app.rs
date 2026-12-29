@@ -43,6 +43,7 @@ mod detail;
 mod draft;
 mod editor;
 mod login;
+mod proxy;
 mod save;
 mod sends;
 mod settings;
@@ -60,6 +61,7 @@ pub use detail::{
 };
 pub use draft::{Control, Draft, DraftField, DraftGroup, DraftPart, Makes};
 pub use editor::Editing;
+pub use proxy::ProxyForm;
 pub use save::{SaveKind, SaveOffer};
 pub use settings::{Setting, SettingKind};
 pub use ssh::{DeviceAnswer, SshHostSetup, SshQuestion, SshSetup};
@@ -143,6 +145,11 @@ struct Ui {
     settings_revision: u64,
     /// Settings snapshot used to compute the last view; any change bumps `settings_revision`.
     settings_shown: crate::Settings,
+    /// Whether a proxy is about to be entered by hand, while the choice is still another one
+    /// (see [`ProxyForm::in_use`]).
+    proxy_wanted: bool,
+    /// See [`ProxyForm::revision`].
+    proxy_revision: u64,
     /// Active auto-type request (see [`View::typing`]).
     typing: Option<typing::TypingRequest>,
     /// Counter assigning unique IDs to auto-type requests.
@@ -228,6 +235,8 @@ impl App {
                 browser_unlock_seen: 0,
                 settings_revision: 0,
                 settings_shown,
+                proxy_wanted: false,
+                proxy_revision: 0,
                 typing: None,
                 typing_count: 0,
                 code: None,
@@ -1010,6 +1019,8 @@ impl App {
             }
             if screen != Screen::Locked {
                 ui.browser_unlock = None;
+            } else {
+                ui.proxy_wanted = false;
             }
             if screen != Screen::Unlocked {
                 // Close any open editor, clear reprompt state, and reset scope when not unlocked.

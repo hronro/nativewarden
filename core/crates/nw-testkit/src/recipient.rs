@@ -34,7 +34,7 @@ pub async fn receive_send(
     link: &str,
     password: Option<&str>,
 ) -> Result<ReceivedSend, String> {
-    // The same ring provider as nw-core uses: see `nw_core::api::Api::new`.
+    // The same ring provider as nw-core uses: see `nw_core::proxy::client`.
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let http = reqwest::Client::new();

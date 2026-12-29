@@ -483,6 +483,15 @@ typedef enum NwProblem {
    * Master password reprompt is required and was not provided.
    */
   NW_PROBLEM_PASSWORD_REQUIRED = 17,
+  /**
+   * The proxy in the system's settings could not be used: it may be down, or need a user name
+   * and password, which are not taken from there. Suggest `NW_PROXY_MODE_MANUAL`.
+   */
+  NW_PROBLEM_SYSTEM_PROXY = 18,
+  /**
+   * The proxy entered with `nw_app_save_proxy` could not be used.
+   */
+  NW_PROBLEM_MANUAL_PROXY = 19,
 } NwProblem;
 
 /**
@@ -902,6 +911,42 @@ typedef enum NwFillWanted {
 } NwFillWanted;
 
 /**
+ * Which proxy to connect through. See `nw_app_choose_proxy`.
+ */
+typedef enum NwProxyMode {
+  /**
+   * None: servers are always reached directly.
+   */
+  NW_PROXY_MODE_OFF = 0,
+  /**
+   * The one in the system's settings, if any. The default.
+   */
+  NW_PROXY_MODE_SYSTEM = 1,
+  /**
+   * The one entered with `nw_app_save_proxy`.
+   */
+  NW_PROXY_MODE_MANUAL = 2,
+} NwProxyMode;
+
+/**
+ * How to speak to a proxy entered by hand. See `nw_app_save_proxy`.
+ */
+typedef enum NwProxyKind {
+  /**
+   * HTTP proxy.
+   */
+  NW_PROXY_KIND_HTTP = 0,
+  /**
+   * SOCKS 4 proxy, which takes no user name and password.
+   */
+  NW_PROXY_KIND_SOCKS4 = 1,
+  /**
+   * SOCKS 5 proxy.
+   */
+  NW_PROXY_KIND_SOCKS5 = 2,
+} NwProxyKind;
+
+/**
  * Type of save action offered for credentials submitted in a browser. See
  * `nw_snapshot_save_kind`.
  */
@@ -1249,6 +1294,12 @@ typedef enum NwCommand {
    * can type while `NW_SETTING_AUTOTYPE` is on.
    */
   NW_COMMAND_TYPE_INTO_APP = 27,
+  /**
+   * Choose the proxy (`nw_app_choose_proxy`). Also available while logged out, since logging
+   * in may take one. Offered while the current problem is about the proxy, for a button beside
+   * it that leads to the choice.
+   */
+  NW_COMMAND_CHANGE_PROXY = 28,
 } NwCommand;
 
 /**
@@ -4949,6 +5000,128 @@ const uint8_t *nw_passkey_created_attestation_object(const struct NwPasskeyCreat
  * `created` must be null or an unfreed pointer returned by `nw_filler_passkey_create`.
  */
 void nw_passkey_created_free(struct NwPasskeyCreated *created);
+
+/**
+ * Returns the choice of proxy to show as made. Read this and the values below again when
+ * `nw_snapshot_settings_revision` increments.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+enum NwProxyMode nw_app_proxy_mode(const struct NwApp *app);
+
+/**
+ * Returns whether connections follow `nw_app_proxy_mode`. They do not yet while a first proxy is
+ * being entered, until `nw_app_save_proxy`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+bool nw_app_proxy_in_use(const struct NwApp *app);
+
+/**
+ * Returns a revision that increments whenever the shell is to fill in the fields anew from the
+ * functions below, leaving the password field empty. It stays when `nw_app_save_proxy` refuses
+ * what was typed, so that it can be corrected.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+uint64_t nw_app_proxy_revision(const struct NwApp *app);
+
+/**
+ * Returns the kind of the proxy last saved with `nw_app_save_proxy`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+enum NwProxyKind nw_app_proxy_kind(const struct NwApp *app);
+
+/**
+ * Returns the host name or IP address of the proxy last saved, empty if none was. The caller must
+ * free the returned string with `nw_string_free`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+char *nw_app_proxy_host(const struct NwApp *app);
+
+/**
+ * Returns the port of the proxy last saved, empty if none was. The caller must free the returned
+ * string with `nw_string_free`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+char *nw_app_proxy_port(const struct NwApp *app);
+
+/**
+ * Returns the user name for the proxy last saved, empty if there is none. The caller must free
+ * the returned string with `nw_string_free`.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+char *nw_app_proxy_username(const struct NwApp *app);
+
+/**
+ * Returns whether a password is saved for the proxy. The password itself is never returned: show
+ * that there is one, and pass an empty password to `nw_app_save_proxy` to leave it as it is.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+bool nw_app_proxy_has_password(const struct NwApp *app);
+
+/**
+ * Returns whether a user name and password can be given to a proxy of the given `NwProxyKind`.
+ */
+bool nw_proxy_kind_takes_login(uint32_t kind);
+
+/**
+ * Returns the port that proxies of the given `NwProxyKind` usually listen on, to suggest in an
+ * empty field. Returns 0 for an unknown kind.
+ */
+uint16_t nw_proxy_kind_usual_port(uint32_t kind);
+
+/**
+ * Chooses which proxy to connect through (a `NwProxyMode`), from the next connection on.
+ * `NW_PROXY_MODE_MANUAL` goes back to the proxy last saved, or if there is none only changes
+ * `nw_app_proxy_mode` so that the shell shows the fields for one. Unknown modes are ignored.
+ *
+ * Available while `NW_COMMAND_CHANGE_PROXY` is. Increments `nw_snapshot_settings_revision`, and
+ * sets a snapshot problem if the choice is refused.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid.
+ */
+void nw_app_choose_proxy(const struct NwApp *app, uint32_t mode);
+
+/**
+ * Saves a proxy entered by hand and connects through it from now on. All values are as typed:
+ * the core checks them, and sets a snapshot problem if they make no proxy. An empty `password`
+ * leaves the saved one as it is; for another address or user name it has to be typed again.
+ * Null strings count as empty, and an unknown `NwProxyKind` is ignored.
+ *
+ * # Safety
+ *
+ * `app` must be null or valid; the strings must each be null or NUL-terminated UTF-8.
+ */
+void nw_app_save_proxy(const struct NwApp *app,
+                       uint32_t kind,
+                       const char *host,
+                       const char *port,
+                       const char *username,
+                       const char *password);
 
 /**
  * Returns the ID of the active save-login offer, or 0 if none is active.

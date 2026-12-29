@@ -313,6 +313,146 @@ fn a_new_app_is_logged_out_and_its_snapshot_can_be_read_in_full() {
     }
 }
 
+#[test]
+fn a_proxy_is_chosen_and_entered_before_logging_in() {
+    let shell = Shell::new(false);
+    let app = shell.app;
+    let taken = |text: *mut c_char| {
+        let read = string(text).unwrap();
+        // SAFETY: the string was returned for this caller to free, and has been copied.
+        unsafe { nw_string_free(text) };
+        read
+    };
+    // SAFETY: `app` is valid throughout, and `taken` frees each string.
+    let form = || unsafe {
+        (
+            nw_app_proxy_mode(app),
+            nw_app_proxy_in_use(app),
+            nw_app_proxy_kind(app),
+            [
+                nw_app_proxy_host(app),
+                nw_app_proxy_port(app),
+                nw_app_proxy_username(app),
+            ]
+            .map(taken)
+            .join("|"),
+            nw_app_proxy_has_password(app),
+        )
+    };
+    let save = |kind: NwProxyKind, port: &str| {
+        let [host, port, username, password] = ["proxy.example", port, "alice", "s3cret"].map(c);
+        // SAFETY: `app` is valid and the strings outlive the call.
+        unsafe {
+            nw_app_save_proxy(
+                app,
+                kind as u32,
+                host.as_ptr(),
+                port.as_ptr(),
+                username.as_ptr(),
+                password.as_ptr(),
+            );
+        }
+    };
+    let problem = || shell.read(|snapshot| unsafe { nw_snapshot_problem(snapshot) });
+    let revision = || shell.read(|snapshot| unsafe { nw_snapshot_settings_revision(snapshot) });
+
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_can(snapshot, NwCommand::ChangeProxy as u32));
+        assert!(!nw_snapshot_offers(snapshot, NwCommand::ChangeProxy as u32));
+        assert!(!nw_snapshot_can(snapshot, NwCommand::ChangeSettings as u32));
+    });
+    let nothing = || (NwProxyKind::Http, "||".to_owned(), false);
+    let (kind, text, password) = nothing();
+    assert_eq!(form(), (NwProxyMode::System, true, kind, text, password));
+
+    let before = revision();
+    // SAFETY: `app` is valid.
+    unsafe { nw_app_choose_proxy(app, NwProxyMode::Manual as u32) };
+    assert!(revision() > before);
+    let (kind, text, password) = nothing();
+    assert_eq!(form(), (NwProxyMode::Manual, false, kind, text, password));
+    // SAFETY: `app` is valid.
+    let fields = || unsafe { nw_app_proxy_revision(app) };
+    let filled_in = fields();
+    save(NwProxyKind::Socks5, "none");
+    assert_eq!(problem(), NwProblem::InvalidInput);
+    assert_eq!(fields(), filled_in);
+    save(NwProxyKind::Socks5, "1080");
+    assert_eq!(problem(), NwProblem::None);
+    assert!(fields() > filled_in);
+    let saved = "proxy.example|1080|alice".to_owned();
+    assert_eq!(
+        form(),
+        (NwProxyMode::Manual, true, NwProxyKind::Socks5, saved, true)
+    );
+    // SAFETY: `app` is valid; numbers that name no mode or kind, and null, are ignored.
+    unsafe {
+        nw_app_choose_proxy(app, NwProxyMode::Off as u32);
+        nw_app_choose_proxy(app, 99);
+        nw_app_save_proxy(app, 99, ptr::null(), ptr::null(), ptr::null(), ptr::null());
+        assert_eq!(form().0, NwProxyMode::Off);
+        nw_app_save_proxy(app, 0, ptr::null(), ptr::null(), ptr::null(), ptr::null());
+        assert_eq!(problem(), NwProblem::InvalidInput);
+
+        let none = ptr::null();
+        nw_app_choose_proxy(none, 0);
+        nw_app_save_proxy(none, 0, ptr::null(), ptr::null(), ptr::null(), ptr::null());
+        assert_eq!(nw_app_proxy_mode(none), NwProxyMode::System);
+        assert!(!nw_app_proxy_in_use(none) && !nw_app_proxy_has_password(none));
+        assert_eq!(nw_app_proxy_kind(none), NwProxyKind::Http);
+        assert_eq!(nw_app_proxy_revision(none), 0);
+        assert!(nw_app_proxy_host(none).is_null());
+        assert!(nw_app_proxy_port(none).is_null());
+        assert!(nw_app_proxy_username(none).is_null());
+    }
+
+    for (kind, takes_login, port) in [
+        (NwProxyKind::Http as u32, true, 8080),
+        (NwProxyKind::Socks4 as u32, false, 1080),
+        (NwProxyKind::Socks5 as u32, true, 1080),
+        (99, false, 0),
+    ] {
+        assert_eq!(nw_proxy_kind_takes_login(kind), takes_login);
+        assert_eq!(nw_proxy_kind_usual_port(kind), port);
+    }
+}
+
+#[test]
+fn a_proxy_that_is_down_is_the_problem_and_the_choice_is_offered_with_it() {
+    let shell = Shell::new(false);
+    // Nothing listens on a port that was just given up.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .unwrap()
+        .port();
+    let [host, port, none] = ["127.0.0.1", &port.to_string(), ""].map(c);
+    let [server, email, password] = ["https://vault.invalid", "a@example.com", "x"].map(c);
+    // SAFETY: the app is valid and the strings outlive the calls.
+    unsafe {
+        nw_app_save_proxy(
+            shell.app,
+            NwProxyKind::Http as u32,
+            host.as_ptr(),
+            port.as_ptr(),
+            none.as_ptr(),
+            none.as_ptr(),
+        );
+        log_in(shell.app, &server, &email, &password);
+    }
+    assert_eq!(shell.settled("login fails"), NwProblem::ManualProxy);
+    shell.read(|snapshot| unsafe {
+        assert!(nw_snapshot_offers(snapshot, NwCommand::ChangeProxy as u32));
+        assert!(string(nw_snapshot_problem_detail(snapshot)).is_some());
+    });
+    // Another choice is an answer to the problem, so it goes away.
+    // SAFETY: the app is valid.
+    unsafe { nw_app_choose_proxy(shell.app, NwProxyMode::System as u32) };
+    shell.read(|snapshot| unsafe {
+        assert_eq!(nw_snapshot_problem(snapshot), NwProblem::None);
+        assert!(!nw_snapshot_offers(snapshot, NwCommand::ChangeProxy as u32));
+    });
+}
+
 /// Wrapper opening the editor for a new login with a single `NwApp` parameter.
 unsafe extern "C" fn new_login(app: *const NwApp) {
     // SAFETY: the caller promises `app` is null or valid.
