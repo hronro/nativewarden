@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Linux:** The browser extension now works in more browsers without any setup: Opera, Helium, Yandex Browser, Zen, Floorp, Mullvad Browser, LibreWolf, and Waterfox, besides Chrome, Chromium, Edge, Brave, Vivaldi, and Firefox. In Mullvad Browser, allow the extension in private windows, the only kind it has.
 
+### Changed
+
+- **macOS:** The bottom of the sidebar no longer shows your email address, which was usually too long to fit. The lock screen still shows which account you are logged in to. In a narrow sidebar, the time of the last sync now continues on a second line instead of being cut off.
+
 ### Fixed
 
 - **Linux:** The browser extension now finds NativeWarden in Firefox for people who started using it with version 147 or later. It keeps their profiles in a new place, and NativeWarden did not notice the browser was there.

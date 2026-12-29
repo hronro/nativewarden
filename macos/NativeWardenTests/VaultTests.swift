@@ -62,9 +62,14 @@ final class VaultTests: XCTestCase {
         XCTAssertNil(core.snapshot.problem)
         XCTAssertNil(stage.find("login.server"), "login screen should be dismissed after unlocking")
         XCTAssertEqual(stage.window.toolbar?.isVisible, true)
-        // Window title reflects the active scope, and the sidebar footer shows the account email.
+        // Window title reflects the active scope, and nothing in the window shows the account email.
         XCTAssertEqual(stage.window.title, "All Items")
-        XCTAssertEqual(stage.text("vault.account"), email)
+        func labels(in view: NSView) -> [String] {
+            [(view as? NSTextField)?.stringValue].compactMap { $0 } + view.subviews.flatMap(labels)
+        }
+        let shown = labels(in: try XCTUnwrap(stage.window.contentView))
+        XCTAssertTrue(shown.contains("All Items"), "sidebar labels should be found")
+        XCTAssertFalse(shown.contains { $0.contains(email) }, "account email should not be shown")
 
         // Vault-level commands are enabled, while copy commands stay disabled without a selection.
         XCTAssertTrue(stage.offers(#selector(AppDelegate.syncVault(_:))))

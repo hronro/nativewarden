@@ -1,7 +1,7 @@
 import AppKit
 
 /// Vault navigation sidebar showing scopes, types, folders, and collections, plus the
-/// logged-in account and sync status footer.
+/// sync status footer.
 ///
 /// The core provides the ordered list of places and item counts; this controller groups them
 /// under section headings, assigns SF Symbols, and reports selection changes back to the core.
@@ -17,7 +17,6 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
     }
 
     private let tableView = NSTableView()
-    private let accountLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField.footnote()
     private let syncButton = IconActionButton(
         symbol: .sync, described: String(localized: "Sync Now"), side: 26, pointSize: 12.5,
@@ -62,21 +61,16 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        accountLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
-        accountLabel.textColor = .secondaryLabelColor
-        accountLabel.lineBreakMode = .byTruncatingMiddle
-        accountLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        accountLabel.named("vault.account")
+        // In a narrow sidebar the status takes a second line rather than being cut off.
+        statusLabel.lineBreakMode = .byWordWrapping
+        statusLabel.maximumNumberOfLines = 2
+        statusLabel.cell?.truncatesLastVisibleLine = true
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusLabel.named("vault.status")
 
         syncButton.named("vault.sync")
 
-        let text = NSStackView(views: [accountLabel, statusLabel])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 1.5
-        let footer = row([text, spacer(), syncButton], spacing: 6)
+        let footer = row([statusLabel, spacer(), syncButton], spacing: 6)
         footer.alignment = .centerY
         footer.translatesAutoresizingMaskIntoConstraints = false
 
@@ -136,8 +130,6 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
             tableView.deselectAll(nil)
         }
 
-        accountLabel.stringValue = snapshot.account?.email ?? ""
-        accountLabel.toolTip = snapshot.account.map { "\($0.email)\n\($0.server)" }
         syncButton.isEnabled = snapshot.can.contains(.sync)
         updateStatus(for: snapshot)
     }
