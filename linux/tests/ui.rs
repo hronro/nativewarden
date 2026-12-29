@@ -37,8 +37,8 @@ mod on_linux {
     use gtk::{gdk, gio, glib, gsk};
     use nw_agent::protocol::{Reply, Request};
     use nw_core::{
-        CharacterKind, FieldInput, FieldRole, ItemKind, NewItem, Paths, Screen, Setting, UriInput,
-        character_kind,
+        CharacterKind, ErrorCode, FieldInput, FieldRole, ItemKind, NewItem, Paths, ProxyKind,
+        ProxyMode, Screen, Setting, UriInput, character_kind,
         testing::{CLASSIC, account_on_disk, items_on_disk},
     };
     use nw_linux::{
@@ -95,6 +95,14 @@ mod on_linux {
         (
             "preferences_show_and_change_the_cores_settings",
             preferences_show_and_change_the_cores_settings,
+        ),
+        (
+            "a_proxy_is_chosen_and_entered_before_logging_in",
+            a_proxy_is_chosen_and_entered_before_logging_in,
+        ),
+        (
+            "a_proxy_that_is_down_is_said_with_the_way_to_its_settings",
+            a_proxy_that_is_down_is_said_with_the_way_to_its_settings,
         ),
         (
             "the_window_is_built_for_either_title_bar",
@@ -189,8 +197,8 @@ mod on_linux {
             a_login_is_chosen_for_a_window_that_none_is_known_for,
         ),
         (
-            "preferences_name_their_pages_above_them_when_there_are_five",
-            preferences_name_their_pages_above_them_when_there_are_five,
+            "preferences_name_their_pages_above_them_when_there_are_six",
+            preferences_name_their_pages_above_them_when_there_are_six,
         ),
         (
             "the_small_windows_can_be_closed_where_no_title_bar_has_a_button_for_it",
@@ -990,10 +998,12 @@ mod on_linux {
         opened.wait("the warning to go", || {
             !opened.shows("login.allowsUnencrypted")
         });
-        // Nothing but logging in is on offer before there is an account.
-        for action in ["sync", "lock", "log-out", "preferences", "new-item", "find"] {
+        // Nothing but logging in is on offer before there is an account, and what that may
+        // take: the proxy, which Preferences then has.
+        for action in ["sync", "lock", "log-out", "new-item", "find"] {
             assert!(!opened.can(action), "{action}");
         }
+        assert!(opened.can("preferences"));
     }
 
     fn the_lock_screen_unlocks_with_the_master_password() {
@@ -1541,7 +1551,10 @@ mod on_linux {
             found
         };
         let titles: Vec<String> = pages(&dialog).into_iter().map(|(title, _)| title).collect();
-        assert_eq!(titles, ["General", "Security", "Browser", "SSH Agent"]);
+        assert_eq!(
+            titles,
+            ["General", "Security", "Browser", "SSH Agent", "Proxy"]
+        );
         for (_, name) in pages(&dialog) {
             dialog.set_visible_page_name(&name);
             opened.picture(&format!("preferences-{name}"));
@@ -1560,6 +1573,7 @@ mod on_linux {
             ("settings.neverSaved", "browser"),
             ("settings.SshAgent", "ssh-agent"),
             ("settings.sshConfig", "ssh-agent"),
+            ("settings.proxy.System", "proxy"),
         ] {
             let on = opened
                 .find::<gtk::Widget>(row)
@@ -1620,6 +1634,126 @@ mod on_linux {
         opened.wait("Preferences to close", || {
             !opened.shows("settings.StatusIcon")
         });
+    }
+
+    fn a_proxy_is_chosen_and_entered_before_logging_in() {
+        let opened = Opened::empty();
+        let app = opened.shell.app();
+        opened.act("preferences");
+        opened.wait("Preferences", || opened.shows("settings.proxy.System"));
+        // Everything else there is to set belongs to an account.
+        assert!(!opened.shows("settings.StatusIcon"));
+        opened.picture("preferences-proxy-logged-out");
+
+        let mode = |mode: ProxyMode| -> gtk::CheckButton {
+            opened.find(&format!("settings.proxy.{mode:?}"))
+        };
+        assert!(mode(ProxyMode::System).is_active());
+        assert!(!opened.shows("settings.proxy.host"));
+        assert!(!opened.shows("settings.proxy.save"));
+        mode(ProxyMode::Off).set_active(true);
+        assert_eq!(app.proxy().mode, ProxyMode::Off);
+
+        // Choosing to enter one shows the fields for it, and changes nothing else yet.
+        mode(ProxyMode::Manual).set_active(true);
+        opened.wait("the fields", || opened.shows("settings.proxy.host"));
+        assert!(!app.proxy().in_use);
+        let kind: adw::ComboRow = opened.find("settings.proxy.kind");
+        let port: adw::EntryRow = opened.find("settings.proxy.port");
+        assert_eq!(port.title(), "Port (Usually 8080)");
+        // SOCKS 4 has no user names and passwords.
+        kind.set_selected(1);
+        settle();
+        assert_eq!(port.title(), "Port (Usually 1080)");
+        assert!(!opened.shows("settings.proxy.username"));
+        assert!(!opened.shows("settings.proxy.password"));
+        kind.set_selected(2);
+        settle();
+        assert!(opened.shows("settings.proxy.username"));
+
+        // What cannot be a proxy is refused, and stays in the fields to be corrected.
+        let host: adw::EntryRow = opened.find("settings.proxy.host");
+        let username: adw::EntryRow = opened.find("settings.proxy.username");
+        let password: adw::PasswordEntryRow = opened.find("settings.proxy.password");
+        host.set_text("proxy.example");
+        port.set_text("ten");
+        username.set_text("alice");
+        password.set_text("s3cret");
+        assert!(!opened.shows("settings.proxy.problem"));
+        opened.click("settings.proxy.save");
+        opened.wait("the refusal", || opened.shows("settings.proxy.problem"));
+        assert_eq!(port.text(), "ten");
+        assert_eq!(password.text(), "s3cret");
+        assert_eq!(kind.selected(), 2);
+        opened.picture("preferences-proxy-refused");
+
+        port.set_text("1080");
+        opened.click("settings.proxy.save");
+        opened.wait("the proxy to be used", || app.proxy().in_use);
+        assert!(!opened.shows("settings.proxy.problem"));
+        let saved = app.proxy();
+        assert_eq!(saved.kind, ProxyKind::Socks5);
+        assert_eq!(
+            [&saved.host, &saved.port, &saved.username],
+            ["proxy.example", "1080", "alice"]
+        );
+        // The password is kept, but never shown again.
+        assert!(saved.has_password);
+        assert_eq!(password.text(), "");
+        assert_eq!(password.title(), "Password (Saved)");
+        opened.picture("preferences-proxy-manual");
+
+        // The proxy entered is kept while another choice is made, and used again at once.
+        mode(ProxyMode::System).set_active(true);
+        opened.wait("the fields to go", || !opened.shows("settings.proxy.host"));
+        assert_eq!(app.proxy().mode, ProxyMode::System);
+        mode(ProxyMode::Manual).set_active(true);
+        assert!(app.proxy().in_use);
+        assert_eq!(host.text(), "proxy.example");
+        close_dialog("settings");
+    }
+
+    fn a_proxy_that_is_down_is_said_with_the_way_to_its_settings() {
+        let opened = Opened::empty();
+        let app = opened.shell.app();
+        // Nothing listens on a port that was just given up.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .unwrap()
+            .port();
+        app.save_proxy(nw_core::ProxyInput {
+            kind: ProxyKind::Http,
+            host: "127.0.0.1",
+            port: &port.to_string(),
+            username: "",
+            password: "",
+        });
+        assert!(!opened.shows("login.proxy"));
+        app.set_login_server("https://vault.invalid");
+        app.submit_login("nobody@example.com", "not a real password");
+        opened.wait("the login to fail", || opened.shows("login.proxy"));
+        let code = |opened: &Opened| opened.shell.view().problem.as_ref().map(|it| it.code);
+        assert_eq!(code(&opened), Some(ErrorCode::ManualProxy));
+        let problem: gtk::Label = opened.find("login.problem");
+        assert!(problem.label().starts_with("Could not connect through"));
+        opened.picture("login-proxy-problem");
+
+        // The button leads to the choice, which says the same until another one is made.
+        opened.click("login.proxy");
+        opened.wait("Preferences", || opened.shows("settings.proxy.problem"));
+        opened
+            .find::<gtk::CheckButton>("settings.proxy.System")
+            .set_active(true);
+        opened.wait("the problem to go", || !opened.shows("login.proxy"));
+        assert!(!opened.shows("settings.proxy.problem"));
+        assert_eq!(code(&opened), None);
+        close_dialog("settings");
+
+        // The words for the system's proxy name the way out.
+        let advice = nw_linux::words::problem_advice(ErrorCode::SystemProxy).unwrap();
+        for said in ["may be down", "user name and password", "manual proxy"] {
+            assert!(advice.contains(said), "{said}");
+        }
     }
 
     fn the_window_is_built_for_either_title_bar() {
@@ -1934,6 +2068,7 @@ mod on_linux {
                 "folder-symbolic",
                 "go-next-symbolic",
                 "list-add-symbolic",
+                "network-workgroup-symbolic",
                 "open-menu-symbolic",
                 "user-trash-symbolic",
                 "view-conceal-symbolic",
@@ -4188,7 +4323,7 @@ mod on_linux {
         found
     }
 
-    fn preferences_name_their_pages_above_them_when_there_are_five() {
+    fn preferences_name_their_pages_above_them_when_there_are_six() {
         fn bar_under(widget: &gtk::Widget) -> Option<adw::ViewSwitcherBar> {
             if let Some(bar) = widget.downcast_ref::<adw::ViewSwitcherBar>() {
                 return Some(bar.clone());
@@ -4204,8 +4339,8 @@ mod on_linux {
         }
         // libadwaita puts the pages' names in a bar under the pages once the dialog is not
         // wide enough for them, as in a narrow window. Where the desktop allows Auto-Type
-        // there are five pages, one more than a dialog is wide enough for unless it is told
-        // to be wider. That holds under either title bar: under the window manager's, the
+        // there are six pages, more than a dialog is wide enough for unless it is told to be
+        // wider. That holds under either title bar: under the window manager's, the
         // dialog is a window of its own and nothing but its own width decides.
         for title_bar in [TitleBar::App, TitleBar::WindowManager] {
             let started = Started::locked_under(&[], Some(title_bar));

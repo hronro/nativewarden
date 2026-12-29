@@ -1,7 +1,8 @@
 //! Preferences: the core's settings, and the few choices that are the app's own.
 //!
 //! The core holds each setting's value, the values it may take, and whether settings may be
-//! changed at all, which is only while the vault is unlocked. A change is sent as soon as it is
+//! changed at all, which is only while the vault is unlocked. The proxy may be changed while
+//! logged out as well, and is then all that Preferences shows. A change is sent as soon as it is
 //! made, and the rows show whatever the core then says, so a change the core refuses goes back
 //! by itself.
 
@@ -17,6 +18,7 @@ use nw_core::{Command, Setting, SettingKind, View};
 use crate::{
     autostart,
     preferences::TitleBar,
+    proxy::ProxyPage,
     shell::Shell,
     ui::{self, weakly},
     words,
@@ -151,6 +153,9 @@ pub struct Settings {
     pub dialog: adw::PreferencesDialog,
     shell: Rc<Shell>,
     rows: Rc<SettingRows>,
+    proxy: Rc<ProxyPage>,
+    /// Whether the dialog was opened with every page, and not only the one for the proxy.
+    whole: bool,
     /// The settings revision the rows show.
     revision: Cell<Option<u64>>,
     /// Whether the title bar was changed, which the window takes up once the dialog closes.
@@ -276,24 +281,38 @@ impl Settings {
         let dialog = adw::PreferencesDialog::new();
         dialog.set_widget_name("settings");
         dialog.set_title("Preferences");
-        dialog.add(&general);
-        dialog.add(&security);
-        dialog.add(&browsers);
-        if let Some(typing_page) = &typing_page {
-            dialog.add(typing_page);
+        let proxy = ProxyPage::new(shell);
+        // Before anyone has logged in there is only the proxy to set, to log in through.
+        let whole = shell.view().can.has(Command::ChangeSettings);
+        let mut pages = 1;
+        if whole {
+            for page in [&general, &security, &browsers] {
+                dialog.add(page);
+            }
+            if let Some(typing_page) = &typing_page {
+                dialog.add(typing_page);
+            }
+            dialog.add(&agent);
+            pages += 4 + i32::from(typing_page.is_some());
         }
-        dialog.add(&agent);
+        dialog.add(&proxy.root);
+        if !whole {
+            // Opened at the height of the three choices, it would stay at that when a manual
+            // proxy brings up its fields.
+            dialog.set_content_height(PROXY_ONLY_HEIGHT);
+        }
         // libadwaita has the pages' names side by side above them while the dialog is wider
         // than 110 points for each page, and in a bar under them once it is not, as in a
         // narrow window. A dialog is 640 pixels wide unless told otherwise, which is room
-        // for four pages and not for five.
-        let pages = 4 + i32::from(typing_page.is_some());
+        // for four pages and not for more.
         dialog.set_content_width((pages * PAGE_NAME_WIDTH + 65).max(640));
 
         let settings = Rc::new(Self {
             dialog,
             shell: shell.clone(),
             rows,
+            proxy,
+            whole,
             revision: Cell::new(None),
             title_bar_changed: Cell::new(false),
             never_saved,
@@ -309,7 +328,13 @@ impl Settings {
             }
         }));
         settings.show_values();
+        settings.proxy.render(&shell.view());
         settings
+    }
+
+    /// Goes to the page for the proxy.
+    pub fn show_proxy(&self) {
+        self.dialog.set_visible_page(&self.proxy.root);
     }
 
     /// Whether the person chose another title bar while the dialog was open.
@@ -320,10 +345,16 @@ impl Settings {
     /// Shows the settings as the core has them, and closes once they can no longer be
     /// changed, as when the vault locks.
     pub fn render(&self, view: &View) {
-        if !view.can.has(Command::ChangeSettings) {
+        let needed = if self.whole {
+            Command::ChangeSettings
+        } else {
+            Command::ChangeProxy
+        };
+        if !view.can.has(needed) {
             ui::close_for_good(&self.dialog);
             return;
         }
+        self.proxy.render(view);
         if self.revision.get() != Some(view.settings_revision) {
             self.revision.set(Some(view.settings_revision));
             self.show_values();
@@ -367,6 +398,9 @@ impl Settings {
 /// The width in pixels that libadwaita wants for each page of a preferences dialog before it
 /// shows the pages' names above them: 110 points, at the usual 96 dots to the inch.
 const PAGE_NAME_WIDTH: i32 = 147;
+
+/// The height in pixels that shows the page for the proxy whole, fields and all.
+const PROXY_ONLY_HEIGHT: i32 = 660;
 
 /// The row for one of the core's settings, by the kind of value it has.
 fn setting_row(setting: Setting) -> SettingRow {

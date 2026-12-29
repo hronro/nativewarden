@@ -544,7 +544,10 @@ impl VaultPage {
             StatusLine::Busy => words::activity_label(view.activity)
                 .map(str::to_owned)
                 .map(said),
-            StatusLine::Problem => view.problem.as_ref().map(words::problem_text).map(said),
+            StatusLine::Problem => view
+                .problem
+                .as_ref()
+                .map(|problem| (words::problem_line(problem), words::problem_text(problem))),
             StatusLine::Synced => view.last_sync.map(words::synced_labels),
         };
         let (text, whole) = text.unzip();

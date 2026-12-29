@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **Linux:** The browser extension now finds NativeWarden in Firefox for people who started using it with version 147 or later. It keeps their profiles in a new place, and NativeWarden did not notice the browser was there.
+- **Linux:** A problem with logging in or unlocking is no longer said twice, on the page and in a notification over it.
 
 ## [0.1.5] - 2026-12-25
 

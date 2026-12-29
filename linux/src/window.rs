@@ -114,6 +114,8 @@ impl MainWindow {
 
         let about_only = gio::Menu::new();
         about_only.append(Some("Password Generator"), Some("win.generator"));
+        // While logged out these are for the proxy only, which logging in may take.
+        about_only.append(Some("Preferences"), Some("win.preferences"));
         about_only.append(Some("About NativeWarden"), Some("win.about"));
         let login = LoginPage::new(shell, chrome, &menu_button(&about_only));
         let unlock = UnlockPage::new(shell, chrome, &menu_button(&about_only));
@@ -262,7 +264,13 @@ impl MainWindow {
         self.command(TypeIntoApp, "type-into-app", |me| {
             me.vault.detail.want(Wanted::TypeIntoApp);
         });
-        self.command(ChangeSettings, "preferences", |me| me.open_settings());
+        self.command(ChangeProxy, "preferences", |me| me.open_settings());
+        self.command(ChangeProxy, "proxy-settings", |me| {
+            me.open_settings();
+            if let Some(settings) = &*me.settings.borrow() {
+                settings.show_proxy();
+            }
+        });
         // The buttons beside each attachment say which attachment they mean themselves.
         // These two actions only make them unavailable while the core's commands are.
         self.command(SaveAttachment, "save-attachments", |_| {});
@@ -374,7 +382,7 @@ impl MainWindow {
         let problem = view
             .problem
             .as_ref()
-            .filter(|_| view.status == StatusLine::Problem);
+            .filter(|_| view.screen == Screen::Unlocked && view.status == StatusLine::Problem);
         if *self.said.borrow() == problem.cloned() {
             return;
         }
@@ -383,8 +391,12 @@ impl MainWindow {
             let toast = adw::Toast::new("");
             // A problem may quote what a server said, which is text and not markup.
             toast.set_use_markup(false);
-            toast.set_title(&crate::words::problem_text(problem));
+            toast.set_title(&crate::words::problem_line(problem));
             toast.set_timeout(8);
+            if view.offers.has(Command::ChangeProxy) {
+                toast.set_button_label(Some("Proxy Settings…"));
+                toast.set_action_name(Some("win.proxy-settings"));
+            }
             self.toasts.add_toast(toast);
         }
     }

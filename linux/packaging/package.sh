@@ -86,7 +86,7 @@ Architecture: $(dpkg --print-architecture)
 Maintainer: $maintainer
 Installed-Size: $(du -sk "$package/usr" | cut -f1)
 Depends: $needs
-Recommends: xdg-desktop-portal
+Recommends: libglib2.0-bin, xdg-desktop-portal
 Suggests: openssh-client
 Section: utils
 Priority: optional
@@ -115,6 +115,7 @@ Release: 1
 Summary: $summary
 License: GPL-3.0-or-later
 URL: $homepage
+Recommends: /usr/bin/gsettings
 Recommends: xdg-desktop-portal
 %global debug_package %{nil}
 %global __strip /bin/true

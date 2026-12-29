@@ -6,8 +6,9 @@
 use gtk::glib;
 use nw_core::{
     Activity, Confirm, Confirmation, ErrorCode, FieldGroup, FieldRole, ItemKind, Place,
-    PlaceSection, Problem, Scope, SendKind, Setting, SettingKind, Shortcut, SshAsk, SshRequest,
-    SshUse, TwoFactorProvider, TypedField, TypedFieldKind, UriMatch, linked_role,
+    PlaceSection, Problem, ProxyKind, ProxyMode, Scope, SendKind, Setting, SettingKind, Shortcut,
+    SshAsk, SshRequest, SshUse, TwoFactorProvider, TypedField, TypedFieldKind, UriMatch,
+    linked_role,
 };
 
 /// What a field with this role is called when shown. Custom fields use their own name.
@@ -466,6 +467,8 @@ pub fn problem_summary(code: ErrorCode) -> &'static str {
         ErrorCode::Ambiguous => "Multiple items match.",
         ErrorCode::NoSuchField => "This item does not have that field.",
         ErrorCode::Network => "Could not reach the server.",
+        ErrorCode::SystemProxy => "Could not connect through the system proxy.",
+        ErrorCode::ManualProxy => "Could not connect through your proxy.",
         ErrorCode::Server => "The server rejected the request.",
         ErrorCode::Unsupported => "This feature is not supported yet.",
         ErrorCode::InvalidInput => "Please check the information you entered.",
@@ -473,11 +476,64 @@ pub fn problem_summary(code: ErrorCode) -> &'static str {
     }
 }
 
-/// A problem in full: what went wrong, and what the core adds to that, if anything.
+/// What to do about a problem, where that takes more than its summary says.
+pub fn problem_advice(code: ErrorCode) -> Option<&'static str> {
+    match code {
+        ErrorCode::SystemProxy => Some(
+            "The proxy may be down, or it may need a user name and password, which NativeWarden cannot take from the system settings. In that case, choose a manual proxy instead.",
+        ),
+        ErrorCode::ManualProxy => Some(
+            "Check that the proxy is running, and that its address, user name, and password are correct.",
+        ),
+        _ => None,
+    }
+}
+
+/// A problem in full: what went wrong, what to do about it, and what the core adds to that,
+/// if anything.
 pub fn problem_text(problem: &Problem) -> String {
+    let summary = Some(problem_summary(problem.code));
+    // What the core adds about a proxy is its error, which reads best on a line of its own.
+    let advice = problem_advice(problem.code);
+    let text: Vec<&str> = summary.into_iter().chain(advice).collect();
+    let text = text.join(" ");
     match problem.detail() {
-        Some(detail) => format!("{} {detail}", problem_summary(problem.code)),
-        None => problem_summary(problem.code).to_owned(),
+        Some(detail) if advice.is_some() => format!("{text}\n{detail}"),
+        Some(detail) => format!("{text} {detail}"),
+        None => text,
+    }
+}
+
+/// A problem on one line, for where there is no room for more.
+pub fn problem_line(problem: &Problem) -> String {
+    if problem_advice(problem.code).is_some() {
+        problem_summary(problem.code).to_owned()
+    } else {
+        problem_text(problem)
+    }
+}
+
+/// What a choice of proxy is called, and what it means where that takes saying.
+pub fn proxy_mode(mode: ProxyMode) -> (&'static str, &'static str) {
+    match mode {
+        ProxyMode::Off => ("No Proxy", ""),
+        ProxyMode::System => (
+            "System Proxy",
+            "The one in the system’s network settings, if there is one",
+        ),
+        ProxyMode::Manual => (
+            "Manual Proxy",
+            "Also for a proxy that needs a user name and password",
+        ),
+    }
+}
+
+/// What a kind of proxy is called.
+pub fn proxy_kind(kind: ProxyKind) -> &'static str {
+    match kind {
+        ProxyKind::Http => "HTTP",
+        ProxyKind::Socks4 => "SOCKS 4",
+        ProxyKind::Socks5 => "SOCKS 5",
     }
 }
 

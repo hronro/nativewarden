@@ -25,6 +25,7 @@ pub mod icons;
 pub mod login;
 pub mod offers;
 pub mod preferences;
+pub mod proxy;
 pub mod scan;
 pub mod settings;
 pub mod shell;

@@ -10,7 +10,7 @@ use std::{
 };
 
 use adw::prelude::*;
-use nw_core::{Activity, Challenge, Screen, TwoFactorProvider, View};
+use nw_core::{Activity, Challenge, Command, Screen, TwoFactorProvider, View};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -41,6 +41,8 @@ pub struct LoginPage {
     answer: gtk::Button,
     email_code: gtk::Button,
     cancel: gtk::Button,
+    /// The way to the choice of proxy, while a problem is about that.
+    proxy: gtk::Button,
     /// The two-step methods the picker lists now.
     listed: RefCell<Vec<TwoFactorProvider>>,
     /// Set while the screen writes to its own controls, so that their signals are not taken
@@ -140,6 +142,12 @@ impl LoginPage {
         content.append(&about);
         form.set_margin_top(12);
         content.append(&form);
+        let proxy = ui::pill_button("Proxy Settings…");
+        proxy.set_action_name(Some("win.proxy-settings"));
+        proxy.set_widget_name("login.proxy");
+        proxy.set_margin_top(6);
+        proxy.set_visible(false);
+        content.append(&proxy);
 
         let bar = chrome.header_bar();
         bar.set_show_title(false);
@@ -166,6 +174,7 @@ impl LoginPage {
             answer,
             email_code,
             cancel,
+            proxy,
             listed: RefCell::default(),
             updating: Cell::new(false),
         });
@@ -246,6 +255,8 @@ impl LoginPage {
         self.log_in
             .set_label(if busy { "Logging In…" } else { "Log In" });
 
+        self.proxy
+            .set_visible(view.offers.has(Command::ChangeProxy));
         let problem = view.problem.as_ref().map(words::problem_text);
         match &view.challenge {
             None => {
